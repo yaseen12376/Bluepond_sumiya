@@ -34,7 +34,10 @@ def box_format(model: str) -> dict:
     fmt = dict(BOX_FORMATS[fam])
     cal = settings.data_dir / "box_calibration.json"
     if cal.exists():
-        fmt.update(json.loads(cal.read_text()).get(fam, {}))
+        c = json.loads(cal.read_text())
+        entry = c.get(model) or c.get(fam) or {}
+        if entry.get("iou", 1) >= 0.5:  # only trust a calibration that actually located the shapes
+            fmt.update({k: entry[k] for k in ("order", "scale") if k in entry})
     return fmt
 
 

@@ -152,6 +152,59 @@ def photos(claim_id: str, db: Session = Depends(get_db), user: User = Depends(cu
     return res
 
 
+STAGE_TYPES = {"intake": ["other"], "initial_review": ["fnol"], "coverage": ["policy"], "adjuster": ["adjuster_report", "engineering_report"],
+               "estimate": ["estimate"], "financials": ["invoice", "correspondence"], "settlement": [], "closure": []}
+
+
+@router.get("/claims/{claim_id}/stage/{key}")
+def stage_view(claim_id: str, key: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Generic stage view: extracted fields and table rows per document, plus the stage's findings."""
+    from app.api.documents import doc_view
+    from app.vision.schemas import TABLES
+
+    c = get_claim(db, claim_id)
+    if key not in STAGE_TYPES:
+        raise HTTPException(404, "Unknown stage")
+    groups = []
+    for dt in STAGE_TYPES[key]:
+        for d in facts.docs_of(db, claim_id, dt):
+            outs = db.scalars(select(AIOutput).where(AIOutput.document_id == d.id, AIOutput.output_type == "extraction",
+                                                     AIOutput.review_status != "superseded")).all()
+            corr = facts.corrections_for(db, [o.id for o in outs])
+            users = {u.id: u for u in db.scalars(select(User))}
+            order = [n for n, _ in FIELDS.get(dt, [])]
+            outs = sorted(outs, key=lambda o: order.index(o.key) if o.key in order else 99)
+            flds = [{"name": o.key, "label": _label(o.key), **facts.output_view(o, d, corr.get(o.id, []), users)} for o in outs]
+            tname = TABLES.get(dt, (None,))[0]
+            rows = [r for r in facts.rows(db, claim_id, dt, tname) if r["document_id"] == d.id] if tname else []
+            groups.append({"document": doc_view(d), "doc_type": dt, "fields": flds, "table": tname, "rows": rows})
+    stage = next(s for s in c.stages if s.key == key)
+    fnd = db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == key).order_by(Finding.created_at)).all()
+    return {"claim_id": claim_id, "stage": {"key": key, "status": stage.status, "note": stage.note,
+                                            "completed_at": j(stage.completed_at)},
+            "groups": groups, "findings": [finding_view(f) for f in fnd]}
+
+
+@router.get("/claims/{claim_id}/insights")
+def insights(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Contextual, cited insights (WRK-05): open findings + photo observations, each linked to evidence and stage."""
+    get_claim(db, claim_id)
+    out = []
+    for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status == "open").order_by(Finding.created_at)):
+        out.append({"kind": "finding", "stage": f.stage_key, "severity": f.severity, "title": f.title, "detail": f.detail,
+                    "refs": f.source_refs or [], "origin": f.origin, "id": f.id})
+    for o in db.scalars(select(AIOutput).where(AIOutput.claim_id == claim_id, AIOutput.output_type == "image_observation",
+                                               AIOutput.review_status != "superseded")):
+        for i, ob in enumerate(o.content.get("observations", [])):
+            if ob.get("severity") in ("moderate", "severe"):
+                out.append({"kind": "photo", "stage": "adjuster", "severity": "info",
+                            "title": f"{ob['damage_type'].replace('_', ' ').capitalize()} on {ob['component'].replace('_', ' ')} "
+                                     f"({ob['severity']})", "detail": ob.get("description"),
+                            "refs": [{"document_id": o.document_id, "page": 1, "bbox": ob.get("bbox")}], "origin": "ai",
+                            "id": f"{o.id}:{i}"})
+    return out
+
+
 @router.get("/claims/{claim_id}/review-queue")
 def review_queue(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     rows = db.execute(select(AIOutput.stage_key, AIOutput.output_type, func.count()).where(

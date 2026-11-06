@@ -24,11 +24,16 @@ def corrections_for(db: Session, output_ids: list[str]) -> dict[str, list[Correc
     return out
 
 
+def refs_of(o: AIOutput) -> list[dict]:
+    """Source refs with the document id on every ref, so any consumer can open the evidence."""
+    return [{**r, "document_id": r.get("document_id") or o.document_id} for r in (o.source_refs or [])]
+
+
 def output_view(o: AIOutput, doc: Document | None, corr: list[Correction], users: dict[str, User]) -> dict:
     last = corr[-1] if corr else None
     c = o.content or {}
     machine = c.get("value")
-    refs = o.source_refs or []
+    refs = refs_of(o)
     return {
         "output_id": o.id, "key": o.key, "document_id": o.document_id, "document_name": doc.filename if doc else None,
         "page": refs[0]["page"] if refs else None, "refs": refs,
@@ -85,6 +90,6 @@ def rows(db: Session, claim_id: str, doc_type: str, table: str = "line_items") -
             continue
         res.append({"output_id": o.id, "document_id": o.document_id, "document_name": docs[o.document_id].filename,
                     "row": o.content.get("row"), "cells": o.content.get("cells", {}), "cell_checks": o.content.get("cell_checks", {}),
-                    "arith": o.content.get("arith", {}), "refs": o.source_refs or [], "confidence": o.confidence,
+                    "arith": o.content.get("arith", {}), "refs": refs_of(o), "confidence": o.confidence,
                     "needs_review": o.needs_review and o.review_status == "unreviewed", "review_status": o.review_status})
     return res
