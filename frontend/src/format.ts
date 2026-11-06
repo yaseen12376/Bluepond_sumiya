@@ -13,6 +13,31 @@ export function date(v: string | null | undefined): string {
   return d.toLocaleDateString("en-US", { month: "short", day: "2-digit", year: "numeric" });
 }
 
+/** Backend timestamps are naive UTC ISO strings. */
+export function ts(v: string): number {
+  return new Date(/[zZ]|[+-]\d\d:\d\d$/.test(v) ? v : `${v}Z`).getTime();
+}
+
+export function elapsed(from: string | null | undefined, to?: string | null): string {
+  if (!from) return "";
+  const s = Math.max(0, Math.round(((to ? ts(to) : Date.now()) - ts(from)) / 1000));
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`;
+}
+
+const MONEY_HINTS = ["amount", "total", "limit", "deductible", "rcv", "acv", "depreciation", "reserve", "sublimit", "price", "overhead", "subtotal", "tax", "paid", "balance"];
+export const isMoneyKey = (k: string) => MONEY_HINTS.some((h) => k.toLowerCase().includes(h));
+
+/** Display a machine/corrected value according to its kind (money/date/text). */
+export function fmtValue(v: string | null | undefined, kind?: string | null, key?: string): string {
+  if (v === null || v === undefined || v === "") return "";
+  if (kind === "money" || (!kind && key && isMoneyKey(key))) {
+    const n = Number(String(v).replace(/[^0-9.-]/g, ""));
+    return Number.isFinite(n) && /\d/.test(v) ? money(n, true) : v;
+  }
+  if (kind === "date" && /^\d{4}-\d{2}-\d{2}$/.test(v)) return date(v);
+  return v;
+}
+
 export function dateTime(v: string | null | undefined): string {
   if (!v) return "—";
   const d = new Date(v.endsWith("Z") || v.includes("+") ? v : `${v}Z`);

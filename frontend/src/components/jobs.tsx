@@ -1,0 +1,110 @@
+import { useEffect, useRef } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Cpu } from "lucide-react";
+import { api } from "../api";
+import { useDocs } from "../hooks";
+import type { JobT } from "../types";
+import { elapsed, dateTime } from "../format";
+import { Empty, Pill, Spinner } from "./ui";
+
+export const JOB_LABEL: Record<string, string> = {
+  ingest: "Reading pages",
+  classify: "Classifying document",
+  extract: "Extracting fields",
+  photo: "Analyzing photo",
+  second_opinion: "Second-opinion check",
+  crosscheck: "Running rule checks",
+};
+
+export const isActive = (j: JobT) => j.status === "queued" || j.status === "running";
+
+/** Live job list. `watch` (one caller per claim) refreshes claim data whenever a job finishes. */
+export function useJobs(claimId: string, watch = false) {
+  const qc = useQueryClient();
+  const q = useQuery({
+    queryKey: ["jobs", claimId],
+    queryFn: () => api.get<JobT[]>(`/api/claims/${claimId}/jobs`),
+    refetchInterval: (query) => (query.state.data?.some(isActive) ? 1500 : 10_000),
+  });
+  const finished = q.data ? q.data.filter((j) => !isActive(j)).length : -1;
+  const prev = useRef(finished);
+  useEffect(() => {
+    if (!watch) return;
+    if (prev.current !== -1 && finished !== prev.current) {
+      void qc.invalidateQueries({ queryKey: ["claim", claimId] });
+      void qc.invalidateQueries({ queryKey: ["doc"] });
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
+    }
+    prev.current = finished;
+  }, [finished, watch, claimId, qc]);
+  return q;
+}
+
+export function JobsBanner({ claimId }: { claimId: string }) {
+  const jobs = useJobs(claimId);
+  const docs = useDocs(claimId);
+  const active = (jobs.data ?? []).filter(isActive);
+  if (!active.length) return null;
+  const running = active.find((j) => j.status === "running");
+  const name = (id: string | null) => (id ? docs.data?.find((d) => d.id === id)?.filename ?? "" : "");
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-brand-50 px-4 py-2.5 text-sm text-brand-900 ring-1 ring-brand-100">
+      <Spinner />
+      <span className="font-semibold">Local AI is working</span>
+      {running ? (
+        <span>
+          {JOB_LABEL[running.kind] ?? running.kind}
+          {running.document_id ? `: ${name(running.document_id)}` : ""}
+          {running.model ? ` (${running.model})` : ""} · {elapsed(running.started_at)}
+        </span>
+      ) : (
+        <span>Waiting for the GPU</span>
+      )}
+      <span className="ml-auto text-xs text-brand-700">
+        {active.length} step{active.length === 1 ? "" : "s"} left · screens update as each finishes
+      </span>
+    </div>
+  );
+}
+
+export function JobsList({ claimId, limit = 12 }: { claimId: string; limit?: number }) {
+  const jobs = useJobs(claimId);
+  const docs = useDocs(claimId);
+  const list = (jobs.data ?? []).slice().sort((a, b) => b.id - a.id).slice(0, limit);
+  if (!list.length) return <Empty icon={<Cpu className="size-8" />} title="No AI processing yet" />;
+  const name = (id: string | null) => (id ? docs.data?.find((d) => d.id === id)?.filename ?? id : "Whole claim");
+  return (
+    <div className="overflow-x-auto">
+      <table className="tbl">
+        <thead>
+          <tr>
+            <th>Step</th>
+            <th>Document</th>
+            <th>Model</th>
+            <th>Status</th>
+            <th className="text-right">Time</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((j) => (
+            <tr key={j.id}>
+              <td className="font-medium text-slate-800">{JOB_LABEL[j.kind] ?? j.kind}</td>
+              <td className="max-w-[220px] truncate text-slate-600" title={name(j.document_id)}>
+                {name(j.document_id)}
+              </td>
+              <td className="text-xs text-slate-500">{j.model ?? "—"}</td>
+              <td>
+                <Pill status={j.status === "done" ? "completed" : j.status} />
+                {j.attempts > 1 && <span className="ml-1 text-xs text-slate-400">try {j.attempts}</span>}
+                {j.message && j.status !== "done" && <div className="mt-0.5 max-w-[260px] text-xs text-slate-500">{j.message}</div>}
+              </td>
+              <td className="text-right text-xs whitespace-nowrap text-slate-500 tabular">
+                {j.started_at ? elapsed(j.started_at, j.finished_at) : dateTime(j.created_at)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

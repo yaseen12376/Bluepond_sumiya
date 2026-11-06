@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Bell, BriefcaseBusiness, ChartColumn, Cpu, FilePlus2, LayoutDashboard, LogOut, Menu, Settings, X } from "lucide-react";
+import { Bell, BriefcaseBusiness, ChartColumn, Cpu, FilePlus as FilePlus2, LayoutDashboard, LogOut, Menu, Settings, X } from "lucide-react";
 import { api } from "../api";
 import { useAuth, useUser } from "../auth";
 import { Avatar, cx, Toaster } from "./ui";

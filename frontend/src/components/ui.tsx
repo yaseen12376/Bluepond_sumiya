@@ -1,6 +1,6 @@
 import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { CircleAlert, CircleCheck, Info, LoaderCircle, ShieldCheck, X } from "lucide-react";
+import { CircleExclamationPoint as CircleAlert, CircleCheck, Info, LoaderCircle, ShieldCheck, X } from "lucide-react";
 import { ApiError } from "../api";
 import { titleCase } from "../format";
 
