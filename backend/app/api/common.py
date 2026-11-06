@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.models import CLAIM_STATUSES, ROLES, AIOutput, Claim, Document, Finding, User
+from app.services import facts
+from app.services.auth import user_perms
+
+
+def j(v):
+    """JSON-safe conversion (Decimal as exact string)."""
+    if isinstance(v, Decimal):
+        return str(v)
+    if isinstance(v, (datetime, date)):
+        return v.isoformat()
+    if isinstance(v, dict):
+        return {k: j(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [j(x) for x in v]
+    return v
+
+
+def get_claim(db: Session, claim_id: str) -> Claim:
+    c = db.get(Claim, claim_id)
+    if not c:
+        raise HTTPException(404, f"Claim {claim_id} not found")
+    return c
+
+
+def user_view(u: User) -> dict:
+    return {"id": u.id, "username": u.username, "name": u.name, "role": u.role, "role_label": ROLES[u.role],
+            "title": u.title, "initials": "".join(p[0] for p in u.name.split()[:2]).upper(), "perms": user_perms(u),
+            "authority_limit": j(u.authority_limit)}
+
+
+STATUS_LABELS = {s: s.replace("_", " ").title() for s in CLAIM_STATUSES}
+
+
+def exposure(db: Session, claim: Claim) -> dict:
+    adj = facts.fields(db, claim.id, "adjuster_report")
+    est = facts.fields(db, claim.id, "estimate")
+    from app.vision.grounding import to_decimal
+
+    res = to_decimal((adj.get("recommended_reserve") or {}).get("value"))
+    exp = to_decimal((adj.get("expense_reserve") or {}).get("value"))
+    if res is not None:
+        return {"amount": j(res + (exp or 0)), "basis": "Adjuster recommended reserve" + (" + expense reserve" if exp else ""),
+                "refs": (adj["recommended_reserve"].get("refs") or [])}
+    rcv = to_decimal((est.get("rcv") or {}).get("value"))
+    if rcv is not None:
+        return {"amount": j(rcv), "basis": "Latest estimate RCV", "refs": est["rcv"].get("refs") or []}
+    return {"amount": j(claim.reported_amount), "basis": "Reported amount (FNOL)", "refs": []}
+
+
+def claim_card(db: Session, c: Claim, users: dict[str, User] | None = None) -> dict:
+    users = users or {}
+    n_docs = db.scalar(select(func.count()).select_from(Document).where(Document.claim_id == c.id, Document.status != "duplicate"))
+    n_open = db.scalar(select(func.count()).select_from(Finding).where(Finding.claim_id == c.id, Finding.status == "open"))
+    n_rev = db.scalar(select(func.count()).select_from(AIOutput).where(AIOutput.claim_id == c.id, AIOutput.needs_review.is_(True),
+                                                                      AIOutput.review_status == "unreviewed"))
+    cur = next((s for s in c.stages if s.status not in ("completed", "waived")), None)
+    owner = users.get(c.assigned_to)
+    return {"id": c.id, "insured_name": c.insured_name, "policy_number": c.policy_number, "carrier": c.carrier,
+            "loss_type": c.loss_type, "loss_date": j(c.loss_date), "reported_date": j(c.reported_date),
+            "property_address": c.property_address, "reported_amount": j(c.reported_amount), "currency": c.currency,
+            "status": c.status, "status_label": STATUS_LABELS.get(c.status, c.status), "priority": c.priority,
+            "assigned_to": owner.name if owner else None, "documents": n_docs, "open_exceptions": n_open,
+            "items_to_review": n_rev, "current_stage": cur.key if cur else None, "updated_at": j(c.updated_at),
+            "created_at": j(c.created_at)}

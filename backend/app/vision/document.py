@@ -8,6 +8,7 @@ Bboxes are normalised to 0-1 of the page so the UI can overlay them at any zoom.
 from __future__ import annotations
 
 import io
+import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -96,8 +97,16 @@ def ocr_items(img: Image.Image) -> list[tuple[float, float, float, float, str, f
         return items
     for box, txt, sc in zip(r.boxes, r.txts, r.scores):
         xs, ys = [p[0] for p in box], [p[1] for p in box]
-        items.append((float(min(xs)), float(min(ys)), float(max(xs)), float(max(ys)), str(txt), float(sc)))
+        items.append((float(min(xs)), float(min(ys)), float(max(xs)), float(max(ys)), ocr_fix(str(txt)), float(sc)))
     return items
+
+
+_OCR_DATE = re.compile(r"\b(0[1-9]|1[0-2])[1lI|/](0[1-9]|[12]\d|3[01])[1lI|/]((?:19|20)\d\d)\b")
+
+
+def ocr_fix(text: str) -> str:
+    """Handwritten '/' is often read as '1', 'l' or '|': 0310512026 -> 03/05/2026 (10-digit date-shaped tokens only)."""
+    return _OCR_DATE.sub(lambda m: f"{m.group(1)}/{m.group(2)}/{m.group(3)}", text)
 
 
 # ---------------------------------------------------------------- row grouping

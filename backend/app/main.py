@@ -1,0 +1,57 @@
+from __future__ import annotations
+
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.api import auth, claims, documents, review
+from app.config import settings
+from app.db import init_db
+from app.services import pipeline  # noqa: F401  (registers job handlers)
+from app.services import workflow
+from app.services.jobs import runner
+from app.vision.providers.ollama import provider
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()
+    runner.after_job = workflow.refresh
+    if settings.run_jobs:
+        runner.start()
+    yield
+    runner.stop()
+
+
+app = FastAPI(title=settings.app_name, lifespan=lifespan)
+for r in (auth.router, claims.router, documents.router, review.router):
+    app.include_router(r)
+
+
+@app.get("/api/health")
+def health():
+    return {"ok": True, "ollama": provider.health(), "jobs": {"running": runner.current, "last_model": runner.last_model},
+            "models": {"extract": settings.model_extract, "fast": settings.model_fast, "photo": settings.model_photo,
+                       "second": settings.model_second, "second_opinion": settings.second_opinion}}
+
+
+INDEX = settings.static_dir / "index.html"
+if (settings.static_dir / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=settings.static_dir / "assets"), name="assets")
+
+
+@app.get("/{path:path}", include_in_schema=False)
+def spa(path: str, request: Request):
+    if path.startswith(("api/", "files/")):
+        return JSONResponse({"detail": "Not found"}, status_code=404)
+    f = settings.static_dir / path
+    if path and f.is_file() and settings.static_dir.resolve() in f.resolve().parents:
+        return FileResponse(f)
+    if INDEX.exists():
+        return FileResponse(INDEX, headers={"Cache-Control": "no-cache"})
+    return JSONResponse({"detail": "UI not built yet: cd frontend && npm run build"}, status_code=503)

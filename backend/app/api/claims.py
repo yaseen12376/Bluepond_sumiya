@@ -1,0 +1,269 @@
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from app.api.common import STATUS_LABELS, claim_card, exposure, get_claim, j
+from app.db import get_db, now
+from app.models import STAGES, AIOutput, AuditEvent, Claim, Finding, Job, User
+from app.services import audit, workflow
+from app.services.auth import STAGE_PERM, can, current_user, require
+
+router = APIRouter(prefix="/api", tags=["claims"])
+LABELS = dict(STAGES)
+
+
+@router.get("/dashboard")
+def dashboard(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    claims = db.scalars(select(Claim).order_by(Claim.updated_at.desc())).all()
+    users = {u.id: u for u in db.scalars(select(User))}
+    cards = [claim_card(db, c, users) for c in claims]
+    open_ = [c for c in cards if c["status"] not in ("closed", "settled")]
+    leak = db.scalar(select(func.count()).select_from(Finding).where(Finding.status == "open", Finding.category.in_(
+        ("quantity", "price", "duplicate", "scope"))))
+    by_status: dict[str, int] = {}
+    for c in cards:
+        by_status[c["status_label"]] = by_status.get(c["status_label"], 0) + 1
+    return {"as_of": j(now()), "kpis": {
+        "open_claims": len(open_), "in_review": sum(c["status"] == "in_review" for c in cards),
+        "pending_approval": sum(c["status"] == "pending_approval" for c in cards),
+        "items_to_review": sum(c["items_to_review"] for c in open_),
+        "open_exceptions": sum(c["open_exceptions"] for c in open_), "leakage_flags": leak,
+        "reported_total": j(sum((Decimal(c["reported_amount"]) for c in open_ if c["reported_amount"]), Decimal("0")))},
+        "by_status": by_status, "claims": cards}
+
+
+@router.get("/claims")
+def list_claims(q: str | None = None, status: str | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    s = select(Claim).order_by(Claim.updated_at.desc())
+    if q:
+        like = f"%{q}%"
+        s = s.where(or_(Claim.id.ilike(like), Claim.insured_name.ilike(like), Claim.policy_number.ilike(like),
+                        Claim.property_address.ilike(like)))
+    if status:
+        s = s.where(Claim.status == status)
+    users = {u.id: u for u in db.scalars(select(User))}
+    return [claim_card(db, c, users) for c in db.scalars(s)]
+
+
+class ClaimIn(BaseModel):
+    id: str | None = None
+    policy_number: str | None = None
+    carrier: str | None = None
+    insured_name: str | None = None
+    property_address: str | None = None
+    property_type: str | None = None
+    loss_date: date | None = None
+    reported_date: date | None = None
+    loss_type: str | None = None
+    cause_of_loss: str | None = None
+    description: str | None = None
+    reported_amount: Decimal | None = None
+    contact: dict | None = None
+    priority: str = "normal"
+
+
+EDITABLE = set(ClaimIn.model_fields) - {"id"}
+
+
+@router.post("/claims")
+def create_claim(body: ClaimIn, db: Session = Depends(get_db), user: User = Depends(require("claim.create"))):
+    cid = (body.id or "").strip().upper()
+    if not cid:
+        n = db.scalar(select(func.count()).select_from(Claim)) or 0
+        cid = f"CLM-{90001 + n}"
+        while db.get(Claim, cid):
+            n += 1
+            cid = f"CLM-{90001 + n}"
+    if db.get(Claim, cid):
+        raise HTTPException(409, f"Claim {cid} already exists")
+    data = body.model_dump(exclude={"id"})
+    c = Claim(id=cid, status="new", assigned_to=user.id, created_by=user.id, **data)
+    db.add(c)
+    workflow.ensure_stages(db, c)
+    audit.record(db, "claim.created", user=user, claim_id=cid, entity="claim", entity_id=cid, after=j(data))
+    workflow.refresh(db, cid)
+    db.commit()
+    return {"id": cid}
+
+
+@router.get("/claims/{claim_id}")
+def get_claim_detail(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    c = get_claim(db, claim_id)
+    users = {u.id: u for u in db.scalars(select(User))}
+    card = claim_card(db, c, users)
+    pending = dict(db.execute(select(AIOutput.stage_key, func.count()).where(
+        AIOutput.claim_id == claim_id, AIOutput.needs_review.is_(True), AIOutput.review_status == "unreviewed")
+        .group_by(AIOutput.stage_key)).all())
+    findings = {}
+    for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status == "open")):
+        findings.setdefault(f.stage_key, []).append(f.severity)
+    stages = [{"key": s.key, "seq": s.seq, "label": LABELS[s.key], "status": s.status, "note": s.note,
+               "started_at": j(s.started_at), "completed_at": j(s.completed_at),
+               "completed_by": users[s.completed_by].name if s.completed_by in users else None,
+               "open_items": pending.get(s.key, 0) + len(findings.get(s.key, [])),
+               "blocker": "blocker" in findings.get(s.key, []) or s.status == "blocked",
+               "can_act": can(user, STAGE_PERM[s.key])} for s in c.stages]
+    activity = db.scalars(select(AuditEvent).where(AuditEvent.claim_id == claim_id).order_by(AuditEvent.id.desc()).limit(40)).all()
+    return {**card, "property_type": c.property_type, "cause_of_loss": c.cause_of_loss, "description": c.description,
+            "contact": c.contact, "status_reason": c.status_reason, "locked": c.locked, "stages": stages,
+            "next_action": workflow.next_action(db, c), "exposure": exposure(db, c), "as_of": j(now()),
+            "activity": [audit_view(a) for a in activity]}
+
+
+def audit_view(a: AuditEvent) -> dict:
+    return {"id": a.id, "at": j(a.at), "actor": a.actor_name, "role": a.actor_role, "action": a.action, "entity": a.entity,
+            "entity_id": a.entity_id, "before": a.before, "after": a.after, "reason": a.reason}
+
+
+@router.post("/claims/{claim_id}/submit")
+def submit_intake(claim_id: str, db: Session = Depends(get_db), user: User = Depends(require("document.upload"))):
+    c = get_claim(db, claim_id)
+    if not c.documents:
+        raise HTTPException(400, "Add at least one document before submitting")
+    if c.status == "new":
+        c.status = "intake_processing"
+        audit.record(db, "claim.intake_submitted", user=user, claim_id=claim_id, entity="claim", entity_id=claim_id,
+                     after={"documents": len(c.documents)})
+    workflow.refresh(db, claim_id)
+    db.commit()
+    return {"status": c.status}
+
+
+class ClaimPatch(BaseModel):
+    changes: dict
+    reason: str
+
+
+@router.patch("/claims/{claim_id}")
+def patch_claim(claim_id: str, body: ClaimPatch, db: Session = Depends(get_db), user: User = Depends(require("intake.review"))):
+    c = get_claim(db, claim_id)
+    if c.locked:
+        raise HTTPException(423, "Claim is closed and locked")
+    bad = set(body.changes) - EDITABLE
+    if bad:
+        raise HTTPException(400, f"Not editable: {', '.join(bad)}")
+    parsed = ClaimIn(**{k: v for k, v in body.changes.items()}).model_dump(include=set(body.changes))
+    before = {k: j(getattr(c, k)) for k in parsed}
+    for k, v in parsed.items():
+        setattr(c, k, v)
+    audit.record(db, "claim.updated", user=user, claim_id=claim_id, entity="claim", entity_id=claim_id, before=before,
+                 after=j(parsed), reason=body.reason)
+    db.commit()
+    return {"ok": True}
+
+
+class StageAction(BaseModel):
+    reason: str | None = None
+    override: bool = False
+
+
+@router.post("/claims/{claim_id}/stages/{key}/complete")
+def complete_stage(claim_id: str, key: str, body: StageAction, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    c = get_claim(db, claim_id)
+    if key not in LABELS:
+        raise HTTPException(404, "Unknown stage")
+    if not can(user, STAGE_PERM[key]):
+        raise HTTPException(403, "Your role cannot sign off this stage")
+    s = next(s for s in c.stages if s.key == key)
+    blockers = db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == key, Finding.status == "open",
+                                                Finding.severity == "blocker")).all()
+    pending = db.scalar(select(func.count()).select_from(AIOutput).where(
+        AIOutput.claim_id == claim_id, AIOutput.stage_key == key, AIOutput.needs_review.is_(True), AIOutput.review_status == "unreviewed"))
+    busy = db.scalar(select(func.count()).select_from(Job).where(Job.claim_id == claim_id, Job.status.in_(("queued", "running"))))
+    problems = ([f"{len(blockers)} blocking issue(s) open"] if blockers else []) + ([f"{pending} AI item(s) not reviewed"] if pending else [])
+    if s.status == "blocked" and not blockers:
+        problems.append(s.note or "Stage is blocked")
+    if busy and key != "intake":
+        problems.append("Documents are still processing")
+    if problems and not body.override:
+        raise HTTPException(409, {"message": "Stage cannot be completed yet", "problems": problems})
+    if problems and (not body.reason or len(body.reason.strip()) < 5):
+        raise HTTPException(400, "An override needs a reason")
+    s.status, s.completed_at, s.completed_by = ("waived" if problems else "completed"), now(), user.id
+    s.note = f"Override: {body.reason}" if problems else None
+    audit.record(db, "stage.override_completed" if problems else "stage.completed", user=user, claim_id=claim_id,
+                 entity="stage", entity_id=key, after={"status": s.status, "problems": problems}, reason=body.reason)
+    workflow.refresh(db, claim_id)
+    db.commit()
+    return {"status": s.status}
+
+
+@router.post("/claims/{claim_id}/stages/{key}/reopen")
+def reopen_stage(claim_id: str, key: str, body: StageAction, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    c = get_claim(db, claim_id)
+    if not can(user, STAGE_PERM.get(key, "admin.manage")) or c.locked:
+        raise HTTPException(403, "Not allowed")
+    s = next(s for s in c.stages if s.key == key)
+    before = s.status
+    s.status, s.completed_at, s.completed_by = "in_progress", None, None
+    audit.record(db, "stage.reopened", user=user, claim_id=claim_id, entity="stage", entity_id=key,
+                 before={"status": before}, after={"status": "in_progress"}, reason=body.reason)
+    workflow.refresh(db, claim_id)
+    db.commit()
+    return {"status": s.status}
+
+
+@router.get("/claims/{claim_id}/jobs")
+def claim_jobs(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    jobs = db.scalars(select(Job).where(Job.claim_id == claim_id).order_by(Job.id)).all()
+    return [{"id": x.id, "kind": x.kind, "document_id": x.document_id, "model": x.model, "status": x.status,
+             "message": x.message, "attempts": x.attempts, "created_at": j(x.created_at), "started_at": j(x.started_at),
+             "finished_at": j(x.finished_at)} for x in jobs]
+
+
+@router.get("/claims/{claim_id}/activity")
+def activity(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    return [audit_view(a) for a in db.scalars(select(AuditEvent).where(AuditEvent.claim_id == claim_id).order_by(AuditEvent.id.desc()))]
+
+
+def finding_view(f: Finding) -> dict:
+    return {"id": f.id, "stage": f.stage_key, "code": f.code, "category": f.category, "severity": f.severity, "title": f.title,
+            "detail": f.detail, "amount": j(f.amount), "refs": f.source_refs or [], "data": f.data, "origin": f.origin,
+            "rule_version": f.rule_version, "status": f.status, "disposition": f.disposition, "created_at": j(f.created_at)}
+
+
+@router.get("/claims/{claim_id}/findings")
+def findings(claim_id: str, stage: str | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    q = select(Finding).where(Finding.claim_id == claim_id)
+    if stage:
+        q = q.where(Finding.stage_key == stage)
+    return [finding_view(f) for f in db.scalars(q.order_by(Finding.created_at))]
+
+
+class Disposition(BaseModel):
+    status: str  # confirmed | dismissed | waived | open
+    reason: str
+    amount: Decimal | None = None
+
+
+@router.post("/findings/{finding_id}/disposition")
+def disposition(finding_id: str, body: Disposition, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    f = db.get(Finding, finding_id)
+    if not f:
+        raise HTTPException(404, "Finding not found")
+    if not can(user, STAGE_PERM.get(f.stage_key, "admin.manage")):
+        raise HTTPException(403, "Your role cannot disposition this item")
+    if body.status not in ("confirmed", "dismissed", "waived", "open"):
+        raise HTTPException(400, "Bad status")
+    if len(body.reason.strip()) < 3:
+        raise HTTPException(400, "A reason is required")
+    before = {"status": f.status, "disposition": f.disposition}
+    f.status = body.status
+    f.disposition = None if body.status == "open" else {"by": user.name, "user_id": user.id, "role": user.role, "at": now().isoformat(),
+                                                       "reason": body.reason, "amount": j(body.amount)}
+    audit.record(db, "finding.dispositioned", user=user, claim_id=f.claim_id, entity="finding", entity_id=f.id, before=before,
+                 after={"status": f.status, "amount": j(body.amount)}, reason=body.reason)
+    workflow.refresh(db, f.claim_id)
+    db.commit()
+    return finding_view(f)
+
+
+@router.get("/meta/statuses")
+def statuses():
+    return {"claim": STATUS_LABELS, "stages": LABELS}

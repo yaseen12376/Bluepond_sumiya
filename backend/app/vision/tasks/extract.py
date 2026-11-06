@@ -82,9 +82,14 @@ def _check_field(name: str, cand: dict, doc: DocContent, lmap, ordered) -> dict:
     kind = g.kind_of(name)
     if name in NARRATIVE:
         ok = [i for i in cited if i in lmap]
-        chk = {"status": "cited" if ok else ("missing" if not value else "unverified"), "match": None, "lines": ok,
-               "refs": g._union([lmap[i] for i in ok]), "ocr_conf": None}
-        conf = None if not value else (0.7 if ok else 0.3)
+        m = g.fuzzy_contains(value[:200], " ".join(lmap[i].text for i in ok)) if ok and value else 0.0
+        if m >= 0.85:  # copied wording: verified like any other field
+            chk = {"status": "verified", "match": round(m, 3), "lines": ok, "refs": g._union([lmap[i] for i in ok]), "ocr_conf": None}
+            conf = g.confidence(chk, cand.get("confidence"))
+        else:  # paraphrase: cited, not string-verified
+            chk = {"status": "cited" if ok else ("missing" if not value else "unverified"), "match": round(m, 3), "lines": ok,
+                   "refs": g._union([lmap[i] for i in ok]), "ocr_conf": None}
+            conf = None if not value else (0.8 if ok else 0.3)
     else:
         chk = g.verify(value, kind, cited, lmap, ordered)
         conf = g.confidence(chk, cand.get("confidence"))
