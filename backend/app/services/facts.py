@@ -1,0 +1,90 @@
+"""Read model: effective claim facts = machine value unless a human correction exists (both kept)."""
+from __future__ import annotations
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import AIOutput, Correction, Document, User
+from app.vision.schemas import FIELDS
+
+STATUS_RANK = {"verified": 0, "cited": 1, "relocated": 2, "unverified": 3, "missing": 4}
+
+
+def docs_of(db: Session, claim_id: str, doc_type: str) -> list[Document]:
+    docs = db.scalars(select(Document).where(Document.claim_id == claim_id).order_by(Document.uploaded_at)).all()
+    return [d for d in docs if d.effective_type == doc_type and d.status not in ("duplicate", "failed")]
+
+
+def corrections_for(db: Session, output_ids: list[str]) -> dict[str, list[Correction]]:
+    out: dict[str, list[Correction]] = {}
+    if not output_ids:
+        return out
+    for c in db.scalars(select(Correction).where(Correction.ai_output_id.in_(output_ids)).order_by(Correction.id)):
+        out.setdefault(c.ai_output_id, []).append(c)
+    return out
+
+
+def output_view(o: AIOutput, doc: Document | None, corr: list[Correction], users: dict[str, User]) -> dict:
+    last = corr[-1] if corr else None
+    c = o.content or {}
+    machine = c.get("value")
+    refs = o.source_refs or []
+    return {
+        "output_id": o.id, "key": o.key, "document_id": o.document_id, "document_name": doc.filename if doc else None,
+        "page": refs[0]["page"] if refs else None, "refs": refs,
+        "machine_value": machine, "corrected_value": last.corrected_value if last else None,
+        "value": last.corrected_value if last else machine,
+        "confidence": o.confidence, "check": c.get("check", {}), "kind": c.get("kind"),
+        "needs_review": o.needs_review and o.review_status == "unreviewed", "review_status": o.review_status,
+        "second_opinion": c.get("second_opinion"), "model": (o.model_metadata or {}).get("model"),
+        "history": [{"from": h.original_value, "to": h.corrected_value, "reason": h.reason,
+                     "by": users[h.user_id].name if h.user_id in users else h.user_id, "at": h.created_at.isoformat()}
+                    for h in corr],
+    }
+
+
+def fields(db: Session, claim_id: str, doc_type: str) -> dict[str, dict]:
+    """Best candidate per field across the claim's documents of this type (verified first, then confidence)."""
+    docs = {d.id: d for d in docs_of(db, claim_id, doc_type)}
+    if not docs:
+        return {}
+    outs = db.scalars(select(AIOutput).where(AIOutput.document_id.in_(docs), AIOutput.output_type == "extraction",
+                                             AIOutput.review_status != "superseded")).all()
+    corr = corrections_for(db, [o.id for o in outs])
+    users = {u.id: u for u in db.scalars(select(User))}
+    best: dict[str, AIOutput] = {}
+    for o in outs:
+        cur = best.get(o.key)
+        def rank(x: AIOutput):
+            return (0 if x.id in corr else 1, STATUS_RANK.get((x.content.get("check") or {}).get("status"), 5), -(x.confidence or 0))
+        if cur is None or rank(o) < rank(cur):
+            best[o.key] = o
+    order = [n for n, _ in FIELDS.get(doc_type, [])]
+    res = {}
+    for name in order + [k for k in best if k not in order]:
+        if name in best:
+            o = best[name]
+            res[name] = output_view(o, docs.get(o.document_id), corr.get(o.id, []), users)
+    return res
+
+
+def value(db: Session, claim_id: str, doc_type: str, name: str):
+    f = fields(db, claim_id, doc_type).get(name)
+    return f["value"] if f else None
+
+
+def rows(db: Session, claim_id: str, doc_type: str, table: str = "line_items") -> list[dict]:
+    docs = {d.id: d for d in docs_of(db, claim_id, doc_type)}
+    if not docs:
+        return []
+    outs = db.scalars(select(AIOutput).where(AIOutput.document_id.in_(docs), AIOutput.output_type == "line_item",
+                                             AIOutput.review_status != "superseded")).all()
+    res = []
+    for o in sorted(outs, key=lambda x: (docs[x.document_id].uploaded_at, x.content.get("row", 0))):
+        if o.content.get("table") != table:
+            continue
+        res.append({"output_id": o.id, "document_id": o.document_id, "document_name": docs[o.document_id].filename,
+                    "row": o.content.get("row"), "cells": o.content.get("cells", {}), "cell_checks": o.content.get("cell_checks", {}),
+                    "arith": o.content.get("arith", {}), "refs": o.source_refs or [], "confidence": o.confidence,
+                    "needs_review": o.needs_review and o.review_status == "unreviewed", "review_status": o.review_status})
+    return res

@@ -1,0 +1,238 @@
+"""Deterministic evidence check: does a value the model reports appear in the lines it cites?
+
+The model proposes (value + cited line ids); this module verifies against the page text, relocates the
+citation when the model pointed at the wrong line, and returns the bbox used for click-to-highlight.
+Values that cannot be grounded are marked for human review (PRD 6.2: no invented facts).
+"""
+from __future__ import annotations
+
+import re
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from difflib import SequenceMatcher
+
+from app.vision.document import Line
+
+MONTHS = {m: i for i, m in enumerate(
+    ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+_NUM = re.compile(r"\(?-?\$?\s?\d[\d,]*(?:\.\d+)?\)?")
+_D_ISO = re.compile(r"\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b")
+_D_US = re.compile(r"\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b")
+_D_MDY = re.compile(r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b")
+_D_DMY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?[\s-]+([A-Za-z]{3,9})\.?[\s,-]+(\d{4})\b")
+
+MONEY_HINTS = ("amount", "total", "limit", "deductible", "rcv", "acv", "depreciation", "reserve", "sublimit",
+               "price", "overhead", "subtotal", "tax", "paid", "balance")
+
+
+def kind_of(name: str) -> str:
+    n = name.lower()
+    if n in ("qty", "quantity"):
+        return "number"
+    if any(h in n for h in MONEY_HINTS):
+        return "money"
+    if "date" in n or n in ("period_start", "period_end"):
+        return "date"
+    if "phone" in n:
+        return "phone"
+    if "email" in n:
+        return "email"
+    if n.endswith(("_number", "_id", "_ref")) or n in ("code", "version"):
+        return "id"
+    return "text"
+
+
+def norm(s: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", str(s).lower()).split())
+
+
+def to_decimal(s) -> Decimal | None:
+    if s is None:
+        return None
+    t = str(s).strip()
+    neg = t.startswith("(") and t.endswith(")") or t.startswith("-")
+    t = re.sub(r"[^\d.]", "", t)
+    if not t or t.count(".") > 1:
+        return None
+    try:
+        d = Decimal(t)
+    except InvalidOperation:
+        return None
+    return -d if neg else d
+
+
+def numbers_in(text: str) -> list[Decimal]:
+    out = []
+    for m in _NUM.finditer(text):
+        d = to_decimal(m.group())
+        if d is not None:
+            out.append(abs(d))
+    return out
+
+
+def _mk(y: int, m: int, d: int) -> date | None:
+    if y < 100:
+        y += 2000
+    try:
+        return date(y, m, d)
+    except ValueError:
+        return None
+
+
+def dates_in(text: str) -> list[date]:
+    out = []
+    for y, m, d in _D_ISO.findall(text):
+        out.append(_mk(int(y), int(m), int(d)))
+    for m, d, y in _D_US.findall(text):
+        out.append(_mk(int(y), int(m), int(d)))
+    for mon, d, y in _D_MDY.findall(text):
+        if mon[:3].lower() in MONTHS:
+            out.append(_mk(int(y), MONTHS[mon[:3].lower()], int(d)))
+    for d, mon, y in _D_DMY.findall(text):
+        if mon[:3].lower() in MONTHS:
+            out.append(_mk(int(y), MONTHS[mon[:3].lower()], int(d)))
+    return [x for x in out if x]
+
+
+def parse_date(s) -> date | None:
+    ds = dates_in(str(s or ""))
+    return ds[0] if ds else None
+
+
+def fuzzy_contains(needle: str, hay: str) -> float:
+    a, b = norm(needle), norm(hay)
+    if not a or not b:
+        return 0.0
+    if a in b:
+        return 1.0
+    at, bt = a.split(), b.split()
+    best = 0.0
+    for size in {max(1, len(at) - 1), len(at), len(at) + 1}:
+        for i in range(0, max(1, len(bt) - size + 1)):
+            best = max(best, SequenceMatcher(None, a, " ".join(bt[i:i + size])).ratio())
+    return best
+
+
+def score(value, text: str, kind: str) -> float:
+    if value in (None, ""):
+        return 0.0
+    if kind in ("money", "number"):
+        v = to_decimal(value)
+        return 1.0 if v is not None and any(abs(abs(v) - n) < Decimal("0.005") for n in numbers_in(text)) else 0.0
+    if kind == "date":
+        v = parse_date(value)
+        if not v:
+            return 0.0
+        if v in dates_in(text):
+            return 1.0
+        # OCR often reads handwritten "/" as "1", "l" or "|", or drops it: 03/05/2026 -> 0310512026
+        flat = re.sub(r"\s", "", text)
+        for mm, dd in ((f"{v.month:02d}", f"{v.day:02d}"), (str(v.month), str(v.day))):
+            for sep in ("1", "l", "I", "|", "", "7"):
+                if f"{mm}{sep}{dd}{sep}{v.year}" in flat:
+                    return 0.9
+        return 0.0
+    if kind == "phone":
+        dv, dt = re.sub(r"\D", "", str(value)), re.sub(r"\D", "", text)
+        return 1.0 if len(dv) >= 7 and dv[-10:] in dt else 0.0
+    if kind in ("email", "id"):
+        cv, ct = re.sub(r"[^a-z0-9@.]", "", str(value).lower()), re.sub(r"[^a-z0-9@.]", "", text.lower())
+        if len(cv) <= 3:
+            return 1.0 if cv and cv in norm(text).split() else 0.0
+        if cv in ct:
+            return 1.0
+        return fuzzy_contains(value, text)
+    return fuzzy_contains(value, text)
+
+
+THRESH = {"text": 0.85, "id": 0.9, "email": 0.9, "date": 0.9}
+
+
+def _union(lines: list[Line]) -> list[dict]:
+    pages: dict[int, list[Line]] = {}
+    for l in lines:
+        pages.setdefault(l.page, []).append(l)
+    return [{"page": p, "bbox": [round(min(l.bbox[0] for l in ls), 4), round(min(l.bbox[1] for l in ls), 4),
+                                 round(max(l.bbox[2] for l in ls), 4), round(max(l.bbox[3] for l in ls), 4)],
+             "lines": [l.id for l in ls]} for p, ls in pages.items()]
+
+
+def _tokens(s: str) -> set[str]:
+    return {t for t in norm(s).split() if len(t) >= 3 or t.isdigit()}
+
+
+def verify(value, kind: str, cited: list[str], lmap: dict[str, Line], ordered: list[Line]) -> dict:
+    """Return {status, match, lines, refs, ocr_conf}. status: verified|relocated|unverified|missing."""
+    if value in (None, "") or (isinstance(value, str) and value.strip().lower() in ("not found", "n/a", "none", "null")):
+        return {"status": "missing", "match": 0.0, "lines": [], "refs": [], "ocr_conf": None}
+    th = THRESH.get(kind, 1.0)
+    cl = [lmap[i] for i in dict.fromkeys(cited) if i in lmap]
+    if cl and score(value, " ".join(l.text for l in cl), kind) >= th:
+        hits = [l for l in cl if score(value, l.text, kind) >= th]
+        return _result("verified", score(value, " ".join(l.text for l in cl), kind), hits or cl)
+    # relocate: search windows of 1-3 consecutive lines, prefer the ones nearest the cited lines
+    pos = {l.id: i for i, l in enumerate(ordered)}
+    seeds = [pos[l.id] for l in cl if l.id in pos]
+    small = kind in ("money", "number") and len(re.sub(r"\D", "", str(value)).lstrip("0")) < 3
+    span = 3 if kind == "text" else 1
+    need = _tokens(value) if kind == "text" else set()
+    best, best_ev, best_d = 0.0, None, 1e9
+    for i in range(len(ordered)):
+        for size in range(1, span + 1):
+            win = ordered[i:i + size]
+            if len(win) < size or len({l.page for l in win}) > 1:
+                break
+            d = min((0 if i <= j < i + size else min(abs(i - j), abs(i + size - 1 - j)) for j in seeds), default=1e6)
+            if small and d > 2:
+                continue
+            txt = " ".join(l.text for l in win)
+            if need and not (need & _tokens(txt)):
+                continue
+            s = score(value, txt, kind)
+            if s < th:
+                continue
+            d += size * 0.1
+            if s > best + 1e-9 or (abs(s - best) < 1e-9 and d < best_d):
+                best, best_ev, best_d = s, win, d
+    if best_ev:
+        return _result("verified" if cl and best_d <= 1.5 else "relocated", best, best_ev)
+    return {"status": "unverified", "match": round(max([score(value, l.text, kind) for l in cl] or [0.0]), 3),
+            "lines": [l.id for l in cl], "refs": _union(cl), "ocr_conf": None}
+
+
+def _result(status: str, s: float, ev: list[Line]) -> dict:
+    confs = [l.conf for l in ev if l.conf is not None]
+    return {"status": status, "match": round(s, 3), "lines": [l.id for l in ev], "refs": _union(ev),
+            "ocr_conf": round(min(confs), 3) if confs else None}
+
+
+MODEL_CONF = {"high": 0.9, "medium": 0.7, "low": 0.4}
+GROUND = {"verified": 1.0, "relocated": 0.85, "unverified": 0.3, "missing": 0.0}
+
+
+def confidence(check: dict, model_conf: str | None) -> float | None:
+    if check["status"] == "missing":
+        return None
+    g = 0.3 if check["status"] == "unverified" else GROUND[check["status"]] * check["match"]
+    ocr = check.get("ocr_conf")
+    ocr_f = 1.0 if ocr is None else max(0.5, min(1.0, ocr))
+    m = MODEL_CONF.get(model_conf or "", 0.6)
+    return round((0.8 * g + 0.2 * m) * ocr_f, 3)
+
+
+def same_value(a, b, kind: str) -> bool:
+    """Semantic equality used by the second-opinion check and the eval."""
+    if a in (None, "") or b in (None, ""):
+        return a in (None, "") and b in (None, "")
+    if kind in ("money", "number"):
+        x, y = to_decimal(a), to_decimal(b)
+        return x is not None and y is not None and abs(x - y) < Decimal("0.005")
+    if kind == "date":
+        x, y = parse_date(a), parse_date(b)
+        return x is not None and x == y
+    if kind == "phone":
+        return re.sub(r"\D", "", str(a))[-10:] == re.sub(r"\D", "", str(b))[-10:]
+    if kind in ("id", "email"):
+        return re.sub(r"[^a-z0-9@.]", "", str(a).lower()) == re.sub(r"[^a-z0-9@.]", "", str(b).lower())
+    x, y = norm(a), norm(b)
+    return x == y or SequenceMatcher(None, x, y).ratio() >= 0.9

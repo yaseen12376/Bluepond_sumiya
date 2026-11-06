@@ -1,0 +1,271 @@
+"""Persistence model. Rules baked in: machine outputs are never overwritten (corrections are separate
+rows), audit_events is append-only (DB triggers), money is Decimal (Money type), every AI result follows
+the PRD 6.1 output contract (AIOutput)."""
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+
+from sqlalchemy import JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db import Base, Money, now
+
+ROLES = {
+    "claims_handler": "Claims Handler", "claims_adjuster": "Claims Adjuster", "claims_examiner": "Claims Examiner",
+    "finance_reviewer": "Finance Reviewer", "claims_manager": "Claims Manager / Approver",
+    "administrator": "Administrator", "auditor": "Auditor / Read-only Reviewer",
+}
+STAGES = [  # (key, label) - the 8-step tracker
+    ("intake", "Claim Intake"), ("initial_review", "Initial Review"), ("coverage", "Policy & Coverage"),
+    ("adjuster", "Adjuster Findings"), ("estimate", "Estimate Analysis"), ("financials", "Invoices & Financials"),
+    ("settlement", "Settlement & Approval"), ("closure", "Closure"),
+]
+STAGE_STATUSES = ["not_started", "queued", "in_progress", "needs_review", "blocked", "completed", "failed", "waived"]
+CLAIM_STATUSES = ["new", "intake_processing", "in_review", "pending_information", "pending_approval", "approved",
+                  "payment_processing", "settled", "on_hold", "closed"]
+REVIEW_STATUSES = ["unreviewed", "accepted", "corrected", "rejected", "superseded"]
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    username: Mapped[str] = mapped_column(String(60), unique=True)
+    name: Mapped[str] = mapped_column(String(120))
+    role: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str | None] = mapped_column(String(120))
+    password_hash: Mapped[str] = mapped_column(String(200))
+    authority_limit: Mapped[Decimal | None] = mapped_column(Money)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Claim(Base):
+    __tablename__ = "claims"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)  # CLM-78452
+    policy_number: Mapped[str | None] = mapped_column(String(60))
+    carrier: Mapped[str | None] = mapped_column(String(160))
+    insured_name: Mapped[str | None] = mapped_column(String(160))
+    property_address: Mapped[str | None] = mapped_column(String(240))
+    property_type: Mapped[str | None] = mapped_column(String(80))
+    loss_date: Mapped[date | None] = mapped_column(Date)
+    reported_date: Mapped[date | None] = mapped_column(Date)
+    loss_type: Mapped[str | None] = mapped_column(String(40))
+    cause_of_loss: Mapped[str | None] = mapped_column(String(240))
+    description: Mapped[str | None] = mapped_column(Text)
+    reported_amount: Mapped[Decimal | None] = mapped_column(Money)
+    currency: Mapped[str] = mapped_column(String(3), default="USD")
+    contact: Mapped[dict | None] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(30), default="new")
+    status_reason: Mapped[str | None] = mapped_column(String(240))
+    priority: Mapped[str] = mapped_column(String(10), default="normal")
+    assigned_to: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    stages: Mapped[list[Stage]] = relationship(back_populates="claim", cascade="all, delete-orphan", order_by="Stage.seq")
+    documents: Mapped[list[Document]] = relationship(back_populates="claim", cascade="all, delete-orphan")
+
+
+class Stage(Base):
+    __tablename__ = "stages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    claim_id: Mapped[str] = mapped_column(ForeignKey("claims.id"), index=True)
+    key: Mapped[str] = mapped_column(String(30))
+    seq: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(20), default="not_started")
+    owner_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    note: Mapped[str | None] = mapped_column(String(240))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    completed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    claim: Mapped[Claim] = relationship(back_populates="stages")
+
+
+class Document(Base):
+    __tablename__ = "documents"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    claim_id: Mapped[str] = mapped_column(ForeignKey("claims.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(260))
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    mime: Mapped[str | None] = mapped_column(String(80))
+    size: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(10))  # pdf | image
+    storage_path: Mapped[str] = mapped_column(String(400))
+    page_count: Mapped[int] = mapped_column(Integer, default=0)
+    doc_type: Mapped[str | None] = mapped_column(String(30))  # machine classification
+    doc_type_confidence: Mapped[float | None] = mapped_column(Float)
+    doc_type_corrected: Mapped[str | None] = mapped_column(String(30))  # human correction (original kept)
+    status: Mapped[str] = mapped_column(String(20), default="uploaded")  # uploaded|processing|processed|needs_review|failed|duplicate
+    status_detail: Mapped[str | None] = mapped_column(String(300))
+    duplicate_of: Mapped[str | None] = mapped_column(String(40))
+    ocr_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    meta: Mapped[dict | None] = mapped_column(JSON)  # exif, quality, phash, signals
+    uploaded_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    claim: Mapped[Claim] = relationship(back_populates="documents")
+    pages: Mapped[list[Page]] = relationship(back_populates="document", cascade="all, delete-orphan", order_by="Page.number")
+
+    @property
+    def effective_type(self) -> str | None:
+        return self.doc_type_corrected or self.doc_type
+
+
+class Page(Base):
+    __tablename__ = "pages"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    width: Mapped[int] = mapped_column(Integer)
+    height: Mapped[int] = mapped_column(Integer)
+    image_path: Mapped[str] = mapped_column(String(400))
+    source: Mapped[str] = mapped_column(String(10))  # text | ocr | none
+    lines: Mapped[list | None] = mapped_column(JSON)  # [{id,page,text,bbox,conf}]
+    document: Mapped[Document] = relationship(back_populates="pages")
+
+
+class AIOutput(Base):
+    """PRD 6.1 AI output contract."""
+    __tablename__ = "ai_outputs"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)  # output_id
+    claim_id: Mapped[str] = mapped_column(ForeignKey("claims.id"), index=True)
+    stage_key: Mapped[str | None] = mapped_column(String(30))
+    document_id: Mapped[str | None] = mapped_column(ForeignKey("documents.id"), index=True)
+    output_type: Mapped[str] = mapped_column(String(30))  # classification|extraction|line_item|comparison|summary|image_observation|suggestion
+    key: Mapped[str | None] = mapped_column(String(80))  # e.g. field name, "line_items[3]"
+    content: Mapped[dict] = mapped_column(JSON)
+    source_refs: Mapped[list | None] = mapped_column(JSON)  # [{document_id,page,bbox,lines}]
+    confidence: Mapped[float | None] = mapped_column(Float)
+    model_metadata: Mapped[dict | None] = mapped_column(JSON)
+    review_status: Mapped[str] = mapped_column(String(20), default="unreviewed")
+    needs_review: Mapped[bool] = mapped_column(Boolean, default=False)
+    reviewer_metadata: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Correction(Base):
+    __tablename__ = "corrections"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    claim_id: Mapped[str] = mapped_column(ForeignKey("claims.id"), index=True)
+    ai_output_id: Mapped[str | None] = mapped_column(ForeignKey("ai_outputs.id"))
+    entity: Mapped[str] = mapped_column(String(40))  # ai_output | claim | document
+    field: Mapped[str] = mapped_column(String(80))
+    original_value: Mapped[str | None] = mapped_column(Text)
+    corrected_value: Mapped[str | None] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class AuditEvent(Base):
+    __tablename__ = "audit_events"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    claim_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    actor_id: Mapped[str | None] = mapped_column(String(40))
+    actor_name: Mapped[str | None] = mapped_column(String(120))
+    actor_role: Mapped[str | None] = mapped_column(String(40))
+    action: Mapped[str] = mapped_column(String(60))
+    entity: Mapped[str | None] = mapped_column(String(40))
+    entity_id: Mapped[str | None] = mapped_column(String(60))
+    before: Mapped[dict | None] = mapped_column(JSON)
+    after: Mapped[dict | None] = mapped_column(JSON)
+    reason: Mapped[str | None] = mapped_column(Text)
+    at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    claim_id: Mapped[str] = mapped_column(String(40), index=True)
+    document_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    kind: Mapped[str] = mapped_column(String(30))  # ingest|classify|extract|photo|second_opinion|crosscheck
+    lane: Mapped[str] = mapped_column(String(10), default="gpu")  # cpu | gpu
+    model: Mapped[str | None] = mapped_column(String(60))
+    status: Mapped[str] = mapped_column(String(15), default="queued", index=True)  # queued|running|done|failed
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    priority: Mapped[int] = mapped_column(Integer, default=5)
+    payload: Mapped[dict | None] = mapped_column(JSON)
+    message: Mapped[str | None] = mapped_column(String(300))
+    error: Mapped[str | None] = mapped_column(Text)
+    run_after: Mapped[datetime | None] = mapped_column(DateTime)  # retry backoff
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class Finding(Base):
+    """Rule- or AI-generated exception candidate; a person dispositions it."""
+    __tablename__ = "findings"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    claim_id: Mapped[str] = mapped_column(ForeignKey("claims.id"), index=True)
+    stage_key: Mapped[str] = mapped_column(String(30))
+    code: Mapped[str] = mapped_column(String(60))
+    category: Mapped[str | None] = mapped_column(String(40))  # validation|completeness|duplicate|quantity|price|scope|authenticity|...
+    severity: Mapped[str] = mapped_column(String(10), default="medium")  # info|low|medium|high|blocker
+    title: Mapped[str] = mapped_column(String(240))
+    detail: Mapped[str | None] = mapped_column(Text)
+    amount: Mapped[Decimal | None] = mapped_column(Money)
+    source_refs: Mapped[list | None] = mapped_column(JSON)
+    data: Mapped[dict | None] = mapped_column(JSON)
+    origin: Mapped[str] = mapped_column(String(10), default="rule")  # rule | ai
+    rule_version: Mapped[str | None] = mapped_column(String(30))
+    status: Mapped[str] = mapped_column(String(15), default="open")  # open|confirmed|dismissed|resolved|waived
+    disposition: Mapped[dict | None] = mapped_column(JSON)  # {by, at, reason, amount}
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Decision(Base):
+    __tablename__ = "decisions"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    claim_id: Mapped[str] = mapped_column(ForeignKey("claims.id"), index=True)
+    stage_key: Mapped[str] = mapped_column(String(30))
+    subject: Mapped[str] = mapped_column(String(120))  # e.g. coverage item key
+    decision: Mapped[str] = mapped_column(String(40))
+    rationale: Mapped[str | None] = mapped_column(Text)
+    source_refs: Mapped[list | None] = mapped_column(JSON)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    superseded: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class Payment(Base):
+    __tablename__ = "payments"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    claim_id: Mapped[str] = mapped_column(ForeignKey("claims.id"), index=True)
+    payment_ref: Mapped[str] = mapped_column(String(60))
+    kind: Mapped[str] = mapped_column(String(20))  # prior | settlement
+    amount: Mapped[Decimal] = mapped_column(Money)
+    payee: Mapped[str | None] = mapped_column(String(160))
+    paid_on: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), default="requested")  # requested|sent|confirmed|verified
+    evidence_document_id: Mapped[str | None] = mapped_column(String(40))
+    recorded_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Calculation(Base):
+    __tablename__ = "calculations"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    claim_id: Mapped[str] = mapped_column(ForeignKey("claims.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(30), default="settlement")
+    ruleset: Mapped[str] = mapped_column(String(30))
+    inputs: Mapped[dict] = mapped_column(JSON)
+    steps: Mapped[list] = mapped_column(JSON)
+    result: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft|submitted|approved|rejected|superseded
+    created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Approval(Base):
+    __tablename__ = "approvals"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    claim_id: Mapped[str] = mapped_column(ForeignKey("claims.id"), index=True)
+    calculation_id: Mapped[str] = mapped_column(ForeignKey("calculations.id"))
+    level: Mapped[int] = mapped_column(Integer)  # 1 examiner, 2 manager, 3 final
+    label: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(20), default="not_started")  # not_started|pending|approved|rejected|info_requested
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
+    comment: Mapped[str | None] = mapped_column(Text)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)

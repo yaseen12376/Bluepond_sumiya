@@ -1,0 +1,18 @@
+# Python
+__pycache__/
+*.pyc
+backend/.venv/
+.pytest_cache/
+# Runtime data (claim files never leave this machine)
+backend/data/
+backend/storage/
+backend/seed/out/
+samples/real/
+.env
+# Frontend
+node_modules/
+frontend/dist/
+backend/static/
+# graphify scratch
+graphify-out/.graphify_*
+graphify-out/cache/

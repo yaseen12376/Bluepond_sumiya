@@ -1,0 +1,57 @@
+"""App settings, loaded from backend/.env (no extra dependency)."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent  # backend/
+
+
+def _load_env() -> None:
+    f = BASE / ".env"
+    if not f.exists():
+        return
+    for raw in f.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip())
+
+
+_load_env()
+
+
+def _int(name: str, default: int | None) -> int | None:
+    v = os.environ.get(name, "").strip()
+    return int(v) if v else default
+
+
+class Settings:
+    app_name = "Property Claim Review & Settlement"
+    app_secret = os.environ.get("APP_SECRET", "dev-secret-change-me")
+    demo_password = os.environ.get("DEMO_PASSWORD", "demo")
+    ollama_url = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+    model_extract = os.environ.get("MODEL_EXTRACT", "qwen3.5:9b")
+    model_fast = os.environ.get("MODEL_FAST", "qwen3.5:4b")
+    model_second = os.environ.get("MODEL_SECOND", "gemma4:12b")
+    model_photo = os.environ.get("MODEL_PHOTO", os.environ.get("MODEL_EXTRACT", "qwen3.5:9b"))
+    model_embed = os.environ.get("MODEL_EMBED", "bge-m3")
+    num_ctx = _int("OLLAMA_NUM_CTX", 8192)
+    num_gpu = _int("OLLAMA_NUM_GPU", None)  # None = let Ollama decide GPU layer offload
+    ocr_engine = os.environ.get("OCR_ENGINE", "rapidocr")
+    second_opinion = os.environ.get("SECOND_OPINION", "off").lower() in ("on", "1", "true")
+    run_jobs = os.environ.get("RUN_JOBS", "on").lower() in ("on", "1", "true")
+    ruleset = "RS-DEMO-1"
+    data_dir = BASE / "data"
+    storage_dir = BASE / "storage"
+    static_dir = BASE / "static"
+    token_hours = 12
+
+    @property
+    def db_url(self) -> str:
+        return os.environ.get("DATABASE_URL", f"sqlite:///{(self.data_dir / 'app.db').as_posix()}")
+
+
+settings = Settings()
+settings.data_dir.mkdir(parents=True, exist_ok=True)
+settings.storage_dir.mkdir(parents=True, exist_ok=True)
