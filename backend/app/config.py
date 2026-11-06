@@ -38,6 +38,7 @@ class Settings:
     model_embed = os.environ.get("MODEL_EMBED", "bge-m3")
     num_ctx = _int("OLLAMA_NUM_CTX", 8192)
     num_gpu = _int("OLLAMA_NUM_GPU", None)  # None = let Ollama decide GPU layer offload
+    model_seed = _int("MODEL_SEED", 42)  # sampling seed sent with every model call (reproducible re-runs)
     ocr_engine = os.environ.get("OCR_ENGINE", "rapidocr")
     second_opinion = os.environ.get("SECOND_OPINION", "off").lower() in ("on", "1", "true")
     run_jobs = os.environ.get("RUN_JOBS", "on").lower() in ("on", "1", "true")

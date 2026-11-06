@@ -1,4 +1,5 @@
 import {
+  Component,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -28,17 +29,20 @@ export function errText(e: unknown): string {
 
 export type Variant = "primary" | "secondary" | "ghost" | "danger" | "success" | "subtle" | "dark";
 const VARIANTS: Record<Variant, string> = {
-  primary: "bg-brand-600 text-white shadow-[0_1px_2px_rgb(29_79_216/0.35),inset_0_1px_0_rgb(255_255_255/0.12)] hover:bg-brand-700",
-  secondary: "bg-white text-slate-700 shadow-[0_1px_2px_rgb(16_24_40/0.05)] ring-1 ring-inset ring-slate-300 hover:bg-slate-50 hover:text-slate-900",
+  primary:
+    "bg-[linear-gradient(180deg,var(--color-brand-500),var(--color-brand-600))] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.2),0_1px_2px_rgb(10_18_48/0.25),0_6px_14px_-6px_rgb(51_92_229/0.6)] hover:brightness-[1.08] hover:shadow-[inset_0_1px_0_rgb(255_255_255/0.2),0_1px_2px_rgb(10_18_48/0.25),0_10px_20px_-8px_rgb(51_92_229/0.7)]",
+  secondary:
+    "bg-white text-slate-700 shadow-[0_1px_2px_rgb(10_18_48/0.06)] ring-1 ring-inset ring-slate-200 hover:bg-slate-50 hover:text-slate-900 hover:ring-slate-300",
   ghost: "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
-  danger: "bg-white text-red-600 ring-1 ring-inset ring-red-200 hover:bg-red-50",
-  success: "bg-emerald-600 text-white shadow-[0_1px_2px_rgb(5_150_105/0.35)] hover:bg-emerald-700",
-  subtle: "bg-brand-50 text-brand-700 hover:bg-brand-100",
-  dark: "bg-navy-900 text-white hover:bg-navy-800",
+  danger: "bg-white text-red-600 shadow-[0_1px_2px_rgb(10_18_48/0.05)] ring-1 ring-inset ring-red-200 hover:bg-red-50",
+  success:
+    "bg-[linear-gradient(180deg,#10b981,#059669)] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.2),0_1px_2px_rgb(10_18_48/0.2),0_6px_14px_-6px_rgb(5_150_105/0.6)] hover:brightness-[1.06]",
+  subtle: "bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-100 hover:bg-brand-100",
+  dark: "bg-[linear-gradient(180deg,var(--color-navy-700),var(--color-navy-900))] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.1),0_6px_14px_-6px_rgb(10_18_48/0.6)] hover:brightness-125",
 };
-const SIZES = { sm: "px-2.5 py-1.5 text-xs", md: "px-3.5 py-2 text-sm", lg: "px-4.5 py-2.5 text-sm" };
+const SIZES = { sm: "h-8 px-2.5 text-xs", md: "h-9 px-3.5 text-sm", lg: "h-11 px-5 text-sm" };
 const BTN_BASE =
-  "press inline-flex items-center justify-center gap-1.5 rounded-lg font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-50";
+  "press inline-flex items-center justify-center gap-1.5 rounded-[10px] font-medium whitespace-nowrap transition-[filter,box-shadow,background-color,color,transform] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none disabled:brightness-100";
 
 /** Button look for links (a Link must not wrap a <button>). */
 export const btnClass = (variant: Variant = "primary", size: keyof typeof SIZES = "md", className?: string) =>
@@ -106,9 +110,9 @@ export function Card({
   return (
     <section className={cx("card", className)}>
       {(title || actions) && (
-        <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-100 px-5 py-3.5">
+        <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-100/90 px-5 py-3.5">
           <div className="min-w-0">
-            <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink">
+            <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.015em] text-ink">
               {icon}
               {title}
             </h2>
@@ -127,8 +131,8 @@ export function ActionBar({ children, className }: { children: ReactNode; classN
   return (
     <div
       className={cx(
-        "anim-fade sticky bottom-3 z-20 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-2xl bg-white/90 px-4 py-3 ring-1 ring-slate-200 backdrop-blur-md",
-        "shadow-[0_16px_36px_-16px_rgb(15_26_61/0.4)]",
+        "glass anim-fade sticky bottom-3 z-20 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-2xl px-4 py-3",
+        "shadow-[0_0_0_1px_rgb(10_18_48/0.07),0_18px_40px_-16px_rgb(10_18_48/0.42)]",
         className,
       )}
     >
@@ -153,7 +157,7 @@ export function PageHeader({ title, sub, actions, eyebrow }: { title: ReactNode;
     <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
       <div className="min-w-0">
         {eyebrow && <div className="mb-1 text-xs font-medium text-slate-500">{eyebrow}</div>}
-        <h1 className="font-display text-[26px] leading-tight font-semibold text-ink">{title}</h1>
+        <h1 className="font-display text-[28px] leading-[1.1] font-semibold text-ink">{title}</h1>
         {sub && <p className="mt-1 text-sm text-slate-500">{sub}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -166,7 +170,7 @@ export function SectionHeader({ title, sub, actions }: { title: ReactNode; sub?:
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
       <div className="min-w-0">
-        <h2 className="font-display text-[21px] leading-tight font-semibold text-ink">{title}</h2>
+        <h2 className="font-display text-[22px] leading-tight font-semibold text-ink">{title}</h2>
         {sub && <p className="mt-0.5 text-sm text-slate-500">{sub}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -216,11 +220,15 @@ export const STATUS_TONE: Record<string, Tone> = {
   // review
   unreviewed: "amber", accepted: "green", corrected: "blue", rejected: "red", superseded: "slate",
   // findings
-  open: "amber", confirmed: "red", dismissed: "slate", resolved: "green",
+  open: "amber", evidence_requested: "orange", confirmed: "red", dismissed: "slate", resolved: "green",
   // severity
   info: "sky", low: "slate", medium: "amber", high: "orange", blocker: "red", minor: "amber", moderate: "orange", severe: "red",
   // validations / completeness
   pass: "green", warning: "amber", fail: "red", not_applicable: "slate", received: "green", missing: "red", pending: "slate",
+  // money: invoices, payments, settlement
+  unverified: "amber", verified: "green", requested: "blue", sent: "indigo", cancelled: "slate", draft: "slate", submitted: "purple",
+  returned: "orange", info_requested: "orange", matched: "green", match: "green", variance: "amber", total_mismatch: "red", unread: "slate",
+  not_in_estimate: "red",
 };
 
 const LIVE = new Set(["processing", "running", "intake_processing", "queued"]);
@@ -316,7 +324,7 @@ export function Tabs<T extends string>({
       onKeyDown={onKey}
       className={cx(
         "relative flex overflow-x-auto scroll-thin",
-        seg ? "w-fit max-w-full gap-1 rounded-xl bg-slate-100 p-1 ring-1 ring-slate-200/60" : "gap-7 border-b border-slate-200",
+        seg ? "w-fit max-w-full gap-1 rounded-xl bg-slate-100/80 p-1 ring-1 ring-slate-200/70 ring-inset" : "gap-7 border-b border-slate-200",
         className,
       )}
     >
@@ -325,8 +333,8 @@ export function Tabs<T extends string>({
           aria-hidden
           className={cx(
             "absolute left-0",
-            seg ? "inset-y-1 rounded-lg bg-white shadow-[0_1px_3px_rgb(16_24_40/0.1)] ring-1 ring-slate-200/80" : "-bottom-px h-0.5 rounded-full bg-brand-600",
-            ready && "transition-[transform,width] duration-[240ms] ease-standard",
+            seg ? "inset-y-1 rounded-lg bg-white shadow-[0_1px_2px_rgb(10_18_48/0.08),0_0_0_1px_rgb(10_18_48/0.05)]" : "-bottom-px h-0.5 rounded-full bg-brand-600",
+            ready && "transition-[transform,width] duration-[380ms] ease-spring",
           )}
           style={{ transform: `translateX(${ind.x}px)`, width: ind.w }}
         />
@@ -378,15 +386,27 @@ export function Tabs<T extends string>({
 /* ---------- KPI tiles (reference board: pastel 4 x 2 grid) ---------- */
 
 const KPI_TONES = {
-  blue: { tile: "bg-[#e9f0fe] ring-[#d6e3fd]", icon: "text-blue-600", bar: "#3b82f6" },
-  violet: { tile: "bg-[#efeafe] ring-[#e1d8fc]", icon: "text-violet-600", bar: "#8b5cf6" },
-  amber: { tile: "bg-[#fff1e0] ring-[#fde2c0]", icon: "text-orange-600", bar: "#f59e0b" },
-  rose: { tile: "bg-[#fdebe7] ring-[#fad6cd]", icon: "text-rose-600", bar: "#f43f5e" },
-  pink: { tile: "bg-[#fce8f0] ring-[#f8d2e2]", icon: "text-pink-600", bar: "#ec4899" },
-  purple: { tile: "bg-[#f1e9fd] ring-[#e4d5fb]", icon: "text-purple-600", bar: "#a855f7" },
-  green: { tile: "bg-[#e4f6ec] ring-[#cbecd9]", icon: "text-emerald-600", bar: "#10b981" },
-  sky: { tile: "bg-[#e2f1fb] ring-[#c9e5f7]", icon: "text-sky-600", bar: "#0ea5e9" },
+  blue: { tile: "from-[#e8eeff]", icon: "from-[#6e95ff] to-[#335ce5]", glow: "rgb(51 92 229 / 0.55)", bar: "#4a76f6" },
+  violet: { tile: "from-[#efeafe]", icon: "from-[#a78bfa] to-[#7c3aed]", glow: "rgb(124 58 237 / 0.5)", bar: "#8b5cf6" },
+  amber: { tile: "from-[#fff1e2]", icon: "from-[#fbbf24] to-[#ea580c]", glow: "rgb(234 88 12 / 0.45)", bar: "#f59e0b" },
+  rose: { tile: "from-[#ffebee]", icon: "from-[#fb7185] to-[#e11d48]", glow: "rgb(225 29 72 / 0.45)", bar: "#f43f5e" },
+  pink: { tile: "from-[#fde9f2]", icon: "from-[#f472b6] to-[#db2777]", glow: "rgb(219 39 119 / 0.45)", bar: "#ec4899" },
+  purple: { tile: "from-[#f3eafe]", icon: "from-[#c084fc] to-[#9333ea]", glow: "rgb(147 51 234 / 0.45)", bar: "#a855f7" },
+  green: { tile: "from-[#e5f7ee]", icon: "from-[#34d399] to-[#059669]", glow: "rgb(5 150 105 / 0.45)", bar: "#10b981" },
+  sky: { tile: "from-[#e3f3fc]", icon: "from-[#38bdf8] to-[#0284c7]", glow: "rgb(2 132 199 / 0.45)", bar: "#0ea5e9" },
 } as const;
+
+/** The brand's pond ripples, drawn faintly in a tile corner. */
+export function Ripples({ className }: { className?: string }) {
+  return (
+    <svg aria-hidden viewBox="0 0 120 120" className={cx("pointer-events-none absolute", className)} fill="none" stroke="currentColor">
+      <circle cx="120" cy="120" r="34" strokeWidth="1.5" />
+      <circle cx="120" cy="120" r="58" strokeWidth="1.25" />
+      <circle cx="120" cy="120" r="84" strokeWidth="1" />
+      <circle cx="120" cy="120" r="112" strokeWidth=".75" />
+    </svg>
+  );
+}
 export type KpiTone = keyof typeof KPI_TONES;
 
 export function Kpi({
@@ -425,20 +445,29 @@ export function Kpi({
       title={title}
       style={vars({ "--i": i })}
       className={cx(
-        "reveal relative flex min-h-[104px] flex-col items-start overflow-hidden rounded-xl p-4 text-left ring-1",
+        "reveal spotlight relative flex min-h-[108px] flex-col items-start overflow-hidden rounded-[14px] bg-gradient-to-br to-white to-[72%] p-4 text-left",
+        "shadow-[0_0_0_1px_rgb(10_18_48/0.06),0_1px_2px_rgb(10_18_48/0.04)]",
         t.tile,
         onClick &&
-          "press cursor-pointer transition-[transform,box-shadow] duration-[150ms] hover:-translate-y-0.5 hover:shadow-[0_10px_24px_-14px_rgb(30_41_59/0.45)] focus-visible:outline-2 focus-visible:outline-brand-500",
-        active && "ring-2 ring-brand-500",
+          "press cursor-pointer transition-[transform,box-shadow] duration-200 hover:-translate-y-0.5 hover:shadow-[0_0_0_1px_rgb(10_18_48/0.08),0_14px_28px_-16px_rgb(10_18_48/0.4)] focus-visible:outline-2 focus-visible:outline-brand-500",
+        active && "shadow-[0_0_0_2px_var(--color-brand-500),0_14px_28px_-16px_rgb(51_92_229/0.5)]",
       )}
     >
+      <Ripples className="-right-3 -bottom-3 size-28 text-ink/[0.045]" />
       <div className="flex w-full items-start justify-between gap-2">
-        <span className="num text-[28px] leading-none font-semibold text-ink">
+        <span className="num text-[30px] leading-none font-semibold text-ink">
           {typeof value === "number" ? <CountUp value={value} id={id} format={format} final={final} delay={i * 45} /> : value}
         </span>
-        {icon && <span className={cx("grid size-8 place-items-center rounded-lg bg-white/70 shadow-sm", t.icon)}>{icon}</span>}
+        {icon && (
+          <span
+            className={cx("grid size-9 place-items-center rounded-[10px] bg-gradient-to-br text-white [&_svg]:size-[17px]", t.icon)}
+            style={{ boxShadow: `inset 0 1px 0 rgb(255 255 255 / 0.25), 0 6px 14px -6px ${t.glow}` }}
+          >
+            {icon}
+          </span>
+        )}
       </div>
-      <span className="mt-2 text-sm font-medium text-slate-700">{label}</span>
+      <span className="mt-2.5 text-[13.5px] font-medium text-slate-800">{label}</span>
       {sub && <span className="mt-0.5 text-xs text-slate-500">{sub}</span>}
     </Tag>
   );
@@ -459,8 +488,8 @@ export function Stat({
   hint?: ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200/80">
-      {icon && <span className={cx("grid size-9 shrink-0 place-items-center rounded-lg ring-1 ring-inset", TONES[tone])}>{icon}</span>}
+    <div className="flex items-center gap-3 rounded-[14px] bg-white px-4 py-3 shadow-[var(--shadow-card)]">
+      {icon && <span className={cx("grid size-9 shrink-0 place-items-center rounded-[10px] ring-1 ring-inset", TONES[tone])}>{icon}</span>}
       <div className="min-w-0">
         <div className="num text-xl leading-tight font-semibold text-ink">{value}</div>
         <div className="truncate text-xs text-slate-500">{label}</div>
@@ -484,6 +513,32 @@ export function Loading({ full, label = "Loading" }: { full?: boolean; label?: s
   );
 }
 
+/** Keeps a crash inside one screen: the shell, navigation and other screens keep working. Resets when `resetKey` changes. */
+export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: string }, { error: unknown }> {
+  state: { error: unknown } = { error: null };
+  static getDerivedStateFromError(error: unknown) {
+    return { error };
+  }
+  componentDidUpdate(prev: { resetKey?: string }) {
+    if (prev.resetKey !== this.props.resetKey && this.state.error) this.setState({ error: null });
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="card mx-auto my-10 max-w-xl p-6">
+        <h2 className="font-semibold text-ink">This screen could not be shown</h2>
+        <p className="mt-1 text-sm text-pretty text-slate-600">
+          Nothing was changed on the claim. The rest of the app still works: open another tab, or reload this screen.
+        </p>
+        <ErrorBox error={this.state.error} className="mt-4" />
+        <button type="button" className={btnClass("secondary", "sm", "mt-4")} onClick={() => window.location.reload()}>
+          Reload
+        </button>
+      </div>
+    );
+  }
+}
+
 export function ErrorBox({ error, className }: { error: unknown; className?: string }) {
   return (
     <div className={cx("flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2.5 text-sm text-red-700 ring-1 ring-red-200", className)}>
@@ -496,7 +551,11 @@ export function ErrorBox({ error, className }: { error: unknown; className?: str
 export function Empty({ icon, title, children, action }: { icon?: ReactNode; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className="anim-fade flex flex-col items-center justify-center gap-2 px-4 py-10 text-center">
-      {icon && <div className="mb-1 grid size-14 place-items-center rounded-2xl bg-slate-50 text-slate-400 ring-1 ring-slate-200/80">{icon}</div>}
+      {icon && (
+        <div className="relative mb-1 grid size-14 place-items-center rounded-2xl bg-gradient-to-b from-white to-slate-50 text-slate-400 shadow-[0_0_0_1px_rgb(10_18_48/0.06),0_8px_18px_-10px_rgb(10_18_48/0.25)]">
+          {icon}
+        </div>
+      )}
       <div className="font-display text-base font-semibold text-slate-800">{title}</div>
       {children && <div className="max-w-md text-sm text-slate-500">{children}</div>}
       {action && <div className="mt-2">{action}</div>}
@@ -560,6 +619,7 @@ export const CHECK_TEXT: Record<string, string> = {
   unverified: "Value could not be found in the document text",
   missing: "Not present in the document",
   cited: "Narrative text; cited lines shown for review",
+  conflict: "Clashes with another field on the same document, so a person should check it",
 };
 
 export function Confidence({ value, status }: { value: number | null | undefined; status?: string }) {
@@ -602,7 +662,7 @@ export function Avatar({ initials, className }: { initials: string; className?: 
   return (
     <span
       className={cx(
-        "inline-flex size-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand-500 to-brand-700 text-xs font-semibold text-white",
+        "inline-flex size-8 shrink-0 items-center justify-center rounded-[10px] bg-gradient-to-br from-brand-400 to-brand-700 text-[11px] font-semibold tracking-[0.02em] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]",
         className,
       )}
     >
@@ -658,12 +718,12 @@ export function Modal({
   if (!p.mounted) return null;
   return createPortal(
     <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
-      <div data-state={p.state} className="ov-backdrop absolute inset-0 bg-slate-950/45 backdrop-blur-[2px]" onClick={onClose} />
+      <div data-state={p.state} className="ov-backdrop absolute inset-0 bg-navy-950/45 backdrop-blur-[3px]" onClick={onClose} />
       <div
         role="dialog"
         aria-modal="true"
         data-state={p.state}
-        className={cx("ov-modal relative flex max-h-[90vh] w-full flex-col rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/5", width)}
+        className={cx("ov-modal relative flex max-h-[90vh] w-full flex-col rounded-[18px] bg-white shadow-[var(--shadow-pop)]", width)}
       >
         <header className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-3.5">
           <h3 className="flex items-center gap-2 font-semibold text-ink">
@@ -675,7 +735,7 @@ export function Modal({
           </IconButton>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 scroll-thin">{children}</div>
-        {footer && <footer className="flex justify-end gap-2 rounded-b-2xl border-t border-slate-100 bg-slate-50/80 px-5 py-3">{footer}</footer>}
+        {footer && <footer className="flex justify-end gap-2 rounded-b-[18px] border-t border-slate-100 bg-slate-50/70 px-5 py-3">{footer}</footer>}
       </div>
     </div>,
     document.body,
@@ -707,7 +767,7 @@ export function Drawer({
   if (!p.mounted) return null;
   return createPortal(
     <div className={cx("fixed inset-0", z)}>
-      <div data-state={p.state} className="ov-backdrop absolute inset-0 bg-slate-950/35 backdrop-blur-[1px]" onClick={onClose} />
+      <div data-state={p.state} className="ov-backdrop absolute inset-0 bg-navy-950/35 backdrop-blur-[2px]" onClick={onClose} />
       <aside
         role="dialog"
         aria-modal="true"
@@ -850,7 +910,7 @@ export function Toaster() {
           key={t.id}
           role="status"
           data-state={t.leaving ? "closed" : "open"}
-          className="toast pointer-events-auto relative overflow-hidden rounded-xl bg-white text-sm text-slate-700 shadow-[0_12px_32px_-12px_rgb(15_23_42/0.35)] ring-1 ring-slate-200"
+          className="toast pointer-events-auto relative overflow-hidden rounded-[14px] bg-white text-sm text-slate-700 shadow-[var(--shadow-pop)]"
         >
           <div className="flex items-start gap-2.5 px-4 py-3">
             <span

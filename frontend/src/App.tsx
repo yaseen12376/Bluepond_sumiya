@@ -2,18 +2,25 @@ import { Navigate, Route, Routes, useLocation } from "react-router";
 import { AuthProvider, useAuth } from "./auth";
 import Layout from "./components/Layout";
 import { Loading } from "./components/ui";
+import { lazy } from "react";
 import Login from "./pages/Login";
-import Dashboard from "./pages/Dashboard";
-import ClaimsList from "./pages/ClaimsList";
-import Intake from "./pages/Intake";
-import Placeholder from "./pages/Placeholder";
-import ClaimLayout from "./pages/claim/ClaimLayout";
-import Overview from "./pages/claim/Overview";
-import Documents from "./pages/claim/Documents";
-import DocumentView from "./pages/claim/DocumentView";
-import Photos from "./pages/claim/Photos";
-import InitialReview from "./pages/claim/InitialReview";
-import StagePage from "./pages/claim/StagePage";
+
+// Route-level code splitting: each screen is its own chunk; Suspense boundaries sit at the outlets so the shell stays put
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const ClaimsList = lazy(() => import("./pages/ClaimsList"));
+const Intake = lazy(() => import("./pages/Intake"));
+const Placeholder = lazy(() => import("./pages/Placeholder"));
+const ClaimLayout = lazy(() => import("./pages/claim/ClaimLayout"));
+const Overview = lazy(() => import("./pages/claim/Overview"));
+const Documents = lazy(() => import("./pages/claim/Documents"));
+const DocumentView = lazy(() => import("./pages/claim/DocumentView"));
+const Photos = lazy(() => import("./pages/claim/Photos"));
+const InitialReview = lazy(() => import("./pages/claim/InitialReview"));
+const Adjuster = lazy(() => import("./pages/claim/Adjuster"));
+const Coverage = lazy(() => import("./pages/claim/Coverage"));
+const Estimate = lazy(() => import("./pages/claim/Estimate"));
+const Financials = lazy(() => import("./pages/claim/Financials"));
+const Settlement = lazy(() => import("./pages/claim/Settlement"));
 
 function Protected() {
   const { user, loading } = useAuth();
@@ -38,11 +45,11 @@ export default function App() {
             <Route path="documents/:docId" element={<DocumentView />} />
             <Route path="photos" element={<Photos />} />
             <Route path="initial-review" element={<InitialReview />} />
-            <Route path="coverage" element={<StagePage key="coverage" stage="coverage" />} />
-            <Route path="adjuster" element={<StagePage key="adjuster" stage="adjuster" />} />
-            <Route path="estimate" element={<StagePage key="estimate" stage="estimate" />} />
-            <Route path="financials" element={<StagePage key="financials" stage="financials" />} />
-            <Route path="settlement" element={<StagePage key="settlement" stage="settlement" />} />
+            <Route path="coverage" element={<Coverage />} />
+            <Route path="adjuster" element={<Adjuster />} />
+            <Route path="estimate" element={<Estimate />} />
+            <Route path="financials" element={<Financials />} />
+            <Route path="settlement" element={<Settlement />} />
           </Route>
           <Route path="reports" element={<Placeholder title="Reports" />} />
           <Route path="admin" element={<Placeholder title="Administration" />} />

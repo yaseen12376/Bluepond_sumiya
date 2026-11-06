@@ -5,6 +5,7 @@ import {
   CircleCheck,
   CircleMinus,
   CircleX,
+  FileQuestionMark as FileQuestion,
   Flag,
   Pencil,
   RotateCcw,
@@ -213,6 +214,11 @@ export function FieldTable({
                           · {last.by}: “{last.reason}”
                         </>
                       )}
+                    </div>
+                  )}
+                  {f.raw_value && f.review_status !== "corrected" && (
+                    <div className="mt-0.5 text-xs text-slate-500" title="The model's own text; the value above is cleaned from the cited line">
+                      Model wrote <span className="font-mono text-[11px] text-slate-600">{f.raw_value}</span>
                     </div>
                   )}
                   {st && st !== "verified" && st !== "cited" && (
@@ -455,8 +461,16 @@ export function OriginChip({ origin, version }: { origin: string; version?: stri
   );
 }
 
-type DispMode = "confirmed" | "dismissed" | "waived" | "open";
-const DISP_LABEL: Record<DispMode, string> = { confirmed: "Confirm issue", dismissed: "Dismiss", waived: "Waive", open: "Reopen" };
+type DispMode = "confirmed" | "dismissed" | "waived" | "evidence_requested" | "open";
+const DISP_LABEL: Record<DispMode, string> = {
+  confirmed: "Confirm issue",
+  dismissed: "Dismiss",
+  waived: "Waive",
+  evidence_requested: "Request evidence",
+  open: "Reopen",
+};
+/** Findings still waiting on a person: open, or open with evidence requested. */
+export const isOpenFinding = (status: string) => status === "open" || status === "evidence_requested";
 
 export function FindingActions({ f, claimId }: { f: FindingT; claimId: string }) {
   const disp = useDisposition(claimId);
@@ -472,16 +486,22 @@ export function FindingActions({ f, claimId }: { f: FindingT; claimId: string })
       : "Confirms that the issue is real.",
     dismissed: "Records that this is not an issue.",
     waived: "Accepts the issue without action, for example because it is within tolerance.",
+    evidence_requested: "Keeps the issue open and records what evidence is needed, for example a vendor quote or a measurement.",
     open: "Moves the finding back to open.",
   };
   return (
     <>
       <div className="mt-2.5 flex flex-wrap gap-1.5">
-        {f.status === "open" ? (
+        {isOpenFinding(f.status) ? (
           <>
             <Button size="sm" variant="secondary" onClick={() => start("confirmed")}>
               <Flag className="size-3.5 text-red-500" /> Confirm issue
             </Button>
+            {f.status === "open" && (
+              <Button size="sm" variant="ghost" onClick={() => start("evidence_requested")}>
+                <FileQuestion className="size-3.5" /> Request evidence
+              </Button>
+            )}
             <Button size="sm" variant="ghost" onClick={() => start("dismissed")}>
               <CircleX className="size-3.5" /> Dismiss
             </Button>
@@ -524,8 +544,8 @@ const SEV_BAR: Record<string, string> = {
   low: "bg-slate-300",
   info: "bg-sky-400",
 };
-const LEAKAGE = new Set(["quantity", "price", "duplicate", "scope", "leakage"]);
-const STATUS_ORDER: Record<string, number> = { open: 0, confirmed: 1, waived: 2, dismissed: 3, resolved: 4 };
+const LEAKAGE = new Set(["quantity", "price", "duplicate", "scope", "out_of_scope", "leakage"]);
+const STATUS_ORDER: Record<string, number> = { open: 0, evidence_requested: 1, confirmed: 2, waived: 3, dismissed: 4, resolved: 5 };
 const SEV_ORDER: Record<string, number> = { blocker: 0, high: 1, medium: 2, low: 3, info: 4 };
 
 export function FindingList({
@@ -553,7 +573,7 @@ export function FindingList({
   return (
     <ul className="space-y-2.5">
       {sorted.map((f, i) => {
-        const closed = f.status !== "open";
+        const closed = !isOpenFinding(f.status);
         return (
           <li
             key={f.id}
@@ -581,7 +601,7 @@ export function FindingList({
                 <OriginChip origin={f.origin} version={f.rule_version} />
                 {f.category && <span className="chip">{titleCase(f.category)}</span>}
                 <SourceButton refs={f.refs} title={f.title} />
-                {LEAKAGE.has(f.category ?? "") && f.status === "open" && (
+                {LEAKAGE.has(f.category ?? "") && isOpenFinding(f.status) && (
                   <span className="text-amber-700">Potential leakage. Not savings until a reviewer confirms it.</span>
                 )}
                 {f.disposition && (

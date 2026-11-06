@@ -52,7 +52,8 @@ class OllamaProvider:
         user: dict = {"role": "user", "content": prompt}
         if images:
             user["images"] = [base64.b64encode(b).decode() for b in images]
-        options = {"temperature": temperature, "num_ctx": num_ctx or settings.num_ctx}
+        # fixed seed: the same file and prompt give the same answer on re-run, which an audit trail needs
+        options = {"temperature": temperature, "seed": settings.model_seed, "num_ctx": num_ctx or settings.num_ctx}
         if settings.num_gpu is not None:
             options["num_gpu"] = settings.num_gpu
         body = {"model": model, "stream": False, "format": schema, "think": think, "keep_alive": "10m",
@@ -72,7 +73,7 @@ class OllamaProvider:
             data = json.loads(content)
         except json.JSONDecodeError as e:
             raise ProviderError(f"Model returned invalid JSON: {content[:300]}") from e
-        meta = {"provider": self.name, "model": model, "think": think,
+        meta = {"provider": self.name, "model": model, "think": think, "temperature": temperature, "seed": settings.model_seed,
                 "prompt_tokens": j.get("prompt_eval_count"), "output_tokens": j.get("eval_count"),
                 "latency_s": round(time.time() - t0, 2), "load_s": round((j.get("load_duration") or 0) / 1e9, 2),
                 "images": len(images or [])}

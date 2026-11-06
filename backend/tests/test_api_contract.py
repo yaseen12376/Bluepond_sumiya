@@ -123,3 +123,42 @@ def test_photo_upload_ingests(client):
     d = client.get(f"/api/documents/{doc_id}").json()
     assert d["status"] != "failed" and d["kind"] == "image" and d["pages"] == 1
     assert isinstance(d["meta"]["quality"]["blurry"], bool) and d["meta"]["phash"]
+
+
+def test_photo_labels_on_one_spot_are_folded():
+    """Real qwen3.5:4b output on the flooded storage-room photo: four damage types on one identical box."""
+    box = [0.78, 0.35, 0.91, 0.48]
+    obs = [{"component": "floor", "damage_type": t, "severity": "minor", "description": t, "bbox": b, "confidence": c}
+           for t, b, c in [("standing_water", box, 0.9), ("wet_saturated_material", [0.7, 0.58, 0.91, 0.73], 0.9),
+                           ("water_staining", box, 0.7), ("missing_material", box, 0.7), ("possible_microbial_growth", box, 0.4)]]
+    out, merged = photo._dedupe(obs)
+    assert merged == 3 and [o["damage_type"] for o in out] == ["standing_water", "wet_saturated_material"]
+    assert [a["damage_type"] for a in out[0]["also"]] == ["water_staining", "missing_material", "possible_microbial_growth"]
+    assert out[1]["also"] == []
+    # the strongest label wins even when the model listed it last
+    out, _ = photo._dedupe(list(reversed(obs[2:])) + [obs[0]])
+    assert out[0]["damage_type"] == "standing_water" and len(out[0]["also"]) == 3
+
+
+def test_claim_number_equal_to_policy_number_is_flagged():
+    from app.vision.tasks import extract
+    f = {"claim_number": {"value": "PN-456721", "check": {"status": "verified"}, "confidence": 0.96, "review": False},
+         "policy_number": {"value": "PN 456721", "check": {"status": "verified"}, "confidence": 0.98, "review": False}}
+    extract._cross_checks(f)
+    assert f["claim_number"]["value"] == "PN-456721"  # never overwritten
+    assert f["claim_number"]["check"]["status"] == "conflict" and f["claim_number"]["review"] and f["claim_number"]["confidence"] <= 0.3
+    assert f["policy_number"]["check"]["status"] == "verified"
+
+
+def test_spa_fallback(client):
+    assert client.head("/").status_code in (200, 503)  # 503 only when the UI is not built; never 405
+    assert client.get("/favicon.ico").status_code == 404  # a missing file is not an app route
+    assert client.get("/api/nope").status_code == 404
+
+
+def test_garbled_money_symbol_is_canonicalised():
+    from app.vision import grounding as g
+    assert g.canonical("She3500000.00", "money", {"status": "verified"}) == "3500000.00"
+    assert g.canonical("$25,000.00", "money", {"status": "relocated"}) == "25000.00"
+    assert g.canonical("She3500000.00", "money", {"status": "unverified"}) == "She3500000.00"  # unverified: leave as read
+    assert g.canonical("Riverside Retail LLC", "text", {"status": "verified"}) == "Riverside Retail LLC"

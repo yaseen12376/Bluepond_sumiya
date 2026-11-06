@@ -124,7 +124,7 @@ function Attention({ claims }: { claims: ClaimCard[] }) {
             <LossType value={c.loss_type} compact />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
-                <span className="font-display font-semibold text-brand-700">{c.id}</span>
+                <span className="font-display font-semibold whitespace-nowrap text-brand-700">{c.id}</span>
                 {c.priority === "high" && <Pill tone="red">High</Pill>}
               </div>
               <div className="truncate text-xs text-slate-500">{c.insured_name}</div>

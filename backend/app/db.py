@@ -5,7 +5,7 @@ import uuid
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy import String, TypeDecorator, create_engine, event, text
+from sqlalchemy import String, TypeDecorator, create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
@@ -46,7 +46,9 @@ class Money(TypeDecorator):
     cache_ok = True
 
     def process_bind_param(self, value, dialect):
-        return None if value is None else str(Decimal(str(value)).quantize(Decimal("0.01")))
+        from app.money import q
+
+        return None if value is None else str(q(Decimal(str(value))))
 
     def process_result_value(self, value, dialect):
         return None if value is None else Decimal(value)
@@ -79,8 +81,21 @@ def init_db() -> None:
 
     Base.metadata.create_all(engine)
     with engine.begin() as c:
+        _add_missing_columns(c)
         for t in AUDIT_TRIGGERS:
             c.execute(text(t))
+
+
+def _add_missing_columns(conn) -> None:
+    """create_all only makes new tables: add new nullable columns to existing SQLite tables (demo-grade migration)."""
+    insp = inspect(conn)
+    for table in Base.metadata.sorted_tables:
+        if not insp.has_table(table.name):
+            continue
+        have = {c["name"] for c in insp.get_columns(table.name)}
+        for col in table.columns:
+            if col.name not in have and col.nullable and not col.primary_key:
+                conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{col.name}" {col.type.compile(dialect=conn.dialect)}'))
 
 
 def session() -> Session:

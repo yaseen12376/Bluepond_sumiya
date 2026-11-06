@@ -431,6 +431,12 @@ export function PhotoViewer({
                                 <Pill status={o.severity} className="ml-auto" />
                               </div>
                               {o.description && <p className="mt-1 text-sm text-slate-600">{o.description}</p>}
+                              {o.also && o.also.length > 0 && (
+                                <p className="mt-1 text-xs text-slate-500">
+                                  <span className="font-medium text-slate-600">Also consistent with:</span>{" "}
+                                  {o.also.map((x) => `${titleCase(x.damage_type)} (${Math.round(x.confidence * 100)}%)`).join(", ")}
+                                </p>
+                              )}
                               <div className="mt-1.5 flex items-center gap-2 text-xs text-slate-500">
                                 <Confidence value={o.confidence} />
                                 {o.bbox ? (
@@ -466,7 +472,7 @@ export function PhotoViewer({
                   {a.guardrail_flags?.length > 0 &&
                     ` The guardrail removed ${a.guardrail_flags.length} statement${a.guardrail_flags.length === 1 ? "" : "s"} that went beyond that.`}
                   {(a.merged_duplicates ?? 0) > 0 &&
-                    ` ${a.merged_duplicates} repeated observation${a.merged_duplicates === 1 ? " was" : "s were"} merged.`}
+                    ` ${a.merged_duplicates} overlapping observation${a.merged_duplicates === 1 ? " was" : "s were"} merged into the ones shown.`}
                 </span>
               </div>
             </>

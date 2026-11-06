@@ -2,11 +2,15 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-export default defineConfig({
-  plugins: [react(), tailwindcss()],
-  build: { outDir: "../backend/static", emptyOutDir: true, chunkSizeWarningLimit: 1200 },
-  server: {
-    port: 5173,
-    proxy: { "/api": "http://127.0.0.1:8000", "/files": "http://127.0.0.1:8000" },
-  },
+// `vite --mode sandbox` (or sandbox2) proxies to an isolated sandbox API (backend/scripts/sandbox.py) instead of the real one.
+export default defineConfig(({ mode }) => {
+  const api = { sandbox: "http://127.0.0.1:8002", sandbox2: "http://127.0.0.1:8003" }[mode] ?? "http://127.0.0.1:8000";
+  return {
+    plugins: [react(), tailwindcss()],
+    build: { outDir: "../backend/static", emptyOutDir: true, chunkSizeWarningLimit: 1200 },
+    server: {
+      port: 5173,
+      proxy: { "/api": api, "/files": api },
+    },
+  };
 });

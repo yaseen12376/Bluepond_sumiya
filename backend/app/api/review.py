@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.api.claims import finding_view
 from app.api.common import get_claim, j
 from app.db import get_db, now
-from app.models import AIOutput, Correction, Document, Finding, User
+from app.models import OPEN_FINDING, AIOutput, Correction, Document, Finding, User
 from app.services import audit, facts, workflow
 from app.services.auth import STAGE_PERM, can, current_user
 from app.services.jobs import enqueue
@@ -190,7 +190,7 @@ def insights(claim_id: str, db: Session = Depends(get_db), user: User = Depends(
     """Contextual, cited insights (WRK-05): open findings + photo observations, each linked to evidence and stage."""
     get_claim(db, claim_id)
     out = []
-    for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status == "open").order_by(Finding.created_at)):
+    for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status.in_(OPEN_FINDING)).order_by(Finding.created_at)):
         out.append({"kind": "finding", "stage": f.stage_key, "severity": f.severity, "title": f.title, "detail": f.detail,
                     "refs": f.source_refs or [], "origin": f.origin, "id": f.id})
     for o in db.scalars(select(AIOutput).where(AIOutput.claim_id == claim_id, AIOutput.output_type == "image_observation",

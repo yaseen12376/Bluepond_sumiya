@@ -1,6 +1,8 @@
 """Send seed/photos to CLM-78452 on the sandbox (scripts/sandbox.py) through the real upload API, or re-run failed ones.
 
-    .venv/Scripts/python scripts/sandbox_photos.py [--port 8002] [--retry]
+    .venv/Scripts/python scripts/sandbox_photos.py [--port 8002] [--retry | --rerun]
+
+--retry re-runs failed photos only; --rerun re-runs every photo (after a prompt or post-processing change).
 """
 import importlib.util
 import os
@@ -18,9 +20,9 @@ with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=180) as c:
     r = c.post("/api/auth/login", json={"username": "hannah", "password": os.environ["DEMO_PASSWORD"]})
     r.raise_for_status()
     c.cookies.set("pcr_session", r.cookies.get("pcr_session") or "")
-    if "--retry" in sys.argv:
+    if "--retry" in sys.argv or "--rerun" in sys.argv:
         for d in c.get("/api/claims/CLM-78452/documents").json():
-            if d["kind"] == "image" and d["status"] == "failed":
+            if d["kind"] == "image" and ("--rerun" in sys.argv or d["status"] == "failed"):
                 print(d["id"], d["filename"], c.post(f"/api/documents/{d['id']}/reprocess").status_code)
     else:
         photos = sorted(p for p in (BACKEND / "seed" / "photos").iterdir() if p.suffix.lower() in (".jpg", ".jpeg", ".png"))

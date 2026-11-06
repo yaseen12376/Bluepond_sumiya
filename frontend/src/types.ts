@@ -130,6 +130,8 @@ export interface FieldT {
   page: number | null;
   refs: Ref[];
   machine_value: string | null;
+  /** The model's text when it differs from the cleaned machine value (e.g. a misread currency sign). */
+  raw_value?: string | null;
   corrected_value: string | null;
   value: string | null;
   confidence: number | null;
@@ -218,6 +220,8 @@ export interface Observation {
   bbox: number[] | null;
   model_confidence: string | null;
   confidence: number;
+  /** Other labels the model gave the same spot (folded server-side so one box is drawn once). */
+  also?: { damage_type: string; severity: string; description: string; confidence: number }[];
 }
 
 export interface PhotoMeta {
@@ -303,4 +307,572 @@ export interface DemoUser {
   role: string;
   role_label: string;
   title: string | null;
+}
+
+/* ---------- Build #2: adjuster findings and policy & coverage ---------- */
+
+export interface StageStateT {
+  key: string;
+  status: string;
+  note: string | null;
+  completed_at: string | null;
+}
+
+/** A reviewer's decision. Superseded, never edited; each one writes an audit event. */
+export interface DecisionT {
+  id: number;
+  subject: string;
+  decision: string;
+  rationale: string | null;
+  refs: Ref[];
+  by: string;
+  role: string | null;
+  at: string;
+}
+
+export interface SideT {
+  text: string | null;
+  refs: Ref[];
+}
+
+export interface ComparisonT {
+  key: string;
+  label: string;
+  fnol: SideT;
+  adjuster: SideT;
+  details: { kind: "added" | "missing"; item: string | null; text: string; refs: Ref[] }[];
+  outcome: "match" | "expanded" | "missing" | "contradiction" | "unclear" | "unavailable";
+  outcome_label: string;
+  summary: string;
+}
+
+export interface SuggestedPhotoT {
+  document_id: string;
+  filename: string;
+  thumb: string;
+  observation: number;
+  component: string | null;
+  damage_type: string | null;
+  labels: string[];
+  severity: string | null;
+  bbox: number[] | null;
+  confidence: number | null;
+  output_id: string;
+  review_status: string;
+}
+
+export interface InventoryItemT extends RowT {
+  /** Decision subject: `item:<id>`, or `row:<output id>` when the model read no item id. */
+  subject: string;
+  /** Wrapped-cell fragments from the next table line(s), shown on this item instead of as items of their own. */
+  continuation: { text: string; columns: string[]; output_id: string | null; refs: Ref[] }[];
+  item_id: string | null;
+  values: Record<string, string | null>;
+  photo_ids: string[];
+  photo_ids_in_file: string[];
+  pre_existing: boolean;
+  suggested_photos: SuggestedPhotoT[];
+  decision: DecisionT | null;
+}
+
+export interface ReserveCmpT {
+  label: string;
+  amount: string;
+  refs: Ref[];
+  variance: string;
+  variance_pct: string | null;
+  within: boolean;
+}
+
+export interface ReserveT {
+  amount: string | null;
+  currency: string;
+  refs: Ref[];
+  expense: string | null;
+  expense_refs: Ref[];
+  date: string | null;
+  basis: string;
+  band_pct: string;
+  rule_version: string;
+  comparisons: ReserveCmpT[];
+  note: string;
+}
+
+export interface GapT {
+  code: string;
+  severity: string;
+  title: string;
+  detail: string;
+  refs: Ref[];
+}
+
+export interface AdjusterViewT {
+  claim_id: string;
+  stage: StageStateT;
+  can_review: boolean;
+  report: DocT | null;
+  fields: FieldT[];
+  inventory: InventoryItemT[];
+  comparison: ComparisonT[];
+  reserve: ReserveT;
+  gaps: GapT[];
+  photos: { document_id: string; filename: string; thumb: string }[];
+  findings: FindingT[];
+  rule_version: string;
+}
+
+export interface CoverageItemT {
+  subject: string;
+  source: string;
+  item_id: string | null;
+  label: string;
+  location: string | null;
+  detail: string | null;
+  category: string;
+  category_label: string;
+  limit: { label: string; amount: string | null; refs: Ref[] } | null;
+  evidence_refs: Ref[];
+  proposal: { status: string; rationale: string; refs: Ref[]; label: string; rule: string };
+  decision: DecisionT | null;
+}
+
+export interface ClauseT {
+  ref: string;
+  title: string;
+  parts: { title: string; summary: string; output_id: string }[];
+  refs: Ref[];
+  type: string;
+  relevance: "supports" | "applies" | "potential" | "not_indicated" | string;
+  note: string | null;
+}
+
+export interface CoverageViewT {
+  claim_id: string;
+  stage: StageStateT;
+  can_decide: boolean;
+  policy_document: DocT | null;
+  fields: FieldT[];
+  term: { loss_date: string | null; start: string | null; end: string | null; inside: boolean | null; refs: Ref[] };
+  cause: { text: string | null; refs: Ref[]; by: string | null; water?: boolean; sudden?: boolean; gradual?: boolean; flood?: boolean };
+  items: CoverageItemT[];
+  clauses: ClauseT[];
+  counts: Record<string, number>;
+  decided: number;
+  findings: FindingT[];
+  rule_version: string;
+}
+
+/* ---------- Build #3: estimate analysis, invoices & financials, settlement (PRD 5.7-5.9) ---------- */
+
+/** A priced line as read from an estimate or invoice. Money is an exact decimal string from the API. */
+export interface PricedLineT {
+  output_id: string;
+  document_id: string;
+  row: number;
+  refs: Ref[];
+  code: string | null;
+  description: string | null;
+  unit: string | null;
+  qty: string | null;
+  unit_price: string | null;
+  total: string | null;
+  dep_pct: string | null;
+  depreciation: string | null;
+  acv: string | null;
+  arith_ok: boolean | null;
+  method: string;
+  needs_review: boolean;
+  review_status: string;
+}
+
+export interface EstimateVersionT {
+  document_id: string;
+  filename: string;
+  label: string;
+  version: number | null;
+  current: boolean;
+  uploaded_at: string;
+  ocr: boolean;
+  header: Record<string, { label: string; value: string | null; refs: Ref[] }>;
+  fields: FieldT[];
+  lines: PricedLineT[];
+  line_total: string;
+  methods: { layout: number; model: number };
+}
+
+export interface ReconCheckT {
+  code: string;
+  label: string;
+  ok: boolean | null;
+  computed: string | null;
+  printed: string | null;
+  difference: string | null;
+  basis: string;
+  refs: Ref[];
+}
+
+export interface DeltaChangeT {
+  kind: "added" | "removed" | "quantity" | "rate" | "changed";
+  code: string | null;
+  description: string | null;
+  before: PricedLineT | null;
+  after: PricedLineT | null;
+  fields: string[];
+  delta: string;
+}
+
+export interface DeltaT {
+  from: string;
+  to: string;
+  from_document: string;
+  to_document: string;
+  changes: DeltaChangeT[];
+  header: { key: string; label: string; before: string | null; after: string | null; delta: string | null }[];
+  lines_delta: string;
+}
+
+export type FlagCategory = "quantity" | "price" | "duplicate" | "out_of_scope";
+
+export interface EstFlagT {
+  category: FlagCategory;
+  category_label: string;
+  code: string | null;
+  line: PricedLineT;
+  title: string;
+  rule: string;
+  source: string;
+  submitted: string;
+  reference: string | null;
+  rcv_impact: string;
+  acv_impact: string;
+  refs: Ref[];
+  other?: PricedLineT;
+  variance_qty?: string;
+  finding: FindingT | null;
+}
+
+export interface AmountsByStatusT {
+  potential: string;
+  evidence_requested: string;
+  /** potential + evidence requested: still waiting on a person */
+  under_review: string;
+  confirmed: string;
+  dismissed: string;
+  identified: string;
+  counts: { open: number; confirmed: number; closed: number };
+}
+
+export interface CategoryAmountsT extends AmountsByStatusT {
+  category: string;
+  label: string;
+}
+
+export interface BenchmarkT {
+  code: string | null;
+  description: string | null;
+  unit: string | null;
+  unit_price: string;
+  reference: string;
+  reference_label: string;
+  within: boolean;
+  refs: Ref[];
+}
+
+export interface ScopeRowT {
+  code: string | null;
+  description: string;
+  total: string | null;
+  refs: Ref[];
+  items: { item_id: string | null; component: string | null; pre_existing: boolean; coverage: string | null; refs: Ref[] }[];
+  status: "general" | "in_scope" | "no_match" | "pre_existing_only" | "not_covered";
+  note: string | null;
+}
+
+export interface EstimateViewT {
+  stage: StageStateT;
+  versions: EstimateVersionT[];
+  current: string | null;
+  reconciliation: ReconCheckT[];
+  deltas: DeltaT[];
+  flags: EstFlagT[];
+  benchmarks: BenchmarkT[];
+  scope: ScopeRowT[];
+  pricing_source: { name: string; region: string; effective: string; note: string };
+  summary: { by_category: CategoryAmountsT[]; total: AmountsByStatusT };
+  findings: FindingT[];
+  tolerances: { total: string; quantity_pct: string; price_pct: string };
+  rule_version: string;
+  can_review: boolean;
+  locked: boolean;
+}
+
+export interface FinFlagT {
+  category: FlagCategory | "total";
+  category_label: string;
+  invoice: string | null;
+  document_id: string;
+  row: number | null;
+  title: string;
+  detail: string;
+  amount: string;
+  refs: Ref[];
+  other?: string;
+  other_document_id?: string;
+  match?: string;
+  estimate_code?: string;
+  finding: FindingT | null;
+}
+
+export interface InvoiceT {
+  document_id: string;
+  filename: string;
+  number: string | null;
+  vendor: string | null;
+  date: string | null;
+  total: string | null;
+  lines_total: string;
+  total_ok: boolean | null;
+  status: "duplicate" | "total_mismatch" | "unread" | "variance" | "matched";
+  ocr: boolean;
+  lines: PricedLineT[];
+  fields: FieldT[];
+  flags: number;
+  flag_amount: string;
+  duplicate: { of: string; of_document_id?: string; match: string; finding: FindingT | null } | null;
+  methods: { layout: number; model: number };
+}
+
+export interface ReconRowT {
+  invoice: string | null;
+  document_id: string;
+  line: PricedLineT;
+  estimate: (Partial<PricedLineT> & { code: string | null; description: string | null; total: string | null }) | null;
+  status: "match" | "variance" | "not_in_estimate" | "duplicate";
+  variance?: string[];
+  score?: number;
+}
+
+export interface PaymentEvidenceT {
+  document_id: string;
+  filename: string;
+  payment_ref: string | null;
+  amount: string;
+  date: string | null;
+  sender: string | null;
+  refs: Ref[];
+  fields: Record<string, FieldT>;
+  payment_id: string | null;
+  status: string;
+}
+
+export interface PaymentT {
+  id: string;
+  kind: "prior" | "settlement";
+  payment_ref: string;
+  amount: string;
+  currency: string;
+  payee: string | null;
+  status: string;
+  status_label: string;
+  external_ref: string | null;
+  paid_on: string | null;
+  note: string | null;
+  calculation_id: string | null;
+  evidence_document_id: string | null;
+  requested_by: string | null;
+  requested_at: string;
+  confirmed_by: string | null;
+  confirmed_at: string | null;
+}
+
+export interface IssueT {
+  kind: "input" | "submit";
+  code: string;
+  text: string;
+  stage: string;
+  link: string | null;
+}
+
+export interface FinancialsViewT {
+  stage: StageStateT;
+  invoices: InvoiceT[];
+  reconciliation: ReconRowT[];
+  flags: FinFlagT[];
+  leakage: { by_category: CategoryAmountsT[]; total: AmountsByStatusT };
+  summary: {
+    estimate: { label: string | null; document_id: string | null; rcv: string | null; overhead_profit: string | null; refs: Ref[]; basis: string };
+    invoiced: { submitted: string; under_review: string; confirmed_leakage: string; accepted: string; paid: string; count: number; under_review_pct_of_rcv: string | null; confirmed_pct_of_rcv: string | null };
+    settlement: Partial<Record<"gross" | "acv" | "recoverable_depreciation_held" | "deductible" | "prior_payments" | "adjustments" | "net" | "currency", string>>;
+    issues: IssueT[];
+  };
+  payment_evidence: PaymentEvidenceT[];
+  prior_payments: PaymentT[];
+  findings: FindingT[];
+  estimate_label: string | null;
+  rule_version: string;
+  can_review: boolean;
+  locked: boolean;
+}
+
+export interface CalcStepT {
+  n: number;
+  key: string;
+  label: string;
+  op: "=" | "-" | "+" | "info" | "subtotal" | "total";
+  amount: string | null;
+  running: string | null;
+  refs: Ref[];
+  basis: string;
+  link: string | null;
+}
+
+export interface CalcResultT {
+  net: string;
+  gross: string;
+  acv: string;
+  recoverable_depreciation_held: string;
+  deductible: string;
+  prior_payments: string;
+  adjustments: string;
+  currency: string;
+  method: string;
+  ruleset: string;
+  rounding?: string;
+}
+
+export interface AdjustmentT {
+  finding_id: string;
+  code: string;
+  category: string | null;
+  category_label: string | null;
+  title: string;
+  amount: string;
+  line: string | null;
+  rule: string | null;
+  by: string | null;
+  at: string | null;
+  reason: string | null;
+  refs: Ref[];
+}
+
+export interface CalcInputsT {
+  estimate: { document_id: string; filename: string; version: string; rcv: string | null; depreciation: string | null; acv_printed: string | null; refs: Ref[] } | null;
+  deductible: { amount: string | null; output_id: string | null; refs: Ref[] };
+  prior_payments: { payment_id: string; payment_ref: string; amount: string; paid_on: string | null; document_id: string | null; status: string; note: string | null }[];
+  adjustments: AdjustmentT[];
+  ruleset: string;
+  method: string;
+  rounding?: string;
+  fingerprint: string;
+}
+
+export interface ExceptionT {
+  finding_id: string;
+  stage: string;
+  stage_label: string;
+  code: string;
+  title: string;
+  severity: string;
+  category: string | null;
+  amount: string | null;
+  treatment: "blocks" | "acknowledge" | "waivable";
+  treatment_label: string;
+}
+
+export interface ApprovalT {
+  level: number;
+  label: string;
+  status: "not_started" | "pending" | "approved" | "rejected" | "info_requested";
+  status_label: string;
+  by: string | null;
+  by_id: string | null;
+  role: string | null;
+  title: string | null;
+  authority_limit: string | null;
+  comment: string | null;
+  decided_at: string | null;
+  amount: string | null;
+  authority_rule: string | null;
+  required_authority: string | null;
+  candidates: { id: string; name: string; title: string | null; authority_limit: string | null }[];
+}
+
+export interface CalculationT {
+  id: string;
+  status: "draft" | "submitted" | "approved" | "rejected" | "returned" | "superseded";
+  status_label: string;
+  ruleset: string;
+  created_by: string | null;
+  created_by_id: string | null;
+  created_at: string;
+  inputs: CalcInputsT;
+  steps: CalcStepT[];
+  result: CalcResultT;
+  fingerprint: string;
+  stale: boolean;
+  approvals: ApprovalT[];
+  pending_level: number | null;
+}
+
+export interface ChecklistItemT {
+  key: "approved" | "payment" | "documents" | "exceptions" | "report";
+  label: string;
+  ok: boolean;
+  detail: string;
+  alternative?: string;
+}
+
+export interface FileEventT {
+  at: string;
+  by: string | null;
+  path: string | null;
+  sha256: string | null;
+  state?: string | null;
+  current?: boolean;
+}
+
+export interface SettlementViewT {
+  claim_id: string;
+  locked: boolean;
+  status: string;
+  currency: string;
+  stage: StageStateT;
+  closure_stage: StageStateT;
+  prereqs: { key: string; label: string; status: string; done: boolean }[];
+  live: {
+    inputs: CalcInputsT;
+    steps: CalcStepT[];
+    result: CalcResultT | null;
+    issues: IssueT[];
+    exceptions: ExceptionT[];
+    not_deducted: { count: number; amount: string };
+  };
+  calculation: CalculationT | null;
+  history: {
+    id: string;
+    status: string;
+    status_label: string;
+    net: string | null;
+    created_by: string | null;
+    created_at: string;
+    approvals: { level: number; label: string; status_label: string; by: string | null; comment: string | null; decided_at: string | null }[];
+  }[];
+  payments: PaymentT[];
+  prior_payments: PaymentT[];
+  payment_evidence: PaymentEvidenceT[];
+  closure: {
+    checklist: ChecklistItemT[];
+    ready: boolean;
+    state_key: string;
+    non_blocking: { finding_id: string; title: string; stage: string; severity: string }[];
+    report: FileEventT | null;
+    pack: FileEventT | null;
+    closed_at: string | null;
+    reopened: FileEventT | null;
+  };
+  approvers: { id: string; name: string; title: string | null; authority_limit: string | null }[];
+  manager_band: string;
+  ruleset: string;
+  me: { id: string; name: string; role: string; authority_limit: string | null };
+  can: { recommend: boolean; approve: boolean; request_payment: boolean; record_payment: boolean; close: boolean; reopen: boolean; verify_payments: boolean };
 }

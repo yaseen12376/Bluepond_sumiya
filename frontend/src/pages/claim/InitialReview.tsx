@@ -39,7 +39,7 @@ function Completeness({ items, claimId }: { items: CompletenessT[]; claimId: str
     <div className="grid gap-5 lg:grid-cols-[300px_minmax(0,1fr)]">
       <Card>
         <div className="flex flex-col items-center py-2 text-center">
-          <Ring value={share} size={156} stroke={14} color={share === 1 ? "#10b981" : "#2563eb"}>
+          <Ring value={share} size={156} stroke={14} color={share === 1 ? "#10b981" : "#335ce5"}>
             <div>
               <div className="num text-[34px] leading-none font-semibold text-ink">{Math.round(share * 100)}%</div>
               <div className="mt-1 text-xs text-slate-500">received</div>

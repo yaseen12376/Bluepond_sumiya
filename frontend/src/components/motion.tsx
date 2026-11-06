@@ -136,7 +136,7 @@ export function Ring({
   value,
   size = 72,
   stroke = 8,
-  color = "#2563eb",
+  color = "#335ce5",
   track = "#e8edf5",
   children,
   className,
@@ -271,7 +271,7 @@ export function BarList({
                   className="h-full rounded-full"
                   style={{
                     width: mounted ? `${(it.value / max) * 100}%` : "0%",
-                    background: it.color ?? "#2563eb",
+                    background: it.color ?? "#335ce5",
                     transition: `width 800ms var(--ease-expressive) ${i * 70}ms`,
                   }}
                 />

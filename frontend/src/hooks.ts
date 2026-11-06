@@ -82,3 +82,17 @@ export function useDisposition(claimId: string) {
     onError: (e) => toast(errText(e), "error"),
   });
 }
+
+/** Record (or withdraw, with decision "clear") a reviewer decision on a coverage or adjuster item. */
+export function useDecision(claimId: string) {
+  const refresh = useRefreshClaim(claimId);
+  return useMutation({
+    mutationFn: (v: { stage: "coverage" | "adjuster"; subject: string; decision: string; rationale?: string }) =>
+      api.post<{ subject: string; decision: unknown }>(`/api/claims/${claimId}/decisions`, v),
+    onSuccess: (_d, v) => {
+      refresh();
+      toast(v.decision === "clear" ? "Decision withdrawn. The earlier one stays in the audit trail." : "Decision recorded in the audit trail");
+    },
+    onError: (e) => toast(errText(e), "error"),
+  });
+}

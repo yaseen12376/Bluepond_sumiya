@@ -335,8 +335,10 @@ def ground_truth() -> dict:
             "mold_sublimit": s(p["mold_sublimit"])}},
         {"file": "adjuster_report.pdf", "doc_type": "adjuster_report", "fields": {
             "adjuster_name": a["adjuster_name"], "organization": a["organization"], "inspection_date": a["inspection_date"],
-            "cause_of_loss": "Pipe burst", "recommended_reserve": s(a["recommended_reserve"])},
-            "damage_items": [{k: d[k] for k in ("id", "component", "location", "severity")} for d in C.DAMAGE_ITEMS]},
+            "cause_of_loss": "Pipe burst", "recommended_reserve": s(a["recommended_reserve"]),
+            "expense_reserve": s(a["expense_reserve"]), "loss_location": "123 Lakeview Ave, Chicago, IL 60614",
+            "date_of_loss": C.CLAIM["date_of_loss"]},
+            "damage_items": [{k: d[k] for k in ("id", "component", "location", "severity", "measured")} for d in C.DAMAGE_ITEMS]},
         {"file": "estimate_v1.pdf", "doc_type": "estimate", "fields": {k: v for k, v in est("v1", t1).items() if k != "line_items"}, "line_items": est("v1", t1)["line_items"]},
         {"file": "estimate_v2.pdf", "doc_type": "estimate", "fields": {k: v for k, v in est("v2", t2).items() if k != "line_items"}, "line_items": est("v2", t2)["line_items"]},
         {"file": "payment_advice.pdf", "doc_type": "correspondence", "fields": {"payment_ref": "PAY-77105", "amount": "10000.00", "payment_date": "2026-03-20"}},

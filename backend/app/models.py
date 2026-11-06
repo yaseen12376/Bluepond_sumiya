@@ -24,6 +24,7 @@ STAGES = [  # (key, label) - the 8-step tracker
 STAGE_STATUSES = ["not_started", "queued", "in_progress", "needs_review", "blocked", "completed", "failed", "waived"]
 CLAIM_STATUSES = ["new", "intake_processing", "in_review", "pending_information", "pending_approval", "approved",
                   "payment_processing", "settled", "on_hold", "closed"]
+OPEN_FINDING = ("open", "evidence_requested")  # still needs a person: counts as open everywhere
 REVIEW_STATUSES = ["unreviewed", "accepted", "corrected", "rejected", "superseded"]
 
 
@@ -210,7 +211,7 @@ class Finding(Base):
     data: Mapped[dict | None] = mapped_column(JSON)
     origin: Mapped[str] = mapped_column(String(10), default="rule")  # rule | ai
     rule_version: Mapped[str | None] = mapped_column(String(30))
-    status: Mapped[str] = mapped_column(String(15), default="open")  # open|confirmed|dismissed|resolved|waived
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open|evidence_requested|confirmed|dismissed|resolved|waived
     disposition: Mapped[dict | None] = mapped_column(JSON)  # {by, at, reason, amount}
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
@@ -242,6 +243,12 @@ class Payment(Base):
     evidence_document_id: Mapped[str | None] = mapped_column(String(40))
     recorded_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    currency: Mapped[str | None] = mapped_column(String(3))
+    calculation_id: Mapped[str | None] = mapped_column(String(40))  # settlement payments: the approved calculation
+    external_ref: Mapped[str | None] = mapped_column(String(80))  # reference from the payment platform
+    note: Mapped[str | None] = mapped_column(Text)  # verification / confirmation evidence
+    confirmed_by: Mapped[str | None] = mapped_column(String(40))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class Calculation(Base):
@@ -253,7 +260,7 @@ class Calculation(Base):
     inputs: Mapped[dict] = mapped_column(JSON)
     steps: Mapped[list] = mapped_column(JSON)
     result: Mapped[dict] = mapped_column(JSON)
-    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft|submitted|approved|rejected|superseded
+    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft|submitted|approved|rejected|returned|superseded
     created_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
 
@@ -269,3 +276,5 @@ class Approval(Base):
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     comment: Mapped[str | None] = mapped_column(Text)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    amount: Mapped[Decimal | None] = mapped_column(Money)  # amount approved at this level
+    authority_rule: Mapped[str | None] = mapped_column(String(240))  # routing / authority rule applied

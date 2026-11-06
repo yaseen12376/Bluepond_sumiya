@@ -1,15 +1,18 @@
 """Field + table extraction with cited line ids, then deterministic grounding of every value."""
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 from app.config import settings
+from app.money import q as money_q
 from app.vision import grounding as g
+from app.vision import tables as layout
 from app.vision.document import DocContent, image_for_model
 from app.vision.providers.ollama import provider
 from app.vision.schemas import CRITICAL, DOC_LABELS, FIELDS, TABLES, extraction_schema
 
-PROMPT_VERSION = "extract-v1"
+PROMPT_VERSION = "extract-v2"  # v2: estimate rows carry dep %, depreciation and ACV; text-layer tables read deterministically
 MAX_GROUP_CHARS = 9000
 NARRATIVE = {"summary", "loss_description", "notes", "findings"}  # paraphrase allowed; cited, not string-verified
 TEXT_COLS = {"description", "unit", "component", "location", "severity", "photo_refs", "title", "summary", "ref"}
@@ -93,12 +96,13 @@ def _check_field(name: str, cand: dict, doc: DocContent, lmap, ordered) -> dict:
     else:
         chk = g.verify(value, kind, cited, lmap, ordered)
         conf = g.confidence(chk, cand.get("confidence"))
-    return {"value": value or None, "kind": kind, "model_lines": cited, "model_confidence": cand.get("confidence"),
-            "check": chk, "confidence": conf,
+    canon = g.canonical(value or None, kind, chk)
+    return {"value": canon, "raw_value": value if canon != (value or None) else None, "kind": kind, "model_lines": cited,
+            "model_confidence": cand.get("confidence"), "check": chk, "confidence": conf,
             "review": chk["status"] in ("unverified", "relocated") or (conf is not None and conf < 0.8)}
 
 
-RANK = {"verified": 0, "cited": 1, "relocated": 2, "unverified": 3, "missing": 4}
+RANK = {"verified": 0, "cited": 1, "relocated": 2, "unverified": 3, "conflict": 3, "missing": 4}
 
 
 def ground(raws: list[dict], doc: DocContent, doc_type: str, only_fields: list[str] | None = None) -> dict:
@@ -109,6 +113,7 @@ def ground(raws: list[dict], doc: DocContent, doc_type: str, only_fields: list[s
         cands = [_check_field(n, r[n], doc, lmap, ordered) for r in raws if isinstance(r.get(n), dict)]
         cands.sort(key=lambda c: (RANK[c["check"]["status"]], -(c["confidence"] or 0)))
         fields[n] = cands[0] if cands else _check_field(n, {}, doc, lmap, ordered)
+    _cross_checks(fields)
     tables = {}
     if doc_type in TABLES and not only_fields:
         tname, _, cols = TABLES[doc_type]
@@ -132,16 +137,33 @@ def ground(raws: list[dict], doc: DocContent, doc_type: str, only_fields: list[s
                 ok = all(s == "verified" for s in statuses) and arith.get("ok", True)
                 rows.append({"row": len(rows) + 1, "lines": cited, "refs": g._union(ev), "cells": cells, "arith": arith,
                              "confidence": round(sum(s == "verified" for s in statuses) / max(len(statuses), 1), 3),
-                             "review": not ok})
+                             "review": not ok, "method": "model"})
+        if doc_type in layout.KINDS:  # a clean text-layer table beats a transcription of it (see vision/tables.py)
+            rows = layout.grounded_rows(doc, [c for c, _ in cols]) or rows
         tables[tname] = rows
     return {"fields": fields, "tables": tables}
+
+
+def _cross_checks(fields: dict) -> None:
+    """Consistency rules between fields of one document. They never change a value (machine values stay as read);
+    they mark it so a person looks. Seen on the demo FNOL: no claim number printed, so the model took the policy
+    number from the page footer, and string verification passed because that text really is on the cited line."""
+    def norm(f: dict | None) -> str:
+        return re.sub(r"[^0-9a-z]", "", str((f or {}).get("value") or "").lower())
+
+    cn, pn = fields.get("claim_number"), fields.get("policy_number")
+    if cn and pn and norm(cn) and norm(cn) == norm(pn):
+        cn["check"] = {**cn["check"], "status": "conflict",
+                       "note": "Same value as the policy number; the claim number is probably not printed here"}
+        cn["confidence"] = min(cn["confidence"] if cn["confidence"] is not None else 0.3, 0.3)
+        cn["review"] = True
 
 
 def _arith(row: dict) -> dict:
     q, p, t = (g.to_decimal(row.get(k)) for k in ("qty", "unit_price", "total"))
     if q is None or p is None or t is None:
         return {}
-    calc = (q * p).quantize(Decimal("0.01"))
+    calc = money_q(q * p)
     return {"calc": str(calc), "ok": abs(calc - t) <= max(Decimal("0.01"), abs(t) * Decimal("0.001"))}
 
 

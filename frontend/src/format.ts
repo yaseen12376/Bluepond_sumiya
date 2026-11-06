@@ -49,6 +49,7 @@ export function ago(v: string | null | undefined): string {
   if (!v) return "";
   const d = new Date(v.endsWith("Z") || v.includes("+") ? v : `${v}Z`);
   const s = Math.round((Date.now() - d.getTime()) / 1000);
+  if (s < 45) return "just now";
   if (s < 60) return `${s}s ago`;
   if (s < 3600) return `${Math.round(s / 60)}m ago`;
   if (s < 86400) return `${Math.round(s / 3600)}h ago`;

@@ -1,10 +1,11 @@
 """Isolated copy of the app for UI checks and model runs, without touching the real database or the real password.
 
-    .venv/Scripts/python scripts/sandbox.py [--port 8002] [--fresh]
+    .venv/Scripts/python scripts/sandbox.py [--port 8002] [--fresh] [--name sandbox] [--seed-from <name>]
 
-- First run (or --fresh) copies data/app.db and storage/ into data/sandbox/ (git-ignored).
+- First run (or --fresh) copies data/app.db and storage/ into data/<name>/ (git-ignored; default name "sandbox").
+  `--seed-from sandbox` copies another sandbox instead of the real database (keeps photos already processed there).
 - Demo users in the COPY get the test-suite password from tests/conftest.py (never read from .env).
-- Sessions are signed with a random key kept in data/sandbox/, so its cookies are worthless on the real server.
+- Sessions are signed with a random key kept in data/<name>/, so its cookies are worthless on the real server.
 - Serve and open it on http://127.0.0.1:<port> (not localhost) so its cookie never collides with the real app's.
 - RUN_JOBS is on: uploads are processed by the local models, one GPU job at a time.
 """
@@ -17,17 +18,26 @@ import sys
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[1]
-COPY = BACKEND / "data" / "sandbox"
+
+
+def _arg(flag: str, default: str | None = None) -> str | None:
+    return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv else default
+
+
+COPY = BACKEND / "data" / _arg("--name", "sandbox")
+SEED = _arg("--seed-from")
+SRC_DB, SRC_STORE = ((BACKEND / "data" / SEED / "app.db", BACKEND / "data" / SEED / "storage") if SEED
+                     else (BACKEND / "data" / "app.db", BACKEND / "storage"))
 
 if "--fresh" in sys.argv and COPY.exists():
     shutil.rmtree(COPY)
 if not (COPY / "app.db").exists():
     COPY.mkdir(parents=True, exist_ok=True)
-    src, dst = sqlite3.connect(BACKEND / "data" / "app.db"), sqlite3.connect(COPY / "app.db")
-    src.backup(dst)  # consistent copy even while the real server has the WAL database open
+    src, dst = sqlite3.connect(SRC_DB), sqlite3.connect(COPY / "app.db")
+    src.backup(dst)  # consistent copy even while another server has the WAL database open
     dst.close()
     src.close()
-    shutil.copytree(BACKEND / "storage", COPY / "storage", dirs_exist_ok=True)
+    shutil.copytree(SRC_STORE, COPY / "storage", dirs_exist_ok=True)
 
 key = COPY / "session_key.txt"
 if not key.exists():

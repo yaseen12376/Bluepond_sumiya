@@ -1,0 +1,282 @@
+"""Final claim report (PDF) and claim pack (ZIP) for closure (PRD 5.9, AC-053).
+
+The report states the decisions people made and the calculation they approved; the pack adds the full record behind
+them: documents with their hashes, AI outputs with sources, corrections, decisions, findings, calculations,
+approvals, payments and the append-only audit trail. Files are written once under storage/reports/<claim> and their
+sha256 goes into the audit event that records them.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import json
+import zipfile
+from decimal import Decimal
+from pathlib import Path
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import LETTER
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import inch
+from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.db import now
+from app.models import (STAGES, AIOutput, Approval, AuditEvent, Calculation, Claim, Correction, Decision, Finding, Payment, User)
+from app.services import storage
+
+INK = colors.HexColor("#0f1b2d")
+MUTED = colors.HexColor("#5b6678")
+RULE = colors.HexColor("#d9dee7")
+TINT = colors.HexColor("#f3f5f9")
+LABELS = dict(STAGES)
+STATUS = {"confirmed": "Confirmed", "dismissed": "Dismissed", "waived": "Waived", "resolved": "Resolved", "open": "Open"}
+
+
+def report_dir(claim_id: str) -> Path:
+    p = settings.storage_dir / "reports" / claim_id
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def sha256(p: Path) -> str:
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def rel(p: Path) -> str:
+    return p.relative_to(settings.storage_dir).as_posix()
+
+
+def money(v) -> str:
+    if v in (None, ""):
+        return "-"
+    d = Decimal(str(v))
+    return ("-" if d < 0 else "") + f"{abs(d):,.2f}"
+
+
+def _styles():
+    ss = getSampleStyleSheet()
+    base = ParagraphStyle("b", parent=ss["Normal"], fontName="Helvetica", fontSize=8.6, leading=11.4, textColor=INK)
+    return {
+        "title": ParagraphStyle("t", parent=base, fontName="Helvetica-Bold", fontSize=17, leading=21, spaceAfter=2),
+        "sub": ParagraphStyle("s", parent=base, textColor=MUTED, fontSize=8.6),
+        "h": ParagraphStyle("h", parent=base, fontName="Helvetica-Bold", fontSize=10.5, leading=14, spaceBefore=12, spaceAfter=5),
+        "b": base, "small": ParagraphStyle("sm", parent=base, fontSize=7.4, leading=9.6, textColor=MUTED),
+        "cell": ParagraphStyle("c", parent=base, fontSize=7.8, leading=10),
+        "cellb": ParagraphStyle("cb", parent=base, fontName="Helvetica-Bold", fontSize=7.8, leading=10),
+    }
+
+
+def _table(rows: list[list], widths: list[float], st: dict, money_cols: tuple[int, ...] = (), bold_last: bool = False) -> Table:
+    data = [[Paragraph(str(c), st["cellb"] if r == 0 else st["cell"]) if not isinstance(c, Paragraph) else c
+             for c in row] for r, row in enumerate(rows)]
+    t = Table(data, colWidths=widths, repeatRows=1)
+    style = [("LINEBELOW", (0, 0), (-1, 0), 0.6, INK), ("LINEBELOW", (0, 1), (-1, -1), 0.3, RULE),
+             ("VALIGN", (0, 0), (-1, -1), "TOP"), ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+             ("LEFTPADDING", (0, 0), (-1, -1), 4), ("RIGHTPADDING", (0, 0), (-1, -1), 4)]
+    for c in money_cols:
+        style.append(("ALIGN", (c, 0), (c, -1), "RIGHT"))
+    if bold_last:
+        style += [("BACKGROUND", (0, -1), (-1, -1), TINT), ("LINEABOVE", (0, -1), (-1, -1), 0.6, INK)]
+    t.setStyle(TableStyle(style))
+    return t
+
+
+def _right(text: str, st: dict, bold: bool = False) -> Paragraph:
+    return Paragraph(text, ParagraphStyle("r", parent=st["cellb"] if bold else st["cell"], alignment=2))
+
+
+def build_report(db: Session, claim: Claim, view: dict) -> Path:
+    """`view` is the settlement view the screen shows (calculation, approvals, payments, checklist)."""
+    st = _styles()
+    users = {u.id: u for u in db.scalars(select(User))}
+    out = report_dir(claim.id) / f"final_report_{now():%Y%m%d_%H%M%S}.pdf"
+    doc = SimpleDocTemplate(str(out), pagesize=LETTER, leftMargin=0.7 * inch, rightMargin=0.7 * inch, topMargin=0.65 * inch,
+                            bottomMargin=0.7 * inch, title=f"Final claim report {claim.id}", author="Claim review workbench")
+    calc = view.get("calculation") or {}
+    res = calc.get("result") or {}
+    story = [Paragraph(f"Final claim report · {claim.id}", st["title"]),
+             Paragraph(f"{claim.insured_name or ''} · {claim.property_address or ''}", st["sub"]),
+             Paragraph(f"Policy {claim.policy_number or '-'} · {claim.carrier or ''} · loss {claim.loss_date or '-'} "
+                       f"({claim.loss_type or '-'}) · generated {now():%d %b %Y %H:%M} UTC · rule set {settings.ruleset}", st["sub"]),
+             Spacer(1, 8)]
+
+    # settlement derivation
+    story.append(Paragraph("Settlement", st["h"]))
+    if calc:
+        rows = [["#", "Component", "Basis", "Amount", "Running"]]
+        for s in calc.get("steps") or []:
+            if s["op"] == "info":
+                rows.append([s["n"], s["label"], s["basis"], "Included", ""])
+                continue
+            amt = money(s["amount"])
+            rows.append([s["n"], s["label"], s["basis"], ("- " if s["op"] == "-" else "") + amt, money(s["running"])])
+        story.append(_table(rows, [0.3 * inch, 2.2 * inch, 2.6 * inch, 0.95 * inch, 0.95 * inch], st, (3, 4), bold_last=True))
+        story.append(Spacer(1, 4))
+        story.append(Paragraph(f"Recommended net <b>{res.get('currency', 'USD')} {money(res.get('net'))}</b>. Recoverable depreciation "
+                               f"of {money(res.get('recoverable_depreciation_held'))} is held until repairs are documented. "
+                               f"{res.get('method', '')}. Calculation {calc.get('id')} ({calc.get('status')}), "
+                               f"{calc.get('created_at', '')[:16].replace('T', ' ')}.", st["b"]))
+    else:
+        story.append(Paragraph("No settlement calculation was approved for this claim.", st["b"]))
+
+    # approvals
+    story.append(Paragraph("Approvals", st["h"]))
+    chain = calc.get("approvals") or []
+    if chain:
+        rows = [["Level", "Step", "Decision", "By", "When", "Comment", "Authority rule"]]
+        for a in chain:
+            rows.append([a["level"], a["label"], a["status_label"], a.get("by") or "-", (a.get("decided_at") or "")[:16].replace("T", " "),
+                         a.get("comment") or "", a.get("authority_rule") or ""])
+        story.append(_table(rows, [0.4 * inch, 1.05 * inch, 0.7 * inch, 0.95 * inch, 0.85 * inch, 1.5 * inch, 1.55 * inch], st))
+    else:
+        story.append(Paragraph("No approval chain recorded.", st["b"]))
+
+    # payment
+    story.append(Paragraph("Payment", st["h"]))
+    pays = view.get("payments") or []
+    if pays:
+        rows = [["Request", "Payee", "Amount", "Status", "External reference", "Paid on", "Evidence"]]
+        for p in pays:
+            rows.append([p["payment_ref"], p.get("payee") or "-", f"{p.get('currency') or 'USD'} {money(p['amount'])}", p["status_label"],
+                         p.get("external_ref") or "-", p.get("paid_on") or "-", p.get("note") or ""])
+        story.append(_table(rows, [1.05 * inch, 1.1 * inch, 0.95 * inch, 0.75 * inch, 1.05 * inch, 0.7 * inch, 1.4 * inch], st, (2,)))
+    else:
+        story.append(Paragraph(view.get("non_payment_reason") or "No settlement payment recorded.", st["b"]))
+
+    # decisions
+    decs = db.scalars(select(Decision).where(Decision.claim_id == claim.id, Decision.superseded.is_(False))
+                      .order_by(Decision.stage_key, Decision.id)).all()
+    if decs:
+        story.append(Paragraph("Reviewer decisions", st["h"]))
+        rows = [["Stage", "Item", "Decision", "Rationale", "By"]]
+        for d in decs:
+            u = users.get(d.user_id)
+            rows.append([LABELS.get(d.stage_key, d.stage_key), d.subject.split(":", 1)[-1], d.decision.replace("_", " "),
+                         d.rationale or "", u.name if u else d.user_id])
+        story.append(_table(rows, [1.0 * inch, 1.2 * inch, 0.9 * inch, 2.8 * inch, 1.1 * inch], st))
+
+    # exceptions and leakage
+    fs = db.scalars(select(Finding).where(Finding.claim_id == claim.id).order_by(Finding.stage_key, Finding.created_at)).all()
+    money_fs = [f for f in fs if f.stage_key in ("estimate", "financials") and f.amount is not None]
+    if money_fs:
+        story.append(Paragraph("Estimate and invoice variances", st["h"]))
+        rows = [["Stage", "Variance", "Amount", "Status", "Reviewer note"]]
+        for f in money_fs:
+            d = f.disposition or {}
+            rows.append([LABELS.get(f.stage_key, f.stage_key), f.title, money(d.get("amount") or f.amount), STATUS.get(f.status, f.status),
+                         (f"{d.get('by')}: " if d.get("by") and d.get("by") != "system" else "") + (d.get("reason") or "")])
+        story.append(_table(rows, [0.95 * inch, 2.75 * inch, 0.8 * inch, 0.7 * inch, 1.8 * inch], st, (2,)))
+        story.append(Spacer(1, 3))
+        story.append(Paragraph("Variances are potential until a reviewer confirms them; only confirmed estimate variances "
+                               "are deducted in the settlement.", st["small"]))
+    counts: dict[str, int] = {}
+    for f in fs:
+        counts[f.status] = counts.get(f.status, 0) + 1
+    story.append(Paragraph("Exceptions", st["h"]))
+    story.append(Paragraph(", ".join(f"{n} {STATUS.get(k, k).lower()}" for k, n in sorted(counts.items())) or "None raised.", st["b"]))
+
+    # closure checklist
+    chk = (view.get("closure") or {}).get("checklist") or []
+    if chk:
+        story.append(Paragraph("Closure checklist", st["h"]))
+        rows = [["Check", "Result", "Detail"]] + [[c["label"], "Met" if c["ok"] else "Not met", c.get("detail") or ""] for c in chk]
+        story.append(KeepTogether(_table(rows, [2.0 * inch, 0.7 * inch, 4.3 * inch], st)))
+
+    # documents
+    docs = [d for d in claim.documents if d.status != "duplicate"]
+    story.append(Paragraph("Documents on file", st["h"]))
+    rows = [["Document", "Type", "Pages", "SHA-256"]] + [[d.filename, (d.effective_type or "unclassified").replace("_", " "), d.page_count,
+                                                          d.sha256[:20] + "…"] for d in sorted(docs, key=lambda d: d.uploaded_at)]
+    story.append(_table(rows, [2.7 * inch, 1.3 * inch, 0.5 * inch, 2.5 * inch], st))
+    story.append(Spacer(1, 10))
+    story.append(Paragraph("AI proposes, rules validate, people decide. Extracted values cite their source pages; the claim pack "
+                           "holds the full audit trail, corrections and decision history. Photo observations describe "
+                           "visible damage only and authenticity checks are review signals, not conclusions.", st["small"]))
+
+    def footer(canvas, d):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7)
+        canvas.setFillColor(MUTED)
+        canvas.drawString(0.7 * inch, 0.45 * inch, f"{claim.id} · final claim report · {settings.ruleset} · {METHOD_NOTE}")
+        canvas.drawRightString(LETTER[0] - 0.7 * inch, 0.45 * inch, f"Page {d.page}")
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    return out
+
+
+METHOD_NOTE = "Demo methodology, pending carrier approval"
+
+
+def _rows_csv(header: list[str], rows: list[list]) -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(header)
+    w.writerows(rows)
+    return buf.getvalue()
+
+
+def _dump(v) -> str:
+    return json.dumps(v, indent=1, default=str, ensure_ascii=False)
+
+
+def build_pack(db: Session, claim: Claim, view: dict, report_path: Path) -> Path:
+    out = report_dir(claim.id) / f"claim_pack_{claim.id}_{now():%Y%m%d_%H%M%S}.zip"
+    users = {u.id: u.name for u in db.scalars(select(User))}
+    docs = sorted(claim.documents, key=lambda d: d.uploaded_at)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.write(report_path, "final_report.pdf")
+        z.writestr("summary.json", _dump({"claim_id": claim.id, "generated_at": now().isoformat(), "ruleset": settings.ruleset,
+                                          "settlement": view.get("calculation"), "payments": view.get("payments"),
+                                          "closure": view.get("closure"), "report_sha256": sha256(report_path)}))
+        z.writestr("audit_trail.csv", _rows_csv(
+            ["id", "at", "actor", "role", "action", "entity", "entity_id", "reason", "before", "after"],
+            [[a.id, a.at.isoformat(), a.actor_name, a.actor_role, a.action, a.entity, a.entity_id, a.reason or "",
+              _dump(a.before) if a.before is not None else "", _dump(a.after) if a.after is not None else ""]
+             for a in db.scalars(select(AuditEvent).where(AuditEvent.claim_id == claim.id).order_by(AuditEvent.id))]))
+        z.writestr("decisions.json", _dump([{"stage": d.stage_key, "subject": d.subject, "decision": d.decision, "rationale": d.rationale,
+                                             "by": users.get(d.user_id, d.user_id), "superseded": d.superseded, "refs": d.source_refs}
+                                            for d in db.scalars(select(Decision).where(Decision.claim_id == claim.id).order_by(Decision.id))]))
+        z.writestr("findings.json", _dump([{"id": f.id, "stage": f.stage_key, "code": f.code, "severity": f.severity, "title": f.title,
+                                            "detail": f.detail, "amount": f.amount, "status": f.status, "disposition": f.disposition,
+                                            "rule_version": f.rule_version, "refs": f.source_refs}
+                                           for f in db.scalars(select(Finding).where(Finding.claim_id == claim.id).order_by(Finding.created_at))]))
+        calcs = db.scalars(select(Calculation).where(Calculation.claim_id == claim.id).order_by(Calculation.created_at)).all()
+        z.writestr("calculations.json", _dump([{"id": c.id, "status": c.status, "ruleset": c.ruleset, "created_by": users.get(c.created_by),
+                                                "created_at": c.created_at, "inputs": c.inputs, "steps": c.steps, "result": c.result,
+                                                "approvals": [{"level": a.level, "label": a.label, "status": a.status, "by": users.get(a.user_id),
+                                                               "comment": a.comment, "decided_at": a.decided_at, "amount": a.amount,
+                                                               "authority_rule": a.authority_rule}
+                                                              for a in db.scalars(select(Approval).where(Approval.calculation_id == c.id)
+                                                                                  .order_by(Approval.level))]} for c in calcs]))
+        z.writestr("payments.json", _dump([{"id": p.id, "kind": p.kind, "payment_ref": p.payment_ref, "amount": p.amount, "currency": p.currency,
+                                            "payee": p.payee, "status": p.status, "external_ref": p.external_ref, "paid_on": p.paid_on,
+                                            "evidence_document_id": p.evidence_document_id, "note": p.note,
+                                            "recorded_by": users.get(p.recorded_by), "confirmed_by": users.get(p.confirmed_by),
+                                            "created_at": p.created_at, "confirmed_at": p.confirmed_at}
+                                           for p in db.scalars(select(Payment).where(Payment.claim_id == claim.id).order_by(Payment.created_at))]))
+        outs = db.scalars(select(AIOutput).where(AIOutput.claim_id == claim.id).order_by(AIOutput.created_at)).all()
+        z.writestr("ai_outputs.json", _dump([{"id": o.id, "document_id": o.document_id, "stage": o.stage_key, "type": o.output_type,
+                                              "key": o.key, "content": o.content, "confidence": o.confidence, "refs": o.source_refs,
+                                              "model": o.model_metadata, "review_status": o.review_status} for o in outs]))
+        z.writestr("corrections.json", _dump([{"output_id": c.ai_output_id, "entity": c.entity, "field": c.field, "original": c.original_value,
+                                               "corrected": c.corrected_value, "reason": c.reason, "by": users.get(c.user_id),
+                                               "at": c.created_at}
+                                              for c in db.scalars(select(Correction).where(Correction.claim_id == claim.id).order_by(Correction.id))]))
+        manifest = []
+        for d in docs:
+            name = f"documents/{(d.effective_type or 'unclassified')}/{d.id}_{Path(d.filename).name}"
+            try:
+                z.write(storage.abs_path(d.storage_path), name)
+                manifest.append([d.id, d.filename, d.effective_type, d.status, d.sha256, d.page_count, name])
+            except (OSError, ValueError):
+                manifest.append([d.id, d.filename, d.effective_type, d.status, d.sha256, d.page_count, "missing from storage"])
+        z.writestr("documents/manifest.csv", _rows_csv(["id", "filename", "type", "status", "sha256", "pages", "path"], manifest))
+        z.writestr("README.txt", f"Claim pack for {claim.id}, generated {now():%Y-%m-%d %H:%M} UTC under rule set "
+                                 f"{settings.ruleset}.\nfinal_report.pdf is the closure report. audit_trail.csv is the append-only "
+                                 "event log. Documents are the original uploads; their sha256 is in documents/manifest.csv.\n")
+    return out

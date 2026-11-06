@@ -36,7 +36,7 @@ const AVATAR_TONES = [
 function EvidencePreview() {
   return (
     <div className="relative mt-12 grid max-w-[540px] grid-cols-[1.1fr_1fr] gap-4" aria-hidden>
-      <div className="anim-pop rounded-xl bg-white p-4 text-ink shadow-2xl ring-1 ring-white/20" style={vars({ "--i": 5 })}>
+      <div className="anim-pop rounded-2xl bg-white p-4 text-ink shadow-[0_30px_60px_-20px_rgb(0_0_0/0.6),0_0_0_1px_rgb(255_255_255/0.1)]" style={vars({ "--i": 5 })}>
         <div className="flex items-center justify-between text-[10px] font-semibold tracking-wide text-slate-400 uppercase">
           <span>FNOL · page 1</span>
           <span className="font-mono normal-case">p1:L14</span>
@@ -60,7 +60,7 @@ function EvidencePreview() {
           <ShieldCheck className="size-3.5" /> Found in the cited line
         </div>
       </div>
-      <div className="anim-pop flex flex-col overflow-hidden rounded-xl shadow-2xl ring-1 ring-white/20" style={vars({ "--i": 8 })}>
+      <div className="anim-pop flex flex-col overflow-hidden rounded-2xl shadow-[0_30px_60px_-20px_rgb(0_0_0/0.6),0_0_0_1px_rgb(255_255_255/0.1)]" style={vars({ "--i": 8 })}>
         <svg viewBox="0 0 200 140" className="block w-full flex-1 bg-[#e6ddcf]">
           <defs>
             <radialGradient id="lp-stain" cx="50%" cy="45%" r="55%">
@@ -127,57 +127,72 @@ export default function Login() {
 
   return (
     <div className="flex min-h-full bg-paper">
-      <section className="grain relative hidden w-[54%] max-w-[880px] overflow-hidden bg-navy-950 text-white lg:flex">
+      <section className="midnight grain relative hidden w-[54%] max-w-[880px] overflow-hidden text-white lg:flex">
         <div
           aria-hidden
-          className="absolute inset-0 bg-[radial-gradient(110%_70%_at_85%_0%,rgb(37_99_235/0.32),transparent_60%),radial-gradient(80%_60%_at_0%_100%,rgb(29_79_216/0.22),transparent_65%)]"
+          className="absolute inset-0 bg-[radial-gradient(70%_55%_at_92%_8%,rgb(74_118_246/0.30),transparent_62%),radial-gradient(60%_50%_at_0%_100%,rgb(56_189_248/0.10),transparent_70%)]"
         />
-        <svg
-          aria-hidden
-          className="wave-drift pointer-events-none absolute bottom-0 left-0 h-56 w-[200%] opacity-25"
-          viewBox="0 0 1600 220"
-          preserveAspectRatio="none"
-        >
-          <path d="M0 120 C 200 60, 600 180, 800 120 C 1000 60, 1400 180, 1600 120" fill="none" stroke="#93c5fd" strokeWidth="2" />
-          <path d="M0 160 C 200 110, 600 210, 800 160 C 1000 110, 1400 210, 1600 160" fill="none" stroke="#60a5fa" strokeWidth="1.5" />
-          <path d="M0 196 C 200 160, 600 232, 800 196 C 1000 160, 1400 232, 1600 196" fill="none" stroke="#3b82f6" strokeWidth="1" />
+        {/* Pond ripples: the logo's water, spreading slowly across the panel */}
+        <svg aria-hidden className="pointer-events-none absolute -right-[18%] -bottom-[30%] size-[min(78vw,980px)] text-brand-300" viewBox="0 0 400 400">
+          {[0, 1, 2, 3].map((k) => (
+            <circle
+              key={k}
+              className="ripple-ring"
+              cx="200"
+              cy="200"
+              r="190"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={0.9 - k * 0.12}
+              style={{ animationDelay: `${k * 2.25}s` }}
+            />
+          ))}
+          <circle cx="200" cy="200" r="70" fill="none" stroke="currentColor" strokeOpacity=".10" />
+          <circle cx="200" cy="200" r="120" fill="none" stroke="currentColor" strokeOpacity=".07" />
         </svg>
         <div className="relative z-10 flex flex-1 flex-col justify-between p-12 xl:p-14">
-          <Logo />
+          <Logo animate live size={34} />
           <div>
-            <p className="reveal mb-5 text-sm font-medium text-brand-200" style={vars({ "--i": 0 })}>
-              Property Claim Review &amp; Settlement
+            <p
+              className="reveal mb-6 inline-flex items-center gap-2 rounded-full bg-white/[0.06] px-3 py-1 text-[12.5px] font-medium text-brand-200 ring-1 ring-white/10 ring-inset"
+              style={vars({ "--i": 0 })}
+            >
+              <span className="live-dot text-emerald-400" /> Property Claim Review &amp; Settlement
             </p>
-            <h1 className="font-display text-[clamp(3rem,5.4vw,5.4rem)] leading-[0.92] font-semibold tracking-[-0.035em]">
+            <h1 className="font-display text-[clamp(3rem,5.2vw,5.2rem)] leading-[0.95] font-semibold tracking-[-0.045em]">
               <span className="reveal block" style={vars({ "--i": 1 })}>
                 Every claim,
               </span>
-              <span className="reveal relative inline-block" style={vars({ "--i": 3 })}>
-                evidenced.
+              <span className="reveal relative inline-block pr-2" style={vars({ "--i": 3 })}>
                 <span
                   aria-hidden
-                  className="anim-grow-x absolute right-[0.35em] -bottom-[0.06em] left-0 h-[0.13em] -rotate-1 rounded-full bg-marker"
+                  className="anim-grow-x absolute right-[0.3em] bottom-[0.06em] left-0 h-[0.16em] -rotate-1 rounded-full bg-marker/90"
                   style={vars({ "--i": 7 })}
                 />
+                <span className="serif-accent relative text-[1.12em] leading-none tracking-[-0.02em] text-white">evidenced.</span>
               </span>
             </h1>
-            <p className="reveal mt-7 max-w-md text-[15px] leading-relaxed text-slate-300" style={vars({ "--i": 5 })}>
+            <p className="reveal mt-7 max-w-md text-[15px] leading-relaxed text-pretty text-slate-300" style={vars({ "--i": 5 })}>
               Local vision models read the file and mark the damage. Rules check the numbers. You make the call, and every figure links
               back to the page it came from.
             </p>
             <EvidencePreview />
           </div>
-          <div className="flex items-end justify-between gap-6 text-[11px] text-slate-400">
-            <span>Models run on this machine. Claim files never leave it.</span>
-            <span className="shrink-0">Build 1 · Nov 2026</span>
+          <div className="flex items-end justify-between gap-6 text-[11.5px] text-slate-400">
+            <span className="inline-flex items-center gap-2">
+              <ShieldCheck className="size-3.5 text-emerald-400" /> Models run on this machine. Claim files never leave it.
+            </span>
+            <span className="shrink-0 font-mono text-[11px] text-slate-500">Build 2 · Nov 2026</span>
           </div>
         </div>
       </section>
 
       <main className="flex flex-1 items-center justify-center px-5 py-10 sm:px-10">
         <div className="w-full max-w-[400px]">
-          <Logo dark className="mb-10 lg:hidden" />
-          <h2 className="font-display text-[32px] leading-tight font-semibold text-ink">Sign in</h2>
+          <Logo dark animate className="mb-10 lg:hidden" />
+          <h2 className="font-display text-[34px] leading-tight font-semibold text-ink">
+            Welcome <span className="serif-accent font-normal text-brand-700">back</span>
+          </h2>
           <p className="mt-1.5 text-sm text-slate-500">Pick a demo account to work as that role.</p>
 
           <div className="mt-6">
@@ -198,15 +213,19 @@ export default function Login() {
                       setUsername(u.username);
                       pw.current?.focus();
                     }}
+                    aria-label={`Sign in as ${u.name}, ${u.role_label}`}
+                    aria-pressed={username === u.username}
                     style={vars({ "--i": i })}
                     className={cx(
-                      "reveal press flex items-center gap-2.5 rounded-xl bg-white p-2.5 text-left ring-1 hover:ring-brand-300",
-                      username === u.username ? "ring-2 ring-brand-500" : "ring-slate-200",
+                      "reveal press flex items-center gap-2.5 rounded-xl bg-white p-2.5 text-left transition-shadow duration-200",
+                      username === u.username
+                        ? "shadow-[0_0_0_2px_var(--color-brand-500),0_8px_20px_-12px_rgb(51_92_229/0.6)]"
+                        : "shadow-[0_0_0_1px_rgb(10_18_48/0.08),0_1px_2px_rgb(10_18_48/0.04)] hover:shadow-[0_0_0_1px_var(--color-brand-300),0_8px_18px_-12px_rgb(10_18_48/0.35)]",
                     )}
                   >
                     <span
                       className={cx(
-                        "grid size-8 shrink-0 place-items-center rounded-full bg-gradient-to-br text-[11px] font-semibold text-white",
+                        "grid size-8 shrink-0 place-items-center rounded-[10px] bg-gradient-to-br text-[11px] font-semibold text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]",
                         AVATAR_TONES[i % AVATAR_TONES.length],
                       )}
                     >

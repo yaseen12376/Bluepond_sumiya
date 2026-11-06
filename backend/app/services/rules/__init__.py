@@ -10,7 +10,12 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import now
-from app.models import Finding
+from app.models import OPEN_FINDING, Finding
+
+
+def finding_id(claim_id: str, code: str, key: str = "") -> str:
+    """Stable id of the finding a rule raises for (claim, code, key); screens use it to join flags to dispositions."""
+    return "FND-" + hashlib.sha1(f"{claim_id}:{code}:{key}".encode()).hexdigest()[:12].upper()
 
 
 class FindingSink:
@@ -20,7 +25,7 @@ class FindingSink:
     def add(self, stage: str, code: str, title: str, *, severity: str = "medium", category: str | None = None,
             detail: str | None = None, refs: list | None = None, data: dict | None = None, amount=None, key: str = "",
             origin: str = "rule") -> Finding:
-        fid = "FND-" + hashlib.sha1(f"{self.claim_id}:{code}:{key}".encode()).hexdigest()[:12].upper()
+        fid = finding_id(self.claim_id, code, key)
         self.seen.add(fid)
         f = self.db.get(Finding, fid)
         if f is None:
@@ -34,7 +39,7 @@ class FindingSink:
         return f
 
     def close_unseen(self, codes_prefix: tuple[str, ...] | None = None) -> None:
-        q = select(Finding).where(Finding.claim_id == self.claim_id, Finding.origin == "rule", Finding.status == "open")
+        q = select(Finding).where(Finding.claim_id == self.claim_id, Finding.origin == "rule", Finding.status.in_(OPEN_FINDING))
         for f in self.db.scalars(q):
             if f.id not in self.seen and (codes_prefix is None or f.code.startswith(codes_prefix)):
                 f.status = "resolved"
@@ -49,9 +54,11 @@ def run_all(db: Session, claim_id: str) -> int:
     for mod in ("adjuster", "coverage", "estimate", "financial"):
         try:
             m = __import__(f"app.services.rules.{mod}", fromlist=["run"])
-        except ModuleNotFoundError:
+        except ModuleNotFoundError as e:
+            if e.name != f"app.services.rules.{mod}":  # a broken import inside a rule module must not pass silently
+                raise
             continue
         m.run(db, claim_id, sink)
     sink.close_unseen()
     db.flush()
-    return len(db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status == "open")).all())
+    return len(db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status.in_(OPEN_FINDING))).all())

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { Suspense, useState, type ReactNode } from "react";
 import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ChevronRight, CloudUpload, FileSearch, Lock, Send, Sparkles } from "lucide-react";
@@ -20,6 +20,7 @@ import {
   cx,
   Drawer,
   Empty,
+  ErrorBoundary,
   ErrorBox,
   errText,
   Modal,
@@ -31,6 +32,7 @@ import {
   Tabs,
   toast,
   TONE_HEX,
+  Loading,
 } from "../../components/ui";
 
 export type ClaimCtx = { claim: ClaimDetail };
@@ -301,7 +303,11 @@ export default function ClaimLayout() {
         />
 
         <div key={rest || "overview"} className="page-enter">
-          <Outlet context={{ claim: c } satisfies ClaimCtx} />
+          <ErrorBoundary>
+            <Suspense fallback={<Loading />}>
+              <Outlet context={{ claim: c } satisfies ClaimCtx} />
+            </Suspense>
+          </ErrorBoundary>
         </div>
       </div>
 

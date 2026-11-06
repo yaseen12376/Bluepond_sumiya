@@ -370,3 +370,84 @@ Under `frontend/src/pages/`, plus `claim/`:
 - https://www.repairerdrivennews.com/2019/05/28/tractable-shares-lessons-from-photo-estimate-a-i-use/
 - https://www.nachi.org/hail-damage-part12-39.htm
 - https://reactrouter.com/api/declarative-routers/BrowserRouter.md
+
+## 11. Log of work after this handoff was written (uncommitted, on top of `90bdd8c`)
+
+Newest entries are at the bottom. If the session ended mid-step, the last entry says where it stopped.
+
+**1. Photo-v2 checked on all 6 demo photos** (sandbox, qwen3.5:4b, about 30–55 s per photo):
+- Boxes land on the damage in all 6. The ceiling stain is now `water_staining`; there were no same-type repeats.
+- **Problem found:** the model sometimes puts several damage types on one identical box. The flooded storage-room photo had 4 types on one box: standing water 0.9, staining 0.7, missing material 0.7, microbial 0.4.
+- **Fix in `app/vision/tasks/photo.py` (`POSTPROCESS_VERSION="merge-v2"`, stored in meta as `postprocess`):** observations with the same component on a near-identical box (IoU ≥ 0.85) fold into the most confident label. The other labels go into `also: [{damage_type, severity, description, confidence}]`.
+- **UI:** `PhotoViewer` shows "Also consistent with: …", and the guardrail note now says "N overlapping observations were merged into the ones shown".
+- **Test:** `test_photo_labels_on_one_spot_are_folded`. 6 of 6 tests pass. The UI build is clean.
+- **Tip:** to review boxes quickly, draw them onto one contact sheet from the sandbox DB (`ai_outputs` rows with `output_type='image_observation'`, bbox as 0–1 fractions). That beats clicking through the viewer.
+
+**2. Sandbox moved into the repo.**
+- The sandbox the previous session built lived in its scratchpad. It now lives at `backend/data/sandbox/`, which is git-ignored, and contains the 6 processed photos.
+- Start it with `preview_start claims-sandbox`.
+- `scripts/sandbox_photos.py --rerun` re-runs every photo after a prompt or merge change. All 6 were re-run with merge-v2.
+
+**3. Screens checked at 1440:**
+- `DocumentView`: page viewer, field click → highlight, find (11 hits for "Water", jumps pages, rail markers). All good.
+- Photos page: good.
+- Initial Review: renders, with a sticky sign-off bar.
+
+**4. Extraction bug found and guarded.**
+- **The bug:** the demo FNOL prints no claim number. The model took the policy number from the page footer ("Property Loss Notice - PN-456721 | Page 1"), and verification passed because that text really is on the cited line.
+- **The guard:** `app/vision/tasks/extract.py::_cross_checks`. When the claim number equals the policy number, the field gets check status `conflict` with a note, confidence capped at 0.3, and `review=True`. The value is never changed.
+- **UI:** `CHECK_TEXT.conflict` added in `components/ui.tsx`.
+- **Test:** `test_claim_number_equal_to_policy_number_is_flagged`. 7 of 7 tests pass.
+- **Not done yet:** already-stored outputs only change after re-extraction. Reprocess the FNOL on the sandbox or the real DB to see it.
+
+**5. Queued polish done:**
+- **Code splitting:** every page is `React.lazy`, with `Suspense` at the two outlets (`Layout`, `ClaimLayout`). The main JS went from 524 kB to 358 kB (113 kB gzipped), and Vite no longer warns.
+- **Documents grid:** `xl:grid-cols-4`.
+- **Login chips:** `aria-label` ("Sign in as …") and `aria-pressed`.
+- **SPA route:** answers `HEAD`, and a missing file with an extension (`/favicon.ico`) now returns 404 instead of `index.html`. Test: `test_spa_fallback`. 8 of 8 tests pass.
+
+**6. Reproducible model calls.**
+- Every Ollama call now sends `seed` (`MODEL_SEED`, default 42) with temperature 0.1. Both values are recorded in the call meta.
+- Before this, re-running a photo gave different labels each time: ceiling_water_damage came back once as staining plus saturated, once as staining plus microbial.
+- **merge-v2 on the re-run:** ceiling_water_damage gave 1 box (staining, also microbial); mammoth gave delamination with saturated folded in. The sandbox server was started before the seed change; restart it to pick the seed up.
+
+**7. Garbled money values are cleaned, and the raw text is kept.**
+- **The bug:** qwen3.5:9b extracted the policy limits as "She3500000.00" and "She25000.00" (a misread currency sign). Verification still passed, because `to_decimal` strips non-digits, so the bad text reached the UI as a verified value.
+- **The fix:**
+  - `grounding.canonical(value, kind, check)`: a verified or relocated money value is stored as plain `"3500000.00"`.
+  - `extract._check_field` stores that canonical `value` and keeps the model's text in `raw_value` (only when the two differ).
+  - `facts.output_view` canonicalises on read too, so outputs stored before the fix display clean values without re-extraction. It exposes `raw_value`.
+- The machine value is not overwritten: the raw text stays on the output, and only the display form is normalised.
+- **Test:** `test_garbled_money_symbol_is_canonicalised`. 9 of 9 tests pass.
+
+**8. Build #2 backend: Adjuster and Coverage rules, endpoints, decisions.**
+- **Schema** (`app/vision/schemas.py`): new adjuster fields `inspection_method`, `loss_location`, `date_of_loss`, `damage_scope`, `pre_existing`, `further_investigation`, `recommended_scope` and `assumptions`. `notes` was replaced by `further_investigation`. The `damage_items` table gained `damage_type` and `measured`.
+  - Don't name a field `limitations`: `kind_of` would read the word "limit" in it as money.
+  - The adjuster report must be re-extracted before these fields exist in a DB (reprocess the document).
+  - `seed/out/CLM-78452/ground_truth.json` was regenerated with the new adjuster fields; the PDFs were not rebuilt.
+- **`app/services/rules/adjuster.py`** (ADJ-01..07):
+  - `compare_cause`, `compare_scope`, `compare_location`, `compare_circumstances`. Outcomes: match, expanded, missing, contradiction, unclear, unavailable (AC-032). Every outcome carries both the FNOL refs and the adjuster refs.
+  - Scope uses a shared component vocabulary (`VOCAB`). On the demo it reports Expanded: baseboards (DMG-04) and POS terminals (DMG-06).
+  - `reserve_review` uses Decimal: variance against the FNOL reported amount and against the latest estimate RCV, with a ±10 % band (RS-DEMO-1).
+  - Pre-existing flag: the item's own text, or the `pre_existing` field plus matching component and location (AC-034, not excluded).
+  - Suggested photo matches by component.
+  - Evidence gaps: adjuster photo ids P-xx not in the file, items without photos, further investigation, areas not inspected.
+  - Findings: `ADJ.*`.
+- **`app/services/rules/coverage.py`** (COV-01..07):
+  - Category per damage item: building, contents, split or none.
+  - Proposed status: covered, not_covered, needs_review or not_applicable, with a rationale and refs to the cause, the policy limit field and the clause rows.
+  - Extra rows: possible microbial growth from photos (FM-02 sub-limit, needs review), emergency mitigation (WD-01), and business income (not purchased, not applicable).
+  - Clause review groups clause rows by ref and assigns a type and a relevance (supports, applies, potential or not_indicated).
+  - Findings: `COV.mold_sublimit` and `COV.unmapped_items`.
+- **`app/api/stages.py`**:
+  - `GET /api/claims/{id}/adjuster` and `GET /api/claims/{id}/coverage`.
+  - `POST /api/claims/{id}/decisions` with `{stage, subject, decision, rationale}`. Subjects are `item:DMG-01`, `photo:microbial`, `expense:mitigation` and `policy:business_income`.
+  - Coverage decisions require a rationale. The previous decision is superseded, never edited. Each decision writes an audit event `decision.recorded`, whose `after.proposal` holds the rule proposal at that time. `decision: "clear"` withdraws a decision.
+- **`rules.run_all`** now re-raises import errors raised inside a rule module. It still skips modules that don't exist yet (estimate, financial).
+- **Dry run on the sandbox data:**
+  - Cause: Matches. Scope: Expanded.
+  - Location and date show "Not available" until the adjuster report is re-extracted.
+  - Reserve: 170,000 vs reported 185,000 (−8.1 %) and vs estimate v2 RCV 182,400 (−6.8 %), both within the band.
+  - Coverage: 8 items covered (WD-01), photo microbial needs review, business income not applicable.
+  - DMG-08 shows as pre-existing only after re-extraction.
+- **Tests:** `tests/test_build2.py`. 15 of 15 tests pass.

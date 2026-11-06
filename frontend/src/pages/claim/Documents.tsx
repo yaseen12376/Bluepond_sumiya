@@ -226,7 +226,7 @@ export default function Documents() {
         )}
 
         {docs.isPending ? (
-          <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+          <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {Array.from({ length: 4 }, (_, i) => (
               <Skeleton key={i} className="h-64" />
             ))}
@@ -240,7 +240,7 @@ export default function Documents() {
             {all.length ? "Try another name or type." : "Drop the FNOL, policy, adjuster report, estimates, invoices and photos above."}
           </Empty>
         ) : view === "grid" ? (
-          <ul className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+          <ul className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {list.map((d, i) => {
               const busy = BUSY.has(d.status);
               return (

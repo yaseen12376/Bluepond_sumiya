@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.common import STATUS_LABELS, claim_card, exposure, get_claim, j
 from app.db import get_db, now
-from app.models import STAGES, AIOutput, AuditEvent, Claim, Finding, Job, User
+from app.models import OPEN_FINDING, STAGES, AIOutput, AuditEvent, Claim, Finding, Job, User
 from app.services import audit, workflow
 from app.services.auth import STAGE_PERM, can, current_user, require
 
@@ -24,7 +24,7 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(current_user))
     users = {u.id: u for u in db.scalars(select(User))}
     cards = [claim_card(db, c, users) for c in claims]
     open_ = [c for c in cards if c["status"] not in ("closed", "settled")]
-    leak = db.scalar(select(func.count()).select_from(Finding).where(Finding.status == "open", Finding.category.in_(
+    leak = db.scalar(select(func.count()).select_from(Finding).where(Finding.status.in_(OPEN_FINDING), Finding.category.in_(
         ("quantity", "price", "duplicate", "scope"))))
     by_status: dict[str, int] = {}
     for c in cards:
@@ -101,7 +101,7 @@ def get_claim_detail(claim_id: str, db: Session = Depends(get_db), user: User = 
         AIOutput.claim_id == claim_id, AIOutput.needs_review.is_(True), AIOutput.review_status == "unreviewed")
         .group_by(AIOutput.stage_key)).all())
     findings = {}
-    for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status == "open")):
+    for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status.in_(OPEN_FINDING))):
         findings.setdefault(f.stage_key, []).append(f.severity)
     stages = [{"key": s.key, "seq": s.seq, "label": LABELS[s.key], "status": s.status, "note": s.note,
                "started_at": j(s.started_at), "completed_at": j(s.completed_at),
@@ -170,8 +170,14 @@ def complete_stage(claim_id: str, key: str, body: StageAction, db: Session = Dep
         raise HTTPException(404, "Unknown stage")
     if not can(user, STAGE_PERM[key]):
         raise HTTPException(403, "Your role cannot sign off this stage")
+    if c.locked:
+        raise HTTPException(423, "Claim is closed and locked")
+    if key == "closure":
+        raise HTTPException(409, "Close the claim from the closure checklist")
+    if key == "settlement":
+        raise HTTPException(409, "The settlement stage completes on final approval of the recommendation")
     s = next(s for s in c.stages if s.key == key)
-    blockers = db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == key, Finding.status == "open",
+    blockers = db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == key, Finding.status.in_(OPEN_FINDING),
                                                 Finding.severity == "blocker")).all()
     pending = db.scalar(select(func.count()).select_from(AIOutput).where(
         AIOutput.claim_id == claim_id, AIOutput.stage_key == key, AIOutput.needs_review.is_(True), AIOutput.review_status == "unreviewed"))
@@ -236,8 +242,13 @@ def findings(claim_id: str, stage: str | None = None, db: Session = Depends(get_
     return [finding_view(f) for f in db.scalars(q.order_by(Finding.created_at))]
 
 
+def c_locked(db: Session, claim_id: str) -> bool:
+    c = db.get(Claim, claim_id)
+    return bool(c and c.locked)
+
+
 class Disposition(BaseModel):
-    status: str  # confirmed | dismissed | waived | open
+    status: str  # confirmed | dismissed | waived | evidence_requested | open
     reason: str
     amount: Decimal | None = None
 
@@ -249,7 +260,9 @@ def disposition(finding_id: str, body: Disposition, db: Session = Depends(get_db
         raise HTTPException(404, "Finding not found")
     if not can(user, STAGE_PERM.get(f.stage_key, "admin.manage")):
         raise HTTPException(403, "Your role cannot disposition this item")
-    if body.status not in ("confirmed", "dismissed", "waived", "open"):
+    if c_locked(db, f.claim_id):
+        raise HTTPException(423, "Claim is closed and locked")
+    if body.status not in ("confirmed", "dismissed", "waived", "evidence_requested", "open"):
         raise HTTPException(400, "Bad status")
     if len(body.reason.strip()) < 3:
         raise HTTPException(400, "A reason is required")

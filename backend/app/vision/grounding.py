@@ -46,6 +46,17 @@ def norm(s: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", str(s).lower()).split())
 
 
+def canonical(value, kind: str, chk: dict):
+    """Display form of a verified value. Small VLMs sometimes garble the symbols around a correct number
+    (qwen3.5:9b wrote "She3500000.00" for "$3,500,000.00"); the digits were checked against the page, so the
+    canonical form comes from them. Callers keep the raw model text next to it, so nothing is overwritten."""
+    if kind == "money" and value is not None and (chk or {}).get("status") in ("verified", "relocated"):
+        d = to_decimal(value)
+        if d is not None:
+            return f"{d:.2f}"
+    return value
+
+
 def to_decimal(s) -> Decimal | None:
     if s is None:
         return None

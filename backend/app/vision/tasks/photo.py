@@ -82,16 +82,30 @@ def _iou(a: list[float] | None, b: list[float] | None) -> float:
     return inter / union if union > 0 else 0.0
 
 
+SAME_SPOT = 0.85  # boxes this alike mark one spot, whatever labels the model attached to it
+POSTPROCESS_VERSION = "merge-v2"
+
+
 def _dedupe(obs: list[dict]) -> tuple[list[dict], int]:
-    """Merge repeated observations: same component and damage type over (nearly) the same area.
-    Small VLMs often emit the same finding several times; keeping the first is deterministic and loses nothing."""
+    """Merge what small VLMs repeat, deterministically and without losing anything:
+    1. same component and damage type over nearly the same area -> keep the first;
+    2. same component on (almost) the identical box with different damage types -> the model is hedging about one
+       spot: keep its most confident label and attach the rest as `also`, so the viewer shows one box, not a stack."""
     kept: list[dict] = []
     for o in obs:
         same = next((k for k in kept if k["component"] == o["component"] and k["damage_type"] == o["damage_type"] and (
             _iou(k["bbox"], o["bbox"]) >= 0.6 or (not k["bbox"] and not o["bbox"] and k["description"] == o["description"]))), None)
         if same is None:
             kept.append(o)
-    return kept, len(obs) - len(kept)
+    spots: list[tuple[int, dict]] = []
+    for i, o in sorted(enumerate(kept), key=lambda t: -(t[1].get("confidence") or 0.0)):  # stable: ties keep model order
+        spot = next((g for _, g in spots if g["component"] == o["component"] and _iou(g["bbox"], o["bbox"]) >= SAME_SPOT), None)
+        if spot is None:
+            spots.append((i, {**o, "also": []}))
+        else:
+            spot["also"].append({k: o[k] for k in ("damage_type", "severity", "description", "confidence")})
+    out = [g for _, g in sorted(spots, key=lambda t: t[0])]
+    return out, len(obs) - len(out)
 
 
 def analyze_photo(image: bytes, model: str | None = None, max_side: int = 1024) -> dict:
@@ -115,7 +129,8 @@ def analyze_photo(image: bytes, model: str | None = None, max_side: int = 1024) 
                     "model_confidence": o.get("confidence"),
                     "confidence": MODEL_CONF.get(o.get("confidence"), 0.6) * (1.0 if o.get("box_2d") else 0.8)})
     obs, merged = _dedupe(obs)
-    meta.update({"prompt_version": PROMPT_VERSION, "box_format": fmt, "sent_size": [w, h], "merged_duplicates": merged})
+    meta.update({"prompt_version": PROMPT_VERSION, "postprocess": POSTPROCESS_VERSION, "box_format": fmt, "sent_size": [w, h],
+                 "merged_duplicates": merged})
     return {"is_damage_photo": bool(out.get("is_damage_photo")), "area": out.get("area", ""),
             "image_quality": out.get("image_quality"), "observations": obs, "merged_duplicates": merged,
             "limitations": [l for l in (out.get("limitations") or []) if l],

@@ -139,7 +139,7 @@ def extract_job(db: Session, job: Job) -> None:
                             content={"table": tname, "row": row["row"], "doc_type": dt,
                                      "cells": {c: v["value"] for c, v in row["cells"].items()},
                                      "cell_checks": {c: v["check"]["status"] for c, v in row["cells"].items()},
-                                     "arith": row["arith"]},
+                                     "arith": row["arith"], "method": row.get("method", "model")},
                             source_refs=[{"document_id": doc.id, **ref} for ref in row["refs"]],
                             confidence=row["confidence"], model_metadata=meta, needs_review=row["review"]))
     s = r["summary"]

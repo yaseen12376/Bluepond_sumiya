@@ -4,6 +4,7 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.vision.grounding import canonical
 from app.models import AIOutput, Correction, Document, User
 from app.vision.schemas import FIELDS
 
@@ -32,12 +33,14 @@ def refs_of(o: AIOutput) -> list[dict]:
 def output_view(o: AIOutput, doc: Document | None, corr: list[Correction], users: dict[str, User]) -> dict:
     last = corr[-1] if corr else None
     c = o.content or {}
-    machine = c.get("value")
+    raw = c.get("raw_value") or c.get("value")
+    machine = canonical(c.get("value"), c.get("kind") or "", c.get("check") or {})  # also cleans outputs stored before
     refs = refs_of(o)
     return {
         "output_id": o.id, "key": o.key, "document_id": o.document_id, "document_name": doc.filename if doc else None,
         "page": refs[0]["page"] if refs else None, "refs": refs,
-        "machine_value": machine, "corrected_value": last.corrected_value if last else None,
+        "machine_value": machine, "raw_value": raw if raw != machine else None,
+        "corrected_value": last.corrected_value if last else None,
         "value": last.corrected_value if last else machine,
         "confidence": o.confidence, "check": c.get("check", {}), "kind": c.get("kind"),
         "needs_review": o.needs_review and o.review_status == "unreviewed", "review_status": o.review_status,
@@ -73,6 +76,15 @@ def fields(db: Session, claim_id: str, doc_type: str) -> dict[str, dict]:
     return res
 
 
+def doc_fields(db: Session, d: Document) -> dict[str, dict]:
+    """Fields of one document (corrections applied), e.g. one estimate version among several."""
+    outs = db.scalars(select(AIOutput).where(AIOutput.document_id == d.id, AIOutput.output_type == "extraction",
+                                             AIOutput.review_status != "superseded")).all()
+    corr = corrections_for(db, [o.id for o in outs])
+    users = {u.id: u for u in db.scalars(select(User))}
+    return {o.key: output_view(o, d, corr.get(o.id, []), users) for o in outs}
+
+
 def value(db: Session, claim_id: str, doc_type: str, name: str):
     f = fields(db, claim_id, doc_type).get(name)
     return f["value"] if f else None
@@ -91,5 +103,6 @@ def rows(db: Session, claim_id: str, doc_type: str, table: str = "line_items") -
         res.append({"output_id": o.id, "document_id": o.document_id, "document_name": docs[o.document_id].filename,
                     "row": o.content.get("row"), "cells": o.content.get("cells", {}), "cell_checks": o.content.get("cell_checks", {}),
                     "arith": o.content.get("arith", {}), "refs": refs_of(o), "confidence": o.confidence,
-                    "needs_review": o.needs_review and o.review_status == "unreviewed", "review_status": o.review_status})
+                    "needs_review": o.needs_review and o.review_status == "unreviewed", "review_status": o.review_status,
+                    "method": o.content.get("method", "model")})
     return res

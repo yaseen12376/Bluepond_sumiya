@@ -2,11 +2,11 @@
 "completed" and "waived" are only set by a person. Claim status is derived, never taken from one stage."""
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import now
-from app.models import STAGES, AIOutput, Approval, Calculation, Claim, Document, Finding, Job, Payment, Stage
+from app.models import OPEN_FINDING, STAGES, AIOutput, Approval, Calculation, Claim, Document, Finding, Job, Payment, Stage
 
 STAGE_DOCS = {"initial_review": {"fnol"}, "coverage": {"policy"}, "adjuster": {"adjuster_report", "photo"},
               "estimate": {"estimate"}, "financials": {"invoice"}}
@@ -16,6 +16,9 @@ ACTIONS = {"intake": "Submit Claim Intake", "initial_review": "Complete Initial 
            "financials": "Validate Invoices & Financials", "settlement": "Submit Settlement Recommendation",
            "closure": "Close Claim"}
 LABELS = dict(STAGES)
+SETTLEMENT_NOTE = {None: "Prepare settlement calculation", "draft": "Draft calculation ready to submit",
+                   "rejected": "Recommendation rejected: revise and recalculate",
+                   "returned": "Information requested by the approver", "approved": "Approved"}
 
 
 def ensure_stages(db: Session, claim: Claim) -> None:
@@ -37,7 +40,7 @@ def refresh(db: Session, claim_id: str) -> None:
         AIOutput.claim_id == claim_id, AIOutput.needs_review.is_(True), AIOutput.review_status == "unreviewed")
         .group_by(AIOutput.stage_key)).all())
     open_f = {}
-    for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status == "open")):
+    for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status.in_(OPEN_FINDING))):
         open_f.setdefault(f.stage_key, []).append(f)
     st = {s.key: s for s in claim.stages}
     submitted = claim.status not in ("new",)
@@ -83,10 +86,19 @@ def refresh(db: Session, claim_id: str) -> None:
             elif key == "settlement":
                 calc = db.scalars(select(Calculation).where(Calculation.claim_id == claim_id, Calculation.status != "superseded")
                                   .order_by(Calculation.created_at.desc())).first()
-                new, note = ("in_progress", "Prepare settlement calculation") if not calc else (
-                    ("needs_review", "Awaiting approval") if calc.status == "submitted" else ("in_progress", f"Calculation {calc.status}"))
+                if calc and calc.status == "submitted":
+                    pend = next((a for a in approvals_for(db, calc.id) if a.status == "pending"), None)
+                    new, note = "needs_review", f"Awaiting {pend.label.lower()}" if pend else "Awaiting approval"
+                else:
+                    new, note = "in_progress", SETTLEMENT_NOTE.get(calc.status if calc else None, "Prepare settlement calculation")
             else:
-                new, note = "in_progress", "Ready for closure checks"
+                pays = db.scalars(select(Payment).where(Payment.claim_id == claim_id, Payment.kind == "settlement")).all()
+                if any(p.status in ("confirmed", "verified") for p in pays):
+                    new, note = "in_progress", "Payment confirmed: run closure checks"
+                elif any(p.status in ("requested", "sent") for p in pays):
+                    new, note = "in_progress", "Payment processing"
+                else:
+                    new, note = "in_progress", "Request the settlement payment"
         if new != s.status:
             if new in ("in_progress", "needs_review") and not s.started_at:
                 s.started_at = now()
@@ -113,8 +125,8 @@ def derive_claim_status(db: Session, claim: Claim) -> str:
         return "approved"
     if calc and calc.status == "submitted":
         return "pending_approval"
-    if db.scalars(select(Finding).where(Finding.claim_id == claim.id, Finding.status == "open",
-                                        Finding.code.like("INFO.%"))).first():
+    if db.scalars(select(Finding).where(Finding.claim_id == claim.id, or_(
+            Finding.status == "evidence_requested", and_(Finding.status == "open", Finding.code.like("INFO.%"))))).first():
         return "pending_information"
     intake = next((s for s in claim.stages if s.key == "intake"), None)
     if intake and intake.status != "completed":

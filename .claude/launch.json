@@ -1,0 +1,64 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "claims-app",
+      "runtimeExecutable": "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\backend\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": [
+        "-m",
+        "uvicorn",
+        "app.main:app",
+        "--app-dir",
+        "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\backend",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8000"
+      ],
+      "port": 8000
+    },
+    {
+      "name": "claims-sandbox",
+      "runtimeExecutable": "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\backend\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": [
+        "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\backend\\scripts\\sandbox.py",
+        "--port",
+        "8002"
+      ],
+      "port": 8002,
+      "url": "http://127.0.0.1:8002"
+    },
+    {
+      "name": "ui-sandbox",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\frontend\\node_modules\\vite\\bin\\vite.js",
+        "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\frontend",
+        "--port",
+        "5174",
+        "--strictPort",
+        "--host",
+        "127.0.0.1",
+        "--mode",
+        "sandbox2"
+      ],
+      "port": 5174,
+      "url": "http://127.0.0.1:5174"
+    },
+    {
+      "name": "claims-sandbox2",
+      "runtimeExecutable": "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\backend\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": [
+        "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\backend\\scripts\\sandbox.py",
+        "--port",
+        "8003",
+        "--name",
+        "sandbox2",
+        "--seed-from",
+        "sandbox"
+      ],
+      "port": 8003,
+      "url": "http://127.0.0.1:8003"
+    }
+  ]
+}
