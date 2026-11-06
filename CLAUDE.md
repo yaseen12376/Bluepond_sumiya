@@ -1,5 +1,7 @@
 # Property Claim Review & Settlement — local-vision MVP
 
+- **Resuming work? Read `HANDOFF.md` first** (current state, rules from past sessions, prioritized next steps).
+
 - PRD text (page-tagged `[pN]`): `docs/prd/prd.md` · source PDF: `docs/source/PRD_v1.0.pdf`
 - UI target: `docs/reference/reference_board.jpeg` (all 9 screens) and `docs/reference/screen_*.jpeg`
 - Build plan: daily tunnel builds, release Tue 10 Nov 2026. CV first, free local models only.

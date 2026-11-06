@@ -14,7 +14,14 @@ from app.vision.grounding import MODEL_CONF
 from app.vision.providers.ollama import provider
 from app.vision.schemas import PHOTO_SCHEMA
 
-PROMPT_VERSION = "photo-v1"
+PROMPT_VERSION = "photo-v2"
+# v2: definitions for the damage types models confused in the 8-photo bake-off (ceiling stains labelled
+# "standing_water"), and an explicit no-repeat rule; repeats that still come back are merged by _dedupe.
+TYPE_GUIDE = ("Damage type meanings: water_staining = discoloration, rings or tide marks on a surface (ceilings and walls "
+              "stain, they do not hold standing water); standing_water = pooled water on a floor or other horizontal surface; "
+              "wet_saturated_material = material that looks wet or darkened by moisture; delamination_peeling = paint, plaster "
+              "or laminate lifting away; missing_material = a section that is gone, exposing what is behind it; "
+              "possible_microbial_growth = spotting or fuzzy growth that may be mold (a photo cannot confirm it).")
 BOX_FORMATS = {  # per model family; overridden by data/box_calibration.json after calibration
     "qwen": {"order": "xyxy", "scale": 1000},
     "gemma": {"order": "yxyx", "scale": 1000},
@@ -65,14 +72,37 @@ def _scrub(text: str, flags: list) -> str:
     return " ".join(keep)
 
 
+def _iou(a: list[float] | None, b: list[float] | None) -> float:
+    if not a or not b:
+        return 0.0
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _dedupe(obs: list[dict]) -> tuple[list[dict], int]:
+    """Merge repeated observations: same component and damage type over (nearly) the same area.
+    Small VLMs often emit the same finding several times; keeping the first is deterministic and loses nothing."""
+    kept: list[dict] = []
+    for o in obs:
+        same = next((k for k in kept if k["component"] == o["component"] and k["damage_type"] == o["damage_type"] and (
+            _iou(k["bbox"], o["bbox"]) >= 0.6 or (not k["bbox"] and not o["bbox"] and k["description"] == o["description"]))), None)
+        if same is None:
+            kept.append(o)
+    return kept, len(obs) - len(kept)
+
+
 def analyze_photo(image: bytes, model: str | None = None, max_side: int = 1024) -> dict:
     model = model or settings.model_photo
     data, w, h = image_for_model(image, max_side)
     fmt = box_format(model)
-    prompt = ("Analyse this photo. For each distinct area of visible damage (at most 6) give: component, damage_type, "
+    prompt = ("Analyse this photo. List each distinct area of visible damage once (at most 6; fewer is fine). Two entries "
+              "must differ in location or in damage type; never repeat one. For each give: component, damage_type, "
               "severity (minor / moderate / severe, from the visible extent only), description (one short sentence of what "
               f"is visible), box_2d = tight bounding box of the damaged area as {FORMAT_TEXT[fmt['order']]} "
-              f"{'in pixels' if fmt['scale'] == 'pixels' else 'normalised to 0-1000'}, and confidence. "
+              f"{'in pixels' if fmt['scale'] == 'pixels' else 'normalised to 0-1000'}, and confidence. {TYPE_GUIDE} "
               "Also give: is_damage_photo, area (room or area, e.g. 'retail sales floor', 'utility room'), image_quality, "
               "limitations (what cannot be determined from this photo) and a one or two sentence summary of visible facts.")
     out, meta = provider.chat_json(model=model, system=SYSTEM, prompt=prompt, schema=PHOTO_SCHEMA, images=[data])
@@ -84,9 +114,10 @@ def analyze_photo(image: bytes, model: str | None = None, max_side: int = 1024) 
                     "description": desc, "bbox": _to_norm(o.get("box_2d"), fmt, w, h), "box_raw": o.get("box_2d"),
                     "model_confidence": o.get("confidence"),
                     "confidence": MODEL_CONF.get(o.get("confidence"), 0.6) * (1.0 if o.get("box_2d") else 0.8)})
-    meta.update({"prompt_version": PROMPT_VERSION, "box_format": fmt, "sent_size": [w, h]})
+    obs, merged = _dedupe(obs)
+    meta.update({"prompt_version": PROMPT_VERSION, "box_format": fmt, "sent_size": [w, h], "merged_duplicates": merged})
     return {"is_damage_photo": bool(out.get("is_damage_photo")), "area": out.get("area", ""),
-            "image_quality": out.get("image_quality"), "observations": obs,
+            "image_quality": out.get("image_quality"), "observations": obs, "merged_duplicates": merged,
             "limitations": [l for l in (out.get("limitations") or []) if l],
             "summary": _scrub(out.get("summary", ""), flags), "guardrail_flags": flags,
             "review": bool(flags) or not obs or any(o["bbox"] is None for o in obs), "meta": meta}

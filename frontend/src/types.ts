@@ -243,6 +243,7 @@ export interface PhotoT {
     limitations: string[];
     summary: string;
     guardrail_flags: string[];
+    merged_duplicates?: number;
   } | null;
   confidence: number | null;
   model: string | null;
@@ -287,4 +288,19 @@ export interface DashboardT {
   kpis: Record<string, number | string>;
   by_status: Record<string, number>;
   claims: ClaimCard[];
+}
+
+export interface HealthT {
+  ok: boolean;
+  ollama: { ok: boolean; models?: string[]; error?: string };
+  jobs?: { running: number; lanes?: Record<string, number | null>; last_model: string | null };
+  models: { extract: string; fast: string; photo: string; second: string; second_opinion: boolean };
+}
+
+export interface DemoUser {
+  username: string;
+  name: string;
+  role: string;
+  role_label: string;
+  title: string | null;
 }

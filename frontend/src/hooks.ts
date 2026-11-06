@@ -27,6 +27,26 @@ export function useRefreshClaim(claimId: string) {
   };
 }
 
+/** Upload files to a claim. Each new file is queued for the local read by the backend. */
+export function useUpload(claimId: string) {
+  const refresh = useRefreshClaim(claimId);
+  return useMutation({
+    mutationFn: (files: File[]) => api.upload<DocT[]>(`/api/claims/${claimId}/documents`, files),
+    onSuccess: (docs) => {
+      refresh();
+      const dups = docs.filter((d) => d.status === "duplicate").length;
+      const fresh = docs.length - dups;
+      toast(
+        fresh
+          ? `${fresh} file${fresh === 1 ? "" : "s"} uploaded. The local AI reads them next.${dups ? ` ${dups} already on this claim.` : ""}`
+          : `Already on this claim: ${docs.map((d) => d.filename).join(", ")}`,
+        fresh ? "ok" : "info",
+      );
+    },
+    onError: (e) => toast(errText(e), "error"),
+  });
+}
+
 export type ReviewAction = "accept" | "correct" | "reject" | "reset";
 
 export function useReview(claimId: string) {

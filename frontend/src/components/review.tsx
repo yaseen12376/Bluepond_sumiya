@@ -1,0 +1,695 @@
+import { useMemo, useState, type ReactNode } from "react";
+import {
+  Ban,
+  Check,
+  CircleCheck,
+  CircleMinus,
+  CircleX,
+  Flag,
+  Pencil,
+  RotateCcw,
+  Scale,
+  Sparkles,
+  TriangleExclamationPoint as TriangleAlert,
+  X,
+} from "lucide-react";
+import { api } from "../api";
+import { useDisposition, useRefreshClaim, useReview, type ReviewAction } from "../hooks";
+import type { FieldT, FindingT, RowT, ValidationT } from "../types";
+import { ago, fmtValue, isMoneyKey, money, titleCase } from "../format";
+import { SourceButton } from "./Evidence";
+import { vars } from "./motion";
+import { Button, CHECK_TEXT, Confidence, cx, Empty, errText, IconButton, Pill, ReasonModal, toast } from "./ui";
+
+/* ---------- review status + actions ---------- */
+
+export function ReviewPill({ status, needs }: { status: string; needs?: boolean }) {
+  if (status === "unreviewed")
+    return needs ? (
+      <Pill tone="amber" dot>
+        Needs review
+      </Pill>
+    ) : (
+      <Pill tone="slate">Not reviewed</Pill>
+    );
+  return <Pill status={status} />;
+}
+
+export function ReviewActions({
+  outputId,
+  claimId,
+  status,
+  label,
+  value,
+  allowCorrect = true,
+  buttons = false,
+  onDone,
+}: {
+  outputId: string;
+  claimId: string;
+  status: string;
+  label: string;
+  value?: string | null;
+  allowCorrect?: boolean;
+  buttons?: boolean;
+  onDone?: (a: ReviewAction) => void;
+}) {
+  const review = useReview(claimId);
+  const [mode, setMode] = useState<null | "correct" | "reject">(null);
+  const busy = review.isPending;
+  const doing = (a: ReviewAction) => busy && review.variables?.action === a;
+  const run = (action: ReviewAction, extra?: { value?: string; reason?: string }) =>
+    review.mutate(
+      { id: outputId, action, ...extra },
+      {
+        onSuccess: () => {
+          setMode(null);
+          onDone?.(action);
+        },
+      },
+    );
+  return (
+    <>
+      {buttons ? (
+        <div className="flex flex-wrap gap-2">
+          {status !== "accepted" && (
+            <Button size="sm" variant="success" loading={doing("accept")} onClick={() => run("accept")}>
+              <Check className="size-3.5" /> Mark reviewed
+            </Button>
+          )}
+          {allowCorrect && (
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => setMode("correct")}>
+              <Pencil className="size-3.5" /> Correct
+            </Button>
+          )}
+          {status !== "rejected" && (
+            <Button size="sm" variant="danger" disabled={busy} onClick={() => setMode("reject")}>
+              <Ban className="size-3.5" /> Reject
+            </Button>
+          )}
+          {status !== "unreviewed" && (
+            <Button size="sm" variant="ghost" loading={doing("reset")} onClick={() => run("reset")}>
+              <RotateCcw className="size-3.5" /> Undo review
+            </Button>
+          )}
+        </div>
+      ) : (
+        <div className="flex items-center justify-end gap-0.5">
+          {status !== "accepted" && (
+            <IconButton title="Accept the AI value" disabled={busy} onClick={() => run("accept")} className="hover:bg-emerald-50 hover:text-emerald-700">
+              <Check className="size-4" />
+            </IconButton>
+          )}
+          {allowCorrect && (
+            <IconButton title="Correct the value" disabled={busy} onClick={() => setMode("correct")} className="hover:bg-brand-50 hover:text-brand-700">
+              <Pencil className="size-3.5" />
+            </IconButton>
+          )}
+          {status !== "rejected" && (
+            <IconButton title="Reject the value" disabled={busy} onClick={() => setMode("reject")} className="hover:bg-red-50 hover:text-red-600">
+              <Ban className="size-3.5" />
+            </IconButton>
+          )}
+          {status !== "unreviewed" && (
+            <IconButton title="Undo review" disabled={busy} onClick={() => run("reset")}>
+              <RotateCcw className="size-3.5" />
+            </IconButton>
+          )}
+        </div>
+      )}
+      <ReasonModal
+        open={mode === "correct"}
+        title={`Correct: ${label}`}
+        valueLabel="Correct value"
+        initialValue={value ?? ""}
+        confirmLabel="Save correction"
+        description="The AI reading stays in the history. Your value is used from now on, and the rules re-run."
+        busy={busy}
+        error={mode === "correct" ? review.error : null}
+        onClose={() => setMode(null)}
+        onSubmit={(reason, v) => run("correct", { value: v, reason })}
+      />
+      <ReasonModal
+        open={mode === "reject"}
+        title={`Reject: ${label}`}
+        confirmLabel="Reject value"
+        confirmVariant="danger"
+        description="A rejected value is left out of checks until someone enters the correct one."
+        busy={busy}
+        error={mode === "reject" ? review.error : null}
+        onClose={() => setMode(null)}
+        onSubmit={(reason) => run("reject", { reason })}
+      />
+    </>
+  );
+}
+
+function useFlash(): [string | null, (id: string) => void] {
+  const [flash, setFlash] = useState<string | null>(null);
+  return [
+    flash,
+    (id: string) => {
+      setFlash(null);
+      requestAnimationFrame(() => setFlash(id));
+    },
+  ];
+}
+
+/* ---------- extracted fields ---------- */
+
+export function FieldTable({
+  fields,
+  claimId,
+  canReview,
+  showDoc,
+  empty = "No fields extracted yet",
+}: {
+  fields: FieldT[];
+  claimId: string;
+  canReview: boolean;
+  showDoc?: boolean;
+  empty?: string;
+}) {
+  const [flash, setFlash] = useFlash();
+  if (!fields.length) return <Empty title={empty}>Fields appear here once the local model has read the document.</Empty>;
+  return (
+    <div className="overflow-x-auto">
+      <table className="tbl tbl-hover">
+        <thead>
+          <tr>
+            <th className="w-[26%]">Field</th>
+            <th>Value</th>
+            <th>Confidence</th>
+            <th>Source</th>
+            <th className="text-right">Review</th>
+          </tr>
+        </thead>
+        <tbody>
+          {fields.map((f) => {
+            const label = f.label || titleCase(f.name || f.key);
+            const attention = f.needs_review && f.review_status === "unreviewed";
+            const shown = fmtValue(f.value, f.kind, f.key);
+            const last = f.history.length ? f.history[f.history.length - 1] : null;
+            const st = f.check?.status;
+            return (
+              <tr key={`${f.output_id}:${f.key}`} className={cx(attention && "bg-amber-50/45", flash === f.output_id && "anim-flash")}>
+                <td className={cx(attention && "shadow-[inset_3px_0_0_#f59e0b]")}>
+                  <div className="font-medium text-slate-800">{label}</div>
+                  {f.hint && <div className="text-xs text-slate-500">{f.hint}</div>}
+                  {showDoc && f.document_name && <div className="truncate text-xs text-slate-400">{f.document_name}</div>}
+                </td>
+                <td className="min-w-[220px]">
+                  {shown ? (
+                    <div className={cx("text-slate-900", f.review_status === "rejected" && "text-slate-400 line-through")}>{shown}</div>
+                  ) : (
+                    <div className="text-sm text-slate-400 italic">Not found</div>
+                  )}
+                  {f.review_status === "corrected" && (
+                    <div className="mt-0.5 text-xs text-slate-500">
+                      AI read <span className="line-through">{fmtValue(f.machine_value, f.kind, f.key) || "nothing"}</span>
+                      {last && (
+                        <>
+                          {" "}
+                          · {last.by}: “{last.reason}”
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {st && st !== "verified" && st !== "cited" && (
+                    <div className="mt-0.5 flex items-center gap-1 text-xs text-amber-700">
+                      <TriangleAlert className="size-3 shrink-0" />
+                      {CHECK_TEXT[st] ?? titleCase(st)}
+                    </div>
+                  )}
+                  {f.second_opinion && (
+                    <div
+                      title={`Second opinion from ${f.second_opinion.model}`}
+                      className={cx(
+                        "mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium",
+                        f.second_opinion.agree ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800",
+                      )}
+                    >
+                      {f.second_opinion.agree ? (
+                        <>
+                          <Check className="size-3" /> Second model agrees
+                        </>
+                      ) : (
+                        <>Second model read: {fmtValue(f.second_opinion.value, f.kind, f.key) || "nothing"}</>
+                      )}
+                    </div>
+                  )}
+                </td>
+                <td>
+                  <Confidence value={f.confidence} status={st} />
+                </td>
+                <td>
+                  <SourceButton refs={f.refs} documentId={f.document_id} title={label} value={shown || null} />
+                </td>
+                <td className="text-right whitespace-nowrap">
+                  <div className="flex items-center justify-end gap-2">
+                    <ReviewPill status={f.review_status} needs={f.needs_review} />
+                    {canReview && (
+                      <ReviewActions
+                        outputId={f.output_id}
+                        claimId={claimId}
+                        status={f.review_status}
+                        label={label}
+                        value={f.value}
+                        onDone={() => setFlash(f.output_id)}
+                      />
+                    )}
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/* ---------- table rows (line items, invoice lines) ---------- */
+
+const NUMERIC = /qty|quantity|hours|units?$|count|rate|pct|percent/i;
+
+export function RowsTable({ rows, claimId, canReview, title }: { rows: RowT[]; claimId: string; canReview: boolean; title?: string }) {
+  const refresh = useRefreshClaim(claimId);
+  const [sel, setSel] = useState<Set<string>>(() => new Set());
+  const [bulk, setBulk] = useState(false);
+  const [flash, setFlash] = useFlash();
+  const cols = useMemo(() => {
+    const seen: string[] = [];
+    rows.forEach((r) => Object.keys(r.cells).forEach((k) => !seen.includes(k) && seen.push(k)));
+    return seen;
+  }, [rows]);
+  if (!rows.length) return null;
+  const isNum = (k: string) => isMoneyKey(k) || NUMERIC.test(k);
+  const allSel = rows.every((r) => sel.has(r.output_id));
+  const toggle = (id: string) =>
+    setSel((s) => {
+      const n = new Set(s);
+      if (n.has(id)) n.delete(id);
+      else n.add(id);
+      return n;
+    });
+  const acceptSelected = async () => {
+    setBulk(true);
+    let done = 0;
+    try {
+      for (const id of sel) {
+        await api.post(`/api/outputs/${id}/review`, { action: "accept" });
+        done++;
+      }
+      toast(`${done} row${done === 1 ? "" : "s"} marked as reviewed`);
+      setSel(new Set());
+    } catch (e) {
+      toast(`${done} saved, then: ${errText(e)}`, "error");
+    } finally {
+      setBulk(false);
+      refresh();
+    }
+  };
+  const needs = rows.filter((r) => r.needs_review && r.review_status === "unreviewed").length;
+  return (
+    <div>
+      <div className="flex min-h-10 flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-2 text-xs text-slate-500">
+        <span className="font-medium text-slate-700">{title ?? "Line items"}</span>
+        <span>
+          {rows.length} row{rows.length === 1 ? "" : "s"}
+        </span>
+        {needs > 0 && <Pill tone="amber">{needs} need review</Pill>}
+        {sel.size > 0 && (
+          <div className="anim-pop ml-auto flex items-center gap-2">
+            <span className="font-medium text-brand-700">{sel.size} selected</span>
+            <Button size="sm" variant="success" loading={bulk} onClick={() => void acceptSelected()}>
+              <Check className="size-3.5" /> Accept selected
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setSel(new Set())}>
+              Clear
+            </Button>
+          </div>
+        )}
+      </div>
+      <div className="overflow-x-auto">
+        <table className="tbl tbl-hover">
+          <thead>
+            <tr>
+              {canReview && (
+                <th className="w-8">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all rows"
+                    className="size-4 rounded border-slate-300 accent-brand-600"
+                    checked={allSel}
+                    onChange={() => setSel(allSel ? new Set() : new Set(rows.map((r) => r.output_id)))}
+                  />
+                </th>
+              )}
+              <th className="w-8">#</th>
+              {cols.map((k) => (
+                <th key={k} className={cx(isNum(k) && "text-right")}>
+                  {titleCase(k)}
+                </th>
+              ))}
+              <th className="text-center" title="Quantity × unit price check">
+                Math
+              </th>
+              <th>Confidence</th>
+              <th>Source</th>
+              <th className="text-right">Review</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              const attention = r.needs_review && r.review_status === "unreviewed";
+              return (
+                <tr
+                  key={r.output_id}
+                  className={cx(
+                    attention && "bg-amber-50/45",
+                    sel.has(r.output_id) && "bg-brand-50/70",
+                    flash === r.output_id && "anim-flash",
+                  )}
+                >
+                  {canReview && (
+                    <td className={cx(attention && "shadow-[inset_3px_0_0_#f59e0b]")}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select row ${r.row}`}
+                        className="size-4 rounded border-slate-300 accent-brand-600"
+                        checked={sel.has(r.output_id)}
+                        onChange={() => toggle(r.output_id)}
+                      />
+                    </td>
+                  )}
+                  <td className="text-xs text-slate-400 tabular">{r.row}</td>
+                  {cols.map((k) => {
+                    const chk = r.cell_checks?.[k];
+                    const warn = !!chk && chk !== "verified" && chk !== "cited";
+                    const v = fmtValue(r.cells[k], null, k);
+                    return (
+                      <td
+                        key={k}
+                        title={warn ? CHECK_TEXT[chk] ?? titleCase(chk) : undefined}
+                        className={cx(isNum(k) && "text-right whitespace-nowrap tabular", warn && "text-amber-800")}
+                      >
+                        <span className={cx(warn && "underline decoration-amber-400 decoration-dotted underline-offset-4")}>
+                          {v || <span className="text-slate-300">—</span>}
+                        </span>
+                      </td>
+                    );
+                  })}
+                  <td className="text-center">
+                    {r.arith?.ok === true ? (
+                      <span title={r.arith.calc} className="text-emerald-600">
+                        <Check className="inline size-4" />
+                      </span>
+                    ) : r.arith?.ok === false ? (
+                      <span title={r.arith.calc} className="font-semibold text-red-600">
+                        ≠
+                      </span>
+                    ) : null}
+                  </td>
+                  <td>
+                    <Confidence value={r.confidence} />
+                  </td>
+                  <td>
+                    <SourceButton refs={r.refs} documentId={r.document_id} title={`${title ?? "Row"} ${r.row}`} />
+                  </td>
+                  <td className="text-right whitespace-nowrap">
+                    <div className="flex items-center justify-end gap-2">
+                      <ReviewPill status={r.review_status} needs={r.needs_review} />
+                      {canReview && (
+                        <ReviewActions
+                          outputId={r.output_id}
+                          claimId={claimId}
+                          status={r.review_status}
+                          label={`row ${r.row}`}
+                          allowCorrect={false}
+                          onDone={() => setFlash(r.output_id)}
+                        />
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/* ---------- findings ---------- */
+
+export function OriginChip({ origin, version }: { origin: string; version?: string | null }) {
+  const ai = /ai|model|vision/i.test(origin);
+  return (
+    <span className={cx("chip", ai ? "bg-violet-50 text-violet-700" : "")} title={version ? `Rule set ${version}` : undefined}>
+      {ai ? <Sparkles className="size-3" /> : <Scale className="size-3" />}
+      {ai ? "AI" : "Rule"}
+      {version && !ai ? ` · ${version}` : ""}
+    </span>
+  );
+}
+
+type DispMode = "confirmed" | "dismissed" | "waived" | "open";
+const DISP_LABEL: Record<DispMode, string> = { confirmed: "Confirm issue", dismissed: "Dismiss", waived: "Waive", open: "Reopen" };
+
+export function FindingActions({ f, claimId }: { f: FindingT; claimId: string }) {
+  const disp = useDisposition(claimId);
+  const [mode, setMode] = useState<DispMode>("confirmed");
+  const [open, setOpen] = useState(false);
+  const start = (m: DispMode) => {
+    setMode(m);
+    setOpen(true);
+  };
+  const desc: Record<DispMode, string> = {
+    confirmed: f.amount
+      ? "Confirms the issue. The amount you enter becomes a confirmed adjustment; until then it is only potential."
+      : "Confirms that the issue is real.",
+    dismissed: "Records that this is not an issue.",
+    waived: "Accepts the issue without action, for example because it is within tolerance.",
+    open: "Moves the finding back to open.",
+  };
+  return (
+    <>
+      <div className="mt-2.5 flex flex-wrap gap-1.5">
+        {f.status === "open" ? (
+          <>
+            <Button size="sm" variant="secondary" onClick={() => start("confirmed")}>
+              <Flag className="size-3.5 text-red-500" /> Confirm issue
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => start("dismissed")}>
+              <CircleX className="size-3.5" /> Dismiss
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => start("waived")}>
+              <CircleMinus className="size-3.5" /> Waive
+            </Button>
+          </>
+        ) : (
+          <Button size="sm" variant="ghost" onClick={() => start("open")}>
+            <RotateCcw className="size-3.5" /> Reopen
+          </Button>
+        )}
+      </div>
+      <ReasonModal
+        open={open}
+        title={`${DISP_LABEL[mode]}: ${f.title}`}
+        description={desc[mode]}
+        valueLabel={mode === "confirmed" && f.amount ? "Confirmed amount" : undefined}
+        initialValue={f.amount ?? ""}
+        confirmLabel={DISP_LABEL[mode]}
+        confirmVariant={mode === "confirmed" ? "danger" : "primary"}
+        busy={disp.isPending}
+        error={open ? disp.error : null}
+        onClose={() => setOpen(false)}
+        onSubmit={(reason, value) =>
+          disp.mutate(
+            { id: f.id, status: mode, reason, amount: mode === "confirmed" && f.amount ? value : undefined },
+            { onSuccess: () => setOpen(false) },
+          )
+        }
+      />
+    </>
+  );
+}
+
+const SEV_BAR: Record<string, string> = {
+  blocker: "bg-red-500",
+  high: "bg-orange-500",
+  medium: "bg-amber-400",
+  low: "bg-slate-300",
+  info: "bg-sky-400",
+};
+const LEAKAGE = new Set(["quantity", "price", "duplicate", "scope", "leakage"]);
+const STATUS_ORDER: Record<string, number> = { open: 0, confirmed: 1, waived: 2, dismissed: 3, resolved: 4 };
+const SEV_ORDER: Record<string, number> = { blocker: 0, high: 1, medium: 2, low: 3, info: 4 };
+
+export function FindingList({
+  findings,
+  claimId,
+  canAct,
+  empty,
+}: {
+  findings: FindingT[];
+  claimId: string;
+  canAct: boolean;
+  empty?: ReactNode;
+}) {
+  if (!findings.length)
+    return empty ? (
+      <>{empty}</>
+    ) : (
+      <Empty icon={<CircleCheck className="size-6" />} title="Nothing flagged">
+        The rules and AI checks found nothing here that needs a decision.
+      </Empty>
+    );
+  const sorted = [...findings].sort(
+    (a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9),
+  );
+  return (
+    <ul className="space-y-2.5">
+      {sorted.map((f, i) => {
+        const closed = f.status !== "open";
+        return (
+          <li
+            key={f.id}
+            className={cx("reveal relative overflow-hidden rounded-xl ring-1 ring-slate-200/80", closed ? "bg-slate-50/70" : "bg-white")}
+            style={vars({ "--i": Math.min(i, 8) })}
+          >
+            <span className={cx("absolute inset-y-0 left-0 w-1", closed ? "bg-slate-200" : SEV_BAR[f.severity] ?? "bg-slate-300")} />
+            <div className="py-3 pr-4 pl-5">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Pill status={f.severity} />
+                    <span className={cx("font-medium", closed ? "text-slate-600" : "text-slate-900")}>{f.title}</span>
+                  </div>
+                  {f.detail && <p className="mt-1 text-sm text-slate-600">{f.detail}</p>}
+                </div>
+                <div className="flex shrink-0 items-center gap-2.5">
+                  {f.amount && (
+                    <span className={cx("num text-base font-semibold", closed ? "text-slate-500" : "text-ink")}>{money(f.amount, true)}</span>
+                  )}
+                  <Pill status={f.status} />
+                </div>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                <OriginChip origin={f.origin} version={f.rule_version} />
+                {f.category && <span className="chip">{titleCase(f.category)}</span>}
+                <SourceButton refs={f.refs} title={f.title} />
+                {LEAKAGE.has(f.category ?? "") && f.status === "open" && (
+                  <span className="text-amber-700">Potential leakage. Not savings until a reviewer confirms it.</span>
+                )}
+                {f.disposition && (
+                  <span>
+                    {titleCase(f.status)} by {f.disposition.by} · {ago(f.disposition.at)} · “{f.disposition.reason}”
+                    {f.disposition.amount ? ` · ${money(f.disposition.amount, true)}` : ""}
+                  </span>
+                )}
+              </div>
+              {canAct && <FindingActions f={f} claimId={claimId} />}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/* ---------- validations ---------- */
+
+const OUTCOME = {
+  pass: { icon: CircleCheck, cls: "bg-emerald-50 text-emerald-600 ring-emerald-200", label: "Pass" },
+  warning: { icon: TriangleAlert, cls: "bg-amber-50 text-amber-600 ring-amber-200", label: "Warning" },
+  fail: { icon: CircleX, cls: "bg-red-50 text-red-600 ring-red-200", label: "Fail" },
+  not_applicable: { icon: CircleMinus, cls: "bg-slate-50 text-slate-400 ring-slate-200", label: "Not applicable" },
+} as const;
+
+const COMPARE_LABEL: Record<string, string> = { fnol: "FNOL", policy: "Policy", claim: "Claim record", claim_id: "Claim", reasons: "Why" };
+
+function show(v: unknown): string {
+  if (v === null || v === undefined || v === "") return "—";
+  if (Array.isArray(v)) return v.map(show).join(", ");
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
+
+function CompareTable({ rows }: { rows: Record<string, unknown>[] }) {
+  const keys = Array.from(new Set(rows.flatMap((r) => Object.keys(r)))).filter((k) => k !== "match" && k !== "label");
+  const hasLabel = rows.some((r) => "label" in r);
+  const hasMatch = rows.some((r) => "match" in r);
+  return (
+    <div className="mt-2 overflow-x-auto rounded-lg ring-1 ring-slate-200">
+      <table className="tbl text-xs">
+        <thead>
+          <tr>
+            {hasLabel && <th />}
+            {keys.map((k) => (
+              <th key={k}>{COMPARE_LABEL[k] ?? titleCase(k)}</th>
+            ))}
+            {hasMatch && <th className="text-center">Match</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i}>
+              {hasLabel && <td className="font-medium text-slate-700">{show(r.label)}</td>}
+              {keys.map((k) => (
+                <td key={k} className="text-slate-700">
+                  {show(r[k])}
+                </td>
+              ))}
+              {hasMatch && (
+                <td className="text-center">
+                  {r.match ? <Check className="inline size-4 text-emerald-600" /> : <X className="inline size-4 text-red-500" />}
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export function ValidationList({ validations, claimId, canAct }: { validations: ValidationT[]; claimId: string; canAct: boolean }) {
+  if (!validations.length) return <Empty title="No validations yet">Checks run once the FNOL has been read.</Empty>;
+  return (
+    <ul className="divide-y divide-slate-100">
+      {validations.map((v, i) => {
+        const o = OUTCOME[v.outcome] ?? OUTCOME.not_applicable;
+        const Icon = o.icon;
+        return (
+          <li key={v.code} className="reveal flex gap-3 py-3.5 first:pt-0 last:pb-0" style={vars({ "--i": Math.min(i, 10) })}>
+            <span className={cx("mt-0.5 grid size-7 shrink-0 place-items-center rounded-full ring-1", o.cls)}>
+              <Icon className="size-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-slate-900">{v.title}</span>
+                <Pill status={v.outcome}>{o.label}</Pill>
+                {v.blocking && v.outcome !== "pass" && v.outcome !== "not_applicable" && <Pill tone="red">Blocks sign-off</Pill>}
+              </div>
+              {v.detail && <p className="mt-0.5 text-sm text-slate-600">{v.detail}</p>}
+              {(v.compare ?? []).length > 0 && <CompareTable rows={v.compare} />}
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                {(v.refs ?? []).length > 0 && <SourceButton refs={v.refs} title={v.title} />}
+                {v.finding && (
+                  <span className="inline-flex items-center gap-1.5">
+                    Finding <Pill status={v.finding.status} />
+                    {v.finding.disposition && <span>by {v.finding.disposition.by}</span>}
+                  </span>
+                )}
+              </div>
+              {v.finding && canAct && <FindingActions f={v.finding} claimId={claimId} />}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

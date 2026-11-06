@@ -43,7 +43,8 @@ class Settings:
     run_jobs = os.environ.get("RUN_JOBS", "on").lower() in ("on", "1", "true")
     ruleset = "RS-DEMO-1"
     data_dir = BASE / "data"
-    storage_dir = BASE / "storage"
+    # STORAGE_DIR lets tests and throwaway copies keep their files apart from the real store
+    storage_dir = Path(os.environ["STORAGE_DIR"]) if os.environ.get("STORAGE_DIR") else BASE / "storage"
     static_dir = BASE / "static"
     token_hours = 12
 

@@ -79,9 +79,13 @@ class Runner:
             return None
         top = [j for j in jobs if j.priority == jobs[0].priority]
         job = next((j for j in top if lane == "gpu" and j.model and j.model == self.last_model), top[0])
-        job.status, job.started_at, job.attempts = "running", now(), job.attempts + 1
-        job.message = "Running"
+        # Claim with a conditional update so a second server on the same database never runs the job twice
+        claimed = db.execute(update(Job).where(Job.id == job.id, Job.status == "queued").values(
+            status="running", started_at=now(), attempts=Job.attempts + 1, message="Running")).rowcount
         db.commit()
+        if not claimed:
+            return None
+        db.refresh(job)
         return job
 
     def _loop(self, lane: str) -> None:

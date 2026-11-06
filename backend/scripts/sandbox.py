@@ -1,0 +1,54 @@
+"""Isolated copy of the app for UI checks and model runs, without touching the real database or the real password.
+
+    .venv/Scripts/python scripts/sandbox.py [--port 8002] [--fresh]
+
+- First run (or --fresh) copies data/app.db and storage/ into data/sandbox/ (git-ignored).
+- Demo users in the COPY get the test-suite password from tests/conftest.py (never read from .env).
+- Sessions are signed with a random key kept in data/sandbox/, so its cookies are worthless on the real server.
+- Serve and open it on http://127.0.0.1:<port> (not localhost) so its cookie never collides with the real app's.
+- RUN_JOBS is on: uploads are processed by the local models, one GPU job at a time.
+"""
+import importlib.util
+import os
+import secrets
+import shutil
+import sqlite3
+import sys
+from pathlib import Path
+
+BACKEND = Path(__file__).resolve().parents[1]
+COPY = BACKEND / "data" / "sandbox"
+
+if "--fresh" in sys.argv and COPY.exists():
+    shutil.rmtree(COPY)
+if not (COPY / "app.db").exists():
+    COPY.mkdir(parents=True, exist_ok=True)
+    src, dst = sqlite3.connect(BACKEND / "data" / "app.db"), sqlite3.connect(COPY / "app.db")
+    src.backup(dst)  # consistent copy even while the real server has the WAL database open
+    dst.close()
+    src.close()
+    shutil.copytree(BACKEND / "storage", COPY / "storage", dirs_exist_ok=True)
+
+key = COPY / "session_key.txt"
+if not key.exists():
+    key.write_text(secrets.token_hex(32))
+
+spec = importlib.util.spec_from_file_location("pcr_fixture", BACKEND / "tests" / "conftest.py")
+spec.loader.exec_module(importlib.util.module_from_spec(spec))  # sets the test-suite password
+os.environ.update(DATABASE_URL=f"sqlite:///{(COPY / 'app.db').as_posix()}", STORAGE_DIR=str(COPY / "storage"),
+                  RUN_JOBS="on", APP_SECRET=key.read_text().strip())
+sys.path.insert(0, str(BACKEND))
+os.chdir(BACKEND)
+
+from app.db import SessionLocal, init_db  # noqa: E402
+from seed import seed as seedmod  # noqa: E402
+
+init_db()
+with SessionLocal() as db:
+    seedmod.seed_users(db)  # re-hash demo users in the copy only
+    db.commit()
+
+import uvicorn  # noqa: E402
+
+port = int(sys.argv[sys.argv.index("--port") + 1]) if "--port" in sys.argv else int(os.environ.get("PORT", 8002))
+uvicorn.run("app.main:app", host="127.0.0.1", port=port)

@@ -6,6 +6,7 @@ import { api } from "../api";
 import { useDocs } from "../hooks";
 import type { DocDetail, LineT, Ref } from "../types";
 import { cx, Drawer, ErrorBox, IconButton, Loading } from "./ui";
+import { vars } from "./motion";
 
 export interface EvidenceReq {
   refs: Ref[];
@@ -178,9 +179,15 @@ function EvidenceDrawer({ req, claimId, onClose }: { req: EvidenceReq; claimId: 
                   style={boxStyle(l.bbox)}
                 />
               ))}
-            {boxes.map((b, i) => (
-              <div key={i} ref={i === 0 ? first : undefined} className="hl-box" style={boxStyle(b, 0.004)} />
-            ))}
+            {loadedSrc === pg.image &&
+              boxes.map((b, i) => (
+                <div
+                  key={`${docId}-${page}-${i}`}
+                  ref={i === 0 ? first : undefined}
+                  className="hl-box"
+                  style={{ ...boxStyle(b, 0.004), ...vars({ "--i": i }) }}
+                />
+              ))}
           </div>
         </div>
       )}

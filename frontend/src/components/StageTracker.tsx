@@ -1,8 +1,9 @@
 import { Link, useLocation } from "react-router";
-import { Check } from "lucide-react";
+import { Check, Lock } from "lucide-react";
 import type { ClaimDetail, StageT } from "../types";
 import { STAGE_ROUTES, titleCase } from "../format";
 import { cx } from "./ui";
+import { vars } from "./motion";
 
 const DONE = new Set(["completed", "waived"]);
 
@@ -17,9 +18,16 @@ const SHORT: Record<string, string> = {
   waived: "Waived",
 };
 
+/** Gate stages (settlement, closure) report "blocked" while earlier stages are open: that is a wait, not a fault. */
+export const isWaiting = (s: Pick<StageT, "status" | "note">) => s.status === "blocked" && (s.note ?? "").startsWith("Waiting for");
+
+/** Status word for a stage, with gate waits shown calmly instead of as errors. */
+export const stageWord = (s: StageT) => (isWaiting(s) ? "Waiting" : (SHORT[s.status] ?? titleCase(s.status)));
+
 function circle(s: StageT, current: boolean): string {
   if (s.status === "completed") return "bg-emerald-500 text-white ring-emerald-500";
   if (s.status === "waived") return "bg-violet-500 text-white ring-violet-500";
+  if (isWaiting(s)) return "bg-slate-50 text-slate-400 ring-slate-300";
   if (s.status === "blocked" || s.status === "failed") return "bg-red-500 text-white ring-red-500";
   if (current) return "bg-brand-600 text-white ring-brand-600 pulse-ring";
   if (s.status === "needs_review") return "bg-amber-400 text-white ring-amber-400";
@@ -29,6 +37,7 @@ function circle(s: StageT, current: boolean): string {
 
 function statusColor(s: StageT): string {
   if (s.status === "completed") return "text-emerald-600";
+  if (isWaiting(s)) return "text-slate-500";
   if (s.status === "blocked" || s.status === "failed") return "text-red-600";
   if (s.status === "needs_review") return "text-amber-700";
   if (s.status === "in_progress" || s.status === "queued") return "text-brand-600";
@@ -49,10 +58,9 @@ export function StageTracker({ claim }: { claim: ClaimDetail }) {
           return (
             <li key={s.key} className="relative flex flex-1 flex-col items-center px-1 text-center">
               {i > 0 && (
-                <span
-                  aria-hidden
-                  className={cx("absolute top-4 right-1/2 h-0.5 w-full -translate-y-1/2", prevDone ? "bg-emerald-400" : "bg-slate-200")}
-                />
+                <span aria-hidden className="absolute top-4 right-1/2 h-0.5 w-full -translate-y-1/2 overflow-hidden rounded-full bg-slate-200">
+                  {prevDone && <span className="anim-grow-x block h-full bg-emerald-400" style={vars({ "--i": i })} />}
+                </span>
               )}
               <Link
                 to={href}
@@ -66,7 +74,13 @@ export function StageTracker({ claim }: { claim: ClaimDetail }) {
                     circle(s, current),
                   )}
                 >
-                  {DONE.has(s.status) ? <Check className="size-4" strokeWidth={3} /> : i + 1}
+                  {DONE.has(s.status) ? (
+                    <Check className="size-4" strokeWidth={3} />
+                  ) : isWaiting(s) ? (
+                    <Lock className="size-3.5" aria-label="Waiting for earlier stages" />
+                  ) : (
+                    i + 1
+                  )}
                 </span>
                 {s.open_items > 0 && !DONE.has(s.status) && (
                   <span
@@ -82,7 +96,7 @@ export function StageTracker({ claim }: { claim: ClaimDetail }) {
                 <span className={cx("mt-1.5 max-w-[112px] text-xs leading-tight font-medium", here ? "text-brand-700" : "text-slate-700")}>
                   {s.label}
                 </span>
-                <span className={cx("mt-0.5 text-[11px]", statusColor(s))}>{SHORT[s.status] ?? titleCase(s.status)}</span>
+                <span className={cx("mt-0.5 text-[11px]", statusColor(s))}>{stageWord(s)}</span>
                 {here && <span className="mt-1 h-0.5 w-10 rounded bg-brand-600" />}
               </Link>
             </li>

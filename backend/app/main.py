@@ -35,7 +35,9 @@ for r in (auth.router, claims.router, documents.router, review.router):
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "ollama": provider.health(), "jobs": {"running": runner.current, "last_model": runner.last_model},
+    lanes = dict(runner.current)
+    return {"ok": True, "ollama": provider.health(),
+            "jobs": {"running": sum(1 for v in lanes.values() if v), "lanes": lanes, "last_model": runner.last_model},
             "models": {"extract": settings.model_extract, "fast": settings.model_fast, "photo": settings.model_photo,
                        "second": settings.model_second, "second_opinion": settings.second_opinion}}
 

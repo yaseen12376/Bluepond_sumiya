@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import json
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from sqlalchemy import String, TypeDecorator, create_engine, event, text
@@ -9,7 +10,19 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
 
-engine = create_engine(settings.db_url, connect_args={"check_same_thread": False, "timeout": 30})
+def _json_default(o):
+    """Last line of defence for JSON columns: numpy values from OpenCV checks, Decimals kept exact as strings."""
+    if hasattr(o, "tolist"):
+        return o.tolist()
+    if isinstance(o, Decimal):
+        return str(o)
+    if isinstance(o, (datetime, date)):
+        return o.isoformat()
+    raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
+
+
+engine = create_engine(settings.db_url, connect_args={"check_same_thread": False, "timeout": 30},
+                       json_serializer=lambda o: json.dumps(o, default=_json_default))
 
 
 @event.listens_for(engine, "connect")

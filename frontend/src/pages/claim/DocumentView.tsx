@@ -1,0 +1,353 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Download, Images, Rows3, Search, SquarePen, X, ZoomIn, ZoomOut } from "lucide-react";
+import { api } from "../../api";
+import { useAuth } from "../../auth";
+import type { DocDetail, DocT, FieldT, LineT, StageViewT } from "../../types";
+import { dateTime, fileSize, fmtValue, STAGE_ROUTES, titleCase } from "../../format";
+import { DOC_STAGE } from "../../docTypes";
+import { boxStyle } from "../../components/Evidence";
+import { STAGE_LABEL } from "../../components/ClaimTable";
+import { isTyping, useHotkey, vars } from "../../components/motion";
+import { ReviewActions } from "../../components/review";
+import { btnClass, Button, Card, Confidence, cx, Empty, ErrorBox, IconButton, KV, Pill, Skeleton } from "../../components/ui";
+import { useClaim } from "./ClaimLayout";
+import { TypeModal } from "./Documents";
+
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+
+export default function DocumentView() {
+  const c = useClaim();
+  const { docId = "" } = useParams();
+  const { can } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const doc = useQuery({ queryKey: ["doc", docId], queryFn: () => api.get<DocDetail>(`/api/documents/${docId}`) });
+  const d = doc.data;
+  const total = d?.page_list.length ?? 0;
+  const page = clamp(Number(params.get("page")) || 1, 1, Math.max(1, total));
+  const setPage = (n: number) =>
+    setParams(
+      (p) => {
+        const x = new URLSearchParams(p);
+        x.set("page", String(clamp(n, 1, Math.max(1, total))));
+        return x;
+      },
+      { replace: true },
+    );
+
+  const stageKey = d?.doc_type ? DOC_STAGE[d.doc_type] : undefined;
+  const view = useQuery({
+    queryKey: ["claim", c.id, "stage", stageKey],
+    queryFn: () => api.get<StageViewT>(`/api/claims/${c.id}/stage/${stageKey}`),
+    enabled: !!stageKey,
+  });
+  const fields = view.data?.groups.find((g) => g.document.id === docId)?.fields ?? [];
+
+  const [zoom, setZoom] = useState(1);
+  const [showLines, setShowLines] = useState(false);
+  const [term, setTerm] = useState("");
+  const [hit, setHit] = useState(0);
+  const [active, setActive] = useState<string | null>(null);
+  const [fix, setFix] = useState<DocT | null>(null);
+  const [loaded, setLoaded] = useState("");
+  const focusEl = useRef<HTMLDivElement>(null);
+  const pg = d?.page_list.find((p) => p.number === page);
+
+  const matches = useMemo(() => {
+    const t = term.trim().toLowerCase();
+    if (!d || t.length < 2) return [];
+    return d.page_list.flatMap((p) => p.lines.filter((l) => l.text.toLowerCase().includes(t)).map((l) => ({ page: p.number, line: l })));
+  }, [d, term]);
+  useEffect(() => setHit(0), [term]);
+  const goHit = (i: number) => {
+    if (!matches.length) return;
+    const k = (i + matches.length) % matches.length;
+    setHit(k);
+    if (matches[k].page !== page) setPage(matches[k].page);
+  };
+
+  const activeField = fields.find((f) => f.output_id === active) ?? null;
+  const ownRefs = (f: FieldT) => f.refs.filter((r) => !r.document_id || r.document_id === docId);
+  const activeBoxes = useMemo(() => {
+    if (!activeField || !pg) return [] as number[][];
+    const byId = new Map(pg.lines.map((l) => [l.id, l]));
+    return ownRefs(activeField)
+      .filter((r) => r.page === page)
+      .flatMap((r) => {
+        const ls = (r.lines ?? []).map((id) => byId.get(id)).filter((l): l is LineT => !!l);
+        return ls.length ? ls.map((l) => l.bbox) : r.bbox ? [r.bbox] : [];
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeField, pg, page]);
+  const pageMatches = matches.map((m, i) => ({ ...m, i })).filter((m) => m.page === page);
+  const activePages = new Set(activeField ? ownRefs(activeField).map((r) => r.page) : []);
+  const matchPages = new Set(matches.map((m) => m.page));
+
+  useEffect(() => {
+    if (loaded && loaded === pg?.image) focusEl.current?.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
+  }, [loaded, pg?.image, active, hit]);
+
+  useHotkey(
+    (e) => (e.key === "ArrowRight" || e.key === "ArrowLeft") && !e.defaultPrevented && !isTyping(e) && !e.ctrlKey && !e.metaKey && !e.altKey,
+    (e) => {
+      e.preventDefault();
+      setPage(page + (e.key === "ArrowRight" ? 1 : -1));
+    },
+    total > 1,
+  );
+
+  const pick = (f: FieldT) => {
+    if (active === f.output_id) return setActive(null);
+    setActive(f.output_id);
+    const p = ownRefs(f)[0]?.page;
+    if (p && p !== page) setPage(p);
+  };
+
+  if (doc.isPending)
+    return (
+      <div className="grid gap-4 lg:grid-cols-[88px_minmax(0,1fr)_340px]">
+        <Skeleton className="hidden h-96 lg:block" />
+        <Skeleton className="h-[70vh]" />
+        <Skeleton className="h-96" />
+      </div>
+    );
+  if (doc.error || !d) return <ErrorBox error={doc.error} />;
+  if (d.claim_id !== c.id) return <Empty title="This document belongs to another claim" />;
+
+  const canType = can("intake.review") && !c.locked;
+  const firstActive = activeBoxes.length ? 0 : -1;
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-[88px_minmax(0,1fr)_340px]">
+      <nav aria-label="Pages" className="hidden lg:block">
+        <div className="sticky top-4 max-h-[calc(100vh-6rem)] space-y-2 overflow-y-auto p-0.5 scroll-thin">
+          {d.page_list.map((p) => (
+            <button
+              key={p.number}
+              type="button"
+              onClick={() => setPage(p.number)}
+              aria-current={p.number === page ? "page" : undefined}
+              className={cx(
+                "press relative block w-full overflow-hidden rounded-lg bg-white ring-2 transition-shadow",
+                p.number === page ? "ring-brand-500" : "ring-slate-200 hover:ring-slate-300",
+              )}
+            >
+              <img src={`/files/documents/${d.id}/thumb/${p.number}`} alt="" loading="lazy" className="block w-full" />
+              <span className="block border-t border-slate-100 py-0.5 text-center text-[11px] text-slate-500 tabular">{p.number}</span>
+              {(activePages.has(p.number) || matchPages.has(p.number)) && (
+                <span className="absolute top-1 right-1 flex gap-0.5">
+                  {activePages.has(p.number) && <span className="size-2 rounded-full bg-amber-400 ring-2 ring-white" title="Cited by the selected field" />}
+                  {matchPages.has(p.number) && <span className="size-2 rounded-full bg-sky-400 ring-2 ring-white" title="Search matches" />}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      <section className="min-w-0 space-y-3">
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200">
+          <Link to={`/claims/${c.id}/documents`} className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
+            <ArrowLeft className="size-4" /> Documents
+          </Link>
+          <span className="h-5 w-px bg-slate-200" aria-hidden />
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800" title={d.filename}>
+            {d.filename}
+          </span>
+          <div className="flex items-center gap-0.5">
+            <IconButton title="Previous page" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+              <ChevronLeft className="size-4" />
+            </IconButton>
+            <span className="min-w-16 text-center text-xs text-slate-600 tabular">
+              Page {page} / {total || 1}
+            </span>
+            <IconButton title="Next page" disabled={page >= total} onClick={() => setPage(page + 1)}>
+              <ChevronRight className="size-4" />
+            </IconButton>
+          </div>
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              className="input !w-48 !py-1 pr-14 pl-8 text-xs"
+              placeholder="Find in document"
+              value={term}
+              onChange={(e) => setTerm(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  goHit(hit + (e.shiftKey ? -1 : 1));
+                } else if (e.key === "Escape") setTerm("");
+              }}
+              aria-label="Find in document"
+            />
+            {term && (
+              <span className="absolute top-1/2 right-2 flex -translate-y-1/2 items-center gap-1 text-[11px] text-slate-400 tabular">
+                {matches.length ? `${hit + 1}/${matches.length}` : term.trim().length < 2 ? "" : "0"}
+                <button type="button" aria-label="Clear search" onClick={() => setTerm("")} className="hover:text-slate-700">
+                  <X className="size-3.5" />
+                </button>
+              </span>
+            )}
+          </div>
+          <IconButton title={showLines ? "Hide text lines" : "Show text lines"} aria-pressed={showLines} onClick={() => setShowLines((v) => !v)} className={showLines ? "bg-brand-50 text-brand-700" : ""}>
+            <Rows3 className="size-4" />
+          </IconButton>
+          <IconButton title="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>
+            <ZoomOut className="size-4" />
+          </IconButton>
+          <button type="button" onClick={() => setZoom(1)} className="w-11 text-center text-xs text-slate-500 tabular hover:text-slate-800" title="Fit width">
+            {Math.round(zoom * 100)}%
+          </button>
+          <IconButton title="Zoom in" disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, z + 0.25))}>
+            <ZoomIn className="size-4" />
+          </IconButton>
+        </div>
+
+        <div className="relative max-h-[calc(100vh-13rem)] min-h-[420px] overflow-auto rounded-xl bg-slate-200/70 p-4 scroll-thin">
+          {!pg ? (
+            <Empty title={d.status === "failed" ? "This document could not be read" : "Pages are still being rendered"}>{d.status_detail}</Empty>
+          ) : (
+            <div
+              className="relative mx-auto bg-white shadow-[0_10px_34px_-14px_rgb(15_26_61/0.45)]"
+              style={{ width: `${zoom * 100}%`, maxWidth: zoom === 1 ? 980 : undefined, aspectRatio: `${pg.width} / ${pg.height}` }}
+            >
+              <img src={pg.image} alt={`Page ${page} of ${d.filename}`} className="absolute inset-0 block size-full" onLoad={() => setLoaded(pg.image)} />
+              {loaded !== pg.image && <div className="skeleton absolute inset-0" />}
+              {loaded === pg.image && (
+                <>
+                  {showLines &&
+                    pg.lines.map((l) => (
+                      <div
+                        key={l.id}
+                        title={`${l.id}: ${l.text}`}
+                        className="absolute rounded-sm border border-sky-400/60 bg-sky-300/10 hover:bg-sky-300/35"
+                        style={boxStyle(l.bbox)}
+                      />
+                    ))}
+                  {pageMatches.map((m, j) => (
+                    <div
+                      key={`m-${page}-${m.line.id}-${term}`}
+                      ref={m.i === hit && firstActive < 0 ? focusEl : undefined}
+                      title={m.line.text}
+                      className={cx("hl-box find", m.i === hit && "ring-2 ring-sky-500")}
+                      style={{ ...boxStyle(m.line.bbox, 0.003), ...vars({ "--i": Math.min(j, 6) }) }}
+                    />
+                  ))}
+                  {activeBoxes.map((b, i) => (
+                    <div
+                      key={`a-${active}-${page}-${i}`}
+                      ref={i === firstActive ? focusEl : undefined}
+                      className="hl-box"
+                      style={{ ...boxStyle(b, 0.004), ...vars({ "--i": i }) }}
+                    />
+                  ))}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+        <p className="text-xs text-slate-400">
+          ← → turn pages · Enter in the search box jumps to the next match · {pg?.source === "ocr" ? "text from OCR" : "text from the PDF text layer"}
+        </p>
+      </section>
+
+      <aside className="space-y-4">
+        <Card
+          title="Document"
+          actions={
+            canType && (
+              <Button size="sm" variant="secondary" onClick={() => setFix(d)}>
+                <SquarePen className="size-3.5" /> Change type
+              </Button>
+            )
+          }
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-display text-lg leading-tight font-semibold text-ink">{d.doc_type_label}</span>
+            {d.doc_type && <Confidence value={d.doc_type_confidence} />}
+          </div>
+          {d.classification?.reason && <p className="mt-1 text-xs leading-relaxed text-slate-500">{d.classification.reason}</p>}
+          {d.doc_type_corrected && <p className="mt-1 text-xs text-brand-700">Type set by a reviewer. The AI's original reading is kept.</p>}
+          {d.classification_output_id && d.classification_needs_review && (
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 ring-1 ring-amber-200">
+              <span className="text-xs text-amber-900">Type is below the confidence bar</span>
+              <ReviewActions outputId={d.classification_output_id} claimId={c.id} status="unreviewed" label="Document type" value={d.doc_type_label} allowCorrect={false} />
+            </div>
+          )}
+          <dl className="mt-3 divide-y divide-slate-100">
+            <KV label="Status">
+              <Pill status={d.status} />
+            </KV>
+            <KV label="Pages">{d.pages}</KV>
+            <KV label="Text">{d.ocr_used ? "OCR (scanned)" : "PDF text layer"}</KV>
+            <KV label="Size">{fileSize(d.size)}</KV>
+            <KV label="Uploaded">{dateTime(d.uploaded_at)}</KV>
+            {d.duplicate_of && <KV label="Duplicate of">{d.status_detail ?? d.duplicate_of}</KV>}
+          </dl>
+          <a href={`/files/documents/${d.id}/original`} download={d.filename} className={btnClass("secondary", "sm", "mt-3 w-full")}>
+            <Download className="size-3.5" /> Download original
+          </a>
+        </Card>
+
+        {d.doc_type === "photo" && (
+          <Link to={`/claims/${c.id}/photos?photo=${d.id}`} className={btnClass("subtle", "md", "w-full")}>
+            <Images className="size-4" /> Open in photo analysis
+          </Link>
+        )}
+
+        {stageKey && (
+          <Card
+            title="Read from this document"
+            subtitle="Select a field to highlight its source lines"
+            flush
+            actions={
+              <Link to={`/claims/${c.id}/${STAGE_ROUTES[stageKey] ?? ""}`} className="link inline-flex items-center gap-1 text-xs">
+                Review in {STAGE_LABEL[stageKey]} <ArrowRight className="size-3" />
+              </Link>
+            }
+          >
+            {view.isPending ? (
+              <div className="space-y-2 p-4">
+                {Array.from({ length: 5 }, (_, i) => (
+                  <Skeleton key={i} className="h-9" />
+                ))}
+              </div>
+            ) : !fields.length ? (
+              <p className="px-5 py-4 text-sm text-slate-500">No fields extracted from this document yet.</p>
+            ) : (
+              <ul className="max-h-[52vh] divide-y divide-slate-100 overflow-y-auto scroll-thin">
+                {fields.map((f) => {
+                  const v = fmtValue(f.value, f.kind, f.name);
+                  const on = active === f.output_id;
+                  return (
+                    <li key={f.output_id}>
+                      <button
+                        type="button"
+                        onClick={() => pick(f)}
+                        aria-pressed={on}
+                        className={cx(
+                          "flex w-full items-start gap-3 px-5 py-2.5 text-left text-sm transition-colors hover:bg-slate-50",
+                          on && "bg-amber-50/80 shadow-[inset_3px_0_0_#f59e0b] hover:bg-amber-50",
+                        )}
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs text-slate-500">{f.label || titleCase(f.name)}</span>
+                          <span className={cx("block truncate font-medium", v ? "text-slate-800" : "text-slate-400")}>{v || "Not found"}</span>
+                          {f.corrected_value !== null && <span className="block text-[11px] text-brand-700">Corrected by a reviewer</span>}
+                        </span>
+                        {f.needs_review && f.review_status === "unreviewed" && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-amber-400" title="Needs review" />}
+                        {f.page && <span className="chip shrink-0">p.{f.page}</span>}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+        )}
+      </aside>
+      <TypeModal doc={fix} claimId={c.id} onClose={() => setFix(null)} />
+    </div>
+  );
+}

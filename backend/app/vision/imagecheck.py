@@ -57,7 +57,8 @@ def quality(data: bytes) -> dict:
     blur = float(cv2.Laplacian(a, cv2.CV_64F).var())
     return {"blur_var": round(blur, 1), "brightness": round(float(a.mean()), 1),
             "dark_pct": round(float((a < 20).mean() * 100), 1), "bright_pct": round(float((a > 235).mean() * 100), 1),
-            "blurry": blur < 60, "too_dark": a.mean() < 50, "overexposed": (a > 235).mean() > 0.35}
+            # bool(): numpy comparisons return numpy.bool_, which a JSON column cannot store
+            "blurry": bool(blur < 60), "too_dark": bool(a.mean() < 50), "overexposed": bool((a > 235).mean() > 0.35)}
 
 
 def phash(data: bytes) -> str:
