@@ -20,8 +20,13 @@ router = APIRouter(prefix="/api", tags=["review"])
 FIELD_LABELS = {n: d for t in FIELDS.values() for n, d in t}
 
 
+ACRONYMS = {"tiv": "TIV", "bi": "BI", "acv": "ACV", "rcv": "RCV", "fnol": "FNOL", "sov": "SOV", "id": "ID"}
+
+
 def _label(name: str) -> str:
-    return name.replace("_", " ").capitalize()
+    """Sentence case that keeps insurance acronyms whole, e.g. total_tiv -> Total TIV."""
+    s = " ".join(ACRONYMS.get(w, w) for w in name.split("_"))
+    return s[:1].upper() + s[1:]
 
 
 @router.get("/claims/{claim_id}/initial-review")

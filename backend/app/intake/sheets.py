@@ -100,10 +100,26 @@ class Sov:
                 out[f] = f"{sum(vals, Decimal('0')):.2f}"
         return out
 
+    def cells(self, row: int) -> str:
+        """The cells read on one sheet row in A1 notation, e.g. SOV!A5:K5 (the name quoted as Excel quotes it)."""
+        cols = sorted(self.columns.values())
+        a, b = col_letter(cols[0]), col_letter(cols[-1])
+        name = self.sheet if re.fullmatch(r"[A-Za-z_][\w.]*", self.sheet) else "'" + self.sheet.replace("'", "''") + "'"
+        return f"{name}!{a}{row}" if a == b else f"{name}!{a}{row}:{b}{row}"
+
     def summary(self) -> dict:
         return {"sheet": self.sheet, "header_row": self.header_row, "columns": sorted(self.columns), "unmapped_columns": self.unmapped,
                 "locations": len(self.items), "totals_row": self.totals_row, "totals": self.totals, "sums": self.sums(),
                 "subtotal_rows": self.subtotal_rows, "values": self.values}
+
+
+def col_letter(i: int) -> str:
+    """A 0-based column index as its letters: 0 -> A, 25 -> Z, 26 -> AA."""
+    s, i = "", i + 1
+    while i:
+        i, r = divmod(i - 1, 26)
+        s = chr(65 + r) + s
+    return s
 
 
 def _cell(v) -> str:

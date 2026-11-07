@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useMutation } from "@tanstack/react-query";
-import { Copy, FileText, Grid2x2, Layers, Rows3, ScanText, Search, SquarePen, RefreshCw, X } from "lucide-react";
+import { Copy, CornerDownRight, FileText, Grid2x2, Layers, Mail, Paperclip, Rows3, ScanText, Search, Sigma, SquarePen, RefreshCw, X } from "lucide-react";
 import { api } from "../../api";
 import { useAuth } from "../../auth";
 import { useDocs, useRefreshClaim, useUpload } from "../../hooks";
@@ -103,6 +103,16 @@ export const partPages = (d: Pick<DocT, "page_from" | "page_to">) =>
 function Badges({ d, parent }: { d: DocT; parent?: DocT }) {
   return (
     <div className="flex flex-wrap gap-1">
+      {d.kind === "email" && (
+        <Pill tone="blue">
+          <Mail className="size-3" /> Email
+        </Pill>
+      )}
+      {d.kind === "sheet" && d.doc_type === "sov" && (
+        <Pill tone="teal">
+          <Sigma className="size-3" /> Read by rules
+        </Pill>
+      )}
       {d.is_segment && (
         <Pill tone="slate">
           <Layers className="size-3" /> Part of {parent ? parent.filename : "a file"}, {partPages(d)}
@@ -146,6 +156,105 @@ function DocActions({ d, onType, onReprocess, canType, canRetry }: { d: DocT; on
   );
 }
 
+/** The outermost email above a document (an attachment, a nested email, a part of an attachment), or null. */
+function emailOf(d: DocT, byId: Map<string, DocT>): DocT | null {
+  let root: DocT | null = null;
+  const seen = new Set<string>();
+  for (let cur = d; cur.parent_id && !seen.has(cur.id); ) {
+    seen.add(cur.id);
+    const p = byId.get(cur.parent_id);
+    if (!p) break;
+    if (p.kind === "email") root = p;
+    cur = p;
+  }
+  return root;
+}
+
+/** One card in the file grid, or an email with every file that arrived with it. */
+type Entry = { doc: DocT } | { email: DocT; items: DocT[]; total: number };
+
+function DocCard({ d, i, href, parent, actions }: { d: DocT; i: number; href: string; parent?: DocT; actions: ReactNode }) {
+  const busy = BUSY.has(d.status);
+  return (
+    <li className="reveal group flex flex-col overflow-hidden rounded-xl bg-white ring-1 ring-slate-200 transition-shadow duration-200 hover:shadow-[0_12px_28px_-18px_rgb(15_26_61/0.5)]" style={vars({ "--i": Math.min(i, 10) })}>
+      <Link to={href} className="relative block aspect-[4/3] overflow-hidden bg-slate-100" aria-label={`Open ${d.filename}`}>
+        {d.thumb ? (
+          <img src={d.thumb} alt="" loading="lazy" className="size-full object-cover object-top transition-transform duration-[600ms] group-hover:scale-[1.03]" />
+        ) : (
+          <div className="grid size-full place-items-center text-slate-300">
+            <FileText className="size-10" />
+          </div>
+        )}
+        {busy && (
+          <div className="absolute inset-0 overflow-hidden bg-navy-950/35">
+            <div className="scan-grid absolute inset-0" />
+            <div className="scan-beam" />
+          </div>
+        )}
+        <span className="absolute top-2 left-2">
+          <Pill status={d.status} className="shadow-sm" />
+        </span>
+        {d.pages > 1 && (
+          <span className="absolute right-2 bottom-2 rounded-md bg-navy-950/75 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur">
+            {d.pages} pages
+          </span>
+        )}
+      </Link>
+      <div className="flex flex-1 flex-col gap-2 p-3.5">
+        <div className="min-w-0">
+          <Link to={href} className="block truncate text-sm font-medium text-slate-800 hover:text-brand-700" title={d.filename}>
+            {d.filename}
+          </Link>
+          <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
+            <span className="truncate">{d.doc_type_label}</span>
+            {d.doc_type && <Confidence value={d.doc_type_confidence} />}
+          </div>
+        </div>
+        <Badges d={d} parent={parent} />
+        {d.status_detail && <p className="line-clamp-2 text-xs text-slate-500">{d.status_detail}</p>}
+        <div className="mt-auto flex items-center justify-between pt-1 text-[11px] text-slate-400">
+          <span title={dateTime(d.uploaded_at)}>
+            {fileSize(d.size)} · {ago(d.uploaded_at)}
+          </span>
+          {actions}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+/** Subject, sender and what intake did with the email's parts. */
+function EmailHead({ email, href, files, hidden }: { email: DocT; href: string; files: number; hidden: number }) {
+  const m = email.meta?.email;
+  const notFiled = m?.not_filed?.length ?? 0;
+  const inline = m?.inline_images_skipped ?? 0;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1 pb-3">
+      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-white text-brand-600 shadow-sm ring-1 ring-brand-200/70">
+        <Mail className="size-4" />
+      </span>
+      <div className="min-w-0 flex-1 basis-80">
+        <Link to={href} className="block truncate text-sm font-semibold text-ink hover:text-brand-700" title={m?.subject || email.filename}>
+          {m?.subject || email.filename}
+        </Link>
+        <div className="truncate text-xs text-slate-500">{[m?.from, m?.date && dateTime(m.date)].filter(Boolean).join(" · ") || email.filename}</div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Pill tone="blue">
+          <Paperclip className="size-3" /> {files} attached file{files === 1 ? "" : "s"}
+        </Pill>
+        {inline > 0 && (
+          <Pill tone="slate" className="hidden sm:inline-flex">
+            {inline} inline image{inline === 1 ? "" : "s"} skipped
+          </Pill>
+        )}
+        {notFiled > 0 && <Pill tone="amber">{notFiled} not filed</Pill>}
+        {hidden > 0 && <span className="text-xs text-slate-500">{hidden} hidden by the filter</span>}
+      </div>
+    </div>
+  );
+}
+
 export default function Documents() {
   const c = useClaim();
   const docs = useDocs(c.id);
@@ -177,7 +286,35 @@ export default function Documents() {
     return [...m.entries()].sort((a, b) => b[1] - a[1]);
   }, [all]);
   const term = q.trim().toLowerCase();
-  const list = all.filter((d) => (!type || d.doc_type_label === type) && (!term || d.filename.toLowerCase().includes(term)));
+  // an email and the files that came with it stay together; the type filter and search apply to each file
+  const entries = useMemo(() => {
+    const match = (d: DocT) =>
+      (!type || d.doc_type_label === type) && (!term || d.filename.toLowerCase().includes(term) || !!d.meta?.email?.subject?.toLowerCase().includes(term));
+    const owner = new Map(all.map((d) => [d.id, emailOf(d, byId)]));
+    const members = new Map<string, DocT[]>();
+    all.forEach((d) => {
+      const e = owner.get(d.id) ?? (d.kind === "email" ? d : null);
+      if (!e) return;
+      const m = members.get(e.id);
+      if (m) m.push(d);
+      else members.set(e.id, [d]);
+    });
+    const out: Entry[] = [];
+    all.forEach((d) => {
+      if (owner.get(d.id)) return; // shown inside its email's group
+      const group = d.kind === "email" ? (members.get(d.id) ?? []) : [];
+      if (group.length > 1) {
+        const items = group.filter(match);
+        if (items.length) out.push({ email: d, items, total: group.length });
+      } else if (match(d)) out.push({ doc: d });
+    });
+    return out;
+  }, [all, byId, type, term]);
+  const listRows = entries.flatMap((e) =>
+    "doc" in e ? [{ d: e.doc, nested: false, grouped: false }] : e.items.map((d) => ({ d, nested: d.id !== e.email.id, grouped: true })),
+  );
+  const parentOf = (d: DocT) => (d.parent_id ? byId.get(d.parent_id) : undefined);
+  const actionsFor = (d: DocT) => <DocActions d={d} canType={canType} canRetry={canRetry} onType={() => setFix(d)} onReprocess={() => reprocess.mutate(d)} />;
   const pages = all.reduce((n, d) => n + (d.is_segment ? 0 : d.pages), 0); // a part's pages are its file's pages
   const nDocs = all.filter((d) => d.doc_type !== PACKET).length;
   const href = (d: DocT) => `/claims/${c.id}/documents/${d.id}`;
@@ -260,61 +397,26 @@ export default function Documents() {
           <div className="p-5">
             <ErrorBox error={docs.error} />
           </div>
-        ) : !list.length ? (
+        ) : !entries.length ? (
           <Empty icon={<FileText className="size-6" />} title={all.length ? "No files match" : "No documents yet"}>
-            {all.length ? "Try another name or type." : "Drop the FNOL, policy, adjuster report, estimates, invoices and photos above."}
+            {all.length ? "Try another name or type." : "Drop the FNOL, policy, adjuster report, estimates, invoices, emails, spreadsheets and photos above."}
           </Empty>
         ) : view === "grid" ? (
           <ul className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {list.map((d, i) => {
-              const busy = BUSY.has(d.status);
-              return (
-                <li key={d.id} className="reveal group flex flex-col overflow-hidden rounded-xl bg-white ring-1 ring-slate-200 transition-shadow duration-200 hover:shadow-[0_12px_28px_-18px_rgb(15_26_61/0.5)]" style={vars({ "--i": Math.min(i, 10) })}>
-                  <Link to={href(d)} className="relative block aspect-[4/3] overflow-hidden bg-slate-100" aria-label={`Open ${d.filename}`}>
-                    {d.thumb ? (
-                      <img src={d.thumb} alt="" loading="lazy" className="size-full object-cover object-top transition-transform duration-[600ms] group-hover:scale-[1.03]" />
-                    ) : (
-                      <div className="grid size-full place-items-center text-slate-300">
-                        <FileText className="size-10" />
-                      </div>
-                    )}
-                    {busy && (
-                      <div className="absolute inset-0 overflow-hidden bg-navy-950/35">
-                        <div className="scan-grid absolute inset-0" />
-                        <div className="scan-beam" />
-                      </div>
-                    )}
-                    <span className="absolute top-2 left-2">
-                      <Pill status={d.status} className="shadow-sm" />
-                    </span>
-                    {d.pages > 1 && (
-                      <span className="absolute right-2 bottom-2 rounded-md bg-navy-950/75 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur">
-                        {d.pages} pages
-                      </span>
-                    )}
-                  </Link>
-                  <div className="flex flex-1 flex-col gap-2 p-3.5">
-                    <div className="min-w-0">
-                      <Link to={href(d)} className="block truncate text-sm font-medium text-slate-800 hover:text-brand-700" title={d.filename}>
-                        {d.filename}
-                      </Link>
-                      <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
-                        <span className="truncate">{d.doc_type_label}</span>
-                        {d.doc_type && <Confidence value={d.doc_type_confidence} />}
-                      </div>
-                    </div>
-                    <Badges d={d} parent={d.parent_id ? byId.get(d.parent_id) : undefined} />
-                    {d.status_detail && <p className="line-clamp-2 text-xs text-slate-500">{d.status_detail}</p>}
-                    <div className="mt-auto flex items-center justify-between pt-1 text-[11px] text-slate-400">
-                      <span title={dateTime(d.uploaded_at)}>
-                        {fileSize(d.size)} · {ago(d.uploaded_at)}
-                      </span>
-                      <DocActions d={d} canType={canType} canRetry={canRetry} onType={() => setFix(d)} onReprocess={() => reprocess.mutate(d)} />
-                    </div>
-                  </div>
+            {entries.map((e, i) =>
+              "doc" in e ? (
+                <DocCard key={e.doc.id} d={e.doc} i={i} href={href(e.doc)} parent={parentOf(e.doc)} actions={actionsFor(e.doc)} />
+              ) : (
+                <li key={e.email.id} className="reveal col-span-full rounded-2xl bg-brand-50/45 p-3 ring-1 ring-brand-200/60 sm:p-4" style={vars({ "--i": Math.min(i, 10) })}>
+                  <EmailHead email={e.email} href={href(e.email)} files={e.total - 1} hidden={e.total - e.items.length} />
+                  <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-label={`Files from the email ${e.email.meta?.email?.subject || e.email.filename}`}>
+                    {e.items.map((d, j) => (
+                      <DocCard key={d.id} d={d} i={i + j + 1} href={href(d)} parent={parentOf(d)} actions={actionsFor(d)} />
+                    ))}
+                  </ul>
                 </li>
-              );
-            })}
+              ),
+            )}
           </ul>
         ) : (
           <div className="overflow-x-auto">
@@ -331,10 +433,11 @@ export default function Documents() {
                 </tr>
               </thead>
               <tbody>
-                {list.map((d) => (
-                  <tr key={d.id}>
-                    <td className="max-w-[320px]">
-                      <Link to={href(d)} className="flex items-center gap-3">
+                {listRows.map(({ d, nested, grouped }) => (
+                  <tr key={d.id} className={cx(grouped && "bg-brand-50/35")}>
+                    <td className={cx("max-w-[320px]", grouped && "shadow-[inset_3px_0_0_var(--color-brand-300)]")}>
+                      <Link to={href(d)} className={cx("flex items-center gap-3", nested && "pl-4")}>
+                        {nested && <CornerDownRight className="-mr-1 size-3.5 shrink-0 text-brand-400" aria-label="Attached to the email above" />}
                         <span className="size-10 shrink-0 overflow-hidden rounded-md bg-slate-100 ring-1 ring-slate-200">
                           {d.thumb && <img src={d.thumb} alt="" loading="lazy" className="size-full object-cover object-top" />}
                         </span>

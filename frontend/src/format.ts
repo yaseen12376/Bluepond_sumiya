@@ -40,7 +40,7 @@ export function fmtValue(v: string | null | undefined, kind?: string | null, key
 
 export function dateTime(v: string | null | undefined): string {
   if (!v) return "—";
-  const d = new Date(v.endsWith("Z") || v.includes("+") ? v : `${v}Z`);
+  const d = new Date(ts(v)); // naive server times are UTC; an email's "-05:00" offset is kept
   if (Number.isNaN(d.getTime())) return v;
   return d.toLocaleString("en-US", { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
@@ -63,9 +63,14 @@ export function pct(v: number | null | undefined): string {
   return v === null || v === undefined ? "—" : `${Math.round(v * 100)}%`;
 }
 
+const ACRONYMS = new Set(["tiv", "bi", "acv", "rcv", "fnol", "sov", "id"]);
+
+/** "bi_value" -> "BI Value": insurance acronyms stay whole. */
 export function titleCase(s: string | null | undefined): string {
   if (!s) return "—";
-  return s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  return s
+    .replace(/_/g, " ")
+    .replace(/\b\w+/g, (w) => (ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1)));
 }
 
 export function fileSize(n: number): string {

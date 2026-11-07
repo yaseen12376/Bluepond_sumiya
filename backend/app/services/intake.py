@@ -228,6 +228,11 @@ def _refs(doc_id: str, hits: list[tuple[int, object]]) -> list[dict]:
     return refs
 
 
+def _cell_refs(doc_id: str, hits: list[tuple[int, object]], cells: str) -> list[dict]:
+    """Refs to one sheet row's reading-copy lines that also name the sheet cells they stand for (SOV!A5:K5)."""
+    return [{**r, "cell": cells} for r in _refs(doc_id, hits)]
+
+
 def sov_outputs(db: Session, doc: Document, sov: sheets.Sov, content) -> dict:
     """Classification, totals and one location row per SOV row, each citing its reading-copy lines. Values are the
     cells as read; totals are added up with Decimal and compared with the sheet's own totals row."""
@@ -252,6 +257,7 @@ def sov_outputs(db: Session, doc: Document, sov: sheets.Sov, content) -> dict:
     all_hits = [h for it in sov.items for h in rows.get(it["row"], [])]
     sums, review = sov.sums(), 0
     total_hits = rows.get(sov.totals_row, []) if sov.totals_row else []
+    total_refs = _cell_refs(doc.id, total_hits, sov.cells(sov.totals_row)) if total_hits else []
 
     def field(key: str, value, status: str, note: str, refs: list[dict], alts: list | None = None) -> None:
         nonlocal review
@@ -279,13 +285,13 @@ def sov_outputs(db: Session, doc: Document, sov: sheets.Sov, content) -> dict:
             field(key, printed or added, "conflict", f"Another set of value columns also adds up to its own TIV on "
                   f"{v['other_set_rows']} rows (for example another year or valuation). The set read is the one that adds "
                   f"up on most rows ({v['rows_adding_up']} of {v['rows']}); check that it is the current one.{extra}",
-                  _refs(doc.id, total_hits or all_hits))
+                  total_refs or _refs(doc.id, all_hits))
         elif printed is not None and added is not None and abs(Decimal(printed) - Decimal(added)) <= Decimal("0.01"):
             field(key, printed, "verified", f"The totals row matches the sum of the {n} location rows.{extra}",
-                  _refs(doc.id, total_hits))
+                  total_refs)
         elif printed is not None:
             field(key, printed, "conflict", f"The totals row says {sheets.amount(printed)}; the {n} location rows add up to "
-                  f"{sheets.amount(added) if added else 'nothing'}.{extra}", _refs(doc.id, total_hits),
+                  f"{sheets.amount(added) if added else 'nothing'}.{extra}", total_refs,
                   [{"value": added, "note": "sum of the location rows"}] if added else None)
         else:
             how = "summed over" if col in sov.columns else "building + contents + BI + other, summed over"
@@ -302,7 +308,8 @@ def sov_outputs(db: Session, doc: Document, sov: sheets.Sov, content) -> dict:
                         key=f"locations[{i}]", content={"table": "locations", "row": i, "sheet_row": it["row"], "doc_type": "sov",
                                                         "cells": cells, "cell_checks": {c: "verified" for c in cells},
                                                         "arith": arith, "method": "rules"},
-                        source_refs=_refs(doc.id, rows.get(it["row"], [])), confidence=1.0, model_metadata=meta,
+                        source_refs=_cell_refs(doc.id, rows.get(it["row"], []), sov.cells(it["row"])), confidence=1.0,
+                        model_metadata=meta,
                         needs_review=False))
     doc.doc_type, doc.doc_type_confidence = "sov", 1.0
     doc.status = "needs_review" if review else "processed"

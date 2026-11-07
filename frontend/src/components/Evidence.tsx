@@ -31,6 +31,13 @@ export function EvidenceProvider({ claimId, children }: { claimId: string; child
 const uniq = <T,>(xs: T[]) => Array.from(new Set(xs));
 const docOf = (r: Ref, fallback?: string | null) => r.document_id || fallback || "";
 
+/** A spreadsheet citation by its cells ("SOV!A5:K5"), or null. A long sheet name is left to the drawer ("A5:K5"). */
+export function cellLabel(refs: Ref[] | null | undefined): string | null {
+  const cells = uniq((refs ?? []).map((r) => r.cell ?? ""));
+  if (cells.length !== 1 || !cells[0]) return null;
+  return cells[0].length > 16 ? cells[0].slice(cells[0].lastIndexOf("!") + 1) : cells[0];
+}
+
 export function boxStyle(b: number[], pad = 0): CSSProperties {
   return {
     left: `${(b[0] - pad) * 100}%`,
@@ -82,6 +89,7 @@ function EvidenceDrawer({ req, claimId, onClose }: { req: EvidenceReq; claimId: 
   }, [loadedSrc, boxes]);
 
   const name = (id: string) => docs.data?.find((d) => d.id === id)?.filename ?? id;
+  const pageCells = uniq(refs.filter((r) => r.page === page && r.cell).map((r) => r.cell as string));
   const pages = doc.data?.page_list ?? [];
 
   return (
@@ -96,7 +104,11 @@ function EvidenceDrawer({ req, claimId, onClose }: { req: EvidenceReq; claimId: 
           Source evidence{req.title ? `: ${req.title}` : ""}
         </span>
       }
-      subtitle={doc.data ? `${doc.data.filename} · page ${page} of ${doc.data.pages}` : undefined}
+      subtitle={
+        doc.data
+          ? `${doc.data.filename} · page ${page} of ${doc.data.pages}${pageCells.length ? ` · cells ${pageCells.join(", ")}` : ""}`
+          : undefined
+      }
     >
       {req.value ? (
         <div className="border-b border-amber-100 bg-amber-50/70 px-5 py-2.5 text-sm">
@@ -229,6 +241,7 @@ export function SourceButton({
   const show = useEvidence();
   if (!refs || refs.length === 0) return <span className="text-xs text-slate-400">No source</span>;
   const pages = uniq(refs.map((r) => r.page)).sort((a, b) => a - b);
+  const cell = cellLabel(refs);
   return (
     <button
       type="button"
@@ -240,7 +253,7 @@ export function SourceButton({
       )}
     >
       <FileSearch className="size-3.5" />
-      {label ?? `p.${pages.slice(0, 3).join(",")}${pages.length > 3 ? "…" : ""}`}
+      {label ?? cell ?? `p.${pages.slice(0, 3).join(",")}${pages.length > 3 ? "…" : ""}`}
     </button>
   );
 }

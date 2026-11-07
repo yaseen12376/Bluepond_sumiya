@@ -16,6 +16,8 @@ export interface Ref {
   bbox?: number[] | null;
   lines?: string[];
   observation?: number;
+  /** For a spreadsheet: the sheet cells the cited reading-copy line stands for, e.g. "SOV!A5:K5". */
+  cell?: string;
 }
 
 export interface ClaimCard {
@@ -103,8 +105,10 @@ export interface DocT {
   classification: { doc_type: string; title: string; reason: string; keyword_prior: string | null } | null;
   classification_output_id: string | null;
   classification_needs_review: boolean;
-  meta: PhotoMeta | null;
+  meta: DocMeta | null;
   thumb: string | null;
+  /** An email, sheet or Word file is read through a PDF reading copy: /files/documents/{id}/copy. */
+  has_copy?: boolean;
   /** Child documents: a page range of a split file (segment) or a file that arrived attached to an email. */
   parent_id?: string | null;
   page_from?: number | null;
@@ -145,7 +149,7 @@ export interface LineT {
 export interface DocDetail extends DocT {
   page_list: { number: number; width: number; height: number; source: string; image: string; lines: LineT[] }[];
   parent?: { id: string; filename: string; pages: number } | null;
-  children?: { id: string; filename: string; doc_type: string | null; status: string; page_from: number | null; page_to: number | null }[];
+  children?: { id: string; filename: string; kind?: string; doc_type: string | null; status: string; page_from: number | null; page_to: number | null }[];
 }
 
 export interface FieldT {
@@ -164,7 +168,7 @@ export interface FieldT {
   corrected_value: string | null;
   value: string | null;
   confidence: number | null;
-  check: { status?: string; match?: number | null; ocr_conf?: number | null };
+  check: { status?: string; match?: number | null; ocr_conf?: number | null; note?: string; alternatives?: unknown[] };
   kind: string | null;
   needs_review: boolean;
   review_status: string;
@@ -260,6 +264,55 @@ export interface PhotoMeta {
   signals?: { code: string; severity: string; message: string }[];
 }
 
+/** What intake learned from an .eml file (headers as written; attachments filed as child documents). */
+export interface EmailMetaT {
+  from: string;
+  to: string;
+  cc: string;
+  date: string | null;
+  subject: string;
+  message_id?: string;
+  body_type: string;
+  body_chars: number;
+  attachments: number;
+  inline_images_skipped: number;
+  other_parts_skipped: number;
+  filed?: number;
+  repeats?: number;
+  not_filed?: { filename: string; reason: string }[];
+}
+
+/** A statement of values read by rules (sov-v1): which columns were read and how the values add up. */
+export interface SovSummaryT {
+  sheet: string;
+  header_row: number;
+  columns: string[];
+  unmapped_columns: number;
+  locations: number;
+  totals_row: number | null;
+  totals: Record<string, string>;
+  sums: Record<string, string>;
+  subtotal_rows: number;
+  values: { method: "sum" | "names"; rows_adding_up?: number; rows?: number; other_sets?: number; other_set_rows?: number | null };
+}
+
+export interface SheetMetaT {
+  sheets: number;
+  hidden_sheets: number;
+  rows: number;
+  cells: number;
+  reader: string;
+  sov: SovSummaryT | null;
+}
+
+/** Photo facts, or for an email / sheet / Word file what intake learned and where its reading copy is. */
+export interface DocMeta extends PhotoMeta {
+  email?: EmailMetaT;
+  sheet?: SheetMetaT;
+  docx?: { renderer: "word" | "python"; note?: string; fallback?: string };
+  copy?: string;
+}
+
 export interface PhotoT {
   document_id: string;
   filename: string;
@@ -291,7 +344,10 @@ export interface RowT {
   row: number;
   cells: Record<string, string | null>;
   cell_checks: Record<string, string>;
-  arith: { calc?: string; ok?: boolean };
+  arith: { calc?: string; ok?: boolean; rule?: string };
+  /** A statement-of-values row: its row number in the sheet (cited as "R12 |" in the reading copy). */
+  sheet_row?: number | null;
+  method?: string;
   refs: Ref[];
   confidence: number | null;
   needs_review: boolean;
@@ -301,7 +357,7 @@ export interface RowT {
 export interface StageViewT {
   claim_id: string;
   stage: { key: string; status: string; note: string | null; completed_at: string | null };
-  groups: { document: DocT; doc_type: string; fields: FieldT[]; table: string | null; rows: RowT[] }[];
+  groups: { document: DocT; doc_type: string; fields: FieldT[]; table: string | null; rows: RowT[]; rows_total?: number }[];
   findings: FindingT[];
 }
 

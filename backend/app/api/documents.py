@@ -95,7 +95,7 @@ def get_doc(doc_id: str, db: Session = Depends(get_db), user: User = Depends(cur
         v["parent"] = {"id": parent.id, "filename": parent.filename, "pages": parent.page_count} if parent else None
     kids = children(db, d)
     if kids:
-        v["children"] = [{"id": k.id, "filename": k.filename, "doc_type": k.effective_type, "status": k.status,
+        v["children"] = [{"id": k.id, "filename": k.filename, "kind": k.kind, "doc_type": k.effective_type, "status": k.status,
                           "page_from": k.page_from, "page_to": k.page_to} for k in kids]
     return v
 

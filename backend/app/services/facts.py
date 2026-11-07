@@ -105,5 +105,5 @@ def rows(db: Session, claim_id: str, doc_type: str, table: str = "line_items") -
                     "row": o.content.get("row"), "cells": o.content.get("cells", {}), "cell_checks": o.content.get("cell_checks", {}),
                     "arith": o.content.get("arith", {}), "refs": refs_of(o), "confidence": o.confidence,
                     "needs_review": o.needs_review and o.review_status == "unreviewed", "review_status": o.review_status,
-                    "method": o.content.get("method", "model")})
+                    "method": o.content.get("method", "model"), "sheet_row": o.content.get("sheet_row")})
     return res

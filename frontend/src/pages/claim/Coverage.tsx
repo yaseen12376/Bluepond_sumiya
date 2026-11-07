@@ -11,7 +11,8 @@ import { StageBar, useCanStage } from "../../components/StageControls";
 import { DecisionControl, type DecisionOption, StageTitle } from "../../components/decisions";
 import { vars } from "../../components/motion";
 import { btnClass, Button, Card, cx, Empty, ErrorBox, Kpi, Pill, Progress, ReasonModal, Skeleton, Tabs, type Tone } from "../../components/ui";
-import { useAcceptProposals } from "../../hooks";
+import { useAcceptProposals, useDocs } from "../../hooks";
+import { SovLinks } from "../../components/intake";
 import { useClaim } from "./ClaimLayout";
 
 /** Every coverage decision asks for a rationale (PRD 5.5): it is what a later reviewer reads. */
@@ -467,6 +468,7 @@ export default function Coverage() {
     queryKey: ["claim", c.id, "coverage"],
     queryFn: () => api.get<CoverageViewT>(`/api/claims/${c.id}/coverage`),
   });
+  const docs = useDocs(c.id);
   if (q.isPending)
     return (
       <div className="space-y-5">
@@ -504,6 +506,8 @@ export default function Coverage() {
           </>
         }
       />
+
+      <SovLinks docs={docs.data ?? []} claimId={c.id} />
 
       {!v.policy_document ? (
         <div className="card">

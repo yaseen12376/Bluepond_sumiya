@@ -609,3 +609,97 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
 - **Graph:** `.claude/graphify_code_update.py` gave 1,597 nodes (all 278 PRD nodes kept) and 77 communities (71 names carried over, 6 named after their hub node).
 - **Not done, needs the user:** rebuild `backend/static` and restart :8000; the tunnel; the merge; the rehearsal. Nothing is committed.
 - **Next:** section 7, item 2.
+
+**17. 7 Nov, afternoon to 23:00: Phases 0–4, faster local models, document splitting, email/sheet/Word intake and their UI** (a side session in the worktree `infallible-nobel-411697`).
+- **Asked:** carry out the approved plan, Phases 0–4: faster and more accurate local processing, plus .eml, .xlsx/.csv and .docx intake. Later the user said: "push all to main and merge then build phase 4".
+- **How it ran:**
+  - The worktree has its own server on 127.0.0.1:8010 (`wt-api` in `.claude/launch.json`, with its own DB and UI build) and Vite on 5180.
+  - `scripts/gpu_free.py` reads the main DB read-only. It ran before every GPU step.
+  - :8000 and the main `backend/data` were never touched.
+  - The user's real files were used only from the git-ignored `samples/real/`, and the scripts printed counts only.
+- **Phase 0, measurement:**
+  - The Ollama provider keeps per-call metadata: tokens, seconds, `done_reason` and options.
+  - `app.eval` records calls, tokens and seconds per page.
+  - `scripts/fit_probe.py` measures how much of a model fits on the GPU.
+  - B0 was re-run on the current code and answer key.
+- **Phase 1, speed and accuracy** (the 12 short docs, 17 pages):
+
+  | | B0 | Final (B1a) |
+  |---|---|---|
+  | Fields / verified precision | 0.987 / 0.987 | 0.987 / 0.987 |
+  | Cells | 0.9955 | 0.9955 |
+  | Classification | 1.0 | 1.0 |
+  | Extraction | 1,175.3 s (69.1 s/page) | 274.1 s (16.1 s/page), 0.23× |
+  | Classification time | 186.4 s | 99.3 s |
+  | Cut-off or failed calls | 0 | 0 |
+
+  - Kept:
+    - qwen3.5:4b for text and images, with `GPU_LAYERS=qwen3.5:4b=32:2800`, temperature 0 and `EXTRACT_SPARSE=off`;
+    - page routing (`vision/route.py`);
+    - extract v3: the table is parsed first, then a conflict check and `refine()`;
+    - classify v2;
+    - the sign check, and ids must match a whole printed token;
+    - job priorities by document type.
+  - Rejected by the gate:
+    - B1b, 33 layers: 333.1 s.
+    - B1c, qwen3 4B instruct as the text model: fields 0.961.
+    - B1d, temperature 0.1: same accuracy, no gain.
+    - B1e, sparse output: 536.4 s and 5 cut-off calls.
+- **Phase 2, long files:**
+  - A split part is a child document (`parent_id`, `page_from`/`page_to`, `source`).
+  - New: the `INACTIVE` statuses, `services/docs.pages_of`, `vision/profile.py` and `tasks/segment.py`. `SEGMENT` is on.
+  - The long set (`seed/generate_long.py`, 6 files, 78 pages):
+    - Splitting: all 27 parts found, 26 exactly right and all 27 page ranges right. Cut precision and recall are both 1.0. The 1 repeated part was found, with no false repeats. Splitting took 331.5 s (31 classifier calls).
+    - End to end: fields 0.9795, verified precision 0.9793, cells 0.9664. Extraction took 1,036.1 s (13.3 s/page). That is 5.2× faster per page than B0, or 3.9× counting the split.
+  - The CLM-90008 replay (`scripts/replay_claim.py` + `scripts/compare_runs.py`) has **not been run**. It needs the user's OK.
+- **Phase 3, new formats:**
+  - `services/intake.py`: sniff and register, with an outcome per uploaded file.
+  - `intake/mail.py`: an email's attachments become child documents.
+  - `intake/sheets.py`: a statement of values (SOV) is read by rules (`sov-v1`), and every row is cited.
+  - `intake/word.py`: Word COM by default (`DOCX_RENDERER=word`), with a Python fallback.
+  - `intake/render.py`: PDF reading copies at `derived/{id}/copy.pdf`, served at `/files/documents/{id}/copy`.
+  - The user's two .eml files and SOV workbook (counts only):
+    - 3 files became 8 documents (2 emails and 5 filed attachments, no split parts) with 404 pages.
+    - The SOV gave 934 location rows: 12 columns mapped, and every row adds up.
+    - Outputs: 76 fields (59 with a value), 989 table rows and 31 items flagged for review.
+    - 1,062 s in all (951 s of extraction), with 0 failed jobs.
+  - Demo: `seed.seed --reset --process` plus `scripts/sandbox_demo_prep.py 8010` still give net $122,960.00 with no blocking issues.
+- **Merged, as the user asked:** Phases 0–3 were committed as `f654754`. `main` was fast-forwarded to it and pushed to origin. The main checkout stays on `build-1-workbench`.
+- **Phase 4, the UI** (built as previewed; not committed):
+  - Documents:
+    - An email and its attachments form one group: subject, sender, date, "N attached files", skipped inline images and files not filed.
+    - The list view nests attachments under their email.
+    - New "Email" and "Read by rules" badges.
+  - Document view:
+    - An email card: headers, attachments linking to their documents, and files not filed with the reason.
+    - "Reading copy" and "Original" downloads, and a "From email" link.
+    - A full-width statement-of-values card:
+      - tiles for the location count and the totals;
+      - the checks (the parts add up to the TIV; the totals row matches);
+      - the cited location rows with their sheet row (`R4`).
+  - Coverage: a link to each statement of values.
+  - Sheet citations name their cells:
+    - SOV rows and totals carry `cell` in `source_refs`, for example `SOV!A4:K4`.
+    - It shows on the source buttons, in the field list and in the evidence drawer's subtitle.
+    - An SOV read before this change needs re-processing to get it.
+  - Labels keep insurance acronyms whole (Total TIV, BI). Email dates keep their own time zone.
+  - Checked on CLM-90009 (synthetic) at 1024, 1440 and 375 px, with no sideways scroll.
+  - Reduced motion is covered by the global rule.
+  - The demo claim CLM-78452 is unchanged and has no console errors.
+- **Checks:**
+  - 58 tests pass, the lint gate is clean and the types check.
+  - Graph: 2,057 nodes (all 278 PRD nodes kept) and 115 communities.
+- **Found:**
+  - The app stopped the :8000 and :8010 previews at 16:03 UTC, while this session was paused at the usage limit.
+  - The main queue was empty at that point (the last job finished at 15:36 UTC), so nothing was cut off.
+  - :8010 was restarted. **:8000 is still down** and needs the user.
+- **Limits to know:**
+  - A cover email can take its attachment's type (the synthetic one was typed FNOL at 95%).
+  - .msg, .doc and .xls files are refused with a hint (save as .eml, .docx or .xlsx).
+  - Reading copies embed subsets of the fonts the file uses.
+  - The on-screen SOV table shows the first 500 rows. Every row is stored and cited.
+  - PyMuPDF (a core library) is AGPL-3.0 or commercial.
+- **Next, and each item needs the user:**
+  - commit and push Phase 4;
+  - restart or deploy :8000, backing up `app.db` first;
+  - the CLM-90008 replay and comparison.

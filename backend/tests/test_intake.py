@@ -188,6 +188,9 @@ def test_sov_detected_by_rules(tmp_path):
     assert s2.values == {"method": "sum", "rows_adding_up": 2, "rows": 2, "other_sets": 1, "other_set_rows": 2}
     assert (s2.columns["building_value"], s2.columns["contents_value"], s2.columns["tiv"]) == (7, 8, 9)
     assert sov.values["method"] == "sum" and sov.values["rows_adding_up"] == 5  # 3 locations + subtotal + totals rows
+    # citations name the cells read, in A1 notation, with the sheet name quoted when Excel would quote it
+    assert sov.cells(4) == "SOV!A4:K4" and [sheets.col_letter(i) for i in (0, 25, 26, 701, 702)] == ["A", "Z", "AA", "ZZ", "AAA"]
+    assert sheets.detect_sov(sheets.Sheet("Values '26", two.rows)).cells(2) == "'Values ''26'!A2:J2"
 
 
 def test_render_wraps_wide_lines(tmp_path):
@@ -316,12 +319,15 @@ def test_email_sheet_and_word_intake(client, monkeypatch):
         assert rows[2].content["cells"]["tiv"] == "675000.50" and all(o.source_refs for o in rows)
         page_lines = {ln["id"]: ln["text"] for p in db.get(Document, sov["id"]).pages for ln in p.lines}
         assert all(page_lines[o.source_refs[0]["lines"][0]].startswith(f"R{o.content['sheet_row']} |") for o in rows)
+        assert [o.source_refs[0]["cell"] for o in rows] == ["SOV!A4:K4", "SOV!A5:K5", "SOV!A7:K7"]
+        assert tiv.source_refs[0]["cell"] == "SOV!A8:K8"
         assert tiv.model_metadata["tiv_equals_parts_rows"] == 3
         csv_doc = db.get(Document, by["values.csv"]["id"])
         csv_tiv = db.scalars(select(AIOutput).where(AIOutput.document_id == csv_doc.id, AIOutput.key == "total_tiv",
                                                     AIOutput.review_status != "superseded")).one()
         assert csv_tiv.content["check"]["status"] == "conflict" and csv_tiv.needs_review and csv_doc.status == "needs_review"
         assert csv_tiv.content["check"]["alternatives"][0]["value"] == "3725000.50"
+        assert csv_tiv.source_refs[0]["cell"] == "CSV!A8:K8"
     word_doc = by["letter.docx"]
     assert word_doc["kind"] == "docx" and word_doc["meta"]["docx"]["renderer"] == "python" and word_doc["pages"] >= 1
     stage = client.get(f"/api/claims/{cid}/stage/coverage").json()

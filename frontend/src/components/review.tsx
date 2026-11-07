@@ -279,7 +279,20 @@ export function FieldTable({
 
 const NUMERIC = /qty|quantity|hours|units?$|count|rate|pct|percent/i;
 
-export function RowsTable({ rows, claimId, canReview, title }: { rows: RowT[]; claimId: string; canReview: boolean; title?: string }) {
+export function RowsTable({
+  rows,
+  claimId,
+  canReview,
+  title,
+  total,
+}: {
+  rows: RowT[];
+  claimId: string;
+  canReview: boolean;
+  title?: string;
+  /** All rows the document has, when the list shown is capped (a statement of values can list hundreds). */
+  total?: number;
+}) {
   const refresh = useRefreshClaim(claimId);
   const [sel, setSel] = useState<Set<string>>(() => new Set());
   const [bulk, setBulk] = useState(false);
@@ -322,7 +335,7 @@ export function RowsTable({ rows, claimId, canReview, title }: { rows: RowT[]; c
       <div className="flex min-h-10 flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-2 text-xs text-slate-500">
         <span className="font-medium text-slate-700">{title ?? "Line items"}</span>
         <span>
-          {rows.length} row{rows.length === 1 ? "" : "s"}
+          {total && total > rows.length ? `First ${rows.length} of ${total} rows` : `${rows.length} row${rows.length === 1 ? "" : "s"}`}
         </span>
         {needs > 0 && <Pill tone="amber">{needs} need review</Pill>}
         {sel.size > 0 && (
@@ -358,7 +371,7 @@ export function RowsTable({ rows, claimId, canReview, title }: { rows: RowT[]; c
                   {titleCase(k)}
                 </th>
               ))}
-              <th className="text-center" title="Quantity × unit price check">
+              <th className="text-center" title={rows.find((r) => r.arith?.rule)?.arith.rule ?? "Quantity × unit price check"}>
                 Math
               </th>
               <th>Confidence</th>
@@ -389,7 +402,9 @@ export function RowsTable({ rows, claimId, canReview, title }: { rows: RowT[]; c
                       />
                     </td>
                   )}
-                  <td className="text-xs text-slate-400 tabular">{r.row}</td>
+                  <td className="text-xs whitespace-nowrap text-slate-400 tabular" title={r.sheet_row ? `Row ${r.sheet_row} of the sheet` : undefined}>
+                    {r.sheet_row ? `R${r.sheet_row}` : r.row}
+                  </td>
                   {cols.map((k) => {
                     const chk = r.cell_checks?.[k];
                     const warn = !!chk && !OK_CHECKS.has(chk);

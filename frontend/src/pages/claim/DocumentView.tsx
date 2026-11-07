@@ -7,10 +7,12 @@ import { useAuth } from "../../auth";
 import type { DocDetail, DocT, FieldT, LineT, StageViewT } from "../../types";
 import { dateTime, fileSize, fmtValue, STAGE_ROUTES, titleCase } from "../../format";
 import { DOC_STAGE, DOC_TYPES, PACKET } from "../../docTypes";
-import { boxStyle } from "../../components/Evidence";
+import { boxStyle, cellLabel } from "../../components/Evidence";
 import { STAGE_LABEL } from "../../components/ClaimTable";
 import { isTyping, useHotkey, vars } from "../../components/motion";
 import { ReviewActions } from "../../components/review";
+import { copyText, EmailCard, SovCard } from "../../components/intake";
+import { useCanStage } from "../../components/StageControls";
 import { btnClass, Button, Card, Confidence, cx, Empty, ErrorBox, IconButton, KV, Pill, Skeleton } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
 import { partPages, TypeModal } from "./Documents";
@@ -45,7 +47,9 @@ export default function DocumentView() {
     queryFn: () => api.get<StageViewT>(`/api/claims/${c.id}/stage/${stageKey}`),
     enabled: !!stageKey,
   });
-  const fields = view.data?.groups.find((g) => g.document.id === docId)?.fields ?? [];
+  const group = view.data?.groups.find((g) => g.document.id === docId);
+  const fields = group?.fields ?? [];
+  const canReviewRows = useCanStage(stageKey ?? "") && !c.locked;
 
   const [zoom, setZoom] = useState(1);
   const [showLines, setShowLines] = useState(false);
@@ -251,7 +255,8 @@ export default function DocumentView() {
           )}
         </div>
         <p className="text-xs text-slate-400">
-          ← → turn pages · Enter in the search box jumps to the next match · {pg?.source === "ocr" ? "text from OCR" : "text from the PDF text layer"}
+          ← → turn pages · Enter in the search box jumps to the next match ·{" "}
+          {pg?.source === "ocr" ? "text from OCR" : d.has_copy ? "text from the reading copy" : "text from the PDF text layer"}
         </p>
       </section>
 
@@ -292,7 +297,14 @@ export default function DocumentView() {
                 </Link>
               </KV>
             )}
-            <KV label="Text">{d.ocr_used ? "OCR (scanned)" : "PDF text layer"}</KV>
+            {d.parent && !d.is_segment && (
+              <KV label="From email">
+                <Link to={`/claims/${c.id}/documents/${d.parent.id}`} className="link break-all">
+                  {d.parent.filename}
+                </Link>
+              </KV>
+            )}
+            <KV label="Text">{d.has_copy ? copyText(d) : d.ocr_used ? "OCR (scanned)" : "PDF text layer"}</KV>
             {!d.is_segment && <KV label="Size">{fileSize(d.size)}</KV>}
             <KV label="Uploaded">{dateTime(d.uploaded_at)}</KV>
             {d.duplicate_of && <KV label="Duplicate of">{d.status_detail ?? d.duplicate_of}</KV>}
@@ -315,10 +327,28 @@ export default function DocumentView() {
               </ul>
             </div>
           )}
-          <a href={`/files/documents/${d.id}/original`} download={d.is_segment && d.parent ? d.parent.filename : d.filename} className={btnClass("secondary", "sm", "mt-3 w-full")}>
-            <Download className="size-3.5" /> {d.is_segment ? "Download the whole file" : "Download original"}
-          </a>
+          {d.has_copy ? (
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <a
+                href={`/files/documents/${d.id}/copy`}
+                download={`${d.filename.replace(/\.[^.]+$/, "")} (reading copy).pdf`}
+                title="The PDF this page shows. Citations point at its lines."
+                className={btnClass("secondary", "sm", "w-full")}
+              >
+                <Download className="size-3.5" /> Reading copy
+              </a>
+              <a href={`/files/documents/${d.id}/original`} download={d.filename} title={`The file as received: ${d.filename}`} className={btnClass("secondary", "sm", "w-full")}>
+                <Download className="size-3.5" /> Original
+              </a>
+            </div>
+          ) : (
+            <a href={`/files/documents/${d.id}/original`} download={d.is_segment && d.parent ? d.parent.filename : d.filename} className={btnClass("secondary", "sm", "mt-3 w-full")}>
+              <Download className="size-3.5" /> {d.is_segment ? "Download the whole file" : "Download original"}
+            </a>
+          )}
         </Card>
+
+        {d.kind === "email" && <EmailCard d={d} claimId={c.id} />}
 
         {d.doc_type === "photo" && (
           <Link to={`/claims/${c.id}/photos?photo=${d.id}`} className={btnClass("subtle", "md", "w-full")}>
@@ -367,7 +397,7 @@ export default function DocumentView() {
                           {f.corrected_value !== null && <span className="block text-[11px] text-brand-700">Corrected by a reviewer</span>}
                         </span>
                         {f.needs_review && f.review_status === "unreviewed" && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-amber-400" title="Needs review" />}
-                        {f.page && <span className="chip shrink-0">p.{f.page}</span>}
+                        {f.page && <span className="chip shrink-0">{cellLabel(f.refs) ?? `p.${f.page}`}</span>}
                       </button>
                     </li>
                   );
@@ -377,6 +407,11 @@ export default function DocumentView() {
           </Card>
         )}
       </aside>
+      {d.doc_type === "sov" && d.meta?.sheet?.sov && (
+        <div className="lg:col-span-3">
+          <SovCard sov={d.meta.sheet.sov} fields={fields} rows={group?.rows ?? []} total={group?.rows_total} claimId={c.id} canReview={canReviewRows} />
+        </div>
+      )}
       <TypeModal doc={fix} claimId={c.id} onClose={() => setFix(null)} />
     </div>
   );
