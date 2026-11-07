@@ -45,6 +45,9 @@ export function dateTime(v: string | null | undefined): string {
   return d.toLocaleString("en-US", { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
+/** Today's local date as YYYY-MM-DD, for the `max` of a date input. */
+export const todayIso = () => new Date().toLocaleDateString("en-CA");
+
 export function ago(v: string | null | undefined): string {
   if (!v) return "";
   const d = new Date(v.endsWith("Z") || v.includes("+") ? v : `${v}Z`);

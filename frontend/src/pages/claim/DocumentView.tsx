@@ -106,7 +106,7 @@ export default function DocumentView() {
 
   if (doc.isPending)
     return (
-      <div className="grid gap-4 lg:grid-cols-[88px_minmax(0,1fr)_340px]">
+      <div className="grid gap-4 *:min-w-0 lg:grid-cols-[88px_minmax(0,1fr)_340px]">
         <Skeleton className="hidden h-96 lg:block" />
         <Skeleton className="h-[70vh]" />
         <Skeleton className="h-96" />
@@ -119,7 +119,7 @@ export default function DocumentView() {
   const firstActive = activeBoxes.length ? 0 : -1;
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[88px_minmax(0,1fr)_340px]">
+    <div className="grid gap-4 *:min-w-0 lg:grid-cols-[88px_minmax(0,1fr)_340px]">
       <nav aria-label="Pages" className="hidden lg:block">
         <div className="sticky top-4 max-h-[calc(100vh-6rem)] space-y-2 overflow-y-auto p-0.5 scroll-thin">
           {d.page_list.map((p) => (

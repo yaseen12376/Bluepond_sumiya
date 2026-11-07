@@ -9,6 +9,7 @@ import io
 import zipfile
 from decimal import Decimal as D
 
+import fitz
 from sqlalchemy import select
 
 from app.db import SessionLocal, new_id
@@ -212,6 +213,9 @@ def test_settlement_approval_payment_and_closure(client):  # noqa: F811
     assert client.post(f"{base}/payments/{pay['id']}/status", json={"status": "confirmed", "external_ref": "PAY-89321"}).status_code == 403
     login(client, "priya")
     assert client.post(f"{base}/payments/{pay['id']}/status", json={"status": "confirmed", "external_ref": "PAY-89321"}).status_code == 400
+    r = client.post(f"{base}/payments/{pay['id']}/status", json={"status": "confirmed", "external_ref": "PAY-89321", "paid_on": "2099-01-01",
+                                                                  "note": "Bank confirmation received"})
+    assert r.status_code == 400 and "future" in r.json()["detail"]
     v = client.post(f"{base}/payments/{pay['id']}/status", json={"status": "confirmed", "external_ref": "PAY-89321", "paid_on": "2026-04-20",
                                                                   "note": "Bank confirmation received"}).json()
     assert v["status"] == "settled" and v["payments"][0]["status"] == "confirmed"
@@ -220,8 +224,16 @@ def test_settlement_approval_payment_and_closure(client):  # noqa: F811
     login(client, "sam")
     r = client.post(f"{base}/close", json={"acknowledge": True})
     assert r.status_code == 409 and any("Final report" in p for p in r.json()["detail"]["problems"])
+    with SessionLocal() as db:  # a rule result the rules retired themselves: the pack keeps it, the report leaves it out
+        db.add(Finding(id=new_id("FND"), claim_id=cid, stage_key="estimate", code="EST.retired_in_test", title="Retired rule result",
+                       amount=D("10.00"), status="resolved", disposition={"by": "system", "reason": "Condition no longer present"}))
+        db.commit()
     v = client.post(f"{base}/report").json()
-    assert v["closure"]["report"]["current"] and client.get(f"{base}/report").headers["content-type"] == "application/pdf"
+    pdf = client.get(f"{base}/report")
+    assert v["closure"]["report"]["current"] and pdf.headers["content-type"] == "application/pdf"
+    text = " ".join(" ".join(p.get_text() for p in fitz.open(stream=pdf.content, filetype="pdf")).split())  # one line
+    assert "This report, generated" in text and "Not met" not in text  # its own checklist line is met
+    assert "Retired rule result" not in text and "retired by the rules" in text
     v = client.post(f"{base}/close", json={"acknowledge": True}).json()
     assert v["locked"] and v["status"] == "closed" and v["closure"]["pack"]["sha256"]
     z = zipfile.ZipFile(io.BytesIO(client.get(f"{base}/pack").content))

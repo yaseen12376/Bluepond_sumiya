@@ -214,5 +214,5 @@ def run(db: Session, claim_id: str, sink) -> None:
         if p["status"] == "unverified":
             sink.add("financials", "FIN.payment_unverified", f"Payment {p['payment_ref'] or ''} on file is not verified".replace("  ", " "),
                      severity="medium", category="payment", key=p["document_id"], amount=Decimal(p["amount"]),
-                     detail=f"{p['filename']} records a payment of {p['amount']}. Verify it before it is deducted as a prior payment.",
+                     detail=f"{p['filename']} records a payment of {usd(p['amount'])}. Verify it before it is deducted as a prior payment.",
                      refs=p["refs"])

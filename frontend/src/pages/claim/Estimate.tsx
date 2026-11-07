@@ -758,7 +758,7 @@ export default function Estimate() {
             />
           </div>
 
-          <div className="grid items-stretch gap-4 lg:grid-cols-12">
+          <div className="grid items-stretch gap-4 lg:grid-cols-12 *:min-w-0">
             <div className="lg:col-span-7">
               <Reconciliation v={v} />
             </div>

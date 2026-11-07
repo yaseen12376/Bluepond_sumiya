@@ -253,7 +253,7 @@ export default function Overview() {
   ];
 
   return (
-    <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
+    <div className="grid gap-5 *:min-w-0 xl:grid-cols-[minmax(0,1fr)_380px]">
       <div className="min-w-0 space-y-5">
         <Card title="Claim Summary" subtitle={c.property_address ?? undefined}>
           <div className="grid gap-5 md:grid-cols-[minmax(0,240px)_minmax(0,1fr)]">

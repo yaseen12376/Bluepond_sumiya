@@ -144,7 +144,7 @@ export function PhotoViewer({
   const q = photo.meta?.quality;
 
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
+    <div className="grid gap-4 *:min-w-0 xl:grid-cols-[minmax(0,1fr)_400px]">
       <div className="min-w-0 space-y-3">
         <div className="overflow-hidden rounded-2xl bg-navy-950 shadow-[0_24px_60px_-34px_rgb(11_19_54/0.9)] ring-1 ring-navy-800">
           <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-4 py-2 text-sm text-slate-300">
@@ -176,7 +176,9 @@ export function PhotoViewer({
             </div>
           </div>
 
-          <div className="relative grid place-items-center px-3 py-4 sm:px-12" style={{ minHeight: "min(64vh, 580px)" }}>
+          {/* The stage keeps one height across photos from sm up. On a phone the photo is width-bound, so a tall stage
+              would only add empty space: there it follows the photo. */}
+          <div className="relative grid min-h-56 place-items-center px-3 py-4 sm:min-h-[min(64vh,580px)] sm:px-12">
             <div
               ref={frame}
               className="relative overflow-hidden rounded-lg bg-navy-900"

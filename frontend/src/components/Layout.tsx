@@ -270,7 +270,7 @@ export default function Layout() {
             <Link
               to="/claims?attention=1"
               className="press relative rounded-full p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-              title={attention ? `${attention} claim${attention === 1 ? "" : "s"} need attention` : "Claims needing attention"}
+              title={attention ? `${attention} ${attention === 1 ? "claim needs" : "claims need"} attention` : "Claims needing attention"}
             >
               <Bell className="size-5" />
               {attention > 0 && (

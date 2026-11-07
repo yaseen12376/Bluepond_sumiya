@@ -1,6 +1,7 @@
 """Build #2: FNOL vs adjuster comparison, coverage proposals and reviewer decisions (PRD 5.5, 5.6)."""
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -10,6 +11,8 @@ from app.models import AIOutput, AuditEvent, Document, Finding
 from app.services.rules import adjuster as A
 from app.services.rules import coverage as C
 from app.services.rules import run_all
+from app.services.rules.initial import SIGNAL_TITLE
+from app.vision import imagecheck
 from tests.test_api_contract import client, login  # noqa: F401  (module-scoped app fixture)
 
 FNOL_DESC = ("Water spread across the sales floor and stockroom, soaking drywall, ceiling tiles, LVP flooring, "
@@ -17,6 +20,17 @@ FNOL_DESC = ("Water spread across the sales floor and stockroom, soaking drywall
 INVENTORY = [("DMG-01", "Drywall (lower 4 ft)"), ("DMG-02", "Ceiling tiles"), ("DMG-03", "LVP flooring"), ("DMG-04", "Baseboards"),
              ("DMG-05", "Display shelving (gondolas)"), ("DMG-06", "Checkout counter and POS terminals"),
              ("DMG-07", "Retail inventory"), ("DMG-08", "Office ceiling tile")]
+
+
+def test_every_photo_review_signal_has_its_own_title():
+    """One photo can carry several review signals, so each finding's title names its signal rather than a generic one."""
+    ph = "f0f0f0f0f0f0f0f0"
+    out = imagecheck.signals({"has_exif": True, "captured_at": "2020-01-01T09:00:00", "software": "Adobe Photoshop CS3",
+                              "gps": (41.92, -87.65)}, {}, loss_date=date(2026, 3, 5), property_gps=(40.71, -74.0),
+                             known_hashes={"other.jpg": ph}, ph=ph)
+    review = {s["code"] for s in out if s["severity"] == "review"}
+    assert review == {"captured_before_loss", "edited", "gps_far", "near_duplicate"}
+    assert review <= set(SIGNAL_TITLE)
 
 
 def test_scope_comparison_separates_additions_from_omissions():

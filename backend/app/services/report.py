@@ -19,7 +19,7 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import LETTER
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
-from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import CondPageBreak, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -27,6 +27,7 @@ from app.config import settings
 from app.db import now
 from app.models import (STAGES, AIOutput, Approval, AuditEvent, Calculation, Claim, Correction, Decision, Finding, Payment, User)
 from app.services import storage
+from app.services.rules import coverage as cov_rules
 
 INK = colors.HexColor("#0f1b2d")
 MUTED = colors.HexColor("#5b6678")
@@ -89,11 +90,24 @@ def _right(text: str, st: dict, bold: bool = False) -> Paragraph:
     return Paragraph(text, ParagraphStyle("r", parent=st["cellb"] if bold else st["cell"], alignment=2))
 
 
+def _h(text: str, st: dict) -> list:
+    """Section heading. Starts a new page when little room is left, so a heading never sits alone at a page foot."""
+    return [CondPageBreak(1.3 * inch), Paragraph(text, st["h"])]
+
+
+def _subject_names(db: Session, claim: Claim) -> dict[str, str]:
+    """Readable names for decision subjects, from the items the coverage screen lists: "photo:microbial" reads
+    "Possible microbial growth" and "item:DMG-03" reads "DMG-03 LVP flooring"."""
+    return {i["subject"]: " ".join(x for x in (i.get("item_id"), i.get("label")) if x) or i["subject"]
+            for i in cov_rules.build(db, claim)["items"]}
+
+
 def build_report(db: Session, claim: Claim, view: dict) -> Path:
-    """`view` is the settlement view the screen shows (calculation, approvals, payments, checklist)."""
+    """`view` is the settlement view the screen shows (calculation, approvals, payments, checklist). Times are UTC."""
     st = _styles()
     users = {u.id: u for u in db.scalars(select(User))}
-    out = report_dir(claim.id) / f"final_report_{now():%Y%m%d_%H%M%S}.pdf"
+    at = now()
+    out = report_dir(claim.id) / f"final_report_{at:%Y%m%d_%H%M%S}.pdf"
     doc = SimpleDocTemplate(str(out), pagesize=LETTER, leftMargin=0.7 * inch, rightMargin=0.7 * inch, topMargin=0.65 * inch,
                             bottomMargin=0.7 * inch, title=f"Final claim report {claim.id}", author="Claim review workbench")
     calc = view.get("calculation") or {}
@@ -101,11 +115,11 @@ def build_report(db: Session, claim: Claim, view: dict) -> Path:
     story = [Paragraph(f"Final claim report · {claim.id}", st["title"]),
              Paragraph(f"{claim.insured_name or ''} · {claim.property_address or ''}", st["sub"]),
              Paragraph(f"Policy {claim.policy_number or '-'} · {claim.carrier or ''} · loss {claim.loss_date or '-'} "
-                       f"({claim.loss_type or '-'}) · generated {now():%d %b %Y %H:%M} UTC · rule set {settings.ruleset}", st["sub"]),
+                       f"({claim.loss_type or '-'}) · generated {at:%d %b %Y %H:%M} UTC · rule set {settings.ruleset}", st["sub"]),
              Spacer(1, 8)]
 
     # settlement derivation
-    story.append(Paragraph("Settlement", st["h"]))
+    story += _h("Settlement", st)
     if calc:
         rows = [["#", "Component", "Basis", "Amount", "Running"]]
         for s in calc.get("steps") or []:
@@ -119,15 +133,15 @@ def build_report(db: Session, claim: Claim, view: dict) -> Path:
         story.append(Paragraph(f"Recommended net <b>{res.get('currency', 'USD')} {money(res.get('net'))}</b>. Recoverable depreciation "
                                f"of {money(res.get('recoverable_depreciation_held'))} is held until repairs are documented. "
                                f"{res.get('method', '')}. Calculation {calc.get('id')} ({calc.get('status')}), "
-                               f"{calc.get('created_at', '')[:16].replace('T', ' ')}.", st["b"]))
+                               f"{calc.get('created_at', '')[:16].replace('T', ' ')} UTC.", st["b"]))
     else:
         story.append(Paragraph("No settlement calculation was approved for this claim.", st["b"]))
 
     # approvals
-    story.append(Paragraph("Approvals", st["h"]))
+    story += _h("Approvals", st)
     chain = calc.get("approvals") or []
     if chain:
-        rows = [["Level", "Step", "Decision", "By", "When", "Comment", "Authority rule"]]
+        rows = [["Level", "Step", "Decision", "By", "When (UTC)", "Comment", "Authority rule"]]
         for a in chain:
             rows.append([a["level"], a["label"], a["status_label"], a.get("by") or "-", (a.get("decided_at") or "")[:16].replace("T", " "),
                          a.get("comment") or "", a.get("authority_rule") or ""])
@@ -136,14 +150,14 @@ def build_report(db: Session, claim: Claim, view: dict) -> Path:
         story.append(Paragraph("No approval chain recorded.", st["b"]))
 
     # payment
-    story.append(Paragraph("Payment", st["h"]))
+    story += _h("Payment", st)
     pays = view.get("payments") or []
     if pays:
         rows = [["Request", "Payee", "Amount", "Status", "External reference", "Paid on", "Evidence"]]
         for p in pays:
             rows.append([p["payment_ref"], p.get("payee") or "-", f"{p.get('currency') or 'USD'} {money(p['amount'])}", p["status_label"],
                          p.get("external_ref") or "-", p.get("paid_on") or "-", p.get("note") or ""])
-        story.append(_table(rows, [1.05 * inch, 1.1 * inch, 0.95 * inch, 0.75 * inch, 1.05 * inch, 0.7 * inch, 1.4 * inch], st, (2,)))
+        story.append(_table(rows, [1.05 * inch, 1.1 * inch, 0.95 * inch, 0.75 * inch, 1.25 * inch, 0.7 * inch, 1.2 * inch], st, (2,)))
     else:
         story.append(Paragraph(view.get("non_payment_reason") or "No settlement payment recorded.", st["b"]))
 
@@ -151,19 +165,23 @@ def build_report(db: Session, claim: Claim, view: dict) -> Path:
     decs = db.scalars(select(Decision).where(Decision.claim_id == claim.id, Decision.superseded.is_(False))
                       .order_by(Decision.stage_key, Decision.id)).all()
     if decs:
-        story.append(Paragraph("Reviewer decisions", st["h"]))
+        names = _subject_names(db, claim)
+        story += _h("Reviewer decisions", st)
         rows = [["Stage", "Item", "Decision", "Rationale", "By"]]
         for d in decs:
             u = users.get(d.user_id)
-            rows.append([LABELS.get(d.stage_key, d.stage_key), d.subject.split(":", 1)[-1], d.decision.replace("_", " "),
-                         d.rationale or "", u.name if u else d.user_id])
+            rows.append([LABELS.get(d.stage_key, d.stage_key), names.get(d.subject) or d.subject.split(":", 1)[-1],
+                         d.decision.replace("_", " ").capitalize(), d.rationale or "", u.name if u else d.user_id])
         story.append(_table(rows, [1.0 * inch, 1.2 * inch, 0.9 * inch, 2.8 * inch, 1.1 * inch], st))
 
-    # exceptions and leakage
+    # exceptions and leakage. A rule result the rules retired themselves (its condition went away, or a later pass
+    # raised it again under a new key) is not a reviewer decision: the claim pack keeps it, this report leaves it out.
     fs = db.scalars(select(Finding).where(Finding.claim_id == claim.id).order_by(Finding.stage_key, Finding.created_at)).all()
+    retired = [f for f in fs if f.status == "resolved" and (f.disposition or {}).get("by") == "system"]
+    fs = [f for f in fs if f not in retired]
     money_fs = [f for f in fs if f.stage_key in ("estimate", "financials") and f.amount is not None]
     if money_fs:
-        story.append(Paragraph("Estimate and invoice variances", st["h"]))
+        story += _h("Estimate and invoice variances", st)
         rows = [["Stage", "Variance", "Amount", "Status", "Reviewer note"]]
         for f in money_fs:
             d = f.disposition or {}
@@ -176,19 +194,29 @@ def build_report(db: Session, claim: Claim, view: dict) -> Path:
     counts: dict[str, int] = {}
     for f in fs:
         counts[f.status] = counts.get(f.status, 0) + 1
-    story.append(Paragraph("Exceptions", st["h"]))
-    story.append(Paragraph(", ".join(f"{n} {STATUS.get(k, k).lower()}" for k, n in sorted(counts.items())) or "None raised.", st["b"]))
+    story += _h("Exceptions", st)
+    line = ", ".join(f"{n} {STATUS.get(k, k).lower()}" for k, n in sorted(counts.items())) or "None raised"
+    if retired:
+        line += (f". {len(retired)} earlier rule result{'s' if len(retired) > 1 else ''} retired by the rules "
+                 f"{'are' if len(retired) > 1 else 'is'} kept in the claim pack (findings.json)")
+    story.append(Paragraph(line + ".", st["b"]))
 
-    # closure checklist
+    # closure checklist. The view was read before this report existed, so its report line describes the previous
+    # report (or none): this document is the current one.
     chk = (view.get("closure") or {}).get("checklist") or []
     if chk:
-        story.append(Paragraph("Closure checklist", st["h"]))
-        rows = [["Check", "Result", "Detail"]] + [[c["label"], "Met" if c["ok"] else "Not met", c.get("detail") or ""] for c in chk]
+        story += _h("Closure checklist", st)
+        rows = [["Check", "Result", "Detail"]]
+        for c in chk:
+            if c["key"] == "report":
+                rows.append([c["label"], "Met", f"This report, generated {at:%Y-%m-%d %H:%M} UTC"])
+            else:
+                rows.append([c["label"], "Met" if c["ok"] else "Not met", c.get("detail") or ""])
         story.append(KeepTogether(_table(rows, [2.0 * inch, 0.7 * inch, 4.3 * inch], st)))
 
     # documents
     docs = [d for d in claim.documents if d.status != "duplicate"]
-    story.append(Paragraph("Documents on file", st["h"]))
+    story += _h("Documents on file", st)
     rows = [["Document", "Type", "Pages", "SHA-256"]] + [[d.filename, (d.effective_type or "unclassified").replace("_", " "), d.page_count,
                                                           d.sha256[:20] + "…"] for d in sorted(docs, key=lambda d: d.uploaded_at)]
     story.append(_table(rows, [2.7 * inch, 1.3 * inch, 0.5 * inch, 2.5 * inch], st))

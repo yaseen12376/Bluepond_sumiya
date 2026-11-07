@@ -19,15 +19,19 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 
 def recheck_open_claims() -> int:
-    """Queue a rule pass for every open claim, so stored findings match the rule code that is running after an update."""
+    """Queue a rule pass for every open claim the rules have already run on, so its stored findings match the rule code
+    that is running after an update. A claim with no rule pass yet has no findings to update; its first pass comes from
+    the document pipeline. Checking it here would give it a missing-document finding for every document type and
+    overwrite its status, as happened to the seeded portfolio records, which have no documents."""
     from sqlalchemy import select
 
     from app.db import SessionLocal
-    from app.models import Claim
+    from app.models import Claim, Job
     from app.services.jobs import enqueue
 
     with SessionLocal() as db:
-        ids = list(db.scalars(select(Claim.id).where(Claim.locked.is_(False))))
+        checked = select(Job.claim_id).where(Job.kind == "crosscheck")
+        ids = list(db.scalars(select(Claim.id).where(Claim.locked.is_(False), Claim.id.in_(checked))))
         for cid in ids:
             enqueue(db, "crosscheck", cid, message="Re-running rules after an update")
         db.commit()

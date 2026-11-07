@@ -8,7 +8,7 @@
 
 ## Token rules
 - For PRD or code-structure questions, query the graph first: `graphify query "<question>"` (graph in `graphify-out/`). Open files only to edit them.
-- After each build: `/graphify . --update` (code is AST-extracted, no LLM cost).
+- After each build: `/graphify . --update` (code is AST-extracted, no LLM cost). For code-only changes, run `.claude/graphify_code_update.py` (command in its docstring). Never run the CLI `graphify update .`: it drops the PRD's nodes.
 
 ## Stack
 - `backend/`: FastAPI + SQLAlchemy 2 + SQLite (`backend/data/app.db`). Python 3.11 venv `backend/.venv`, created with `--system-site-packages` (reuses torch cu126, OpenCV, PyMuPDF, transformers).

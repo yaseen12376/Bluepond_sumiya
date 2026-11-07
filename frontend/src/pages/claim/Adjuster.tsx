@@ -452,7 +452,7 @@ export default function Adjuster() {
     return (
       <div className="space-y-5">
         <Skeleton className="h-12 w-[420px]" />
-        <div className="grid gap-4 lg:grid-cols-12">
+        <div className="grid gap-4 lg:grid-cols-12 *:min-w-0">
           <Skeleton className="h-80 lg:col-span-5" />
           <Skeleton className="h-80 lg:col-span-3" />
           <Skeleton className="h-80 lg:col-span-4" />
@@ -498,7 +498,7 @@ export default function Adjuster() {
         </div>
       ) : (
         <>
-          <div className="grid gap-4 lg:grid-cols-12">
+          <div className="grid gap-4 lg:grid-cols-12 *:min-w-0">
             <div className="lg:col-span-5">
               <ReportSummary v={v} claimId={c.id} />
             </div>
@@ -512,7 +512,7 @@ export default function Adjuster() {
 
           <Inventory v={v} claimId={c.id} canAct={canAct} />
 
-          <div className="grid items-start gap-4 lg:grid-cols-12">
+          <div className="grid items-start gap-4 lg:grid-cols-12 *:min-w-0">
             <div className="lg:col-span-8">
               <Findings findings={v.findings} claimId={c.id} canAct={canAct} />
             </div>

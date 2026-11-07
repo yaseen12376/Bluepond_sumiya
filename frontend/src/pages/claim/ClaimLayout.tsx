@@ -58,7 +58,7 @@ function ClaimSkeleton() {
       <Skeleton className="h-5 w-48" />
       <Skeleton className="h-36" />
       <Skeleton className="h-24" />
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid gap-5 *:min-w-0 xl:grid-cols-[minmax(0,1fr)_380px]">
         <Skeleton className="h-80" />
         <Skeleton className="h-80" />
       </div>

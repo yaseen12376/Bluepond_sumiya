@@ -1,7 +1,9 @@
 # Handoff: Property Claim Review & Settlement (local-vision MVP)
 
-Written Fri 6 Nov 2026, evening, at the end of a Claude Code session that was near its usage limit.
-Release is **Tue 10 Nov 2026**. Build #1 is due **Sat 7 Nov**.
+First written Fri 6 Nov 2026. **Updated Sat 7 Nov 2026, morning.**
+Release is **Tue 10 Nov 2026**. Everything in the release scope is built: Builds #1–#3 plus settlement, approvals, payment, closure and the claim pack.
+- The user committed the work as `a5e60ad V1` on branch `build-1-workbench`.
+- Changes after that commit are listed in section 11 and are **uncommitted**.
 
 ## Kick-off prompt for the next session
 
@@ -15,50 +17,68 @@ Release is **Tue 10 Nov 2026**. Build #1 is due **Sat 7 Nov**.
   - Page-tagged text: `docs/prd/prd.md` (`[pN]` tags).
   - PDF: `docs/source/PRD_v1.0.pdf` (original in `C:\Users\asus\Downloads\Property_Claim_Review_and_Settlement_PRD.pdf`).
 - **UI target:** `docs/reference/reference_board.jpeg` (all 9 screens), plus `docs/reference/screen_*.jpeg`.
-- **Approved build plan:** `C:\Users\asus\.claude\plans\c-users-asus-downloads-property-claim-r-calm-neumann.md`. It covers the model research, architecture, vision pipeline and the day-by-day schedule.
+- **Setup and the demo script** (who signs in, what to click, and the path to $122,960): `README.md`.
+- **Approved build plan:** `C:\Users\asus\.claude\plans\c-users-asus-downloads-property-claim-r-calm-neumann.md`. It covers model research, architecture, the vision pipeline and the schedule.
 - **Project rules:** `CLAUDE.md`. Design tokens and motion rules: `frontend/DESIGN_NOTES.md`.
-- **Full transcript of the previous session**, for exact details: `C:\Users\asus\.claude\projects\C--Users-asus-Desktop-repos-projects-freelance-type--sumaiya-proj\cd36d4d0-6b24-4267-a0ae-4f82cdf627a7.jsonl`
-- **Graphify:** the graph is in `graphify-out/`. Query it first for PRD and code questions (`graphify query "<question>"`). Run `/graphify . --update` after each build; it has not been run for today's code yet.
+- **Session transcripts**, for exact details:
+  - First session (Builds #1–#2 backend): `C:\Users\asus\.claude\projects\C--Users-asus-Desktop-repos-projects-freelance-type--sumaiya-proj\cd36d4d0-6b24-4267-a0ae-4f82cdf627a7.jsonl`
+  - Second session (redesign, Builds #2 UI, #3 and the release scope): `…\bda2ecac-b90d-40fa-b288-3ade5ff2522a.jsonl` in the same folder.
+- **Graphify:** the graph is in `graphify-out/`. Query it first for PRD and code questions (`graphify query "<question>"`).
+  - Since 7 Nov it covers the code and the PRD text: 1,521 nodes (278 from the PRD) and 64 labelled communities, rooted at the repo.
+  - `.graphifyignore` keeps images, the PRD PDF and the working notes out, because each would need a paid semantic pass. So the update after a build is an AST pass with no model tokens.
+  - **Update it with `.claude/graphify_code_update.py`** (the command is in its docstring). It runs the skill's `--update` runbook for code changes and keeps the community names.
+  - **Do not run the CLI `graphify update .`**: it rebuilds from code alone and drops the PRD's semantic nodes (278 → 37 on 7 Nov; restored from its backup).
+  - The PRD extraction comes from graphify's cache. It was re-keyed when the root moved from `docs/prd` to the repo.
 
 ### Schedule
 
 | Build | Date | Contents | State |
 |---|---|---|---|
-| #1 | Sat 7 Nov | Dashboard, Intake, Claim workspace, Initial Review, document viewer, **photo analysis view** | Built; visual check about 40% done |
-| #2 | Sun 8 Nov | Adjuster Findings and Policy & Coverage, tailored screens | Generic stage pages exist |
-| #3 | Mon 9 Nov | Estimate analysis, Invoices & financial validation, settlement calculation service | Generic stage pages exist |
-| Release | Tue 10 Nov | Settlement review, approvals, payment, closure, claim pack, README, tunnel | Preview only |
+| #1 | Sat 7 Nov | Dashboard, Intake, Claim workspace, Initial Review, document viewer, photo analysis | Built and checked at 1440 |
+| #2 | Sun 8 Nov | Adjuster Findings, Policy & Coverage | Built: rules, decisions and tailored screens |
+| #3 | Mon 9 Nov | Estimate analysis, Invoices & financials, settlement calculation | Built |
+| Release | Tue 10 Nov | Settlement, approvals, payment, closure, claim pack, README, tunnel | Built. Full flow verified in the UI on the sandbox. Real DB rebuilt on 7 Nov (section 4). Tunnel skipped for now; cloudflared is installed (section 7). |
 
 ## 2. The user's wishes and hard rules (keep all of them)
 
 **What the user asked for:**
 - Fast, showable builds every day, then add features.
-- Computer vision first, at the highest quality available from free local models.
-- Python + React, local hosting plus a tunnel.
-- Test with synthetic data and real samples.
+- Computer vision first, at the highest quality free local models allow.
+- Python + React, local hosting plus a tunnel. Test with synthetic data and real samples.
 - "Focus more on the build, not reporting."
-- "Don't make the UI too simple": research professional, high-quality animation, and match the 9-screen reference board.
+- A professional, animated, high-quality design that matches the 9-screen reference board, and a premium logo. The user chose the "Pond monogram" (`components/Logo.tsx`).
+- Show quick inline previews, and ask before any big new visual direction (user memory). Keep motion purposeful and respect reduced motion.
 
 **Process rules:**
-- **Commit or push only when the user asks.** Today's work is committed on branch **`build-1-workbench`**. It is not merged into `main`, which is still at `c85b303`.
-  - Merge it only when the user says so.
-  - `.claude/launch.json` (browser-pane preview configs, machine paths) is local and deliberately not committed. When committing, end the message with the attribution line your own environment specifies.
+- **Commit or push only when the user asks.** Work is on branch `build-1-workbench`, last commit `a5e60ad V1`.
+  - It is not merged into `main`, which is still at `c85b303`. Merge only when the user says so.
+  - V1 includes `.claude/launch.json` (preview configs with machine paths) and `frontend/tsconfig.tsbuildinfo`; the user committed both.
+  - When committing, end the message with the attribution line your environment specifies.
 - **Ask before any download** that is not pre-approved. Pre-approved:
   - pip: sqlalchemy, python-multipart, pyjwt, httpx, reportlab, rapidocr + onnxruntime, imagehash, filetype, tenacity
-  - npm: vite, react, react-router, @tanstack/react-query, tailwindcss, shadcn/ui, lucide-react
+  - npm: vite, react, react-router, @tanstack/react-query, tailwindcss, shadcn/ui, lucide-react, and the 3 bundled fonts: @fontsource-variable/geist, @fontsource-variable/geist-mono, @fontsource/instrument-serif
   - PaddleOCR-VL-1.6 (45-minute timebox), and cloudflared via winget
-- **Privacy:** claim files never leave the machine. Real samples go in `samples/real/` (git-ignored). The PRD is confidential: never upload or publish it. Never send the user's email address to any service.
-- **Passwords:** the demo password lives only in `backend/.env` as `DEMO_PASSWORD`. Never read, print, hardcode or prefill it. The quick-tunnel URL is public, so login is always required.
-- **Two actions were denied by the permission system last session. Do not work around them:**
-  1. Stopping PIDs 28936 and 23728 (the old uvicorn on :8000).
-  2. Reading `DEMO_PASSWORD` from `backend/.env`.
-
-  For signed-in checks, use the sandbox in section 4, or ask the user to sign in or stop the server themselves.
+- **Privacy:**
+  - Claim files never leave the machine. Real samples go in `samples/real/` (git-ignored).
+  - The PRD is confidential: never upload or publish it.
+  - Never send the user's email address to any service.
+  - BluePond.ai is a real company: never publish artifacts (claude.ai pages) that carry its branding.
+- **Passwords:**
+  - The demo password lives only in `backend/.env` as `DEMO_PASSWORD`. Never read, print, hardcode or prefill it.
+  - The quick-tunnel URL is public, so login is always required.
+  - The test-suite password in `backend/tests/conftest.py` may be typed only into sandbox logins on 127.0.0.1.
+- **Denied actions: do not work around them.**
+  - Reading `DEMO_PASSWORD`.
+  - Stopping old uvicorn processes: PIDs 28936 and 23728 on :8000 (6 Nov), and 30260 on :8002 (7 Nov). All of them were gone by 7 Nov morning.
+  - For signed-in checks, use the sandbox (section 4), or ask the user to sign in.
 
 **Product rules** (PRD §6–§8, also in `CLAUDE.md`):
 - AI proposes, rules validate, people decide.
 - Every AI result goes into `ai_outputs` with `source_refs` (document, page, bbox, line ids), model metadata and review status.
-- Money is `Decimal` only, with a versioned rule set (`RS-DEMO-1`). There is **no money arithmetic in the browser**: the API sends exact strings, and the UI's count-up animation is decorative only.
+- Money is `Decimal` only, under a versioned rule set (`RS-DEMO-1`). There is **no money arithmetic in the browser**:
+  - The API sends exact strings.
+  - `Number()` appears only for chart geometry and the decorative count-up.
+  - Notes and reports format amounts with `money.usd()` ("$172,052.00"). That text is never parsed back.
 - Never overwrite machine-extracted values. Corrections are stored separately, and every change writes an `audit_events` row.
 - Photo analysis describes visible damage only: never cause, coverage or safety. Authenticity checks are review signals, never fraud accusations.
 - Potential leakage is not savings until a reviewer confirms it.
@@ -67,76 +87,86 @@ Release is **Tue 10 Nov 2026**. Build #1 is due **Sat 7 Nov**.
 
 - **Backend** `backend/`:
   - FastAPI + SQLAlchemy 2 + SQLite (WAL) at `backend/data/app.db`.
-  - Python 3.11 venv `backend/.venv`, created with `--system-site-packages` so it reuses torch cu126, OpenCV, PyMuPDF and transformers.
-  - Jobs run in-process with a cpu lane and a gpu lane (`app/services/jobs.py`).
+  - Python 3.11 venv `backend/.venv`, created with `--system-site-packages` so it reuses torch cu126, OpenCV, PyMuPDF and transformers. Direct dependencies are in `backend/requirements.txt`.
+  - Jobs run in-process, with a cpu lane and a gpu lane (`app/services/jobs.py`).
 - **Frontend** `frontend/`:
-  - Vite 7, React 19, React Router 7 (import from `"react-router"`), TanStack Query 5, Tailwind v4, lucide-react 1.70, TypeScript strict.
+  - Vite 7, React 19, React Router 7 (import from `"react-router"`), TanStack Query 5, Tailwind v4 (container queries such as `@container` and `@[34rem]:flex-row` work), lucide-react 1.70.
+  - TypeScript strict. Check types with `npx tsc -p tsconfig.json --noEmit`.
   - `npm run build` runs `tsc --noEmit && vite build` and writes to `backend/static`. FastAPI serves it, so there is one URL.
-- **Machine:** RTX 3050 Ti with 4 GB VRAM, so only one GPU job runs at a time.
-- **Ollama** 0.40.14 at `http://127.0.0.1:11434`. Installed models: `qwen3.5:4b`, `qwen3.5:9b`, `gemma4:12b`, `bge-m3`, plus `*-tuned` variants.
-- **Model settings** in `.env` (and `.env.example`): `MODEL_EXTRACT`, `MODEL_PHOTO` and `MODEL_FAST` are `qwen3.5:4b`; `MODEL_SECOND=gemma4:12b`; `MODEL_EMBED=bge-m3`; `SECOND_OPINION` is off.
+- **Machine:** RTX 3050 Ti with 4 GB VRAM, so only one GPU job runs at a time. Node 24.
+- **Ollama** at `http://127.0.0.1:11434`. Models: `qwen3.5:4b`, `qwen3.5:9b`, `gemma4:12b`, `bge-m3`, plus `*-tuned` variants.
+- **Model settings** in `backend/.env` (template: `.env.example` in the repo root):
+  - `MODEL_EXTRACT`, `MODEL_PHOTO` and `MODEL_FAST` are `qwen3.5:4b`.
+  - `MODEL_SECOND=gemma4:12b`, `MODEL_EMBED=bge-m3`. `SECOND_OPINION` is off.
+  - Calls send `seed` (`MODEL_SEED`, default 42) and temperature 0.1.
 
-**Why qwen3.5:4b** (measured last session):
+**Why qwen3.5:4b** (measured in the first session):
 
 | Model | Photo time | Box IoU | Extraction eval |
 |---|---|---|---|
 | qwen3.5:4b | ~53 s per photo | 0.91 | field 0.960, table cell 0.995, document class 1.0, verified precision 0.986 (945 s) |
 | qwen3.5:9b | ~121 s per photo | 0.82 | Not finished. Worth running in the background when the GPU is free. |
 
-Run from `backend/` unless noted:
+Run these from `backend/` unless noted:
 ```
 .venv/Scripts/python -m uvicorn app.main:app --port 8000          # API + built UI (add --reload while developing)
-.venv/Scripts/python -m pytest -q                                  # 5 tests, all pass
+.venv/Scripts/python -m pytest -q                                  # 20 tests, all pass
+ruff check --select F,E9 --no-cache app tests seed scripts         # the lint gate used so far
 .venv/Scripts/python -m seed.generate_docs                          # synthetic claim documents
 .venv/Scripts/python -m seed.seed [--reset] [--process] [--photos seed/photos]   # users + portfolio + demo claim
+.venv/Scripts/python scripts/demo_snapshot.py save|restore          # keep or put back the processed demo DB (API stopped)
 .venv/Scripts/python -m app.vision.cli <file> --task classify|extract|photo [--model qwen3.5:4b]
 .venv/Scripts/python -m app.eval --model qwen3.5:4b
-.venv/Scripts/python scripts/sandbox.py [--port 8002] [--fresh]    # isolated copy, see section 4
-.venv/Scripts/python scripts/sandbox_photos.py [--retry]           # send the 6 demo photos to the sandbox
+.venv/Scripts/python scripts/sandbox.py [--port 8002] [--fresh] [--name sandbox] [--seed-from <name>]   # see section 4
+.venv/Scripts/python scripts/sandbox_photos.py [--retry|--rerun]   # send the 6 demo photos to the sandbox
+.venv/Scripts/python scripts/sandbox_demo_prep.py <8002|8003>      # sandbox only: reviewer decisions before settlement
 cd ../frontend && npm run dev     # dev UI, proxies /api and /files to :8000
 cd ../frontend && npm run build   # into backend/static
 ```
 
 **Seeding behaviour:**
 - `seed_users` re-hashes every demo user with the current `DEMO_PASSWORD`.
-- `seed_demo` returns early if CLM-78452 already exists, so it will not add photos to an existing claim. Upload them through the UI or the API instead.
+- `seed_demo` returns early if CLM-78452 already exists. Rebuild with `--reset`, which deletes `data/app.db` and `storage/originals|derived`.
+- `--process` runs the job runner in-process until the claim's queue is empty. Do not run it while a server is processing the same database.
 
-**Demo users:**
+**Demo users** (authority limits from `seed/seed.py`):
 
-| Username | Name | Role |
+| Username | Name | Role | Authority |
+|---|---|---|---|
+| hannah | Hannah Lee | claims_handler | |
+| alex | Alex Rivera | claims_adjuster | |
+| sam | Sam Taylor | claims_examiner | $25,000 |
+| priya | Priya Nair | finance_reviewer | |
+| michael | Michael Chen | claims_manager | $100,000 |
+| rachel | Rachel Adams | claims_manager | $500,000 |
+| admin | Avery Admin | administrator | |
+| olivia | Olivia Grant | auditor | |
+
+## 4. Runtime state, the real database and the sandbox
+
+| Address | What | State on 7 Nov |
 |---|---|---|
-| hannah | Hannah Lee | claims_handler |
-| alex | Alex Rivera | claims_adjuster |
-| sam | Sam Taylor | claims_examiner |
-| priya | Priya Nair | finance_reviewer |
-| michael | Michael Chen | claims_manager |
-| rachel | Rachel Adams | claims_manager |
-| admin | Avery Admin | administrator |
-| olivia | Olivia Grant | auditor |
+| :8000 | Preview "claims-app": real DB, built UI | Running since 06:57. The DB was restored from the demo snapshot right before this start, so the demo claim is processed with no reviewer decisions yet (log 13). |
+| 127.0.0.1:8002 | Preview "claims-sandbox" (`scripts/sandbox.py --port 8002`, folder `data/sandbox/`) | Stopped. A fresh copy of the rebuilt DB, with `sandbox_demo_prep.py` decisions and a draft calculation CALC-8CBF8FAFEB (net $122,960.00). |
+| 127.0.0.1:8003 | Preview "claims-sandbox2" (`--name sandbox2 --seed-from sandbox`) | Stopped. Seeded from the old sandbox; CLM-78452 there went through the whole flow and was reopened (Settled, closure in progress). |
+| 127.0.0.1:5174 | Preview "ui-sandbox": Vite in mode `sandbox2`, proxying `/api` to :8003 | Stopped. Start it with sandbox2 for signed-in UI checks with hot reload. |
+| :5173 | An old Vite dev server from 6 Nov (PID 35208), proxying to :8000 | Harmless; the user's own. |
 
-## 4. Runtime state at handoff, and the sandbox
-
-| Address | What | State |
-|---|---|---|
-| :8000 | Old uvicorn (PID 28936, child 23728), real DB | **Stale.** Serves the new UI files but runs the OLD API code, which has the photo-ingest bug and no atomic job claim. The agent may not stop it: **ask the user to stop it**, then start a fresh server with the command above. |
-| :8001 | Preview server "claims-app", real DB | Stopped at handoff (its code also predates today's fixes) |
-| 127.0.0.1:8002 | Sandbox "claims-sandbox" | Was processing the 6 demo photos. It probably stops with the old session; restart with `scripts/sandbox.py`. |
-
-**Real database contents:**
-- 7 claims; the demo claim CLM-78452 is "In Review".
-- 10 documents, processed earlier with qwen3.5:9b; 172 `ai_outputs`; 0 findings; 40 jobs, all done; 8 users.
-- **No photos on the demo claim yet.**
+**The real database was rebuilt on 7 Nov** with `seed.seed --reset --process`. The demo claim now has its 10 PDFs and 6 photos read by the current pipeline: photo-v2 with merge-v2, the new adjuster fields, the claim-number guard, and the estimate/financial rules.
+- The previous DB and storage are backed up in `backend/data/backup-2026-11-07/`. That copy had 7 claims, 10 documents read with qwen3.5:9b under the old schema, no photos and no findings.
+- **The demo snapshot** `data/demo_snapshot/app.db` was saved on 7 Nov at 06:52, after processing and before the first start: 7 claims, 198 AI outputs, 64 jobs done, integrity ok. Restore it after any rehearsal (`scripts/demo_snapshot.py restore`, with :8000 stopped). Each start adds one crosscheck job for CLM-78452 and changes nothing else.
 
 **How the sandbox works** (`backend/scripts/sandbox.py`):
-- It copies `data/app.db` and `storage/` into `data/sandbox/`, which is git-ignored.
+- The first run (or `--fresh`) copies `data/app.db` and `storage/` into `data/<name>/`, which is git-ignored. `--seed-from <name>` copies another sandbox instead.
 - It re-hashes the demo users in the copy only, using the test-suite password from `backend/tests/conftest.py`. That value is fine to type into the sandbox login. Never use the real one.
 - It signs sessions with its own random key and is served on `127.0.0.1`, so its cookies are worthless on the real app.
-- `.claude/launch.json` has a `claims-sandbox` entry for the browser pane's `preview_start`.
+- It runs **without** `--reload`. Restart it after backend changes; restarting does not re-copy while `data/<name>/app.db` exists.
+- To test the rebuilt real DB with signed-in users, run `scripts/sandbox.py --port 8002 --fresh` (name "sandbox"). Note that "claims-sandbox2" seeds from that folder when its own copy is missing.
 
 **Signed-in check routine:**
-1. `preview_start claims-sandbox`.
-2. Sign in as `sam`, the examiner, who can see every stage.
-3. Run `scripts/sandbox_photos.py`. About a minute per photo with qwen3.5:4b.
+1. `preview_start` the sandbox (and "ui-sandbox" for hot reload).
+2. Sign in as `sam`, the examiner, who can see every stage. Click demo chips and fields by `ref` from `find`/`read_page`; coordinate clicks have missed textareas.
+3. `scripts/sandbox_demo_prep.py <port>` makes the reviewer decisions, so Settlement can calculate $122,960.00 right away.
 4. Check each screen at 1440×900 and at 390 wide (`resize_window`), then reset the viewport to "desktop".
 
 When the browser pane is hidden, animations pause. To finish them, run:
@@ -147,128 +177,105 @@ Infinite animations throw if you call `finish()` on them, which is why the check
 
 ## 5. What is built (branch `build-1-workbench`)
 
-### Vision and backend
+### Vision and pipeline (Build #1)
 - **Pipeline** (`app/services/pipeline.py`):
-  - ingest (sniff the type, sha256, duplicate check, page PNGs, text layer or RapidOCR, image EXIF, quality and pHash)
-  - then classify (4b), extract (per-type JSON schemas, every value cites line ids and is checked against the cited text)
-  - then photo analysis, then cross-checks
-  - `workflow.refresh` recomputes the 8 stage statuses and `next_action` after every job.
-- **Photo prompt v2** (`app/vision/tasks/photo.py`, `PROMPT_VERSION="photo-v2"`):
-  - `TYPE_GUIDE` defines each damage type. Ceilings stain; they do not hold standing water. Microbial growth can never be confirmed from a photo.
-  - The prompt asks for each distinct damage area once (at most 6).
-  - Deterministic `_dedupe` merges same component and type when IoU ≥ 0.6. The merged count is stored as `merged_duplicates` and shown in the UI.
-  - **First sandbox results** (4 of 6 photos done at handoff):
-    - The ceiling photo is now labelled `water_staining@ceiling`, not standing water.
-    - No repeated observations, so 0 merges were needed.
-    - The peeling ceiling photo gave `delamination_peeling`, `missing_material` and `possible_microbial_growth`.
-    - **Not yet checked:** whether the boxes sit on the damage. Look at them on the Photos page.
-- **Fixed today:**
-  - **`app/vision/imagecheck.py`:** `quality()` returned numpy booleans, so **every photo upload failed at ingest** ("Object of type bool is not JSON serializable"). Found by uploading photos on the sandbox. The values are now cast to `bool`.
-  - **`app/db.py`:** the engine now has a `json_serializer` fallback. numpy values become lists or scalars, `Decimal` becomes an exact string, and dates become ISO strings.
-  - **`app/services/jobs.py`:** a job is now claimed with a conditional `UPDATE … WHERE status='queued'`, so two servers on one database cannot run the same job twice.
-  - **`app/config.py`:** new `STORAGE_DIR` override. Tests and the sandbox keep their files out of `backend/storage`.
-  - **`app/main.py`:** `/api/health` reports `jobs.running` as a number plus `jobs.lanes`.
-- **Tests:** `tests/test_pipeline.py` (1) and `tests/test_api_contract.py` (4): UI contract shapes, permission gates, photo dedupe, and photo upload ingest. 5 of 5 pass.
-- **`backend/seed/photos/`:** 6 resized, openly licensed water-damage photos with `ATTRIBUTION.md` (CC BY, CC BY-SA, CC0, PD). Full-size originals go in `seed/photos_src/`, which is git-ignored.
+  - ingest: sniff the type, sha256, duplicate check, page PNGs, text layer or RapidOCR, image EXIF, quality and pHash
+  - classify (4b), then extract: per-type JSON schemas, and every value cites line ids and is checked against the cited text
+  - photo analysis, then cross-checks
+  - `workflow.refresh` recomputes the 8 stage statuses and `next_action` after every job, and runs the rules.
+- **Tables** (`app/vision/tables.py`): estimate and invoice rows come straight from a digital PDF's own text lines, so they are verified by construction, and each row is checked: qty × unit price = total. The model's rows are the fallback for scans.
+- **Photo prompt v2 + merge-v2** (`app/vision/tasks/photo.py`): `TYPE_GUIDE` defines each damage type. Same-component boxes with IoU ≥ 0.85 fold into the most confident label; the other labels are kept in `also`. Details are in log entry 1.
+- **Guards:** a claim number that equals the policy number is flagged as a `conflict` (log 4). Garbled money text is canonicalised while the raw text is kept (log 7).
 
-### Frontend screens
+### Screens
+Pages are in `frontend/src/pages/`; claim pages are in `pages/claim/`. Every page is `React.lazy`.
+- **Build #1:**
+  - `Login`, `Dashboard`, `ClaimsList`, `Intake`.
+  - `claim/ClaimLayout`: header, 8-stage `StageTracker`, jobs banner, tabs, AI Insights drawer, upload.
+  - `claim/Overview`, `claim/Documents`, `claim/DocumentView` (page viewer, cited-box highlight, find), `claim/Photos`, `claim/InitialReview`.
+- **Build #2:**
+  - `claim/Adjuster`: report summary, FNOL vs adjuster (cause, scope, location, date, each with both sides' sources), damage inventory with photo matches, evidence gaps, photo review signals, reserve review.
+  - `claim/Coverage`: policy summary, a coverage proposal per damage item (covered / not covered / needs review / N/A, with a rationale and refs), exclusions and endorsements, decisions with a rationale.
+  - Shared: `components/decisions.tsx`.
+  - Rules: `services/rules/adjuster.py` and `coverage.py`, with decisions through `POST /decisions` (log 8).
+- **Build #3:**
+  - `claim/Estimate`: version bar with compare, a reconciliation card, variance by category, and the tabs Line items / Discrepancies / Duplicate items / Scope check / Price reference / Changes v1→v2. Each flag has Confirm issue / Request evidence / Dismiss.
+  - `claim/Financials`: the Summary tab (default) has a summary list down to the net settlement and a leakage donut. Its other tabs are Invoices (master-detail with line flags), Reconciliation, Leakage, and Payments with **Verify payment**.
+  - Shared: `components/finance.tsx`.
+  - Rules: `services/rules/estimate.py` (EST-01..08) and `financial.py` (FIN-01..08). Unit-price reference: `services/pricing.py`, which is demo data and says so.
+- **Release:**
+  - `claim/Settlement` has a hero with milestones (Calculated, Submitted, Approved, Payment confirmed, Closed) and a Readiness list.
+  - The recommendation lists its steps with sources, and the approvals show as a timeline with the routing.
+  - The payment card steps through requested → sent → confirmed.
+  - The closure card has the checklist, report and pack downloads, Close and Reopen.
+  - Then the exceptions (blocks / acknowledge / waivable), the history, and the modals.
+- `Placeholder.tsx`: Reports, Administration and the 404 page.
+- `StagePage.tsx` was deleted on 7 Nov: every stage has its own screen.
 
-Under `frontend/src/pages/`, plus `claim/`:
-- **`Login.tsx`:** split layout with a headline marker underline, an evidence preview and 8 demo-user chips. The password is never prefilled.
-- **`Dashboard.tsx`:**
-  - 8 KPI tiles; Recent Claims (compact table, now fits at 1440 without scrolling); Needs attention.
-  - "Open claims by stage" as horizontal bars (changed today); Status mix donut; Local AI card.
-- **`ClaimsList.tsx`:** the workbench, with filters, stage mini-tracker and attention chips. `Intake.tsx`: a new claim plus documents, a sticky action bar, and submit only when files are attached.
-- **`claim/ClaimLayout.tsx`:**
-  - header with status, priority and meta line; the 8-stage `StageTracker`; a live jobs banner; tabs (Overview / Documents / Photos).
-  - an AI Insights drawer and an Upload modal; every source link opens the evidence viewer.
-- **`claim/Overview.tsx`:** photo hero (worst-severity photo), claim summary with cited exposure, stage progress table, activity timeline, Next action card, review queue, contact card and job list.
-- **`claim/Documents.tsx`:** dropzone, grid and list views, type chips, retyping (`TypeModal`, needs a reason) and reprocess.
-- **`claim/DocumentView.tsx`:** page viewer with a thumbnail rail, find-in-document (Enter, Shift+Enter, Esc), line overlay, zoom, ← → keys, a field list that highlights the cited box, and download of the original.
-- **`claim/Photos.tsx`:** photo analysis using `components/PhotoViewer.tsx` (bbox overlays, severity colours, guardrail note, review actions).
-- **`claim/InitialReview.tsx`:** FNOL fields (original, corrected, source, confidence), validations, completeness ring and the AI summary with sources, plus `StageBar` sign-off.
-- **`claim/StagePage.tsx`:**
-  - generic Coverage, Adjuster, Estimate and Financials pages: findings, per-document fields and tables, photos on the adjuster stage.
-  - estimate totals tiles; a settlement preview with the approval chain.
-- **`Placeholder.tsx`:** Reports (planned report cards), Administration (users, roles, local models, rule set) and the 404 page.
+### Settlement backend (Release)
+- **`app/services/settlement.py`** (SET-01..08):
+  - The calculation: RCV, less recoverable depreciation (held back), = ACV, less the deductible (once), less verified prior payments, less reviewer-confirmed adjustments. Open flags are never deducted.
+  - The calculation's fingerprint marks it stale when a material input changes.
+  - The chain is L1 examiner (approved at submit) → L2 claims manager → L3 final when the net is over $100,000. The final level needs authority ≥ net.
+  - Segregation of duties: the recommender and earlier approvers are excluded.
+  - `candidates()` never routes an earlier level to the only person able to sign the final level, and `decide()` enforces that with a 403.
+- **`app/api/settlement.py`**: the estimate, financials and settlement views, plus every action endpoint (section 8).
+- **`app/services/report.py`**: the final PDF report (reportlab) and the claim pack ZIP. The pack holds the documents with hashes, AI outputs with sources, corrections, decisions, findings, calculations, approvals, payments and the audit trail. Files are written once under `storage/reports/<claim>`, and their sha256 goes into the audit event.
+- **`app/money.py`**: `q` (half-up to 0.01), `fmt` (data), `usd` (display text).
+- **Rules about who and when:**
+  - Payment Processing ≠ Settled: only finance's **Confirm paid** settles the claim.
+  - Close (examiner or manager) needs the checklist and an acknowledgement of non-blocking exceptions. A manager may close without a confirmed payment by giving a reason.
+  - Reopen is for managers only.
+  - The settlement stage completes only on final approval (`complete_stage` returns 409 for "settlement" and "closure").
 
-**Shared code:**
-- `components/ui.tsx`: Button and `btnClass` (use it for links: never put a `<button>` inside a `<Link>`), `ActionBar` (sticky), `SectionHeader`, Kpi, Stat, Modal, Drawer, ReasonModal, Notice, Pill, Tabs, toast.
-- `components/StageControls.tsx`: sign-off, override with a reason of at least 5 characters, and reopen.
-- `components/StageTracker.tsx`: gate stages now show a grey lock and "Waiting" instead of a red "Blocked" (`isWaiting`, `stageWord`).
-- Also: `review.tsx`, `Evidence.tsx`, `CommandPalette.tsx` (Ctrl+K), `motion.tsx`, `ClaimTable.tsx`, `docTypes.ts`.
-
-**Design:**
-- Bricolage Grotesque for display text; navy 950–600; paper `#f4f6fb`; ink `#0f1a3d`; marker `#fcd34d`.
-- Carbon motion tokens `--d-1..6` (70, 110, 150, 240, 400, 700 ms) with ease tokens. `prefers-reduced-motion` is respected.
-- The signature element is "evidence markup": a highlighter sweep (`.hl-box`, `.hl-box.find`), an SVG box draw and a scan beam.
-- Details are in `frontend/DESIGN_NOTES.md`.
+### Shared UI
+- `components/ui.tsx`:
+  - Button and `btnClass` (use it for links: never put a `<button>` inside a `<Link>`), ActionBar (sticky), Kpi, Modal, Drawer, Pill, Tabs, toast, Field.
+  - `ErrorBoundary` wraps both outlets (`Layout`, `ClaimLayout`), so one screen's error cannot blank the app.
+  - `STATUS_TONE` maps statuses to colours. "confirmed" means a confirmed *finding* and is red, so payment and approval pills use their own maps (`PAY_TONE`, `APPROVAL_TONE` in `Settlement.tsx`).
+- `components/StageControls.tsx`: **Complete & proceed**, plus **Override and sign off** (needs a reason) and reopen.
+- `components/Logo.tsx`: the Pond monogram, animated draw and water level.
+- **Design:** Geist (UI and display), Geist Mono (ids), Instrument Serif (a few accents), all bundled locally. Midnight navy and one Pond-blue accent. Carbon motion tokens. Details are in `frontend/DESIGN_NOTES.md`.
 
 ## 6. Verification status
 
-**Checked at 1440 on the sandbox, fixed where needed:**
-- Login.
-- Dashboard: table overflow fixed; stage chart switched to horizontal bars.
-- Claim header, stage tracker and Overview: the "Blocked" wording fixed; review-queue labels now read "Table rows" (they were "Line Item").
-- The top of the Documents tab and its grid.
-
-**Not checked yet:**
-- `DocumentView`.
-- Photos with real boxes and merging.
-- Initial Review.
-- The Coverage, Adjuster, Estimate, Financials and Settlement pages.
-- The sign-off, override and reopen modals.
-- Intake, Claims list, Reports, Admin, 404 and the command palette.
-- Everything signed-in at 390px. The 390px login page was fine.
+- **Tests:** 21 pass.
+  - `test_api_contract` (8), `test_pipeline` (1), `test_build2` (7), `test_startup` (1: the startup recheck skips claims the rules never ran on).
+  - `test_build3` (4): the estimate and invoice checks; the whole settlement flow (approval, payment, closure, pack and reopen); authority routing bands; evidence-requested flags counted as open.
+- **UI, on the sandbox at 1440:** Login, Dashboard, Claims list, Overview, Documents, DocumentView, Photos, Initial Review, Adjuster, Coverage, Estimate, Financials and Settlement.
+- **The full settlement flow was clicked through on CLM-78452** (sandbox2, 6–7 Nov):
+  - sam calculated $122,960.00 and submitted.
+  - michael approved L2 and rachel approved L3 (final).
+  - priya requested the payment, marked it sent, and confirmed it, which settled the claim.
+  - sam generated the report and closed the claim, which locked it. The pack ZIP downloaded.
+  - michael reopened it.
+- **375px:** no sideways scroll on Dashboard, Claims list, Intake, Overview, Documents, the document viewer, Photos, Initial Review, Adjuster, Coverage, Estimate, Financials and Settlement (7 Nov).
+- **Not checked yet:**
+  - Modals and drawers at 375.
+  - Reports, Admin and 404 after the redesign.
+  - The rebuilt real DB signed in through the UI. It was checked through the API on a fresh sandbox copy (log 13), and the :8000 dashboard was read as `olivia` (the pane's stored sign-in).
 
 ## 7. Next steps, in priority order
 
-### Finish Build #1 (Sat 7 Nov)
-1. Ask the user to stop the stale :8000 server, then start a fresh one on the new code. Rebuild the UI first if any frontend files changed.
-2. Sandbox: send the demo photos, then check photo-v2 boxes and merging on the Photos page. Look for ceiling stains labelled `water_staining` rather than `standing_water`, and for no repeated boxes. Tune `TYPE_GUIDE` or the prompt if needed, and bump `PROMPT_VERSION`.
-3. Walk every unchecked screen at 1440 and 390 and fix what breaks. Already queued:
-   - **Documents grid:** use `xl:grid-cols-4` (it is `lg:grid-cols-3 2xl:grid-cols-4` today).
-   - **Login demo chips:** give them accessible names (`aria-label`); `read_page` shows them as unnamed buttons.
-   - **SPA route:** answer `HEAD` (`@app.api_route(..., methods=["GET","HEAD"])`), and return a real favicon or a 404 for `/favicon.ico` (today it gets `index.html`).
-   - **JS bundle:** 524 kB, over Vite's 500 kB warning. Code-split routes with `React.lazy`.
-4. Once the user has restarted :8000, put the 6 demo photos on CLM-78452 in the real DB. Upload as hannah, or use the Upload button on the claim page. Let them process (about 6 minutes).
-5. `cloudflared` quick tunnel (pre-approved, `winget install Cloudflare.cloudflared`), then `cloudflared tunnel --url http://localhost:8000`. Give the user the URL; login protects it.
-6. Run `/graphify . --update`. Commit only when the user says so.
-
-### Build #2 (Sun 8 Nov): Adjuster Findings, then Policy & Coverage (PRD screens 4–5; see the reference board)
-- **Adjuster:**
-  - report extraction; damage inventory; photo↔damage linking; FNOL-vs-adjuster comparison; evidence gaps.
-  - authenticity signals as review prompts: EXIF date vs loss date, GPS, editing software, near-duplicate pHash.
-- **Coverage:**
-  - page-cited policy terms; loss date within the policy term; damage→coverage recommendation (AI proposes only).
-  - the reviewer's decision with a rationale; a policy page viewer.
-
-### Build #3 (Mon 9 Nov): Estimate, Invoices & financials
-- **Estimate:**
-  - line items; header reconciliation (RCV 182,400 / depreciation 18,240 / ACV 164,160); duplicates; scope check.
-  - v1↔v2 delta, computed **on the server**; a disposition per flag.
-- **Invoices:**
-  - invoice↔estimate matching; the duplicate invoice.
-  - leakage by category (5,000 + 3,500 + 2,000 + 2,000 = 12,500 flagged), kept separate from confirmed adjustments.
-- **Settlement calculation service:** `Decimal`, rule set `RS-DEMO-1`; store the input snapshot and the ordered steps.
-
-### Release (Tue 10 Nov): Settlement, approvals, closure
-- **Calculation:** ACV 164,160 − deductible 25,000 − prior payments 10,000 − approved adjustments 6,200 = **122,960**.
-  - Recoverable depreciation is held back.
-  - Label the method "demo methodology, pending carrier approval".
-- **Approvals:** the chain runs Examiner → Manager → Final, with authority bands. Segregation of duties: nobody approves their own change.
-- **Payment and closure:**
-  - Payment is recorded from manual evidence. "Payment Processing" is not "Settled".
-  - Closure has a checklist, a lock and a reopen (`claim.reopen` is managers only). Add a claim pack ZIP.
-- **Wrap-up:**
-  - Tests for finance (122,960, rounding, the rule-set version is recorded), rules and workflow gates.
-  - A README demo script.
-  - Pre-process the demo claim and run the tunnel.
+1. **Tunnel: skipped on 7 Nov (the user's choice).** Start one only when the user asks.
+   - cloudflared 2026.10.7 is installed at `C:\Program Files (x86)\cloudflared\cloudflared.exe`. Shells opened before the install don't have it on PATH.
+   - To share the demo: `cloudflared tunnel --url http://localhost:8000`. Give the user the URL; login protects it. The URL changes on every start.
+2. **Rehearse the demo on :8000** as the README script says, then `scripts/demo_snapshot.py restore` (stop :8000 first).
+3. **Phone pass, round two:** every screen now fits 375px with no sideways scroll (log 12). Still to check by eye:
+   - the modals at 375;
+   - the AI Insights drawer;
+   - the photo viewer's boxes on a small screen.
+4. **Ideas, after the release:**
+   - Move `decisions_for` out of `app.api.stages`.
+   - Add a bulk "accept rule proposals" action on Coverage.
+   - Make the Reports page list generated reports and packs.
+   - Run qwen3.5:9b extraction eval in the background.
+5. After each build, update the graph with `.claude/graphify_code_update.py` (section 1). Commit only when the user says so.
 
 ## 8. Contracts cheat-sheet (backend ↔ UI)
 
 - **Stages**, in order: intake, initial_review, coverage, adjuster, estimate, financials, settlement, closure.
-  - Statuses: not_started, queued, in_progress, needs_review, blocked, completed, failed, waived.
+  - Statuses: not_started, queued, in_progress, needs_review, blocked, completed, failed, waived (an override sign-off).
   - The gate stages (settlement, closure) report `blocked` with a note starting "Waiting for: …". The UI shows that as "Waiting".
   - `next_action.kind` is one of wait, act, blocked or done.
 - **Permission per stage** (`STAGE_PERM`):
@@ -304,19 +311,36 @@ Under `frontend/src/pages/`, plus `claim/`:
   | job.retry | handler, examiner, admin |
   | admin.manage | admin |
 
-- **Endpoints the UI uses:**
+- **Claim and documents:**
   - `GET /api/claims/{id}` returns `stages`, `next_action`, `exposure{amount,basis,refs}`, `activity` and `locked`.
   - Also: `/stage/{key}`, `/initial-review`, `/insights`, `/review-queue`, `/photos`, `/documents`, `/jobs`, `/api/dashboard`, `/api/health`, `/api/auth/demo-users`.
 - **Stage sign-off:**
   - `POST /api/claims/{id}/stages/{key}/complete` takes `{}` or `{override:true, reason}`.
-  - It returns 403 without the permission, and 409 `{message, problems}` when problems are open.
-  - An override needs a reason of at least 5 characters (400 otherwise).
-  - `POST …/reopen` takes `{reason}`.
+  - It returns 403 without the permission, and 409 `{message, problems}` when problems are open. "settlement" and "closure" always return 409, because they complete through their own flows.
+  - An override needs a reason of at least 5 characters. `POST …/reopen` takes `{reason}`.
 - **Documents:**
   - `POST /api/claims/{id}/submit` returns 400 when there are no documents.
-  - `POST /api/claims/{id}/documents` is a multipart upload with field `files`. It queues ingest and returns 413 above 60 MB and 415 for unsupported types.
+  - `POST /api/claims/{id}/documents` is a multipart upload with field `files`. It returns 413 above 60 MB and 415 for unsupported types.
   - `PATCH /api/documents/{id}/type {doc_type, reason}`; `POST /api/documents/{id}/reprocess`.
   - Files: `/files/documents/{id}/pages/{n}`, `/thumb/{n}`, `/original` (the download is audited).
+- **Review stages:**
+  - `GET /api/claims/{id}/adjuster`, `GET …/coverage`.
+  - `POST …/decisions {stage, subject, decision, rationale}`.
+  - `POST /api/findings/{id}/disposition {status: confirmed|dismissed|evidence_requested, reason, amount}`.
+- **Estimate and financials:**
+  - `GET …/estimate` (flags carry `rcv_impact`, `acv_impact` and `finding`), `GET …/financials`.
+  - `POST …/payments/verify {document_id, amount, payment_ref, paid_on, note}`. The note needs at least 5 characters, or at least 15 when the amount differs from the evidence.
+- **Settlement:**
+  - `GET …/settlement` returns:
+    - `live`: a preview with issues and exceptions.
+    - `calculation`, which includes `approvals` and `pending_level`.
+    - `history`, `payments`, `prior_payments`, `payment_evidence`.
+    - `closure`, `prereqs`, `approvers`, `manager_band`, `ruleset`, `me`, `can`.
+  - `POST …/settlement/calculate`, `…/settlement/submit`.
+  - `POST …/settlement/approvals/{level} {action: approve|reject|request_info, comment}`. Reject and request_info need a comment of at least 5 characters.
+  - `POST …/payments/request`, `POST …/payments/{pid}/status {status: sent|confirmed|failed|cancelled, …}`.
+  - `POST …/report` (generate), `GET …/report` (PDF), `GET …/pack` (ZIP).
+  - `POST …/close {acknowledge, reason, non_payment_reason}`, `POST …/reopen {reason}`.
 - **Stage → document types:**
 
   | Stage | Document types |
@@ -329,10 +353,11 @@ Under `frontend/src/pages/`, plus `claim/`:
 
 - **`ai_outputs.output_type`:** classification, extraction, line_item, comparison, summary, image_observation, suggestion.
 - **TanStack Query keys:**
-  - `["claim", id]` (refreshes every 15 s) and its sub-keys `…,"docs"|"photos"|"insights"|"review-queue"|"initial-review"|"stage",key`.
+  - `["claim", id]` refreshes every 15 s. Its sub-keys are `…,"docs"|"photos"|"insights"|"review-queue"|"initial-review"|"adjuster"|"coverage"|"estimate"|"financials"|"settlement"`.
+  - `useRefreshClaim(id)` invalidates the claim family after a mutation.
   - Also `["doc", id]`, `["jobs", claimId]`, `["dashboard"]`, `["claims","list"]`, `["health"]`.
 
-## 9. Gotchas that cost time last session
+## 9. Gotchas that cost time
 
 - **lucide-react 1.70 renamed icons:**
 
@@ -355,9 +380,13 @@ Under `frontend/src/pages/`, plus `claim/`:
 - **`.page-enter` uses a transform**, so a `position: fixed` child breaks. Use `sticky` (see `ActionBar`).
 - **Table cells ignore `max-width`.** Put `max-w-*` + `truncate` on an inner `div`.
 - **In the desktop app, Bash `cd` persists between calls.** Use absolute paths.
-- **`preview_start` changes the port** when it is taken. `launch.json` entries pass `--port`.
-- **On the login page, clicking a demo chip fills the username field.** If the user also clicks while you type, the field ends up with combined text. Check the value before submitting.
-- **Two servers on one database** were racing for jobs. New code claims jobs atomically, but the old :8000 process does not.
+- **`preview_start` changes the port** when it is taken. `launch.json` entries pass `--port`. `preview_start` also opens an extra browser tab: close it.
+- **On the login page, clicking a demo chip fills the username field.** Check the value before submitting.
+- **Stored calculations keep their original step text.** A calculation made before `usd()` existed still shows "PAY-77105 10000.00". Recalculate to see the new wording.
+- **The app has no `DATA_DIR` override:** `settings.data_dir` is always `backend/data`. A script "tested" with `DATA_DIR=…` runs on the real database. `demo_snapshot.py restore` now refuses while jobs are queued or running, or while :8000 is up.
+- **Ruff isort (I001)** fires when imports change. Fix it with `ruff check --select I001 --fix`.
+- **Claim status is derived** (`workflow.refresh` → `derive_claim_status`) after every job and every mutation. The 6 portfolio claims are records only: a seeded status with no documents, payments or calculations behind it. Any action on one of them re-derives its status (usually to `in_review`). Demo on CLM-78452 only.
+- **The startup recheck** (`recheck_open_claims` in `app/main.py`) re-runs the rules only on claims that have a crosscheck job on record. Before log 13 it ran on every unlocked claim, which flagged missing documents on the portfolio records and flattened their statuses.
 
 ## 10. Design research sources (cite them when reporting UI work)
 
@@ -371,83 +400,94 @@ Under `frontend/src/pages/`, plus `claim/`:
 - https://www.nachi.org/hail-damage-part12-39.htm
 - https://reactrouter.com/api/declarative-routers/BrowserRouter.md
 
-## 11. Log of work after this handoff was written (uncommitted, on top of `90bdd8c`)
+## 11. Log of work
 
-Newest entries are at the bottom. If the session ended mid-step, the last entry says where it stopped.
+Newest entries are at the bottom. If a session ended mid-step, the last entry says where it stopped.
+Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
 
 **1. Photo-v2 checked on all 6 demo photos** (sandbox, qwen3.5:4b, about 30–55 s per photo):
-- Boxes land on the damage in all 6. The ceiling stain is now `water_staining`; there were no same-type repeats.
-- **Problem found:** the model sometimes puts several damage types on one identical box. The flooded storage-room photo had 4 types on one box: standing water 0.9, staining 0.7, missing material 0.7, microbial 0.4.
+- Boxes land on the damage in all 6. The ceiling stain is now `water_staining`, with no same-type repeats.
+- **Problem found:** the model sometimes put several damage types on one identical box. The flooded storage-room photo had 4 types on one box.
 - **Fix in `app/vision/tasks/photo.py` (`POSTPROCESS_VERSION="merge-v2"`, stored in meta as `postprocess`):** observations with the same component on a near-identical box (IoU ≥ 0.85) fold into the most confident label. The other labels go into `also: [{damage_type, severity, description, confidence}]`.
-- **UI:** `PhotoViewer` shows "Also consistent with: …", and the guardrail note now says "N overlapping observations were merged into the ones shown".
-- **Test:** `test_photo_labels_on_one_spot_are_folded`. 6 of 6 tests pass. The UI build is clean.
-- **Tip:** to review boxes quickly, draw them onto one contact sheet from the sandbox DB (`ai_outputs` rows with `output_type='image_observation'`, bbox as 0–1 fractions). That beats clicking through the viewer.
+- **UI:** `PhotoViewer` shows "Also consistent with: …". Test: `test_photo_labels_on_one_spot_are_folded`.
 
-**2. Sandbox moved into the repo.**
-- The sandbox the previous session built lived in its scratchpad. It now lives at `backend/data/sandbox/`, which is git-ignored, and contains the 6 processed photos.
-- Start it with `preview_start claims-sandbox`.
-- `scripts/sandbox_photos.py --rerun` re-runs every photo after a prompt or merge change. All 6 were re-run with merge-v2.
+**2. Sandbox moved into the repo:** `backend/data/sandbox/` (git-ignored) holds the 6 processed photos. `scripts/sandbox_photos.py --rerun` re-runs every photo after a prompt or merge change.
 
-**3. Screens checked at 1440:**
-- `DocumentView`: page viewer, field click → highlight, find (11 hits for "Water", jumps pages, rail markers). All good.
-- Photos page: good.
-- Initial Review: renders, with a sticky sign-off bar.
+**3. Screens checked at 1440:** DocumentView (field click → highlight; find gives 11 hits for "Water"), Photos, Initial Review.
 
-**4. Extraction bug found and guarded.**
-- **The bug:** the demo FNOL prints no claim number. The model took the policy number from the page footer ("Property Loss Notice - PN-456721 | Page 1"), and verification passed because that text really is on the cited line.
-- **The guard:** `app/vision/tasks/extract.py::_cross_checks`. When the claim number equals the policy number, the field gets check status `conflict` with a note, confidence capped at 0.3, and `review=True`. The value is never changed.
-- **UI:** `CHECK_TEXT.conflict` added in `components/ui.tsx`.
-- **Test:** `test_claim_number_equal_to_policy_number_is_flagged`. 7 of 7 tests pass.
-- **Not done yet:** already-stored outputs only change after re-extraction. Reprocess the FNOL on the sandbox or the real DB to see it.
+**4. Claim-number guard.**
+- The demo FNOL prints no claim number, and the model took the policy number from the page footer. Verification passed, because that text really is on the cited line.
+- `extract._cross_checks` now gives the field check status `conflict` with a note, caps confidence at 0.3 and sets `review=True`. The value is never changed. Test: `test_claim_number_equal_to_policy_number_is_flagged`.
 
-**5. Queued polish done:**
-- **Code splitting:** every page is `React.lazy`, with `Suspense` at the two outlets (`Layout`, `ClaimLayout`). The main JS went from 524 kB to 358 kB (113 kB gzipped), and Vite no longer warns.
-- **Documents grid:** `xl:grid-cols-4`.
-- **Login chips:** `aria-label` ("Sign in as …") and `aria-pressed`.
-- **SPA route:** answers `HEAD`, and a missing file with an extension (`/favicon.ico`) now returns 404 instead of `index.html`. Test: `test_spa_fallback`. 8 of 8 tests pass.
+**5. Polish:** route code splitting (main JS 358 kB, 113 kB gzipped); `xl:grid-cols-4` on Documents; `aria-label` on the login chips. The SPA route answers `HEAD`, and a missing file with an extension now returns 404 (`test_spa_fallback`).
 
-**6. Reproducible model calls.**
-- Every Ollama call now sends `seed` (`MODEL_SEED`, default 42) with temperature 0.1. Both values are recorded in the call meta.
-- Before this, re-running a photo gave different labels each time: ceiling_water_damage came back once as staining plus saturated, once as staining plus microbial.
-- **merge-v2 on the re-run:** ceiling_water_damage gave 1 box (staining, also microbial); mammoth gave delamination with saturated folded in. The sandbox server was started before the seed change; restart it to pick the seed up.
+**6. Reproducible model calls:** every Ollama call sends `seed` (`MODEL_SEED`, default 42) with temperature 0.1, and both values are recorded in the call meta.
 
 **7. Garbled money values are cleaned, and the raw text is kept.**
-- **The bug:** qwen3.5:9b extracted the policy limits as "She3500000.00" and "She25000.00" (a misread currency sign). Verification still passed, because `to_decimal` strips non-digits, so the bad text reached the UI as a verified value.
-- **The fix:**
-  - `grounding.canonical(value, kind, check)`: a verified or relocated money value is stored as plain `"3500000.00"`.
-  - `extract._check_field` stores that canonical `value` and keeps the model's text in `raw_value` (only when the two differ).
-  - `facts.output_view` canonicalises on read too, so outputs stored before the fix display clean values without re-extraction. It exposes `raw_value`.
-- The machine value is not overwritten: the raw text stays on the output, and only the display form is normalised.
-- **Test:** `test_garbled_money_symbol_is_canonicalised`. 9 of 9 tests pass.
+- qwen3.5:9b read the policy limits as "She3500000.00" and "She25000.00".
+- `grounding.canonical()` stores a verified money value as plain `"3500000.00"`, and `raw_value` keeps the model's text. `facts.output_view` canonicalises on read too.
+- Test: `test_garbled_money_symbol_is_canonicalised`.
 
-**8. Build #2 backend: Adjuster and Coverage rules, endpoints, decisions.**
-- **Schema** (`app/vision/schemas.py`): new adjuster fields `inspection_method`, `loss_location`, `date_of_loss`, `damage_scope`, `pre_existing`, `further_investigation`, `recommended_scope` and `assumptions`. `notes` was replaced by `further_investigation`. The `damage_items` table gained `damage_type` and `measured`.
-  - Don't name a field `limitations`: `kind_of` would read the word "limit" in it as money.
-  - The adjuster report must be re-extracted before these fields exist in a DB (reprocess the document).
-  - `seed/out/CLM-78452/ground_truth.json` was regenerated with the new adjuster fields; the PDFs were not rebuilt.
-- **`app/services/rules/adjuster.py`** (ADJ-01..07):
-  - `compare_cause`, `compare_scope`, `compare_location`, `compare_circumstances`. Outcomes: match, expanded, missing, contradiction, unclear, unavailable (AC-032). Every outcome carries both the FNOL refs and the adjuster refs.
-  - Scope uses a shared component vocabulary (`VOCAB`). On the demo it reports Expanded: baseboards (DMG-04) and POS terminals (DMG-06).
-  - `reserve_review` uses Decimal: variance against the FNOL reported amount and against the latest estimate RCV, with a ±10 % band (RS-DEMO-1).
-  - Pre-existing flag: the item's own text, or the `pre_existing` field plus matching component and location (AC-034, not excluded).
-  - Suggested photo matches by component.
-  - Evidence gaps: adjuster photo ids P-xx not in the file, items without photos, further investigation, areas not inspected.
-  - Findings: `ADJ.*`.
-- **`app/services/rules/coverage.py`** (COV-01..07):
-  - Category per damage item: building, contents, split or none.
-  - Proposed status: covered, not_covered, needs_review or not_applicable, with a rationale and refs to the cause, the policy limit field and the clause rows.
-  - Extra rows: possible microbial growth from photos (FM-02 sub-limit, needs review), emergency mitigation (WD-01), and business income (not purchased, not applicable).
-  - Clause review groups clause rows by ref and assigns a type and a relevance (supports, applies, potential or not_indicated).
-  - Findings: `COV.mold_sublimit` and `COV.unmapped_items`.
-- **`app/api/stages.py`**:
-  - `GET /api/claims/{id}/adjuster` and `GET /api/claims/{id}/coverage`.
-  - `POST /api/claims/{id}/decisions` with `{stage, subject, decision, rationale}`. Subjects are `item:DMG-01`, `photo:microbial`, `expense:mitigation` and `policy:business_income`.
-  - Coverage decisions require a rationale. The previous decision is superseded, never edited. Each decision writes an audit event `decision.recorded`, whose `after.proposal` holds the rule proposal at that time. `decision: "clear"` withdraws a decision.
-- **`rules.run_all`** now re-raises import errors raised inside a rule module. It still skips modules that don't exist yet (estimate, financial).
-- **Dry run on the sandbox data:**
-  - Cause: Matches. Scope: Expanded.
-  - Location and date show "Not available" until the adjuster report is re-extracted.
-  - Reserve: 170,000 vs reported 185,000 (−8.1 %) and vs estimate v2 RCV 182,400 (−6.8 %), both within the band.
-  - Coverage: 8 items covered (WD-01), photo microbial needs review, business income not applicable.
-  - DMG-08 shows as pre-existing only after re-extraction.
-- **Tests:** `tests/test_build2.py`. 15 of 15 tests pass.
+**8. Build #2 backend:** Adjuster and Coverage rules, endpoints and decisions.
+- Rules: `rules/adjuster.py` (ADJ-01..07) and `rules/coverage.py` (COV-01..07).
+- New adjuster schema fields need the report re-extracted. Don't name a field `limitations`: `kind_of` reads "limit" in it as money.
+- Coverage decisions need a rationale and supersede, never edit. Each one writes the `decision.recorded` audit event, with the rule proposal in `after.proposal`.
+
+**9. Second session (6–7 Nov): redesign and Build #2 UI.**
+- Premium redesign: bundled Geist / Geist Mono / Instrument Serif; midnight navy with one Pond-blue accent; tinted elevation; grain and spotlight surfaces; spring easing.
+- The Pond monogram logo, plus `favicon.svg`.
+- Tailored `Adjuster` and `Coverage` screens.
+
+**10. Build #3 and the release scope:**
+- Backend: `vision/tables.py`, `rules/estimate.py`, `rules/financial.py`, `services/pricing.py`, `services/settlement.py`, `services/report.py`, `api/settlement.py`.
+- UI: `Estimate`, `Financials`, `Settlement`.
+- Tests: `tests/test_build3.py`.
+
+**11. Fixes found while clicking the flow:**
+- Raw numbers in notes ("172052.00") now go through `money.usd()` in the estimate, financial and settlement texts.
+- The Financials donut legend no longer truncates (container query).
+- Approval routing used to offer Rachel for L2. That would have left nobody able to sign L3, so `candidates()` was fixed and `decide()` enforces it.
+- The settlement stage can no longer be completed by hand.
+- `ErrorBoundary` was added after the Estimate page went blank on a stale sandbox API.
+
+**12. 7 Nov morning (uncommitted, after `a5e60ad V1`):**
+- Settlement pills: a confirmed payment was red (finding colour). Payments and approvals now use `PAY_TONE` / `APPROVAL_TONE`, so "Paid and confirmed" and an approved level are green.
+- The approve dialog for a non-final level now says it then goes to the final approver and what authority that needs. The toast reads "Approved. Sent on for final approval".
+- Reopen was clicked through in the UI as michael: the claim unlocked, went back to Settled with closure in progress, and the card shows "Reopened … by Michael Chen".
+- `StagePage.tsx` was deleted (unused). The UI build is clean, the 20 tests pass, and lint passes.
+- New files:
+  - `README.md` (setup and the 15-minute demo script)
+  - `backend/requirements.txt`
+  - `backend/scripts/demo_snapshot.py`
+  - `backend/scripts/sandbox_demo_prep.py` (moved from the session scratchpad)
+- The real DB was backed up to `data/backup-2026-11-07/` and rebuilt with `seed.seed --reset --process`.
+- **Phone widths (375px):** before this pass, Settlement, Adjuster, Coverage, Overview, the Dashboard and the document viewer all scrolled sideways (Settlement was 473px wide, the document viewer 1,735px).
+  - Cause: a grid child defaults to `min-width: auto`, so a table, a `truncate` row or a `whitespace-nowrap` label inside it widens the one-column track.
+  - Fix: `*:min-w-0` on the multi-column grids, wrapping exception-group headers, and payment step labels that wrap below `sm`.
+  - Every screen now measures 375 wide at 375, and 1440 is unchanged. **Use `*:min-w-0` on any new `lg:grid-cols-*` container.**
+- `.graphifyignore` added; the graph now covers code + PRD (see section 1).
+- **Incident:** a test of `demo_snapshot.py` with `DATA_DIR=…` ran on the real DB mid-rebuild. It saved, then restored, a copy taken seconds earlier.
+  - Both copies were identical: same table counts and job states. `PRAGMA integrity_check` is ok, and every finished classify job has its output. Nothing was lost.
+  - The script now refuses a restore while jobs are active.
+
+**13. 7 Nov, 06:20–07:00: demo data checked, snapshot saved, startup bug fixed.**
+- **Fresh sandbox copy (:8002) of the rebuilt DB**, checked through the API:
+  - `sandbox_demo_prep.py 8002` gives a live net of $122,960.00 with no issues. The calculation steps read "PAY-77105 $10,000.00" and "F4 $1,500.00, B3 $1,200.00, D4 $3,500.00".
+  - Adjuster: cause, location and circumstances match, and scope expanded (DMG-04 baseboards, DMG-06 POS terminals).
+  - Coverage: microbial is *needs review* (FM-02 $25,000), and so is DMG-08 (pre-existing).
+  - The estimate reconciles to RCV $182,400. Financials: $12,500 under review, and PAY-77105 ($10,000) unverified.
+  - All 6 photos have boxes. The flooded storage room merged 4 labels into one spot, and 2 photos show possible microbial growth.
+- **README corrected to match the rebuilt data:**
+  - Step 5: the scanned FNOL prints no claim number, so that field is *missing*. The footer *conflict* only happens when a model copies the policy number.
+  - Step 4: notes the merged "also consistent with" labels.
+- **Snapshot saved** before the first start. `demo_snapshot.py save` now refuses while jobs are queued or running.
+- **Bug on the first start of the rebuilt DB:**
+  - `recheck_open_claims()` queued a rule pass for all 7 unlocked claims.
+  - Each of the 6 portfolio records (no documents) got 3 open findings: missing FNOL, missing policy, and an "FNOL received" blocker. `workflow.refresh` then re-derived their statuses to `in_review`.
+  - The dashboard showed 44 exceptions, 0 settled and 0 awaiting approval.
+  - **Fix:** the recheck queues only claims with a crosscheck job on record. Test: `tests/test_startup.py`.
+  - The real DB was restored from the snapshot and the app restarted. Only CLM-78452 was rechecked. The dashboard shows 26 exceptions, 1 awaiting approval, 1 settled, and a mixed status breakdown.
+  - The bad state is kept as `data/demo_snapshot/before-restore-20261107-065710.db`.
+- **Graph:** the CLI `graphify update .` dropped the PRD nodes, so its backup was restored. The 13 changed code files were then merged with the skill's runbook, now saved as `.claude/graphify_code_update.py`: 1,521 nodes, 64 communities, one self-loop edge and no dangling edges.
+- Stopped claims-sandbox, claims-sandbox2 and ui-sandbox. 21 tests pass and lint is clean. Nothing is committed.
+- **Where it stopped:** the user chose to skip the tunnel. cloudflared finished installing once the admin prompt was approved, but no tunnel was started. The app runs on :8000 for local demos.

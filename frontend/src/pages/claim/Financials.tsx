@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { api } from "../../api";
 import type { FinFlagT, FinancialsViewT, InvoiceT, PaymentEvidenceT, ReconRowT } from "../../types";
-import { date, money } from "../../format";
+import { date, money, todayIso } from "../../format";
 import { useRefreshClaim } from "../../hooks";
 import { SourceButton } from "../../components/Evidence";
 import { FindingActions, FindingList, isOpenFinding } from "../../components/review";
@@ -123,7 +123,7 @@ function Summary({ v, claimId, onTab }: { v: FinancialsViewT; claimId: string; o
   const pct = s.invoiced.under_review_pct_of_rcv;
   const shown = active ? v.leakage.by_category.find((c) => c.category === active) : null;
   return (
-    <div className="grid gap-5 p-5 lg:grid-cols-12">
+    <div className="grid gap-5 p-5 lg:grid-cols-12 *:min-w-0">
       <section className="lg:col-span-7">
         <h3 className="flex items-center gap-2 font-semibold text-ink">
           <Landmark className="size-4 text-slate-400" /> Financial summary
@@ -257,7 +257,7 @@ function Invoices({ v, flags, onShow }: { v: FinancialsViewT; flags: FinFlagT[];
   const F = new Map(inv.fields.map((f) => [f.name, f]));
   const st = INVOICE_STATUS[inv.status];
   return (
-    <div className="grid lg:grid-cols-12">
+    <div className="grid lg:grid-cols-12 *:min-w-0">
       <ul className="space-y-2 border-b border-slate-100 p-4 lg:col-span-4 lg:border-r lg:border-b-0">
         {v.invoices.map((x, i) => {
           const on = x.document_id === inv.document_id;
@@ -687,7 +687,7 @@ function VerifyPayment({ ev, claimId, onClose }: { ev: PaymentEvidenceT | null; 
               <input className="input num" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
             </Field>
             <Field label="Paid on">
-              <input className="input" type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
+              <input className="input" type="date" value={paidOn} max={todayIso()} onChange={(e) => setPaidOn(e.target.value)} />
             </Field>
           </div>
           <Field label="How did you verify it?" required hint={`At least ${minNote} characters. Stored in the audit trail.`}>

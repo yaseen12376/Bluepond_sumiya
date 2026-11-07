@@ -24,6 +24,10 @@ REQUIRED = [  # (doc_type, label, needed by stage, requested from)
     ("invoice", "Invoices", "financials", "Contractor / vendors"),
 ]
 PN_RE = re.compile(r"^[A-Z]{2,4}-?\d{5,10}$")
+# Titles for photo review signals (app.vision.imagecheck). Neutral wording: each is a prompt for a person to look, and
+# one photo can carry several, so the title names the signal.
+SIGNAL_TITLE = {"captured_before_loss": "Photo dated before the loss", "edited": "Editing software in photo metadata",
+                "gps_far": "Photo located away from the property", "near_duplicate": "Near-duplicate photo"}
 
 
 def _refs(*fs) -> list:
@@ -167,7 +171,8 @@ def run(db: Session, claim_id: str, sink) -> None:
     for d in db.scalars(select(Document).where(Document.claim_id == claim_id, Document.kind == "image")):
         for s in (d.meta or {}).get("signals", []):
             if s["severity"] == "review":
-                sink.add("adjuster", f"PHOTO.{s['code']}", f"Photo review signal: {d.filename}", severity="medium",
+                sink.add("adjuster", f"PHOTO.{s['code']}", f"{SIGNAL_TITLE.get(s['code'], 'Photo review signal')}: {d.filename}",
+                         severity="medium",
                          category="authenticity", detail=s["message"] + " This is a prompt for review, not a finding of misconduct.",
                          refs=[{"document_id": d.id, "page": 1}], key=d.id)
 

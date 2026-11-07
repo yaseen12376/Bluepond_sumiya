@@ -29,12 +29,12 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../../api";
 import type { ApprovalT, CalcStepT, ExceptionT, PaymentT, SettlementViewT } from "../../types";
-import { date, dateTime, money } from "../../format";
+import { date, dateTime, money, todayIso } from "../../format";
 import { useRefreshClaim } from "../../hooks";
 import { SourceButton } from "../../components/Evidence";
 import { StageTitle } from "../../components/decisions";
 import { vars } from "../../components/motion";
-import { btnClass, Button, Card, cx, ErrorBox, Field, Modal, Pill, Skeleton, toast } from "../../components/ui";
+import { btnClass, Button, Card, cx, ErrorBox, Field, Modal, Pill, Skeleton, toast, type Tone } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
 
 /* ---------- shared ---------- */
@@ -338,7 +338,7 @@ function Approvals({ v }: { v: SettlementViewT }) {
                 <div className="min-w-0 flex-1 pt-0.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-ink">{a.label}</span>
-                    <Pill status={a.status === "info_requested" ? "returned" : a.status}>{a.status_label}</Pill>
+                    <Pill tone={APPROVAL_TONE[a.status] ?? "slate"}>{a.status_label}</Pill>
                   </div>
                   {a.by ? (
                     <p className="mt-0.5 text-[13px] text-slate-600">
@@ -434,7 +434,10 @@ function Closure({ v, claimId, onClose, onReopen }: { v: SettlementViewT; claimI
             <div className="min-w-0">
               <div className={cx("text-[13.5px]", x.ok ? "font-medium text-ink" : "text-slate-700")}>{x.label}</div>
               <div className="text-xs text-pretty text-slate-500">
-                {x.detail}
+                {/* The server's detail carries UTC (it also goes into the PDF and the pack); show local time like the rest of the screen. */}
+                {x.key === "report" && rep
+                  ? `Generated ${dateTime(rep.at)}${rep.by ? ` by ${rep.by}` : ""}${rep.current ? "" : ": out of date, generate it again"}`
+                  : x.detail}
                 {!x.ok && x.alternative ? `, ${x.alternative}` : ""}
               </div>
             </div>
@@ -502,6 +505,9 @@ function Closure({ v, claimId, onClose, onReopen }: { v: SettlementViewT; claimI
 /* ---------- payment ---------- */
 
 const PAY_STEPS = ["requested", "sent", "confirmed"] as const;
+// Payment states get their own colours: "confirmed" means paid here, not a confirmed finding (red elsewhere)
+const PAY_TONE: Record<string, Tone> = { requested: "blue", sent: "indigo", confirmed: "green", failed: "red", cancelled: "slate" };
+const APPROVAL_TONE: Record<string, Tone> = { not_started: "slate", pending: "amber", approved: "green", rejected: "red", info_requested: "orange" };
 
 function PaymentCard({ v, claimId, onRequest, onStatus }: { v: SettlementViewT; claimId: string; onRequest: () => void; onStatus: (p: PaymentT, s: PayStatus) => void }) {
   const calc = v.calculation;
@@ -538,7 +544,7 @@ function PaymentCard({ v, claimId, onRequest, onStatus }: { v: SettlementViewT; 
               <li key={p.id} className={cx("reveal rounded-xl px-4 py-3.5 ring-1", failed ? "bg-slate-50/70 ring-slate-200/70" : "bg-white ring-slate-200/80")} style={vars({ "--i": i })}>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="mono-id text-[13px] font-semibold text-ink">{p.payment_ref}</span>
-                  <Pill status={p.status} dot>
+                  <Pill tone={PAY_TONE[p.status] ?? "slate"} dot>
                     {p.status_label}
                   </Pill>
                   <span className="ml-auto num text-lg font-semibold text-ink">{money(p.amount, true)}</span>
@@ -553,7 +559,7 @@ function PaymentCard({ v, claimId, onRequest, onStatus }: { v: SettlementViewT; 
                       <div key={s} className="flex flex-1 items-center last:flex-none">
                         <span
                           className={cx(
-                            "flex items-center gap-1.5 text-[11.5px] whitespace-nowrap",
+                            "flex items-center gap-1.5 text-[11.5px] leading-tight sm:whitespace-nowrap",
                             k <= at ? "font-medium text-ink" : "text-slate-400",
                           )}
                         >
@@ -635,8 +641,8 @@ function Exceptions({ v, claimId }: { v: SettlementViewT; claimId: string }) {
             const t = TREAT[g.k];
             const shown = all === g.k ? g.items : g.items.slice(0, 4);
             return (
-              <section key={g.k}>
-                <div className="flex items-baseline justify-between gap-2">
+              <section key={g.k} className="min-w-0">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                   <h4 className={cx("flex items-center gap-2 text-[13px] font-semibold", t.tone)}>
                     <span className={cx("size-2 rounded-full", t.dot)} /> {t.title}
                     <span className="num text-xs font-normal text-slate-400">{g.items.length}</span>
@@ -827,6 +833,9 @@ function DecideModal({ v, claimId, d, onClose }: { v: SettlementViewT; claimId: 
   }
   const need = d?.action === "approve" ? 0 : 5;
   const net = v.calculation?.result.net;
+  const chain = v.calculation?.approvals ?? [];
+  const final = chain.length ? chain[chain.length - 1] : null;
+  const reviewOnly = d?.action === "approve" && final != null && d.level < final.level;
   const label = d?.action === "approve" ? `Approve ${money(net, true)}` : d?.action === "reject" ? "Reject recommendation" : "Return for information";
   return (
     <Modal
@@ -849,7 +858,7 @@ function DecideModal({ v, claimId, d, onClose }: { v: SettlementViewT; claimId: 
                 {
                   path: `settlement/approvals/${d.level}`,
                   body: { action: d.action, comment: comment.trim() || null },
-                  ok: d.action === "approve" ? "Approved and recorded with your authority" : d.action === "reject" ? "Recommendation rejected" : "Returned to the examiner",
+                  ok: d.action === "approve" ? (reviewOnly ? "Approved. Sent on for final approval" : "Approved and recorded with your authority") : d.action === "reject" ? "Recommendation rejected" : "Returned to the examiner",
                 },
                 { onSuccess: onClose },
               )
@@ -864,6 +873,12 @@ function DecideModal({ v, claimId, d, onClose }: { v: SettlementViewT; claimId: 
         <div className="rounded-xl bg-slate-50 px-4 py-3 text-[13px] text-slate-700 ring-1 ring-slate-200/80">
           Net settlement <b className="num text-ink">{money(net, true)}</b> on calculation <span className="mono-id">{v.calculation?.id}</span>.{" "}
           {v.me.authority_limit && <>Your authority limit is {money(v.me.authority_limit, true)}.</>}
+          {reviewOnly && final && (
+            <p className="mt-1.5 text-slate-500">
+              This level reviews the recommendation. It then goes to {final.label}
+              {final.required_authority ? <>, which needs authority of at least {money(final.required_authority, true)}</> : null}.
+            </p>
+          )}
         </div>
         <Field label={d?.action === "approve" ? "Comment (optional)" : "Reason"} required={need > 0} hint={need ? "At least 5 characters. Stored in the audit trail." : "Stored in the audit trail."}>
           <textarea className="input min-h-[88px] py-2" value={comment} onChange={(e) => setComment(e.target.value)} />
@@ -976,7 +991,7 @@ function PayStatusModal({ claimId, target, onClose }: { claimId: string; target:
           )}
           {s === "confirmed" && (
             <Field label="Paid on" required>
-              <input className="input" type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} />
+              <input className="input" type="date" value={paidOn} max={todayIso()} onChange={(e) => setPaidOn(e.target.value)} />
             </Field>
           )}
           <Field
@@ -1167,19 +1182,19 @@ export default function Settlement() {
       <Readiness v={v} claimId={c.id} />
 
       <div className="grid items-stretch gap-4 lg:grid-cols-12">
-        <div className="lg:col-span-7">
+        <div className="min-w-0 lg:col-span-7">
           <Recommendation v={v} claimId={c.id} onSubmit={() => setSubmit(true)} onDecide={setDecide} />
         </div>
-        <div className="lg:col-span-5">
+        <div className="min-w-0 lg:col-span-5">
           <Approvals v={v} />
         </div>
       </div>
 
       <div className="grid items-stretch gap-4 lg:grid-cols-12">
-        <div className="lg:col-span-7">
+        <div className="min-w-0 lg:col-span-7">
           <PaymentCard v={v} claimId={c.id} onRequest={() => setPay(true)} onStatus={(p, s) => setPayStatus({ p, s })} />
         </div>
-        <div className="lg:col-span-5">
+        <div className="min-w-0 lg:col-span-5">
           <Closure v={v} claimId={c.id} onClose={() => setClosing(true)} onReopen={() => setReopening(true)} />
         </div>
       </div>

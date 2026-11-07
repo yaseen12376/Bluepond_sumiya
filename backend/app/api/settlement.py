@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -223,6 +223,12 @@ class VerifyIn(BaseModel):
     note: str
 
 
+def paid_on_guard(d: date | None) -> None:
+    """A payment date cannot be in the future. One day of slack covers a reviewer whose time zone is ahead of the server's."""
+    if d and d > date.today() + timedelta(days=1):
+        raise HTTPException(400, "The payment date cannot be in the future")
+
+
 @router.post("/claims/{claim_id}/payments/verify")
 def verify_payment(claim_id: str, body: VerifyIn, db: Session = Depends(get_db), user: User = Depends(require("financial.review"))):
     """FIN-07: a person checks a payment record read from correspondence before it is deducted as a prior payment."""
@@ -238,6 +244,7 @@ def verify_payment(claim_id: str, body: VerifyIn, db: Session = Depends(get_db),
         raise HTTPException(400, "Say how you verified the payment, for example matched to the payment ledger")
     if body.amount <= 0:
         raise HTTPException(400, "The amount must be above zero")
+    paid_on_guard(body.paid_on)
     read = Decimal(ev["amount"])
     if body.amount != read and len(note) < 15:
         raise HTTPException(400, f"The amount differs from the {usd(read)} read from the document: explain the difference")
@@ -322,9 +329,10 @@ def closure_state(db: Session, c: Claim, calc: Calculation | None, live_fp: str,
          "detail": "Missing: " + ", ".join(missing) if missing else ", ".join(lbl for _, lbl in REQUIRED_DOCS) + " on file"},
         {"key": "exceptions", "label": "Exceptions resolved or waived", "ok": not blocking,
          "detail": (f"{len(blocking)} blocking exception(s) open" if blocking else "No blocking exceptions open")
-                   + (f"; {len(open_f) - len(blocking)} non-blocking to acknowledge" if len(open_f) > len(blocking) else "")},
+                   + (f"; {len(open_f) - len(blocking)} non-blocking {'acknowledged at closure' if c.locked else 'to acknowledge'}"
+                      if len(open_f) > len(blocking) else "")},
         {"key": "report", "label": "Final report generated", "ok": report_ok,
-         "detail": f"Generated {rep['at'][:16].replace('T', ' ')} by {rep['by']}" + ("" if report_ok else ": out of date, generate it again")
+         "detail": f"Generated {rep['at'][:16].replace('T', ' ')} UTC by {rep['by']}" + ("" if report_ok else ": out of date, generate it again")
          if rep else "Not generated yet"},
     ]
     return {"checklist": checklist, "ready": all(x["ok"] for x in checklist), "state_key": key,
@@ -583,6 +591,7 @@ def payment_status(claim_id: str, payment_id: str, body: PayStatusIn, db: Sessio
     if body.status == "confirmed":
         if not body.paid_on:
             raise HTTPException(400, "Enter the date the payment was made")
+        paid_on_guard(body.paid_on)
         if len(note) < 5:
             raise HTTPException(400, "Describe the confirmation evidence, for example the remittance advice or bank confirmation")
     if body.status in ("failed", "cancelled") and len(note) < 5:

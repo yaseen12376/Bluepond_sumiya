@@ -1,0 +1,14 @@
+# graphify (gitignore syntax): keep the graph to code (AST pass, no model cost) and the PRD text,
+# which is already extracted. Images, the PRD PDF and the working notes would each need a paid
+# semantic pass on every `/graphify . --update`. .gitignore'd paths (samples/real, data, storage) are skipped too.
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.svg
+*.pdf
+*.md
+!docs/prd/prd.md
+backend/requirements.txt
+frontend/index.html
+.claude/

@@ -67,10 +67,23 @@ export function JobsBanner({ claimId }: { claimId: string }) {
   );
 }
 
+/** Rule passes run after every decision. Back-to-back finished passes fold into the latest one, so a review session
+ *  does not push the model steps out of a short list. */
+function foldRulePasses(jobs: JobT[]): { job: JobT; runs: number }[] {
+  const rows: { job: JobT; runs: number }[] = [];
+  for (const j of jobs) {
+    const last = rows[rows.length - 1];
+    const fold = last && j.kind === "crosscheck" && last.job.kind === "crosscheck" && j.status === last.job.status && !isActive(j);
+    if (fold) last.runs += 1;
+    else rows.push({ job: j, runs: 1 });
+  }
+  return rows;
+}
+
 export function JobsList({ claimId, limit = 12 }: { claimId: string; limit?: number }) {
   const jobs = useJobs(claimId);
   const docs = useDocs(claimId);
-  const list = (jobs.data ?? []).slice().sort((a, b) => b.id - a.id).slice(0, limit);
+  const list = foldRulePasses((jobs.data ?? []).slice().sort((a, b) => b.id - a.id)).slice(0, limit);
   if (!list.length) return <Empty icon={<Cpu className="size-8" />} title="No AI processing yet" />;
   const name = (id: string | null) => (id ? docs.data?.find((d) => d.id === id)?.filename ?? id : "Whole claim");
   return (
@@ -86,9 +99,12 @@ export function JobsList({ claimId, limit = 12 }: { claimId: string; limit?: num
           </tr>
         </thead>
         <tbody>
-          {list.map((j) => (
+          {list.map(({ job: j, runs }) => (
             <tr key={j.id}>
-              <td className="font-medium text-slate-800">{JOB_LABEL[j.kind] ?? j.kind}</td>
+              <td className="font-medium text-slate-800">
+                {JOB_LABEL[j.kind] ?? j.kind}
+                {runs > 1 && <span className="ml-1.5 text-xs font-normal text-slate-400 tabular">{runs} runs</span>}
+              </td>
               <td className="max-w-[220px] truncate text-slate-600" title={name(j.document_id)}>
                 {name(j.document_id)}
               </td>

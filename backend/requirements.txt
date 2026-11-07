@@ -1,0 +1,19 @@
+# Direct dependencies of the API, pipeline, seed scripts and tests (versions as tested on 7 Nov 2026).
+# The venv is created with --system-site-packages, so OpenCV, PyMuPDF and NumPy may already come from the system Python.
+fastapi==0.136.0
+uvicorn==0.44.0
+sqlalchemy==2.1.8
+pydantic==2.12.5
+python-multipart==0.0.26
+pyjwt==2.15.1
+httpx==0.28.1
+reportlab==5.1.0
+pymupdf==1.27.2.3
+opencv-python==4.13.0.92
+pillow==12.1.1
+numpy==2.4.3
+rapidocr==3.10.0
+onnxruntime==1.31.1
+imagehash==4.3.2
+filetype==1.2.0
+pytest==9.1.1

@@ -519,7 +519,7 @@ export default function Coverage() {
           {tab === "summary" && (
             <div className="space-y-4">
               <CauseTerm v={v} />
-              <div className="grid items-stretch gap-4 lg:grid-cols-12">
+              <div className="grid items-stretch gap-4 lg:grid-cols-12 *:min-w-0">
                 <div className="lg:col-span-5">
                   <PolicySummary v={v} claimId={c.id} />
                 </div>
