@@ -33,6 +33,7 @@ PERMS: dict[str, set[str]] = {
     "claim.hold": {"claims_examiner", "claims_manager"},
     "job.retry": {"claims_handler", "claims_examiner", "administrator"},
     "admin.manage": {"administrator"},
+    "audit.export": {"auditor", "claims_manager", "administrator"},
 }
 STAGE_PERM = {"intake": "intake.review", "initial_review": "intake.review", "coverage": "coverage.review",
               "adjuster": "adjuster.review", "estimate": "estimate.review", "financials": "financial.review",

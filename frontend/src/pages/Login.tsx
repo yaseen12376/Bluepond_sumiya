@@ -257,6 +257,7 @@ export default function Login() {
               <div className="relative">
                 <input
                   ref={pw}
+                  aria-label="Password"
                   className="input pr-10"
                   type={show ? "text" : "password"}
                   autoComplete="current-password"

@@ -59,6 +59,21 @@
       ],
       "port": 8003,
       "url": "http://127.0.0.1:8003"
+    },
+    {
+      "name": "claims-sandbox3",
+      "runtimeExecutable": "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\backend\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": [
+        "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\backend\\scripts\\sandbox.py",
+        "--port",
+        "8004",
+        "--name",
+        "sandbox3",
+        "--seed-from",
+        "sandbox"
+      ],
+      "port": 8004,
+      "url": "http://127.0.0.1:8004"
     }
   ]
 }

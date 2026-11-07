@@ -876,3 +876,112 @@ export interface SettlementViewT {
   me: { id: string; name: string; role: string; authority_limit: string | null };
   can: { recommend: boolean; approve: boolean; request_payment: boolean; record_payment: boolean; close: boolean; reopen: boolean; verify_payments: boolean };
 }
+
+/* ---------- reports (PRD §12): money is exact decimal strings, durations are hours ---------- */
+export interface LeakageAmounts {
+  potential: string;
+  evidence_requested: string;
+  confirmed: string;
+  dismissed: string;
+  under_review: string;
+  identified: string;
+  counts: { open: number; confirmed: number; closed: number };
+}
+export interface RegisterRow {
+  claim_id: string;
+  insured_name: string | null;
+  status: string;
+  status_label: string;
+  currency: string;
+  calculation_id: string | null;
+  calculation_status: string | null;
+  ruleset: string | null;
+  recommended: string | null;
+  approved: string | null;
+  approved_calculation_id: string | null;
+  paid: string | null;
+  processing: string | null;
+  payments: { ref: string; status: string; amount: string; external_ref: string | null; paid_on: string | null }[];
+  submitted_at: string | null;
+  approved_at: string | null;
+  approval_hours: number | null;
+  levels: { level: number; label: string; status: string; at: string | null; by: string | null }[];
+  adjustments: number;
+  adjustments_total: string;
+}
+export interface ReportFile {
+  claim_id: string;
+  insured_name: string | null;
+  kind: "report" | "pack";
+  at: string;
+  by: string | null;
+  sha256: string | null;
+  name: string | null;
+  latest: boolean;
+  on_disk: boolean;
+  url: string | null;
+}
+export interface EvalRun {
+  model: string;
+  images: string | null;
+  started: string | null;
+  documents: number;
+  field_accuracy: number | null;
+  cell_accuracy: number | null;
+  class_accuracy: number | null;
+  verified_precision: number | null;
+  extract_seconds: number | null;
+  fields: number;
+  wrong: number;
+  missed: number;
+  digital: number | null;
+  scanned: number | null;
+}
+export interface ReportsT {
+  as_of: string;
+  period: { from: string | null; to: string };
+  currencies: string[];
+  ruleset: string;
+  portfolio: { claims: number; open: number; settled: number; closed: number; by_status: { status: string; label: string; count: number }[]; reported_total: string };
+  settlement: {
+    rows: RegisterRow[];
+    adjustments: { claim_id: string; finding_id: string; category: string; category_label: string | null; title: string; amount: string; line: string | null; by: string | null; at: string | null; reason: string | null }[];
+    totals: Record<"recommended" | "approved" | "paid" | "processing" | "adjustments", string>;
+    median_approval_hours: number | null;
+  };
+  files: ReportFile[];
+  exceptions: {
+    rows: { category: string; label: string; total: number; open: number; confirmed: number; dismissed: number; resolved: number; open_amount: string; confirmed_amount: string; stages: string[] }[];
+    total: number;
+    open: number;
+    blocking: number;
+    by_source: Record<string, number>;
+    by_stage: { stage: string; label: string; open: number; closed: number }[];
+    reviewers: { name: string; decided: number; confirmed?: number; dismissed?: number; waived?: number }[];
+    leakage: { by_category: ({ category: string; label: string } & LeakageAmounts)[]; total: LeakageAmounts };
+    confirmed_adjustments: string;
+  };
+  ai: {
+    outputs: number;
+    by_status: Record<"unreviewed" | "accepted" | "corrected" | "rejected", number>;
+    waiting: number;
+    rule_verified: number;
+    reviewed: number;
+    correction_rate: number | null;
+    rejection_rate: number | null;
+    confidence: { band: string; count: number }[];
+    by_type: { type: string; label: string; count: number; waiting: number; reviewed: number }[];
+    models: { model: string; count: number }[];
+    corrections: number;
+    filled_blank: number;
+    evals: EvalRun[];
+  };
+  productivity: {
+    stages: { stage: string; label: string; completed: number; active: number; blocked: number; waiting_items: number; median_hours: number | null; timed: number }[];
+    rework: Record<"stages_reopened" | "claims_reopened" | "decisions_withdrawn" | "reviews_reset" | "documents_reprocessed", number>;
+    people: { name: string; role: string | null; actions: number; claims: number; last: string | null; groups: { label: string; count: number }[] }[];
+  };
+  activity: { id: number; at: string; claim_id: string; action: string; entity: string | null; entity_id: string | null; actor: string | null; role: string | null; reason: string | null; insured_name: string | null }[];
+  events: number;
+  can_export: boolean;
+}

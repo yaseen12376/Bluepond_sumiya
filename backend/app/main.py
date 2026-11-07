@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import auth, claims, documents, review, settlement, stages
+from app.api import auth, claims, documents, reports, review, settlement, stages
 from app.config import settings
 from app.db import init_db
 from app.services import pipeline  # noqa: F401  (registers job handlers)
@@ -51,7 +51,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
-for r in (auth.router, claims.router, documents.router, review.router, stages.router, settlement.router):
+for r in (auth.router, claims.router, documents.router, review.router, stages.router, settlement.router, reports.router):
     app.include_router(r)
 
 

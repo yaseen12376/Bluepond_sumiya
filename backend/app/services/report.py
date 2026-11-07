@@ -240,11 +240,20 @@ def build_report(db: Session, claim: Claim, view: dict) -> Path:
 METHOD_NOTE = "Demo methodology, pending carrier approval"
 
 
+FORMULA_START = ("=", "+", "-", "@", chr(9), chr(13))  # a cell starting with these (or tab / CR) can run as a formula
+
+
+def cell(v) -> str:
+    """CSV cell: a leading = + - @ (or tab/CR) gets a quote so a spreadsheet never runs typed text as a formula."""
+    s = "" if v is None else str(v)
+    return "'" + s if s[:1] in FORMULA_START else s
+
+
 def _rows_csv(header: list[str], rows: list[list]) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(header)
-    w.writerows(rows)
+    w.writerows([[cell(x) for x in r] for r in rows])
     return buf.getvalue()
 
 

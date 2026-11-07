@@ -94,6 +94,14 @@ class DecisionIn(BaseModel):
     rationale: str | None = None
 
 
+class AcceptIn(BaseModel):
+    subjects: list[str]  # the items the reviewer saw in the confirmation list
+    rationale: str
+
+
+SETTLED_PROPOSAL = ("covered", "not_covered", "not_applicable")  # "needs review" is left for a person to decide
+
+
 @router.post("/claims/{claim_id}/decisions")
 def record_decision(claim_id: str, body: DecisionIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     c = get_claim(db, claim_id)
@@ -140,3 +148,37 @@ def record_decision(claim_id: str, body: DecisionIn, db: Session = Depends(get_d
     db.commit()
     runner.wake("cpu")
     return {"subject": body.subject, "decision": decision_view(d, {user.id: user})}
+
+
+@router.post("/claims/{claim_id}/decisions/accept-proposals")
+def accept_proposals(claim_id: str, body: AcceptIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Accept the rule proposal for several undecided coverage items at once. The reviewer confirms the listed items with
+    one rationale; each still gets its own decision row and audit event. Items the rules left as "needs review", or that
+    someone decided in the meantime, are skipped and reported back."""
+    c = get_claim(db, claim_id)
+    if not can(user, STAGE_PERM["coverage"]):
+        raise HTTPException(403, f"Your role ({ROLES[user.role]}) cannot decide coverage items")
+    if c.locked:
+        raise HTTPException(423, "Claim is closed and locked")
+    reason = body.rationale.strip()
+    if len(reason) < 3:
+        raise HTTPException(400, "A rationale is required for this decision")
+    decided = set(db.scalars(select(Decision.subject).where(Decision.claim_id == claim_id, Decision.stage_key == "coverage",
+                                                            Decision.superseded.is_(False))))
+    want = set(body.subjects)
+    items = [i for i in cov_rules.build(db, c)["items"]
+             if i["subject"] in want and i["subject"] not in decided and i["proposal"]["status"] in SETTLED_PROPOSAL]
+    if not items:
+        raise HTTPException(409, "None of these items has an undecided proposal to accept")
+    for i in items:
+        p = i["proposal"]
+        db.add(Decision(claim_id=claim_id, stage_key="coverage", subject=i["subject"], decision=p["status"], rationale=reason,
+                        source_refs=p["refs"] or [], user_id=user.id))
+        audit.record(db, "decision.recorded", user=user, claim_id=claim_id, entity="decision", entity_id=f"coverage:{i['subject']}",
+                     after={"decision": p["status"], "accepted_proposal": True,
+                            "proposal": {"status": p["status"], "rationale": p["rationale"], "rule": p["rule"]}}, reason=reason)
+    _recheck(db, claim_id)
+    db.commit()
+    runner.wake("cpu")
+    done = [i["subject"] for i in items]
+    return {"accepted": done, "skipped": sorted(want - set(done))}

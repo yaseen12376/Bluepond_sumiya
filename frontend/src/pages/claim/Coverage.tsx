@@ -1,6 +1,7 @@
+import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, BookOpenText, CalendarCheck2, CalendarX2, Droplets, FileText, Flag, ShieldCheck, Sparkles, UserRoundCheck } from "lucide-react";
+import { ArrowRight, BookOpenText, CheckCheck, CalendarCheck2, CalendarX2, Droplets, FileText, Flag, ShieldCheck, Sparkles, UserRoundCheck } from "lucide-react";
 import { api } from "../../api";
 import type { ClauseT, CoverageItemT, CoverageViewT, FieldT } from "../../types";
 import { date, money, titleCase } from "../../format";
@@ -9,7 +10,8 @@ import { FieldTable, FindingList } from "../../components/review";
 import { StageBar, useCanStage } from "../../components/StageControls";
 import { DecisionControl, type DecisionOption, StageTitle } from "../../components/decisions";
 import { vars } from "../../components/motion";
-import { btnClass, Card, cx, Empty, ErrorBox, Kpi, Pill, Progress, Skeleton, Tabs, type Tone } from "../../components/ui";
+import { btnClass, Button, Card, cx, Empty, ErrorBox, Kpi, Pill, Progress, ReasonModal, Skeleton, Tabs, type Tone } from "../../components/ui";
+import { useAcceptProposals } from "../../hooks";
 import { useClaim } from "./ClaimLayout";
 
 /** Every coverage decision asks for a rationale (PRD 5.5): it is what a later reviewer reads. */
@@ -267,23 +269,71 @@ function CauseTerm({ v }: { v: CoverageViewT }) {
   );
 }
 
+const SETTLED = new Set(["covered", "not_covered", "not_applicable"]); // "needs review" proposals are decided one by one
+
 function ValidationTable({ v, claimId, canAct }: { v: CoverageViewT; claimId: string; canAct: boolean }) {
   const pct = v.items.length ? Math.round((v.decided / v.items.length) * 100) : 0;
+  const ready = v.items.filter((i) => !i.decision && SETTLED.has(i.proposal.status));
+  const left = v.items.filter((i) => !i.decision).length - ready.length;
+  const [bulk, setBulk] = useState(false);
+  const acc = useAcceptProposals(claimId);
   return (
     <Card
       title="Coverage validation"
       subtitle="The rule set proposes; you decide each item. Every decision needs a rationale and is kept in the audit trail."
       icon={<ShieldCheck className="size-4 text-slate-400" />}
       actions={
-        <div className="flex w-44 flex-col gap-1">
-          <span className="text-right text-xs text-slate-500 tabular">
-            {v.decided} of {v.items.length} decided
-          </span>
-          <Progress value={pct} tone={pct === 100 ? "bg-emerald-500" : "bg-brand-500"} />
+        <div className="flex flex-wrap items-center gap-3">
+          {canAct && ready.length > 0 && (
+            <Button variant="subtle" size="sm" onClick={() => setBulk(true)}>
+              <CheckCheck className="size-3.5" /> Accept {ready.length} proposal{ready.length === 1 ? "" : "s"}
+            </Button>
+          )}
+          <div className="flex w-44 flex-col gap-1">
+            <span className="text-right text-xs text-slate-500 tabular">
+              {v.decided} of {v.items.length} decided
+            </span>
+            <Progress value={pct} tone={pct === 100 ? "bg-emerald-500" : "bg-brand-500"} />
+          </div>
         </div>
       }
       flush
     >
+      <ReasonModal
+        open={bulk}
+        title={`Accept ${ready.length} rule proposal${ready.length === 1 ? "" : "s"}`}
+        confirmLabel={`Accept ${ready.length}`}
+        busy={acc.isPending}
+        error={acc.error}
+        onClose={() => {
+          setBulk(false);
+          acc.reset();
+        }}
+        onSubmit={(reason) => acc.mutate({ subjects: ready.map((i) => i.subject), rationale: reason }, { onSuccess: () => setBulk(false) })}
+        description={
+          <>
+            <p>Each item below becomes your decision, with this rationale, as its own entry in the audit trail.</p>
+            <ul className="mt-3 max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-lg ring-1 ring-slate-200">
+              {ready.map((i) => (
+                <li key={i.subject} className="flex items-center justify-between gap-3 px-3 py-2">
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium text-slate-800">{i.label}</span>
+                    <span className="block truncate text-xs text-slate-500" title={i.proposal.rationale}>
+                      {i.proposal.rationale}
+                    </span>
+                  </span>
+                  <Pill tone={STATUS_TONE[i.proposal.status] ?? "slate"}>{i.proposal.label}</Pill>
+                </li>
+              ))}
+            </ul>
+            {left > 0 && (
+              <p className="mt-2 text-xs text-amber-800">
+                {left} item{left === 1 ? "" : "s"} the rules could not settle stay{left === 1 ? "s" : ""} for you to decide one by one.
+              </p>
+            )}
+          </>
+        }
+      />
       {!v.items.length ? (
         <Empty icon={<ShieldCheck className="size-6" />} title="Nothing to validate yet">
           Items appear once the adjuster's inventory and the policy are read.

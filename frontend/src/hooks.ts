@@ -84,6 +84,20 @@ export function useDisposition(claimId: string) {
 }
 
 /** Record (or withdraw, with decision "clear") a reviewer decision on a coverage or adjuster item. */
+/** Accept the rule proposals for the listed coverage items, with one rationale (each item is still its own decision). */
+export function useAcceptProposals(claimId: string) {
+  const refresh = useRefreshClaim(claimId);
+  return useMutation({
+    mutationFn: (v: { subjects: string[]; rationale: string }) =>
+      api.post<{ accepted: string[]; skipped: string[] }>(`/api/claims/${claimId}/decisions/accept-proposals`, v),
+    onSuccess: (d) => {
+      refresh();
+      const n = d.accepted.length;
+      toast(`${n} proposal${n === 1 ? "" : "s"} accepted, each recorded in the audit trail${d.skipped.length ? `. ${d.skipped.length} skipped (already decided).` : ""}`);
+    },
+  });
+}
+
 export function useDecision(claimId: string) {
   const refresh = useRefreshClaim(claimId);
   return useMutation({

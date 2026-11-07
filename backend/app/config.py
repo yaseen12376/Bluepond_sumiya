@@ -46,7 +46,8 @@ class Settings:
     data_dir = BASE / "data"
     # STORAGE_DIR lets tests and throwaway copies keep their files apart from the real store
     storage_dir = Path(os.environ["STORAGE_DIR"]) if os.environ.get("STORAGE_DIR") else BASE / "storage"
-    static_dir = BASE / "static"
+    # STATIC_DIR lets a sandbox serve its own UI build while the real server keeps backend/static
+    static_dir = Path(os.environ["STATIC_DIR"]) if os.environ.get("STATIC_DIR") else BASE / "static"
     token_hours = 12
 
     @property

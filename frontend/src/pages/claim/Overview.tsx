@@ -16,7 +16,7 @@ import {
 import { api } from "../../api";
 import { useDocs, usePhotos } from "../../hooks";
 import type { AuditT, ClaimDetail, DocT, PhotoT } from "../../types";
-import { ago, date, dateTime, money, STAGE_ROUTES, titleCase } from "../../format";
+import { ACTION_VERB, ago, date, dateTime, money, STAGE_ROUTES, titleCase } from "../../format";
 import { DOC_TYPES, OUTPUT_LABEL } from "../../docTypes";
 import { SourceButton } from "../../components/Evidence";
 import { JobsList } from "../../components/jobs";
@@ -29,28 +29,6 @@ import { useClaim } from "./ClaimLayout";
 
 const SEV_RANK: Record<string, number> = { severe: 3, moderate: 2, minor: 1 };
 
-const ACTION: Record<string, string> = {
-  "claim.created": "created the claim",
-  "claim.intake_submitted": "submitted intake",
-  "claim.updated": "updated claim details",
-  "document.uploaded": "uploaded",
-  "document.ingested": "read the pages of",
-  "document.classified": "classified",
-  "document.extracted": "extracted fields from",
-  "document.second_opinion": "ran a second-opinion check on",
-  "document.type_corrected": "corrected the type of",
-  "document.reprocess": "asked to re-process",
-  "document.downloaded": "downloaded",
-  "photo.analyzed": "analyzed the photo",
-  "finding.dispositioned": "recorded a decision on a finding",
-  "stage.completed": "signed off",
-  "stage.override_completed": "signed off with an override:",
-  "stage.reopened": "reopened",
-  "ai_output.accept": "marked an AI value as reviewed",
-  "ai_output.correct": "corrected an AI value",
-  "ai_output.reject": "rejected an AI value",
-  "ai_output.reset": "reset a review",
-};
 const TYPE_LABEL = Object.fromEntries(DOC_TYPES);
 
 function PhotoHero({ claimId, photos }: { claimId: string; photos: PhotoT[] | undefined }) {
@@ -208,7 +186,7 @@ function Activity({ items, claimId }: { items: AuditT[]; claimId: string }) {
               <div className="min-w-0 flex-1 text-sm">
                 <p className="text-slate-600">
                   <b className="font-medium text-slate-900">{a.actor ?? "Local AI"}</b>
-                  {a.role && <span className="text-xs text-slate-400"> · {titleCase(a.role)}</span>} {ACTION[a.action] ?? titleCase(a.action.replace(".", " "))}{" "}
+                  {a.role && <span className="text-xs text-slate-400"> · {titleCase(a.role)}</span>} {ACTION_VERB[a.action] ?? titleCase(a.action.replace(".", " "))}{" "}
                   {activityObject(a, docs.data)}
                 </p>
                 {a.reason && <p className="mt-0.5 border-l-2 border-slate-200 pl-2 text-xs text-slate-500 italic">“{a.reason}”</p>}

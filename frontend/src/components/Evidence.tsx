@@ -106,7 +106,7 @@ function EvidenceDrawer({ req, claimId, onClose }: { req: EvidenceReq; claimId: 
       ) : null}
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 border-b border-slate-100 bg-white/95 px-5 py-2 backdrop-blur">
         {docIds.length > 1 && (
-          <select className="input !w-auto !py-1" value={docId} onChange={(e) => setDocId(e.target.value)}>
+          <select aria-label="Document" className="input !w-auto !py-1" value={docId} onChange={(e) => setDocId(e.target.value)}>
             {docIds.map((id) => (
               <option key={id} value={id}>
                 {name(id)}

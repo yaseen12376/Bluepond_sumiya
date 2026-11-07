@@ -53,7 +53,7 @@ function VersionBar({
     <div className="card flex flex-wrap items-center gap-x-5 gap-y-3 px-5 py-3.5">
       <label className="flex items-center gap-2.5">
         <span className="text-[13px] text-slate-500">Estimate version</span>
-        <select className="input h-9 w-auto min-w-[150px] py-0 pr-8 font-medium" value={version.label} onChange={(e) => onVersion(e.target.value)}>
+        <select aria-label="Estimate version" className="input h-9 w-auto min-w-[150px] py-0 pr-8 font-medium" value={version.label} onChange={(e) => onVersion(e.target.value)}>
           {v.versions.map((x) => (
             <option key={x.document_id} value={x.label}>
               {x.label}
@@ -64,7 +64,7 @@ function VersionBar({
       </label>
       <label className="flex items-center gap-2.5">
         <span className="text-[13px] text-slate-500">Compare with</span>
-        <select
+        <select aria-label="Compare with"
           className="input h-9 w-auto min-w-[130px] py-0 pr-8"
           value={compare}
           onChange={(e) => onCompare(e.target.value)}

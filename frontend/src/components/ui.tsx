@@ -1,11 +1,15 @@
 import {
+  cloneElement,
   Component,
+  isValidElement,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -596,18 +600,47 @@ export function Field({
   children: ReactNode;
   className?: string;
 }) {
+  const auto = useId();
+  const caption = (
+    <>
+      {label} {required && <span aria-hidden className="text-red-500">*</span>}
+    </>
+  );
+  // A single native control gets an explicit label (htmlFor/id) and its hint or error as its description, so screen
+  // readers and the accessibility tree name it. Anything else keeps the wrapping <label>.
+  const direct = isValidElement(children) && typeof children.type === "string";
+  const id = direct ? ((children.props as { id?: string }).id ?? auto) : auto;
+  const msgId = error || hint ? `${id}-msg` : undefined;
+  const note = error ? (
+    <span id={msgId} className="mt-1 block text-xs text-red-600">
+      {error}
+    </span>
+  ) : hint ? (
+    <span id={msgId} className="mt-1 block text-xs text-slate-500">
+      {hint}
+    </span>
+  ) : null;
+  if (!direct)
+    return (
+      <label className={cx("block", className)}>
+        <span className="label">{caption}</span>
+        {children}
+        {note}
+      </label>
+    );
+  const control = cloneElement(children as ReactElement<{ id?: string; "aria-describedby"?: string; "aria-required"?: boolean }>, {
+    id,
+    "aria-describedby": msgId,
+    "aria-required": required || undefined,
+  });
   return (
-    <label className={cx("block", className)}>
-      <span className="label">
-        {label} {required && <span className="text-red-500">*</span>}
-      </span>
-      {children}
-      {error ? (
-        <span className="mt-1 block text-xs text-red-600">{error}</span>
-      ) : hint ? (
-        <span className="mt-1 block text-xs text-slate-500">{hint}</span>
-      ) : null}
-    </label>
+    <div className={cx("block", className)}>
+      <label htmlFor={id} className="label">
+        {caption}
+      </label>
+      {control}
+      {note}
+    </div>
   );
 }
 

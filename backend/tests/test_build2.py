@@ -177,3 +177,20 @@ def test_adjuster_and_coverage_screens_and_decisions(client):  # noqa: F811
 
     login(client, "hannah")  # a claims handler cannot decide coverage
     assert client.post(url, json={"stage": "coverage", "subject": "item:DMG-01", "decision": "covered", "rationale": "ok"}).status_code == 403
+
+    # bulk accept: the reviewer confirms a listed set with one rationale; "needs review" and decided items are skipped
+    bulk = f"{url}/accept-proposals"
+    assert client.post(bulk, json={"subjects": ["item:DMG-01"], "rationale": "Checked"}).status_code == 403  # still the handler
+    login(client, "sam")
+    assert client.post(bulk, json={"subjects": ["item:DMG-01"], "rationale": " "}).status_code == 400
+    ready = sorted(k for k, i in items.items() if i["proposal"]["status"] in ("covered", "not_covered", "not_applicable"))
+    r = client.post(bulk, json={"subjects": [*ready, "item:DMG-08"], "rationale": "Proposals checked against the cited wording"})
+    assert r.status_code == 200 and sorted(r.json()["accepted"]) == ready and r.json()["skipped"] == ["item:DMG-08"]
+    now_ = {i["subject"]: i for i in client.get(f"/api/claims/{cid}/coverage").json()["items"]}
+    assert all(now_[k]["decision"]["decision"] == items[k]["proposal"]["status"] for k in ready)
+    assert now_["item:DMG-08"]["decision"]["decision"] == "needs_review"  # the person's own decision stands
+    assert client.post(bulk, json={"subjects": ready, "rationale": "Again"}).status_code == 409  # nothing left to accept
+    with SessionLocal() as db:
+        ev = db.scalars(select(AuditEvent).where(AuditEvent.claim_id == cid, AuditEvent.action == "decision.recorded")
+                        .order_by(AuditEvent.id)).all()
+    assert len(ev) == 3 + len(ready) and all(e.after["accepted_proposal"] and e.reason for e in ev[3:])

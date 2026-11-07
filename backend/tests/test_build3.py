@@ -5,6 +5,7 @@ The claim is built from the same ground truth the demo documents are generated f
 numbers are the demo's numbers."""
 from __future__ import annotations
 
+import csv
 import io
 import zipfile
 from decimal import Decimal as D
@@ -14,6 +15,7 @@ from sqlalchemy import select
 
 from app.db import SessionLocal, new_id
 from app.models import AIOutput, AuditEvent, Claim, Finding
+from app.services import report
 from app.services import settlement as stl
 from app.services.rules import run_all
 from seed import claim_data as CD
@@ -252,6 +254,28 @@ def test_settlement_approval_payment_and_closure(client):  # noqa: F811
     for a in ("settlement.calculated", "settlement.submitted", "approval.approve", "payment.verified", "payment.requested",
               "payment.confirmed", "report.generated", "claim.closed", "claim.reopened"):
         assert a in acts, a
+
+    # PRD §12 reports read the same records: the settlement register, the claim's files and the audit export
+    rep = client.get("/api/reports").json()
+    row = next(x for x in rep["settlement"]["rows"] if x["claim_id"] == cid)
+    assert (row["recommended"], row["approved"], row["paid"], row["adjustments_total"]) == ("122960.00", "122960.00", "122960.00", "6200.00")
+    assert [lv["status"] for lv in row["levels"]] == ["approved"] * 3 and row["approval_hours"] is not None
+    files = {f["kind"]: f for f in rep["files"] if f["claim_id"] == cid and f["latest"]}
+    assert files["report"]["url"] == f"{base}/report" and files["pack"]["url"] == f"{base}/pack"
+    assert all(isinstance(v, str) for k, v in rep["exceptions"]["leakage"]["total"].items() if k != "counts")
+    assert rep["can_export"] is True  # michael, a claims manager
+    login(client, "sam")
+    assert client.get("/api/reports").json()["can_export"] is False and client.get("/api/reports/audit.csv").status_code == 403
+    login(client, "olivia")  # the auditor
+    assert client.get("/api/reports/audit.csv?claim_id=CLM-NONE").status_code == 404
+    r = client.get(f"/api/reports/audit.csv?claim_id={cid}")
+    rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv") and rows[0][:3] == ["id", "at_utc", "claim_id"]
+    assert {x[2] for x in rows[1:]} == {cid} and {"claim.closed", "claim.reopened"} <= {x[5] for x in rows[1:]}
+    assert report.cell("=HYPERLINK(1)") == "'=HYPERLINK(1)" and report.cell("122960.00") == "122960.00"
+    with SessionLocal() as db:
+        ev = db.scalars(select(AuditEvent).where(AuditEvent.action == "audit.exported")).first()
+        assert ev.actor_name == "Olivia Grant" and ev.after["rows"] == len(rows) - 1
 
 
 def test_authority_routing_bands():

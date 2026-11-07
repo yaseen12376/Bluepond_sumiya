@@ -136,7 +136,7 @@ export default function ClaimsList() {
           )}
           <label className="ml-auto inline-flex items-center gap-2 text-sm text-slate-500">
             <ArrowDownUp className="size-4" />
-            <select className="input !w-auto !py-1.5" value={sort} onChange={(e) => set({ sort: e.target.value === "updated" ? null : e.target.value })}>
+            <select aria-label="Sort claims" className="input !w-auto !py-1.5" value={sort} onChange={(e) => set({ sort: e.target.value === "updated" ? null : e.target.value })}>
               {Object.entries(SORTS).map(([key, s]) => (
                 <option key={key} value={key}>
                   {s.label}

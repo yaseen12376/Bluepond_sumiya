@@ -97,6 +97,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
           <Search className="size-4 shrink-0 text-slate-400" />
           <input
             ref={input}
+            aria-label="Search claims and pages"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={onKey}

@@ -10,6 +10,7 @@ const Dashboard = lazy(() => import("./pages/Dashboard"));
 const ClaimsList = lazy(() => import("./pages/ClaimsList"));
 const Intake = lazy(() => import("./pages/Intake"));
 const Placeholder = lazy(() => import("./pages/Placeholder"));
+const Reports = lazy(() => import("./pages/Reports"));
 const ClaimLayout = lazy(() => import("./pages/claim/ClaimLayout"));
 const Overview = lazy(() => import("./pages/claim/Overview"));
 const Documents = lazy(() => import("./pages/claim/Documents"));
@@ -51,7 +52,7 @@ export default function App() {
             <Route path="financials" element={<Financials />} />
             <Route path="settlement" element={<Settlement />} />
           </Route>
-          <Route path="reports" element={<Placeholder title="Reports" />} />
+          <Route path="reports" element={<Reports />} />
           <Route path="admin" element={<Placeholder title="Administration" />} />
           <Route path="*" element={<Placeholder title="Page not found" notFound />} />
         </Route>
