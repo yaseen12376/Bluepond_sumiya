@@ -1,9 +1,9 @@
 # Handoff: Property Claim Review & Settlement (local-vision MVP)
 
-First written Fri 6 Nov 2026. **Updated Sat 7 Nov 2026, morning.**
+First written Fri 6 Nov 2026. **Updated Sat 7 Nov 2026, 09:00, after the full demo walk.**
 Release is **Tue 10 Nov 2026**. Everything in the release scope is built: Builds #1–#3 plus settlement, approvals, payment, closure and the claim pack.
-- The user committed the work as `a5e60ad V1` on branch `build-1-workbench`.
-- Changes after that commit are listed in section 11 and are **uncommitted**.
+- The user committed the work as `a5e60ad V1`, then `feb0f5a new design`, on branch `build-1-workbench`. `feb0f5a` includes the fixes from the demo walk (log 14).
+- Only this file's latest update and the graph refresh (log 15) are **uncommitted**.
 
 ## Kick-off prompt for the next session
 
@@ -24,7 +24,7 @@ Release is **Tue 10 Nov 2026**. Everything in the release scope is built: Builds
   - First session (Builds #1–#2 backend): `C:\Users\asus\.claude\projects\C--Users-asus-Desktop-repos-projects-freelance-type--sumaiya-proj\cd36d4d0-6b24-4267-a0ae-4f82cdf627a7.jsonl`
   - Second session (redesign, Builds #2 UI, #3 and the release scope): `…\bda2ecac-b90d-40fa-b288-3ade5ff2522a.jsonl` in the same folder.
 - **Graphify:** the graph is in `graphify-out/`. Query it first for PRD and code questions (`graphify query "<question>"`).
-  - Since 7 Nov it covers the code and the PRD text: 1,521 nodes (278 from the PRD) and 64 labelled communities, rooted at the repo.
+  - Since 7 Nov it covers the code and the PRD text: 1,545 nodes (278 from the PRD) and 76 labelled communities, rooted at the repo (refreshed 7 Nov, 09:00).
   - `.graphifyignore` keeps images, the PRD PDF and the working notes out, because each would need a paid semantic pass. So the update after a build is an AST pass with no model tokens.
   - **Update it with `.claude/graphify_code_update.py`** (the command is in its docstring). It runs the skill's `--update` runbook for code changes and keeps the community names.
   - **Do not run the CLI `graphify update .`**: it rebuilds from code alone and drops the PRD's semantic nodes (278 → 37 on 7 Nov; restored from its backup).
@@ -50,7 +50,7 @@ Release is **Tue 10 Nov 2026**. Everything in the release scope is built: Builds
 - Show quick inline previews, and ask before any big new visual direction (user memory). Keep motion purposeful and respect reduced motion.
 
 **Process rules:**
-- **Commit or push only when the user asks.** Work is on branch `build-1-workbench`, last commit `a5e60ad V1`.
+- **Commit or push only when the user asks.** Work is on branch `build-1-workbench`, last commit `feb0f5a new design`.
   - It is not merged into `main`, which is still at `c85b303`. Merge only when the user says so.
   - V1 includes `.claude/launch.json` (preview configs with machine paths) and `frontend/tsconfig.tsbuildinfo`; the user committed both.
   - When committing, end the message with the attribution line your environment specifies.
@@ -146,8 +146,9 @@ cd ../frontend && npm run build   # into backend/static
 
 | Address | What | State on 7 Nov |
 |---|---|---|
-| :8000 | Preview "claims-app": real DB, built UI | Running since 06:57. The DB was restored from the demo snapshot right before this start, so the demo claim is processed with no reviewer decisions yet (log 13). |
-| 127.0.0.1:8002 | Preview "claims-sandbox" (`scripts/sandbox.py --port 8002`, folder `data/sandbox/`) | Stopped. A fresh copy of the rebuilt DB, with `sandbox_demo_prep.py` decisions and a draft calculation CALC-8CBF8FAFEB (net $122,960.00). |
+| :8000 | Preview "claims-app": real DB, built UI | Running (PID 23988 at 09:00). The DB was restored from the demo snapshot before the 06:57 start, so the demo claim is processed with no reviewer decisions yet (log 13). Keep it that way: rehearse on a sandbox. |
+| 127.0.0.1:8002 | Preview "claims-sandbox" (`scripts/sandbox.py --port 8002`, folder `data/sandbox/`) | Running (PID 23972), on the walk-fix code. A fresh copy of the rebuilt DB taken at 08:02. CLM-78452 there went through all 16 README steps: settled, closed, then reopened by michael (log 14). |
+| `data/sandbox-2026-11-07-prep/` | The 06:48 sandbox copy, kept aside | A copy of the rebuilt DB with the `sandbox_demo_prep.py` decisions and a draft calculation CALC-8CBF8FAFEB (net $122,960.00). Copy it back over `data/sandbox/` to start a walk at the settlement step. |
 | 127.0.0.1:8003 | Preview "claims-sandbox2" (`--name sandbox2 --seed-from sandbox`) | Stopped. Seeded from the old sandbox; CLM-78452 there went through the whole flow and was reopened (Settled, closure in progress). |
 | 127.0.0.1:5174 | Preview "ui-sandbox": Vite in mode `sandbox2`, proxying `/api` to :8003 | Stopped. Start it with sandbox2 for signed-in UI checks with hot reload. |
 | :5173 | An old Vite dev server from 6 Nov (PID 35208), proxying to :8000 | Harmless; the user's own. |
@@ -239,9 +240,9 @@ Pages are in `frontend/src/pages/`; claim pages are in `pages/claim/`. Every pag
 
 ## 6. Verification status
 
-- **Tests:** 21 pass.
-  - `test_api_contract` (8), `test_pipeline` (1), `test_build2` (7), `test_startup` (1: the startup recheck skips claims the rules never ran on).
-  - `test_build3` (4): the estimate and invoice checks; the whole settlement flow (approval, payment, closure, pack and reopen); authority routing bands; evidence-requested flags counted as open.
+- **Tests:** 22 pass, lint is clean and the types check (7 Nov, 09:00).
+  - `test_api_contract` (8), `test_pipeline` (1), `test_build2` (8), `test_startup` (1: the startup recheck skips claims the rules never ran on).
+  - `test_build3` (4): the estimate and invoice checks; the whole settlement flow (approval, payment, closure, pack and reopen), including the future-payment-date guard and the report's PDF text; authority routing bands; evidence-requested flags counted as open.
 - **UI, on the sandbox at 1440:** Login, Dashboard, Claims list, Overview, Documents, DocumentView, Photos, Initial Review, Adjuster, Coverage, Estimate, Financials and Settlement.
 - **The full settlement flow was clicked through on CLM-78452** (sandbox2, 6–7 Nov):
   - sam calculated $122,960.00 and submitted.
@@ -249,11 +250,12 @@ Pages are in `frontend/src/pages/`; claim pages are in `pages/claim/`. Every pag
   - priya requested the payment, marked it sent, and confirmed it, which settled the claim.
   - sam generated the report and closed the claim, which locked it. The pack ZIP downloaded.
   - michael reopened it.
+  - **Walked again on 7 Nov, 08:02–08:34**, on a fresh copy of the rebuilt DB (:8002): all 16 README steps, signed in as each role. Reports, Admin, both 404 cases and the photo boxes at 375 were checked in the same pass (log 14).
 - **375px:** no sideways scroll on Dashboard, Claims list, Intake, Overview, Documents, the document viewer, Photos, Initial Review, Adjuster, Coverage, Estimate, Financials and Settlement (7 Nov).
 - **Not checked yet:**
-  - Modals and drawers at 375.
-  - Reports, Admin and 404 after the redesign.
-  - The rebuilt real DB signed in through the UI. It was checked through the API on a fresh sandbox copy (log 13), and the :8000 dashboard was read as `olivia` (the pane's stored sign-in).
+  - Modals and drawers at 375, including the AI Insights drawer.
+  - The reason textareas in the reason and override dialogs. The walk saw them without a name in the accessibility tree. Both sit inside `Field`, which wraps them in a `<label>`, so check with `read_page` before changing anything.
+  - The real DB on :8000 signed in through the UI. That needs the user's own sign-in. The same data was walked signed-in on a fresh sandbox copy (log 14).
 
 ## 7. Next steps, in priority order
 
@@ -261,10 +263,9 @@ Pages are in `frontend/src/pages/`; claim pages are in `pages/claim/`. Every pag
    - cloudflared 2026.10.7 is installed at `C:\Program Files (x86)\cloudflared\cloudflared.exe`. Shells opened before the install don't have it on PATH.
    - To share the demo: `cloudflared tunnel --url http://localhost:8000`. Give the user the URL; login protects it. The URL changes on every start.
 2. **Rehearse the demo on :8000** as the README script says, then `scripts/demo_snapshot.py restore` (stop :8000 first).
-3. **Phone pass, round two:** every screen now fits 375px with no sideways scroll (log 12). Still to check by eye:
+3. **Phone pass, round two:** every screen fits 375px with no sideways scroll (log 12), and the photo boxes line up at 375 (log 14). Still to check by eye:
    - the modals at 375;
-   - the AI Insights drawer;
-   - the photo viewer's boxes on a small screen.
+   - the AI Insights drawer.
 4. **Ideas, after the release:**
    - Move `decisions_for` out of `app.api.stages`.
    - Add a bulk "accept rule proposals" action on Coverage.
@@ -491,3 +492,43 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
 - **Graph:** the CLI `graphify update .` dropped the PRD nodes, so its backup was restored. The 13 changed code files were then merged with the skill's runbook, now saved as `.claude/graphify_code_update.py`: 1,521 nodes, 64 communities, one self-loop edge and no dangling edges.
 - Stopped claims-sandbox, claims-sandbox2 and ui-sandbox. 21 tests pass and lint is clean. Nothing is committed.
 - **Where it stopped:** the user chose to skip the tunnel. cloudflared finished installing once the admin prompt was approved, but no tunnel was started. The app runs on :8000 for local demos.
+
+**14. 7 Nov, 08:02–08:34: the full README demo walked on a fresh sandbox copy, and the fixes it found.** The user committed all of it in `feb0f5a new design`.
+- **The walk:** `scripts/sandbox.py --port 8002 --fresh` copied the rebuilt DB at 08:02. The earlier prepped copy is kept in `data/sandbox-2026-11-07-prep/`. All 16 steps worked:
+  - sam calculated $122,960.00 and submitted. michael approved L2 ("Sent on for final approval"). rachel approved L3, which needs authority of at least $122,960.00.
+  - priya requested the payment (the claim moved to Payment Processing), marked it sent, then confirmed it paid. Only the confirmation settled the claim.
+  - sam generated the final report (a 9 KB PDF) and closed the claim, which locked it.
+  - The pack ZIP held the report with a matching checksum, the decisions, calculations, payments, the audit trail and all 16 documents.
+  - michael reopened the claim.
+  - Reports, Admin and both 404 cases look right. The photo boxes line up at 375.
+- **Fixes:**
+  - **Final report** (`services/report.py`):
+    - Coverage decisions show item names ("Microbial growth"), not raw keys (`_subject_names`).
+    - Times are marked UTC.
+    - New payment table: request, payee, amount, status, external reference, paid on, evidence.
+    - Exceptions are counted by status.
+    - Headings no longer strand at a page bottom (`CondPageBreak`), and the closure checklist table stays in one piece (`KeepTogether`).
+  - **Settlement screen:** the report time shows in local time, and an out-of-date report says "generate it again".
+  - **Payment dates:**
+    - `paid_on_guard` in `api/settlement.py` refuses a date in the future, with one day of slack for time zones.
+    - Confirming a payment needs a date, and verifying a prior payment needs an amount above zero.
+    - The date inputs on Settlement and Financials have `max={todayIso()}` (`format.ts`).
+  - **Photo review signals** each get their own title (`SIGNAL_TITLE` in `rules/initial.py`, such as "Photo dated before the loss") instead of one generic title.
+  - The prior-payment finding formats its amount as "$10,000.00", not "10000.00".
+  - The closure checklist line counts the non-blocking exceptions that were acknowledged.
+  - **Overview, "Local AI processing":** back-to-back rule passes fold into one row with a run count (`foldRulePasses` in `components/jobs.tsx`), so they no longer push the model steps out of the list.
+  - **PhotoViewer:** below `sm`, the stage follows the photo's height. At 375 it is 264 px tall instead of 520.
+  - The sidebar attention badge has a tooltip.
+  - **README demo script corrected:** steps 4, 7, 8 and 12, and the duplicate-charge wording.
+- **Tests:** 22 pass. New: `test_every_photo_review_signal_has_its_own_title`. `test_build3` now also checks the payment-date guard and the report's PDF text.
+- Lint passes and the types check. The UI was rebuilt at 08:31 and the sandbox restarted on the new code.
+- **Reported but not changed:** the reason textareas may be unlabelled (section 6, "Not checked yet").
+- **Where it stopped:** the session hit its usage limit before writing this entry and refreshing the graph. The next session did both (log 15).
+
+**15. 7 Nov, 09:00: handoff and graph brought up to date** (third session, picking up where log 14 stopped).
+- Checked `feb0f5a` against the stopped session's transcript. All of log 14's fixes are in that commit, and the working tree was clean.
+- Re-ran the checks: 22 tests pass, lint is clean, and the types check. The UI build in `backend/static` (08:31) is newer than every source file.
+- Wrote log 14 and updated sections 4, 6 and 7.
+- Ran `.claude/graphify_code_update.py`: 1,545 nodes (all 278 PRD nodes kept) and 76 communities (69 names carried over).
+- Nothing new is committed. This file and `graphify-out/` are the only changes after `feb0f5a`.
+- **Next:** section 7, starting with the rehearsal on :8000 and the remaining phone checks. Start a tunnel only when the user asks.
