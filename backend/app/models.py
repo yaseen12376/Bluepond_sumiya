@@ -26,6 +26,10 @@ CLAIM_STATUSES = ["new", "intake_processing", "in_review", "pending_information"
                   "payment_processing", "settled", "on_hold", "closed"]
 OPEN_FINDING = ("open", "evidence_requested")  # still needs a person: counts as open everywhere
 REVIEW_STATUSES = ["unreviewed", "accepted", "corrected", "rejected", "superseded"]
+# documents that no longer take part in the claim: an exact copy, a file that could not be read, or a segment that a
+# re-split or "treat as one document" replaced (kept, with its outputs superseded, never deleted)
+INACTIVE = ("duplicate", "failed", "retired")
+PACKET = "packet"  # doc_type of a file that was split into child documents (not a DOC_TYPES class, no fields)
 
 
 class User(Base):
@@ -98,19 +102,34 @@ class Document(Base):
     doc_type: Mapped[str | None] = mapped_column(String(30))  # machine classification
     doc_type_confidence: Mapped[float | None] = mapped_column(Float)
     doc_type_corrected: Mapped[str | None] = mapped_column(String(30))  # human correction (original kept)
-    status: Mapped[str] = mapped_column(String(20), default="uploaded")  # uploaded|processing|processed|needs_review|failed|duplicate
+    status: Mapped[str] = mapped_column(String(20), default="uploaded")  # uploaded|processing|processed|needs_review|failed|duplicate|retired
     status_detail: Mapped[str | None] = mapped_column(String(300))
     duplicate_of: Mapped[str | None] = mapped_column(String(40))
     ocr_used: Mapped[bool] = mapped_column(Boolean, default=False)
     meta: Mapped[dict | None] = mapped_column(JSON)  # exif, quality, phash, signals
     uploaded_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"))
     uploaded_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    # child documents: a segment of a long file (its pages page_from..page_to stay on the parent) or an email attachment
+    parent_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    page_from: Mapped[int | None] = mapped_column(Integer)
+    page_to: Mapped[int | None] = mapped_column(Integer)
+    # where it came from: {channel: upload|email|segment, message_id, part, content_id, received_at, ...}
+    source: Mapped[dict | None] = mapped_column(JSON)
     claim: Mapped[Claim] = relationship(back_populates="documents")
     pages: Mapped[list[Page]] = relationship(back_populates="document", cascade="all, delete-orphan", order_by="Page.number")
 
     @property
     def effective_type(self) -> str | None:
         return self.doc_type_corrected or self.doc_type
+
+    @property
+    def is_segment(self) -> bool:
+        """A page range of its parent's file: no bytes or pages of its own."""
+        return bool(self.parent_id) and self.page_from is not None
+
+    @property
+    def active(self) -> bool:
+        return self.status not in INACTIVE and self.effective_type != PACKET
 
 
 class Page(Base):
@@ -123,6 +142,7 @@ class Page(Base):
     image_path: Mapped[str] = mapped_column(String(400))
     source: Mapped[str] = mapped_column(String(10))  # text | ocr | none
     lines: Mapped[list | None] = mapped_column(JSON)  # [{id,page,text,bbox,conf}]
+    meta: Mapped[dict | None] = mapped_column(JSON)  # page profile: image cover, page x of y, keyword scores, flags
     document: Mapped[Document] = relationship(back_populates="pages")
 
 

@@ -307,7 +307,7 @@ def _file_event(e: AuditEvent | None, users: dict[str, User], key: str = "path")
 
 
 def closure_state(db: Session, c: Claim, calc: Calculation | None, live_fp: str, pays: list[Payment], users: dict[str, User]) -> dict:
-    docs = {d.effective_type for d in c.documents if d.status not in ("duplicate", "failed")}
+    docs = {d.effective_type for d in c.documents if d.active}
     missing = [lbl for t, lbl in REQUIRED_DOCS if t not in docs]
     open_f = db.scalars(select(Finding).where(Finding.claim_id == c.id, Finding.status.in_(OPEN_FINDING))).all()
     blocking = [f for f in open_f if f.severity in ("blocker", "high")]

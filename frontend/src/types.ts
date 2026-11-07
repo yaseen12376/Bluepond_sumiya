@@ -105,6 +105,33 @@ export interface DocT {
   classification_needs_review: boolean;
   meta: PhotoMeta | null;
   thumb: string | null;
+  /** Child documents: a page range of a split file (segment) or a file that arrived attached to an email. */
+  parent_id?: string | null;
+  page_from?: number | null;
+  page_to?: number | null;
+  first_page?: number;
+  is_segment?: boolean;
+  active?: boolean;
+  source?: { channel?: string; reason?: string; how?: string; pages?: number[]; [k: string]: unknown } | null;
+  segmentation?: SegmentationT | null;
+  segmentation_output_id?: string | null;
+  segmentation_needs_review?: boolean;
+}
+
+export interface SegmentPartT {
+  pages: [number, number];
+  reason: string;
+  doc_type: string | null;
+  confidence: number;
+  how: string;
+  joined: string[];
+  document_id: string;
+}
+
+export interface SegmentationT {
+  whole_doc_type: string;
+  raw_parts: number;
+  parts: SegmentPartT[];
 }
 
 export interface LineT {
@@ -117,6 +144,8 @@ export interface LineT {
 
 export interface DocDetail extends DocT {
   page_list: { number: number; width: number; height: number; source: string; image: string; lines: LineT[] }[];
+  parent?: { id: string; filename: string; pages: number } | null;
+  children?: { id: string; filename: string; doc_type: string | null; status: string; page_from: number | null; page_to: number | null }[];
 }
 
 export interface FieldT {
@@ -294,11 +323,27 @@ export interface DashboardT {
   claims: ClaimCard[];
 }
 
+export interface GpuModelT {
+  name: string;
+  size_mb: number;
+  vram_mb: number;
+  on_gpu: number | null;
+  forced_layers: boolean;
+}
+
+export interface GpuT {
+  models: GpuModelT[];
+  card: { used_mb: number; total_mb: number; util_pct: number } | null;
+  degraded: boolean;
+  hint: string | null;
+}
+
 export interface HealthT {
   ok: boolean;
   ollama: { ok: boolean; models?: string[]; error?: string };
+  gpu?: GpuT;
   jobs?: { running: number; lanes?: Record<string, number | null>; last_model: string | null };
-  models: { extract: string; fast: string; photo: string; second: string; second_opinion: boolean };
+  models: { extract: string; fast: string; photo: string; second: string; second_opinion: boolean; text?: string; vision?: string };
 }
 
 export interface DemoUser {

@@ -141,7 +141,7 @@ def completeness(db: Session, claim: Claim) -> list[dict]:
     active = {j.document_id for j in db.scalars(select(Job).where(Job.claim_id == claim.id, Job.status.in_(("queued", "running"))))}
     out = []
     for dt, label, stage, who in REQUIRED:
-        mine = [d for d in docs if d.effective_type == dt and d.status not in ("duplicate", "failed")]
+        mine = [d for d in docs if d.effective_type == dt and d.active]
         unclassified = [d for d in docs if d.effective_type is None and d.id in active]
         if mine:
             status = "processing" if any(d.id in active for d in mine) else "received"

@@ -1,5 +1,11 @@
-"""Document classification: fast local VLM + a keyword prior from the page title area as a cheap
-second signal. Agreement -> high confidence; disagreement -> needs review."""
+"""Document classification (classify-v2): a local model reads the opening lines of pages 1-3 plus keyword counts across
+the whole document, and a keyword prior from the text acts as a cheap second signal. Agreement -> high confidence;
+disagreement -> needs review.
+
+v2 (7 Nov 2026): the model call is text-only (MODEL_TEXT) unless page 1 is a scan, has no text or looks like a photo;
+the prior also comes from the share of pages whose wording belongs to one type (a 40-page policy whose first page is a
+cover letter is still a policy); a long document with no prior is capped at 0.75 confidence, and a long document
+classified "other" always goes to review."""
 from __future__ import annotations
 
 import re
@@ -10,9 +16,9 @@ from app.vision.grounding import MODEL_CONF
 from app.vision.providers.ollama import provider
 from app.vision.schemas import CLASSIFY_SCHEMA, DOC_LABELS, DOC_TYPES
 
-PROMPT_VERSION = "classify-v1"
-RULES = [  # (pattern on the first lines, class) - first match wins
-    (r"first notice of loss|\bfnol\b|notice of loss", "fnol"),
+PROMPT_VERSION = "classify-v2"
+RULES = [  # (pattern on the first lines of page 1, class) - first match wins
+    (r"first notice of loss|\bfnol\b|notice of loss|property loss notice", "fnol"),
     (r"\binvoice\b", "invoice"),
     (r"\bestimate\b", "estimate"),
     (r"adjuster|field inspection report|inspection report", "adjuster_report"),
@@ -20,35 +26,117 @@ RULES = [  # (pattern on the first lines, class) - first match wins
     (r"declarations|policy (form|jacket)|coverage form|commercial property policy", "policy"),
     (r"payment advice|remittance|\bdear\b|re:", "correspondence"),
 ]
+# wording typical of each type, counted per page across the whole document
+FAMILIES = {
+    "fnol": r"first notice of loss|notice of loss|date of loss|reported by|loss description|fnol",
+    "policy": r"declarations|policy period|named insured|coverage form|endorsement|exclusions?\b|limits? of insurance|"
+              r"policy conditions|insuring agreement|this policy",
+    "adjuster_report": r"adjuster|field inspection|inspection report|site inspection|recommended reserve|damage inventory",
+    "estimate": r"\bestimate\b|\brcv\b|\bacv\b|depreciation|overhead and profit|o&p|line item",
+    "invoice": r"\binvoice\b|bill to|amount due|balance due|remit to|invoice (no|number|date)",
+    "engineering_report": r"engineer|structural|p\.e\.|professional engineer|engineering",
+    "correspondence": r"\bdear\b|sincerely|regards|\bre:|payment advice|remittance|letter",
+}
+FAMILY_RX = {k: re.compile(v, re.I) for k, v in FAMILIES.items()}
+SHARE_PRIOR = 0.6  # one type's wording on >= 60% of the pages is a prior on its own
+LONG = 5  # pages
+HEAD_LINES = 15
 SYSTEM = "You sort documents received for a property insurance claim. Answer with the single best class."
 
 
-def keyword_prior(doc: DocContent) -> str | None:
-    head = " ".join(l.text for l in doc.pages[0].lines[:15]).lower() if doc.pages else ""
+def title_prior(doc: DocContent) -> str | None:
+    head = " ".join(l.text for l in doc.pages[0].lines[:HEAD_LINES]).lower() if doc.pages else ""
     for pat, cls in RULES:
         if re.search(pat, head):
             return cls
     return None
 
 
-def classify(doc: DocContent, model: str | None = None) -> dict:
-    model = model or settings.model_fast
+def family_counts(doc: DocContent) -> dict[str, int]:
+    """Pages whose text carries a type's wording (twice, or once in the page's title area)."""
+    counts = {k: 0 for k in FAMILIES}
+    for p in doc.pages:
+        head = " ".join(l.text for l in p.lines[:6])
+        body = " ".join(l.text for l in p.lines)
+        for k, rx in FAMILY_RX.items():
+            if rx.search(head) or len(rx.findall(body)) >= 2:
+                counts[k] += 1
+    return counts
+
+
+def share_prior(doc: DocContent, counts: dict[str, int]) -> str | None:
+    n = max(len(doc.pages), 1)
+    ranked = sorted(counts.items(), key=lambda kv: -kv[1])
+    if ranked and ranked[0][1] >= SHARE_PRIOR * n and (len(ranked) < 2 or ranked[0][1] > ranked[1][1]):
+        return ranked[0][0]
+    return None
+
+
+def keyword_prior(doc: DocContent, counts: dict[str, int] | None = None) -> str | None:
+    """Title rules on page 1, or the type whose wording covers >= 60% of the pages. For a long document the page share
+    wins over the title: page 1 of a 40-page policy is often a cover letter ("Dear ...")."""
+    counts = counts if counts is not None else family_counts(doc)
+    share = share_prior(doc, counts)
+    if share and len(doc.pages) > LONG:
+        return share
+    return title_prior(doc) or share
+
+
+def needs_image(doc: DocContent) -> bool:
     p1 = doc.pages[0]
-    prior = keyword_prior(doc)
+    return doc.kind == "image" or p1.source in ("ocr", "none") or len(p1.lines) < 6
+
+
+def _opening(doc: DocContent, per_page: int = 25, max_chars: int = 3200) -> str:
+    out, n = [], 0
+    for p in doc.pages[:3]:
+        out.append(f"--- page {p.number} ---")
+        for l in p.lines[:per_page]:
+            s = l.text
+            n += len(s) + 1
+            if n > max_chars:
+                return "\n".join(out) + "\n[... truncated]"
+            out.append(s)
+    return "\n".join(out)
+
+
+def classify(doc: DocContent, model: str | None = None, *, text_model: str | None = None,
+             vision_model: str | None = None) -> dict:
+    """`model` forces one model for the call (eval, CLI); otherwise text-only calls use MODEL_TEXT and image calls
+    the vision-capable MODEL_FAST."""
+    p1 = doc.pages[0]
+    counts = family_counts(doc)
+    prior = keyword_prior(doc, counts)
+    use_image = needs_image(doc)
     if doc.kind == "image" and len(p1.lines) < 6:
         prior = prior or "photo"
-    text = doc.text(pages=[1], max_chars=2500) or "(no text found on this page)"
+    n = len(doc.pages)
+    text = _opening(doc) if any(p.lines for p in doc.pages[:3]) else "(no text found on the first pages)"
+    hits = ", ".join(f"{k} {v}/{n}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1]) if v) or "none"
     classes = "\n".join(f"- {k}: {v}" for k, v in DOC_LABELS.items())
-    prompt = (f"Classes:\n{classes}\n\nThe first page image is attached. Its text (may be empty for photographs):\n{text}\n\n"
+    prompt = (f"Classes:\n{classes}\n\nThe document has {n} page(s). "
+              + ("The first page image is attached. " if use_image else "")
+              + f"Opening lines of the first pages (may be empty for photographs):\n{text}\n\n"
+              f"Pages with wording typical of each class (pages/total): {hits}\n\n"
               "Return doc_type, confidence, a short title for the document and a one-line reason.")
-    img = image_for_model(p1.image, 896)[0]
-    out, meta = provider.chat_json(model=model, system=SYSTEM, prompt=prompt, schema=CLASSIFY_SCHEMA, images=[img])
+    if use_image:
+        chosen = vision_model or model or settings.model_fast
+        imgs = [image_for_model(p1.image, 896)[0]]
+    else:
+        chosen = text_model or model or settings.model_text
+        imgs = None
+    out, meta = provider.chat_json(model=chosen, system=SYSTEM, prompt=prompt, schema=CLASSIFY_SCHEMA, images=imgs,
+                                   task="classify", num_predict=200)
     dt = out.get("doc_type") if out.get("doc_type") in DOC_TYPES else "other"
     conf = MODEL_CONF.get(out.get("confidence"), 0.6)
     if prior and prior == dt:
         conf = max(conf, 0.95)
     elif prior and prior != dt:
         conf = min(conf, 0.6)
+    elif n > LONG:
+        conf = min(conf, 0.75)  # a long document with no keyword support: a person confirms the type
+    review = conf < 0.8 or (dt == "other" and n > LONG) or meta.get("salvaged") is not None
     meta["prompt_version"] = PROMPT_VERSION
     return {"doc_type": dt, "confidence": round(conf, 3), "model_confidence": out.get("confidence"), "keyword_prior": prior,
-            "title": out.get("title", ""), "reason": out.get("reason", ""), "review": conf < 0.8, "meta": meta}
+            "family_counts": {k: v for k, v in counts.items() if v}, "image": use_image,
+            "title": out.get("title", ""), "reason": out.get("reason", ""), "review": review, "meta": meta}

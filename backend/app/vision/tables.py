@@ -39,7 +39,8 @@ def parse_cells(cells: list[str]) -> dict | None:
         return None
     row = {"code": code, "description": desc, "qty": _d(qty), "unit": unit, "unit_price": _d(price), "total": _d(total)}
     if len(cells) >= 9 and PCT.match(cells[6]) and MONEY.match(cells[7]) and MONEY.match(cells[8]):
-        row.update(dep_pct=cells[6].replace("%", "").strip(), depreciation=_d(cells[7]), acv=_d(cells[8]))
+        dep = _d(cells[7]).lstrip("-")  # a deduction is kept as its magnitude, whether printed "(120.00)" or "120.00"
+        row.update(dep_pct=cells[6].replace("%", "").strip(), depreciation=dep, acv=_d(cells[8]))
     return row
 
 

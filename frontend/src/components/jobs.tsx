@@ -1,9 +1,9 @@
 import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Cpu } from "lucide-react";
+import { Cpu, Gauge } from "lucide-react";
 import { api } from "../api";
 import { useDocs } from "../hooks";
-import type { JobT } from "../types";
+import type { HealthT, JobT } from "../types";
 import { elapsed, dateTime } from "../format";
 import { Empty, Pill, Spinner } from "./ui";
 
@@ -40,22 +40,29 @@ export function useJobs(claimId: string, watch = false) {
   return q;
 }
 
+/** A job's own progress line ("Reading p. 3-8 (2/5 model calls)"), when it has one beyond the generic "Running". */
+const progressOf = (j: JobT) => (j.message && !["Running", "Queued", "Done"].includes(j.message) ? j.message : null);
+
 export function JobsBanner({ claimId }: { claimId: string }) {
   const jobs = useJobs(claimId);
   const docs = useDocs(claimId);
+  const health = useQuery({ queryKey: ["health"], queryFn: () => api.get<HealthT>("/api/health"), refetchInterval: 15_000 });
   const active = (jobs.data ?? []).filter(isActive);
   if (!active.length) return null;
   const running = active.find((j) => j.status === "running");
   const name = (id: string | null) => (id ? docs.data?.find((d) => d.id === id)?.filename ?? "" : "");
+  const gpu = health.data?.gpu;
+  const progress = running ? progressOf(running) : null;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-brand-50 px-4 py-2.5 text-sm text-brand-900 ring-1 ring-brand-100">
       <Spinner />
       <span className="font-semibold">Local AI is working</span>
       {running ? (
-        <span>
+        <span className="min-w-0">
           {JOB_LABEL[running.kind] ?? running.kind}
           {running.document_id ? `: ${name(running.document_id)}` : ""}
           {running.model ? ` (${running.model})` : ""} · {elapsed(running.started_at)}
+          {progress && <span className="text-brand-700"> · {progress}</span>}
         </span>
       ) : (
         <span>Waiting for the GPU</span>
@@ -63,6 +70,12 @@ export function JobsBanner({ claimId }: { claimId: string }) {
       <span className="ml-auto text-xs text-brand-700">
         {active.length} step{active.length === 1 ? "" : "s"} left · screens update as each finishes
       </span>
+      {gpu?.degraded && gpu.hint && (
+        <span className="flex w-full items-start gap-1.5 text-xs text-amber-800" role="status">
+          <Gauge className="mt-px size-3.5 shrink-0" aria-hidden />
+          {gpu.hint}
+        </span>
+      )}
     </div>
   );
 }

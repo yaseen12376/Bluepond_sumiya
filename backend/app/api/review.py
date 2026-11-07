@@ -152,8 +152,9 @@ def photos(claim_id: str, db: Session = Depends(get_db), user: User = Depends(cu
     return res
 
 
-STAGE_TYPES = {"intake": ["other"], "initial_review": ["fnol"], "coverage": ["policy"], "adjuster": ["adjuster_report", "engineering_report"],
+STAGE_TYPES = {"intake": ["other"], "initial_review": ["fnol"], "coverage": ["policy", "sov"], "adjuster": ["adjuster_report", "engineering_report"],
                "estimate": ["estimate"], "financials": ["invoice", "correspondence"], "settlement": [], "closure": []}
+ROW_CAP = 500
 
 
 @router.get("/claims/{claim_id}/stage/{key}")
@@ -177,7 +178,8 @@ def stage_view(claim_id: str, key: str, db: Session = Depends(get_db), user: Use
             flds = [{"name": o.key, "label": _label(o.key), **facts.output_view(o, d, corr.get(o.id, []), users)} for o in outs]
             tname = TABLES.get(dt, (None,))[0]
             rows = [r for r in facts.rows(db, claim_id, dt, tname) if r["document_id"] == d.id] if tname else []
-            groups.append({"document": doc_view(d), "doc_type": dt, "fields": flds, "table": tname, "rows": rows})
+            groups.append({"document": doc_view(d), "doc_type": dt, "fields": flds, "table": tname, "rows": rows[:ROW_CAP],
+                           "rows_total": len(rows)})  # a statement of values can list hundreds of locations
     stage = next(s for s in c.stages if s.key == key)
     fnd = db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == key).order_by(Finding.created_at)).all()
     return {"claim_id": claim_id, "stage": {"key": key, "status": stage.status, "note": stage.note,

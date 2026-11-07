@@ -6,14 +6,14 @@ import { api } from "../../api";
 import { useAuth } from "../../auth";
 import type { DocDetail, DocT, FieldT, LineT, StageViewT } from "../../types";
 import { dateTime, fileSize, fmtValue, STAGE_ROUTES, titleCase } from "../../format";
-import { DOC_STAGE } from "../../docTypes";
+import { DOC_STAGE, DOC_TYPES, PACKET } from "../../docTypes";
 import { boxStyle } from "../../components/Evidence";
 import { STAGE_LABEL } from "../../components/ClaimTable";
 import { isTyping, useHotkey, vars } from "../../components/motion";
 import { ReviewActions } from "../../components/review";
 import { btnClass, Button, Card, Confidence, cx, Empty, ErrorBox, IconButton, KV, Pill, Skeleton } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
-import { TypeModal } from "./Documents";
+import { partPages, TypeModal } from "./Documents";
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 
@@ -25,12 +25,15 @@ export default function DocumentView() {
   const doc = useQuery({ queryKey: ["doc", docId], queryFn: () => api.get<DocDetail>(`/api/documents/${docId}`) });
   const d = doc.data;
   const total = d?.page_list.length ?? 0;
-  const page = clamp(Number(params.get("page")) || 1, 1, Math.max(1, total));
+  // a part of a split file shows the file's real page numbers (p. 57-80), so citations open the right page
+  const lo = d?.page_list[0]?.number ?? 1;
+  const hi = d?.page_list[total - 1]?.number ?? 1;
+  const page = clamp(Number(params.get("page")) || lo, lo, Math.max(lo, hi));
   const setPage = (n: number) =>
     setParams(
       (p) => {
         const x = new URLSearchParams(p);
-        x.set("page", String(clamp(n, 1, Math.max(1, total))));
+        x.set("page", String(clamp(n, lo, Math.max(lo, hi))));
         return x;
       },
       { replace: true },
@@ -156,13 +159,13 @@ export default function DocumentView() {
             {d.filename}
           </span>
           <div className="flex items-center gap-0.5">
-            <IconButton title="Previous page" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+            <IconButton title="Previous page" disabled={page <= lo} onClick={() => setPage(page - 1)}>
               <ChevronLeft className="size-4" />
             </IconButton>
             <span className="min-w-16 text-center text-xs text-slate-600 tabular">
-              Page {page} / {total || 1}
+              {d.is_segment ? `p. ${page} · ${page - lo + 1} of ${total}` : `Page ${page} / ${total || 1}`}
             </span>
-            <IconButton title="Next page" disabled={page >= total} onClick={() => setPage(page + 1)}>
+            <IconButton title="Next page" disabled={page >= hi} onClick={() => setPage(page + 1)}>
               <ChevronRight className="size-4" />
             </IconButton>
           </div>
@@ -256,9 +259,11 @@ export default function DocumentView() {
         <Card
           title="Document"
           actions={
-            canType && (
+            canType &&
+            d.status !== "retired" &&
+            d.status !== "duplicate" && (
               <Button size="sm" variant="secondary" onClick={() => setFix(d)}>
-                <SquarePen className="size-3.5" /> Change type
+                <SquarePen className="size-3.5" /> {d.doc_type === PACKET ? "Treat as one document" : "Change type"}
               </Button>
             )
           }
@@ -279,14 +284,39 @@ export default function DocumentView() {
             <KV label="Status">
               <Pill status={d.status} />
             </KV>
-            <KV label="Pages">{d.pages}</KV>
+            <KV label="Pages">{d.is_segment ? `${d.pages} (${partPages(d)} of the file)` : d.pages}</KV>
+            {d.is_segment && d.parent && (
+              <KV label="Part of">
+                <Link to={`/claims/${c.id}/documents/${d.parent.id}`} className="link">
+                  {d.parent.filename}
+                </Link>
+              </KV>
+            )}
             <KV label="Text">{d.ocr_used ? "OCR (scanned)" : "PDF text layer"}</KV>
-            <KV label="Size">{fileSize(d.size)}</KV>
+            {!d.is_segment && <KV label="Size">{fileSize(d.size)}</KV>}
             <KV label="Uploaded">{dateTime(d.uploaded_at)}</KV>
             {d.duplicate_of && <KV label="Duplicate of">{d.status_detail ?? d.duplicate_of}</KV>}
           </dl>
-          <a href={`/files/documents/${d.id}/original`} download={d.filename} className={btnClass("secondary", "sm", "mt-3 w-full")}>
-            <Download className="size-3.5" /> Download original
+          {d.doc_type === PACKET && d.children && (
+            <div className="mt-3">
+              <div className="text-xs font-medium text-slate-500">Documents found in this file</div>
+              <ul className="mt-1.5 divide-y divide-slate-100 rounded-lg ring-1 ring-slate-200">
+                {d.children
+                  .filter((k) => k.status !== "retired")
+                  .map((k) => (
+                    <li key={k.id}>
+                      <Link to={`/claims/${c.id}/documents/${k.id}`} className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-slate-50">
+                        <span className="min-w-0 flex-1 truncate text-slate-800">{DOC_TYPES.find(([t]) => t === k.doc_type)?.[1] ?? "Unclassified"}</span>
+                        <span className="chip shrink-0 tabular">{partPages(k)}</span>
+                        {k.status === "duplicate" && <Pill tone="purple">Repeat</Pill>}
+                      </Link>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
+          <a href={`/files/documents/${d.id}/original`} download={d.is_segment && d.parent ? d.parent.filename : d.filename} className={btnClass("secondary", "sm", "mt-3 w-full")}>
+            <Download className="size-3.5" /> {d.is_segment ? "Download the whole file" : "Download original"}
           </a>
         </Card>
 

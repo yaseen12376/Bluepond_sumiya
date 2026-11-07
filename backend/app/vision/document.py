@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import re
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -39,9 +40,18 @@ class Page:
     number: int
     width: int  # rendered image px
     height: int
-    image: bytes  # PNG at RENDER_DPI (or the oriented photo as JPEG)
+    _image: bytes | None  # PNG at RENDER_DPI (or the oriented photo as JPEG); None = read on first use via `loader`
     source: str  # "text" | "ocr" | "none"
     lines: list[Line] = field(default_factory=list)
+    loader: Callable[[], bytes] | None = None
+    meta: dict = field(default_factory=dict)  # page profile facts measured at ingest (image cover, scan-like)
+
+    @property
+    def image(self) -> bytes:
+        """Page images are read lazily: a 600-page document's text work never touches its PNGs."""
+        if self._image is None and self.loader is not None:
+            self._image = self.loader()
+        return self._image or b""
 
 
 @dataclass
@@ -150,6 +160,35 @@ def _png(pix: fitz.Pixmap) -> bytes:
     return pix.tobytes("png")
 
 
+def _image_ocr(pg, pix, words, i: int) -> tuple[list[Line] | None, dict]:
+    """Image-coverage rule: a page that is mostly a placed image of a scanned document, with only a thin text layer
+    (a stamp, a Bates number, a running header), is read by OCR. Text-layer words outside the image are kept exact."""
+    from app.vision import profile as prof
+
+    cover, rect = prof.image_cover(pg)
+    meta: dict = {"image_cover": cover}
+    if cover < prof.IMAGE_OCR_COVER or len(words) >= prof.IMAGE_OCR_WORDS:
+        return None, meta
+    meta["scan_like"] = prof.scan_like(_png(pix), rect)
+    if not meta["scan_like"]:
+        return None, meta  # a photo page: OCR would only read noise
+    W, H = pg.rect.width, pg.rect.height
+    hi = pg.get_pixmap(dpi=OCR_DPI)
+    img = Image.frombytes("RGB" if hi.n >= 3 else "L", (hi.width, hi.height), hi.samples)
+    sx, sy = hi.width / W, hi.height / H
+    x0, y0, x1, y1 = rect or (0.0, 0.0, 1.0, 1.0)
+
+    def inside(cx: float, cy: float) -> bool:
+        return x0 <= cx <= x1 and y0 <= cy <= y1
+
+    items = [it for it in ocr_items(img) if inside((it[0] + it[2]) / 2 / hi.width, (it[1] + it[3]) / 2 / hi.height)]
+    kept = [(w[0] * sx, w[1] * sy, w[2] * sx, w[3] * sy, w[4], None) for w in words
+            if not inside((w[0] + w[2]) / 2 / W, (w[1] + w[3]) / 2 / H)]
+    meta["ocr"] = "image"
+    meta["text_words_kept"] = len(kept)
+    return group_rows(items + kept, hi.width, hi.height, i), meta
+
+
 def load_pdf(path: Path, ocr: bool = True, force_ocr: bool = False) -> DocContent:
     doc = fitz.open(path)
     pages = []
@@ -157,14 +196,24 @@ def load_pdf(path: Path, ocr: bool = True, force_ocr: bool = False) -> DocConten
         pix = pg.get_pixmap(dpi=RENDER_DPI)
         words = pg.get_text("words")
         if len(words) >= MIN_TEXT_WORDS and not force_ocr:
+            lines, meta = _image_ocr(pg, pix, words, i) if ocr else (None, {})
+            if lines is not None:
+                pages.append(Page(i, pix.width, pix.height, _png(pix), "ocr", lines, meta=meta))
+                continue
             W, H = pg.rect.width, pg.rect.height
             lines = group_rows([(w[0], w[1], w[2], w[3], w[4], None) for w in words], W, H, i)
-            pages.append(Page(i, pix.width, pix.height, _png(pix), "text", lines))
+            pages.append(Page(i, pix.width, pix.height, _png(pix), "text", lines, meta=meta))
         elif ocr:
+            from app.vision import profile as prof
+
+            cover, rect = prof.image_cover(pg)
+            meta = {"image_cover": cover}
+            if cover >= prof.IMAGE_OCR_COVER:
+                meta["scan_like"] = prof.scan_like(_png(pix), rect)
             hi = pg.get_pixmap(dpi=OCR_DPI)
             img = Image.frombytes("RGB" if hi.n >= 3 else "L", (hi.width, hi.height), hi.samples)
             lines = group_rows(ocr_items(img), hi.width, hi.height, i)
-            pages.append(Page(i, pix.width, pix.height, _png(pix), "ocr", lines))
+            pages.append(Page(i, pix.width, pix.height, _png(pix), "ocr", lines, meta=meta))
         else:
             pages.append(Page(i, pix.width, pix.height, _png(pix), "none", []))
     return DocContent("pdf", pages)

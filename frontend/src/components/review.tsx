@@ -20,7 +20,7 @@ import type { FieldT, FindingT, RowT, ValidationT } from "../types";
 import { ago, fmtValue, isMoneyKey, money, titleCase } from "../format";
 import { SourceButton } from "./Evidence";
 import { vars } from "./motion";
-import { Button, CHECK_TEXT, Confidence, cx, Empty, errText, IconButton, Pill, ReasonModal, toast } from "./ui";
+import { Button, CHECK_TEXT, Confidence, cx, Empty, errText, IconButton, OK_CHECKS, Pill, ReasonModal, toast } from "./ui";
 
 /* ---------- review status + actions ---------- */
 
@@ -221,7 +221,7 @@ export function FieldTable({
                       Model wrote <span className="font-mono text-[11px] text-slate-600">{f.raw_value}</span>
                     </div>
                   )}
-                  {st && st !== "verified" && st !== "cited" && (
+                  {st && !OK_CHECKS.has(st) && (
                     <div className="mt-0.5 flex items-center gap-1 text-xs text-amber-700">
                       <TriangleAlert className="size-3 shrink-0" />
                       {CHECK_TEXT[st] ?? titleCase(st)}
@@ -392,7 +392,7 @@ export function RowsTable({ rows, claimId, canReview, title }: { rows: RowT[]; c
                   <td className="text-xs text-slate-400 tabular">{r.row}</td>
                   {cols.map((k) => {
                     const chk = r.cell_checks?.[k];
-                    const warn = !!chk && chk !== "verified" && chk !== "cited";
+                    const warn = !!chk && !OK_CHECKS.has(chk);
                     const v = fmtValue(r.cells[k], null, k);
                     return (
                       <td

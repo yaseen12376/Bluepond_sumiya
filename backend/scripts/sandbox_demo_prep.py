@@ -1,6 +1,6 @@
 """Sandbox only: make the reviewer decisions that come before settlement on the demo claim, as Sam (examiner).
 
-    .venv/Scripts/python scripts/sandbox_demo_prep.py <port> [claim_id]      # port of a sandbox server: 8002 or 8003
+    .venv/Scripts/python scripts/sandbox_demo_prep.py <port> [claim_id]      # port of a sandbox server (8002, 8003) or a worktree server (8010)
 
 This is steps 5-9 of the README demo script, done through the API:
 - On the estimate, confirm flags B3, D4 and F4 at their ACV impact ($6,200 in all) and dismiss C2 (rate accepted).
@@ -22,7 +22,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("pcr_fixture", BACKEND / "tests" / "conftest.py")
 spec.loader.exec_module(importlib.util.module_from_spec(spec))  # sets DEMO_PASSWORD (the test value) in os.environ
 
-if len(sys.argv) < 2 or sys.argv[1] not in ("8002", "8003"):
+if len(sys.argv) < 2 or sys.argv[1] not in ("8002", "8003", "8010"):
     sys.exit(__doc__)
 port, cid = sys.argv[1], (sys.argv[2] if len(sys.argv) > 2 else "CLM-78452")
 

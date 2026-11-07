@@ -25,7 +25,9 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import now
-from app.models import (STAGES, AIOutput, Approval, AuditEvent, Calculation, Claim, Correction, Decision, Finding, Payment, User)
+from app.models import (PACKET, STAGES, AIOutput, Approval, AuditEvent, Calculation, Claim, Correction, Decision, Finding, Payment,
+                        User)
+from app.services.docs import ordered
 from app.services import storage
 from app.services.rules import coverage as cov_rules
 
@@ -215,10 +217,17 @@ def build_report(db: Session, claim: Claim, view: dict) -> Path:
         story.append(KeepTogether(_table(rows, [2.0 * inch, 0.7 * inch, 4.3 * inch], st)))
 
     # documents
-    docs = [d for d in claim.documents if d.status != "duplicate"]
+    # files as received, each split file followed by the documents found inside it (their pages, not a hash of their own)
+    docs = [d for d in ordered(list(claim.documents)) if d.status not in ("duplicate", "retired")]
+
+    def _type(d) -> str:
+        t = d.effective_type or "unclassified"
+        return f"file split into {sum(k.parent_id == d.id for k in docs)} parts" if t == PACKET else t.replace("_", " ")
+
+    rows = [["Document", "Type", "Pages", "SHA-256"]] + [
+        [("    " if d.is_segment else "") + d.filename, _type(d), d.page_count,
+         f"part of the file above, pp. {d.page_from}-{d.page_to}" if d.is_segment else d.sha256[:20] + "…"] for d in docs]
     story += _h("Documents on file", st)
-    rows = [["Document", "Type", "Pages", "SHA-256"]] + [[d.filename, (d.effective_type or "unclassified").replace("_", " "), d.page_count,
-                                                          d.sha256[:20] + "…"] for d in sorted(docs, key=lambda d: d.uploaded_at)]
     story.append(_table(rows, [2.7 * inch, 1.3 * inch, 0.5 * inch, 2.5 * inch], st))
     story.append(Spacer(1, 10))
     story.append(Paragraph("AI proposes, rules validate, people decide. Extracted values cite their source pages; the claim pack "
@@ -306,6 +315,10 @@ def build_pack(db: Session, claim: Claim, view: dict, report_path: Path) -> Path
                                               for c in db.scalars(select(Correction).where(Correction.claim_id == claim.id).order_by(Correction.id))]))
         manifest = []
         for d in docs:
+            if d.is_segment:  # a page range of a file already in the pack: listed, not copied again
+                manifest.append([d.id, d.filename, d.effective_type, d.status, "", d.page_count,
+                                 f"pages {d.page_from}-{d.page_to} of document {d.parent_id}"])
+                continue
             name = f"documents/{(d.effective_type or 'unclassified')}/{d.id}_{Path(d.filename).name}"
             try:
                 z.write(storage.abs_path(d.storage_path), name)

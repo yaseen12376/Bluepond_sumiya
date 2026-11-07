@@ -1,9 +1,16 @@
 """Local model provider (Ollama). One GPU lane: calls are serialised process-wide because the
-laptop GPU has 4 GB and can hold one model at a time."""
+laptop GPU has 4 GB and can hold one model at a time.
+
+Sampling is fixed per task (temperature 0 by default, a seed, no presence/repeat penalty) so the same file gives the
+same answer on re-run, which an audit trail needs; the model's own Modelfile defaults (qwen3.5 ships presence_penalty
+1.5, which pushes extraction away from copying printed text) are always overridden. num_ctx stays constant, because a
+different context size makes Ollama reload the model. A cut-off or broken JSON answer is salvaged field by field
+(`salvage_json`) instead of being re-sent unchanged."""
 from __future__ import annotations
 
 import base64
 import json
+import subprocess
 import threading
 import time
 
@@ -18,11 +25,124 @@ class ProviderError(RuntimeError):
     pass
 
 
+def call_stats(j: dict, wall_s: float) -> dict:
+    """Per-call numbers from Ollama's response: where the time went and whether the output was cut off."""
+    def sec(k: str) -> float:
+        return round((j.get(k) or 0) / 1e9, 2)
+
+    out_tok, gen_s = j.get("eval_count") or 0, sec("eval_duration")
+    return {"prompt_tokens": j.get("prompt_eval_count"), "output_tokens": j.get("eval_count"),
+            "latency_s": round(wall_s, 2), "load_s": sec("load_duration"), "prompt_eval_s": sec("prompt_eval_duration"),
+            "gen_s": gen_s, "tok_s": round(out_tok / gen_s, 1) if gen_s else None, "done_reason": j.get("done_reason")}
+
+
+# the per-call numbers worth keeping on a job or an eval entry (the options dict and model names stay in the AI output meta)
+CALL_KEYS = ("pages", "images", "prompt_tokens", "output_tokens", "latency_s", "load_s", "prompt_eval_s", "gen_s", "tok_s",
+             "done_reason", "num_ctx", "num_predict", "task", "model", "error", "salvaged", "split", "fields_asked")
+
+
+def compact(meta: dict) -> dict:
+    out = {k: meta[k] for k in CALL_KEYS if k in meta and meta[k] is not None}
+    if "num_ctx" not in out and isinstance(meta.get("options"), dict) and "num_ctx" in meta["options"]:
+        out["num_ctx"] = meta["options"]["num_ctx"]
+    return out
+
+
+# ---------------------------------------------------------------- JSON salvage
+_DEC = json.JSONDecoder()
+
+
+def _ws(s: str, i: int) -> int:
+    while i < len(s) and s[i] in " \t\r\n":
+        i += 1
+    return i
+
+
+def _partial_array(s: str, i: int) -> tuple[list, bool]:
+    """Complete elements of a JSON array that may be cut off. Returns (elements, complete)."""
+    out: list = []
+    i = _ws(s, i + 1)
+    while i < len(s):
+        if s[i] == "]":
+            return out, True
+        try:
+            v, i = _DEC.raw_decode(s, i)
+        except json.JSONDecodeError:
+            return out, False
+        out.append(v)
+        i = _ws(s, i)
+        if i < len(s) and s[i] == ",":
+            i = _ws(s, i + 1)
+    return out, False
+
+
+def salvage_json(text: str) -> tuple[dict, list[str]]:
+    """Keep every complete top-level field of a cut-off or broken JSON object.
+
+    Returns (data, partial): `partial` names the keys whose value was cut off. For an array (table rows) the complete
+    elements are kept and the key is listed as partial; any other cut-off value is dropped. Never raises."""
+    s = text or ""
+    i = _ws(s, 0)
+    if i >= len(s) or s[i] != "{":
+        return {}, []
+    data: dict = {}
+    partial: list[str] = []
+    i = _ws(s, i + 1)
+    while i < len(s) and s[i] != "}":
+        try:
+            key, i = _DEC.raw_decode(s, i)
+        except json.JSONDecodeError:
+            break
+        i = _ws(s, i)
+        if i >= len(s) or s[i] != ":" or not isinstance(key, str):
+            break
+        i = _ws(s, i + 1)
+        if i >= len(s):
+            partial.append(key)
+            break
+        try:
+            v, i = _DEC.raw_decode(s, i)
+        except json.JSONDecodeError:
+            if s[i] == "[":
+                rows, _ = _partial_array(s, i)
+                if rows:
+                    data[key] = rows
+            partial.append(key)
+            break
+        data[key] = v
+        i = _ws(s, i)
+        if i < len(s) and s[i] == ",":
+            i = _ws(s, i + 1)
+    return data, partial
+
+
+# ---------------------------------------------------------------- GPU status
+_smi_cache: dict = {"at": 0.0, "value": None}
+
+
+def _nvidia_smi() -> dict | None:
+    if time.time() - _smi_cache["at"] < 10:
+        return _smi_cache["value"]
+    val = None
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.total,utilization.gpu",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5).stdout.strip()
+        used, total, util = (int(x.strip()) for x in out.splitlines()[0].split(","))
+        val = {"used_mb": used, "total_mb": total, "util_pct": util}
+    except Exception:  # noqa: BLE001  (no NVIDIA driver, or a busy card)
+        val = None
+    _smi_cache.update(at=time.time(), value=val)
+    return val
+
+
 class OllamaProvider:
     name = "ollama"
 
     def __init__(self, url: str | None = None):
         self.url = (url or settings.ollama_url).rstrip("/")
+        self._caps: dict[str, list[str]] = {}
+        self.fallback: dict | None = None  # the last time forced GPU layers did not fit and Ollama placed the model itself
+        self._placed: dict[str, int] = {}  # model -> GPU layers it was last loaded with (kept while it stays resident)
 
     def health(self) -> dict:
         try:
@@ -31,6 +151,55 @@ class OllamaProvider:
             return {"ok": True, "models": [m["name"] for m in r.json().get("models", [])]}
         except Exception as e:  # noqa: BLE001
             return {"ok": False, "error": str(e)}
+
+    def capabilities(self, model: str) -> list[str]:
+        """From /api/show, cached. Ollama answers 400 when `think` is sent to a model without the thinking capability."""
+        if model not in self._caps:
+            try:
+                r = httpx.post(f"{self.url}/api/show", json={"model": model}, timeout=30)
+            except httpx.HTTPError:
+                return []
+            if r.status_code != 200:
+                return []
+            try:
+                self._caps[model] = list(r.json().get("capabilities") or [])
+            except ValueError:
+                return []
+        return self._caps[model]
+
+    def _loaded(self) -> list[dict]:
+        try:
+            return httpx.get(f"{self.url}/api/ps", timeout=5).json().get("models", [])
+        except (httpx.HTTPError, ValueError):
+            return []
+
+    def gpu_status(self) -> dict:
+        """What is loaded and how much of it sits in VRAM. `degraded` means layers that should be on the GPU run on the
+        CPU (several times slower), usually because another app holds GPU memory."""
+        models = []
+        for m in self._loaded():
+            size, vram = m.get("size") or 0, m.get("size_vram") or 0
+            forced = m.get("name") in settings.gpu_layers
+            models.append({"name": m.get("name"), "size_mb": round(size / 2**20), "vram_mb": round(vram / 2**20),
+                           "on_gpu": round(vram / size, 3) if size else None, "forced_layers": forced,
+                           "expires_at": m.get("expires_at")})
+        recent_fallback = bool(self.fallback and time.time() - self.fallback["at"] < 1800)
+        degraded = recent_fallback or any(not m["forced_layers"] and (m["on_gpu"] or 0) < 0.9 for m in models)
+        hint = None
+        if degraded:
+            hint = ("Part of the model runs on the CPU because the GPU is short of memory. Close other apps that use the "
+                    "GPU (game launchers, video calls) to speed up processing.")
+        return {"models": models, "card": _nvidia_smi(), "degraded": degraded, "fallback": self.fallback if recent_fallback else None,
+                "hint": hint}
+
+    def _fits(self, model: str, need_mb: int) -> tuple[bool, int | None]:
+        """Will `model` with forced layers fit? Free = card total minus what other apps hold (ours are unloaded first)."""
+        card = _nvidia_smi()
+        if not need_mb or not card:
+            return True, None
+        ours = sum((m.get("size_vram") or 0) / 2**20 + 110 for m in self._loaded())
+        free = card["total_mb"] - max(0, card["used_mb"] - ours)
+        return free >= need_mb + 150, int(free)
 
     def ensure_only(self, model: str) -> None:
         """4 GB GPU: unload every other model so the requested one gets all of the VRAM."""
@@ -46,18 +215,52 @@ class OllamaProvider:
         except httpx.HTTPError:
             return
 
+    def options(self, model: str, *, images: bool, num_predict: int | None) -> dict:
+        o = {"temperature": settings.temperature, "seed": settings.model_seed, "top_k": 20, "top_p": 0.95,
+             "presence_penalty": 0, "repeat_penalty": 1, "num_ctx": settings.num_ctx}
+        if num_predict:
+            o["num_predict"] = int(num_predict)
+        layers = settings.num_gpu
+        ladder = settings.gpu_layers.get(model)
+        if ladder:
+            layers, free = None, None
+            placed = self._placed.get(model)
+            if placed is not None and any(n == placed for n, _ in ladder) and \
+                    any(m.get("name") == model for m in self._loaded()):
+                # still resident with this placement: keep it. Re-checking would count the model's own compute buffers
+                # (which /api/ps does not report) as taken and flip between steps, reloading the model on every call.
+                layers = placed
+            else:
+                for n, need in ladder:  # the first step that fits the free VRAM
+                    fits, free = self._fits(model, need)
+                    if fits:
+                        layers = n
+                        break
+                if layers is not None:
+                    self._placed[model] = layers
+            if layers != ladder[0][0]:  # not the planned placement: forcing more would spill into shared memory
+                self.fallback = {"model": model, "at": time.time(), "free_mb": free, "need_mb": ladder[0][1], "layers": layers}
+            elif self.fallback and self.fallback.get("model") == model:
+                self.fallback = None  # back to the planned placement
+        if not images and settings.num_gpu_text is not None and model == settings.model_text:
+            layers = settings.num_gpu_text  # explicit override for text-only calls
+        if layers is not None:
+            o["num_gpu"] = layers
+        return o
+
     def chat_json(self, *, model: str, system: str, prompt: str, schema: dict, images: list[bytes] | None = None,
-                  think: bool = False, temperature: float = 0.1, num_ctx: int | None = None,
-                  timeout: float = 1200) -> tuple[dict, dict]:
+                  task: str = "extract", num_predict: int | None = None, timeout: float = 1200) -> tuple[dict, dict]:
+        """One structured call. Returns (data, meta). A cut-off (`done_reason == "length"`) or invalid JSON answer is
+        salvaged: complete fields are kept and `meta["salvaged"]` lists the cut-off keys, so the caller can split the
+        request instead of repeating it. Raises ProviderError only when Ollama itself fails."""
         user: dict = {"role": "user", "content": prompt}
         if images:
             user["images"] = [base64.b64encode(b).decode() for b in images]
-        # fixed seed: the same file and prompt give the same answer on re-run, which an audit trail needs
-        options = {"temperature": temperature, "seed": settings.model_seed, "num_ctx": num_ctx or settings.num_ctx}
-        if settings.num_gpu is not None:
-            options["num_gpu"] = settings.num_gpu
-        body = {"model": model, "stream": False, "format": schema, "think": think, "keep_alive": "10m",
+        options = self.options(model, images=bool(images), num_predict=num_predict)
+        body = {"model": model, "stream": False, "format": schema, "keep_alive": settings.keep_alive,
                 "messages": [{"role": "system", "content": system}, user], "options": options}
+        if "thinking" in self.capabilities(model):
+            body["think"] = False
         t0 = time.time()
         with GPU_LOCK:
             self.ensure_only(model)
@@ -69,14 +272,19 @@ class OllamaProvider:
             raise ProviderError(f"Ollama {r.status_code}: {r.text[:300]}")
         j = r.json()
         content = (j.get("message") or {}).get("content", "")
+        meta = {"provider": self.name, "model": model, "task": task, "think": body.get("think"),
+                "temperature": options["temperature"], "seed": settings.model_seed, **call_stats(j, time.time() - t0),
+                "images": len(images or []), "options": options, "num_predict": options.get("num_predict"),
+                "num_ctx": options["num_ctx"]}
         try:
             data = json.loads(content)
-        except json.JSONDecodeError as e:
-            raise ProviderError(f"Model returned invalid JSON: {content[:300]}") from e
-        meta = {"provider": self.name, "model": model, "think": think, "temperature": temperature, "seed": settings.model_seed,
-                "prompt_tokens": j.get("prompt_eval_count"), "output_tokens": j.get("eval_count"),
-                "latency_s": round(time.time() - t0, 2), "load_s": round((j.get("load_duration") or 0) / 1e9, 2),
-                "images": len(images or [])}
+            if not isinstance(data, dict):
+                raise json.JSONDecodeError("not an object", content, 0)
+        except json.JSONDecodeError:
+            # salvaged (a list, maybe empty) = the answer is incomplete: keys missing from `data` were never answered,
+            # which is not the same as answered empty; the list names keys whose value was cut off mid-way
+            data, partial = salvage_json(content)
+            meta["salvaged"] = partial
         return data, meta
 
     def embed(self, texts: list[str], model: str | None = None) -> list[list[float]]:

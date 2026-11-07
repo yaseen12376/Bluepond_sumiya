@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useMutation } from "@tanstack/react-query";
-import { Copy, FileText, Grid2x2, Rows3, ScanText, Search, SquarePen, RefreshCw, X } from "lucide-react";
+import { Copy, FileText, Grid2x2, Layers, Rows3, ScanText, Search, SquarePen, RefreshCw, X } from "lucide-react";
 import { api } from "../../api";
 import { useAuth } from "../../auth";
 import { useDocs, useRefreshClaim, useUpload } from "../../hooks";
 import type { DocT } from "../../types";
 import { ago, dateTime, fileSize } from "../../format";
-import { DOC_TYPES } from "../../docTypes";
+import { DOC_TYPES, PACKET } from "../../docTypes";
 import { Dropzone } from "../../components/Dropzone";
 import { vars } from "../../components/motion";
 import { ReviewPill } from "../../components/review";
@@ -21,9 +21,10 @@ export function TypeModal({ doc, claimId, onClose }: { doc: DocT | null; claimId
   const refresh = useRefreshClaim(claimId);
   const [type, setType] = useState("");
   const [reason, setReason] = useState("");
+  const split = doc?.doc_type === PACKET; // "treat as one document": the parts are retired, the whole file is read
   useEffect(() => {
     if (doc) {
-      setType(doc.doc_type ?? "other");
+      setType(doc.doc_type === PACKET ? (doc.segmentation?.whole_doc_type ?? "other") : (doc.doc_type ?? "other"));
       setReason("");
     }
   }, [doc]);
@@ -31,16 +32,17 @@ export function TypeModal({ doc, claimId, onClose }: { doc: DocT | null; claimId
     mutationFn: () => api.patch<DocT>(`/api/documents/${doc!.id}/type`, { doc_type: type, reason: reason.trim() }),
     onSuccess: () => {
       refresh();
-      toast(type !== doc?.doc_type ? "Type corrected. The document is being re-read as its new type." : "Type confirmed");
+      toast(split ? "The file is being read as one document. Its parts are kept in the record." : type !== doc?.doc_type ? "Type corrected. The document is being re-read as its new type." : "Type confirmed");
       onClose();
     },
   });
   const ok = !!type && reason.trim().length >= 3;
+  const parts = doc?.segmentation?.parts.length ?? 0;
   return (
     <Modal
       open={!!doc}
       onClose={() => !save.isPending && onClose()}
-      title="Document type"
+      title={split ? "Treat as one document" : "Document type"}
       icon={<SquarePen className="size-4 text-brand-600" />}
       footer={
         <>
@@ -48,7 +50,7 @@ export function TypeModal({ doc, claimId, onClose }: { doc: DocT | null; claimId
             Cancel
           </Button>
           <Button disabled={!ok} loading={save.isPending} onClick={() => save.mutate()}>
-            {type !== doc?.doc_type ? "Correct type" : "Confirm type"}
+            {split ? "Treat as one document" : type !== doc?.doc_type ? "Correct type" : "Confirm type"}
           </Button>
         </>
       }
@@ -63,11 +65,17 @@ export function TypeModal({ doc, claimId, onClose }: { doc: DocT | null; claimId
         >
           <div className="rounded-lg bg-slate-50 px-3 py-2.5 text-sm ring-1 ring-slate-200/70">
             <div className="truncate font-medium text-slate-800">{doc.filename}</div>
-            <div className="mt-0.5 text-xs text-slate-500">
-              AI read it as <b className="font-medium text-slate-700">{DOC_TYPES.find(([k]) => k === doc.machine_doc_type)?.[1] ?? "unclassified"}</b>
-              {doc.doc_type_confidence !== null && ` (${Math.round(doc.doc_type_confidence * 100)}%)`}
-              {doc.classification?.reason && `: ${doc.classification.reason}`}
-            </div>
+            {split ? (
+              <div className="mt-0.5 text-xs text-slate-500">
+                The AI found <b className="font-medium text-slate-700">{parts} documents</b> in this file. Treating it as one retires those parts (they stay in the record) and reads the whole file as the type below.
+              </div>
+            ) : (
+              <div className="mt-0.5 text-xs text-slate-500">
+                AI read it as <b className="font-medium text-slate-700">{DOC_TYPES.find(([k]) => k === doc.machine_doc_type)?.[1] ?? "unclassified"}</b>
+                {doc.doc_type_confidence !== null && ` (${Math.round(doc.doc_type_confidence * 100)}%)`}
+                {doc.classification?.reason && `: ${doc.classification.reason}`}
+              </div>
+            )}
           </div>
           <Field label="Type" required>
             <select className="input" value={type} onChange={(e) => setType(e.target.value)} autoFocus>
@@ -88,9 +96,23 @@ export function TypeModal({ doc, claimId, onClose }: { doc: DocT | null; claimId
   );
 }
 
-function Badges({ d }: { d: DocT }) {
+/** "pp. 12-30" for a part of a split file. */
+export const partPages = (d: Pick<DocT, "page_from" | "page_to">) =>
+  d.page_from == null ? "" : d.page_to && d.page_to !== d.page_from ? `pp. ${d.page_from}–${d.page_to}` : `p. ${d.page_from}`;
+
+function Badges({ d, parent }: { d: DocT; parent?: DocT }) {
   return (
     <div className="flex flex-wrap gap-1">
+      {d.is_segment && (
+        <Pill tone="slate">
+          <Layers className="size-3" /> Part of {parent ? parent.filename : "a file"}, {partPages(d)}
+        </Pill>
+      )}
+      {d.doc_type === PACKET && d.segmentation && (
+        <Pill tone="blue">
+          <Layers className="size-3" /> Split into {d.segmentation.parts.length}
+        </Pill>
+      )}
       {d.classification_needs_review && <ReviewPill status="unreviewed" needs />}
       {d.doc_type_corrected && <Pill tone="blue">Type corrected</Pill>}
       {d.ocr_used && (
@@ -110,8 +132,8 @@ function Badges({ d }: { d: DocT }) {
 function DocActions({ d, onType, onReprocess, canType, canRetry }: { d: DocT; onType: () => void; onReprocess: () => void; canType: boolean; canRetry: boolean }) {
   return (
     <div className="flex items-center gap-0.5">
-      {canType && (
-        <IconButton title="Change document type" onClick={onType}>
+      {canType && d.status !== "duplicate" && (
+        <IconButton title={d.doc_type === PACKET ? "Treat as one document" : "Change document type"} onClick={onType}>
           <SquarePen className="size-4" />
         </IconButton>
       )}
@@ -146,7 +168,9 @@ export default function Documents() {
   const canType = can("intake.review") && !c.locked;
   const canRetry = can("job.retry") && !c.locked;
 
-  const all = docs.data ?? [];
+  // parts replaced by a re-split or "treat as one document" stay in the record but not in the file list
+  const all = useMemo(() => (docs.data ?? []).filter((d) => d.status !== "retired"), [docs.data]);
+  const byId = useMemo(() => new Map(all.map((d) => [d.id, d])), [all]);
   const types = useMemo(() => {
     const m = new Map<string, number>();
     all.forEach((d) => m.set(d.doc_type_label, (m.get(d.doc_type_label) ?? 0) + 1));
@@ -154,7 +178,8 @@ export default function Documents() {
   }, [all]);
   const term = q.trim().toLowerCase();
   const list = all.filter((d) => (!type || d.doc_type_label === type) && (!term || d.filename.toLowerCase().includes(term)));
-  const pages = all.reduce((n, d) => n + d.pages, 0);
+  const pages = all.reduce((n, d) => n + (d.is_segment ? 0 : d.pages), 0); // a part's pages are its file's pages
+  const nDocs = all.filter((d) => d.doc_type !== PACKET).length;
   const href = (d: DocT) => `/claims/${c.id}/documents/${d.id}`;
 
   return (
@@ -171,7 +196,7 @@ export default function Documents() {
 
       <Card
         title="Claim file"
-        subtitle={docs.data ? `${all.length} document${all.length === 1 ? "" : "s"} · ${pages} page${pages === 1 ? "" : "s"}` : "Loading…"}
+        subtitle={docs.data ? `${nDocs} document${nDocs === 1 ? "" : "s"} · ${pages} page${pages === 1 ? "" : "s"}` : "Loading…"}
         actions={
           <>
             <div className="relative">
@@ -278,7 +303,7 @@ export default function Documents() {
                         {d.doc_type && <Confidence value={d.doc_type_confidence} />}
                       </div>
                     </div>
-                    <Badges d={d} />
+                    <Badges d={d} parent={d.parent_id ? byId.get(d.parent_id) : undefined} />
                     {d.status_detail && <p className="line-clamp-2 text-xs text-slate-500">{d.status_detail}</p>}
                     <div className="mt-auto flex items-center justify-between pt-1 text-[11px] text-slate-400">
                       <span title={dateTime(d.uploaded_at)}>
@@ -321,7 +346,7 @@ export default function Documents() {
                     </td>
                     <td>
                       <div className="text-slate-700">{d.doc_type_label}</div>
-                      <Badges d={d} />
+                      <Badges d={d} parent={d.parent_id ? byId.get(d.parent_id) : undefined} />
                     </td>
                     <td>{d.doc_type ? <Confidence value={d.doc_type_confidence} /> : <span className="text-xs text-slate-400">—</span>}</td>
                     <td className="text-right tabular">{d.pages}</td>

@@ -1,6 +1,8 @@
 """In-process job queue on the `jobs` table. Two lanes: cpu (ingest/OCR, rules) and gpu (one model call
-at a time - the 4 GB GPU holds one model). The gpu lane prefers jobs for the model already loaded, so a
-batch of uploads is classified together, then extracted together, without model reloads."""
+at a time - the 4 GB GPU holds one model). Jobs run by priority (classification first, then extraction by document
+type: FNOL, policy, estimates/invoices/reports, correspondence, other). The gpu lane keeps the model setup that is
+loaded (model + text/vision) while a job for it is within AFFINITY priority steps of the most urgent one, so a batch
+of uploads is classified together, then extracted together, with few model reloads."""
 from __future__ import annotations
 
 import logging
@@ -18,6 +20,29 @@ log = logging.getLogger("jobs")
 HANDLERS: dict = {}
 LANES = {"ingest": "cpu", "crosscheck": "cpu", "classify": "gpu", "extract": "gpu", "photo": "gpu", "second_opinion": "gpu"}
 MAX_ATTEMPTS = 3
+CLASSIFY_PRIORITY = 1
+TYPE_PRIORITY = {"fnol": 2, "policy": 3, "estimate": 4, "invoice": 4, "adjuster_report": 4, "engineering_report": 4,
+                 "correspondence": 5, "sov": 3, "photo": 6, "other": 7}
+AFFINITY = 2  # keep the loaded model setup for a job at most this many priority steps behind the most urgent one
+
+
+def priority_for(doc_type: str | None) -> int:
+    return TYPE_PRIORITY.get(doc_type or "", 5)
+
+
+def setup_of(job: Job) -> tuple:
+    """What the GPU must hold for this job: the model and whether its calls carry images (forced layers can differ)."""
+    return job.model, (job.payload or {}).get("setup")
+
+
+def pick(jobs: list[Job], lane: str, last_setup: tuple | None) -> Job:
+    """`jobs` are queued and sorted by (priority, id). The most urgent runs first, except that the gpu lane keeps the
+    loaded model setup while a job for it is at most AFFINITY priority steps behind (no reload for a small detour)."""
+    if lane == "gpu" and last_setup:
+        near = [j for j in jobs if j.priority <= jobs[0].priority + AFFINITY and j.model and setup_of(j) == last_setup]
+        if near:
+            return near[0]
+    return jobs[0]
 
 
 def handler(kind: str):
@@ -47,6 +72,7 @@ class Runner:
         self._stop = threading.Event()
         self._wake = {"cpu": threading.Event(), "gpu": threading.Event()}
         self.last_model: str | None = None
+        self.last_setup: tuple | None = None
         self.current: dict[str, int | None] = {"cpu": None, "gpu": None}
         self.after_job = None  # callback(db, job) - workflow refresh
         self.started = False
@@ -77,8 +103,7 @@ class Runner:
         jobs = db.scalars(q).all()
         if not jobs:
             return None
-        top = [j for j in jobs if j.priority == jobs[0].priority]
-        job = next((j for j in top if lane == "gpu" and j.model and j.model == self.last_model), top[0])
+        job = pick(jobs, lane, self.last_setup)
         # Claim with a conditional update so a second server on the same database never runs the job twice
         claimed = db.execute(update(Job).where(Job.id == job.id, Job.status == "queued").values(
             status="running", started_at=now(), attempts=Job.attempts + 1, message="Running")).rowcount
@@ -122,7 +147,7 @@ class Runner:
                     finally:
                         self.current[lane] = None
                         if lane == "gpu":
-                            self.last_model = job.model
+                            self.last_model, self.last_setup = job.model, setup_of(job)
                     if self.after_job:
                         try:
                             self.after_job(db, claim_id)

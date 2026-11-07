@@ -652,8 +652,13 @@ export const CHECK_TEXT: Record<string, string> = {
   unverified: "Value could not be found in the document text",
   missing: "Not present in the document",
   cited: "Narrative text; cited lines shown for review",
-  conflict: "Clashes with another field on the same document, so a person should check it",
+  conflict: "Another value is printed for this field too, or it clashes with another field, so a person should check it",
+  partial: "Only part of a printed reference matches; check the full identifier",
+  computed: "Added up by rules from the cited rows",
 };
+
+/** Check results that need no warning: found as printed, narrative with its lines shown, or added up by rules. */
+export const OK_CHECKS = new Set(["verified", "cited", "computed"]);
 
 export function Confidence({ value, status }: { value: number | null | undefined; status?: string }) {
   if (value === null || value === undefined) return <span className="text-xs text-slate-400">n/a</span>;

@@ -8,6 +8,11 @@ DOC_LABELS = {"fnol": "FNOL (first notice of loss)", "policy": "Insurance policy
               "estimate": "Repair estimate", "invoice": "Invoice", "photo": "Damage photograph",
               "engineering_report": "Engineering report", "correspondence": "Correspondence / payment record",
               "other": "Other document"}
+# Types found by rules, not offered to the classifier model (its prompt and classes stay as measured): a statement of
+# values is recognised in a spreadsheet by its columns. A person can still set these types on any document.
+RULE_TYPES = {"sov": "Statement of values (SOV)"}
+TYPE_LABELS = {**DOC_LABELS, **RULE_TYPES}
+ALL_TYPES = [*DOC_TYPES[:-1], *RULE_TYPES, DOC_TYPES[-1]]  # "other" stays last
 
 FIELDS: dict[str, list[tuple[str, str]]] = {
     "fnol": [
@@ -86,6 +91,13 @@ FIELDS: dict[str, list[tuple[str, str]]] = {
         ("inspection_date", "inspection date"),
         ("findings", "key findings as written, at most two sentences"),
     ],
+    "sov": [
+        ("locations", "number of location / building rows listed"),
+        ("total_tiv", "total insured value (TIV) of all locations"),
+        ("total_building", "total building value"),
+        ("total_contents", "total contents / business personal property value"),
+        ("total_bi", "total business income value"),
+    ],
     "other": [("title", "document title"), ("doc_date", "document date"), ("summary", "one-sentence summary")],
 }
 
@@ -105,6 +117,11 @@ TABLES: dict[str, tuple[str, str, list[tuple[str, str]]]] = {
                "deductible, valuation or business income",
                [("ref", "section or endorsement reference, e.g. B.1.g or WD-01"), ("title", "heading"),
                 ("summary", "one sentence faithful to the wording")]),
+    "sov": ("locations", "every location row of the statement of values",
+            [("location_no", "location number"), ("building_no", "building number"), ("address", "street address"),
+             ("city", "city"), ("state", "state"), ("zip", "ZIP code"), ("occupancy", "occupancy"),
+             ("building_value", "building value"), ("contents_value", "contents value"), ("bi_value", "business income value"),
+             ("tiv", "total insured value")]),
 }
 
 # fields re-checked by the second-opinion model; disagreement forces review
@@ -125,16 +142,38 @@ def field_schema() -> dict:
                                              "confidence": CONF}, "required": ["value", "lines", "confidence"]}
 
 
+def _table_schema(doc_type: str) -> tuple[str, dict]:
+    tname, _, cols = TABLES[doc_type]
+    row = {"type": "object", "properties": {"lines": {"type": "array", "items": {"type": "string"}},
+                                            **{c: {"type": "string"} for c, _ in cols}},
+           "required": ["lines", *[c for c, _ in cols]]}
+    return tname, {"type": "array", "items": row}
+
+
 def extraction_schema(doc_type: str, fields: list[str] | None = None, with_table: bool = True) -> dict:
-    names = fields or [n for n, _ in FIELDS.get(doc_type, FIELDS["other"])]
+    """One object per call: the requested fields (all of the type's fields when `fields` is None), then the type's
+    table when `with_table`. The table comes last, so an answer cut off mid-table still has every field."""
+    names = [n for n, _ in FIELDS.get(doc_type, FIELDS["other"])] if fields is None else list(fields)
     props = {n: field_schema() for n in names}
     req = list(names)
-    if with_table and doc_type in TABLES and not fields:
-        tname, _, cols = TABLES[doc_type]
-        row = {"type": "object", "properties": {"lines": {"type": "array", "items": {"type": "string"}},
-                                                **{c: {"type": "string"} for c, _ in cols}},
-               "required": ["lines", *[c for c, _ in cols]]}
-        props[tname] = {"type": "array", "items": row}
+    if with_table and doc_type in TABLES:
+        tname, ts = _table_schema(doc_type)
+        props[tname] = ts
+        req.append(tname)
+    return {"type": "object", "properties": props, "required": req}
+
+
+def sparse_schema(doc_type: str, fields: list[str], with_table: bool = True) -> dict:
+    """EXTRACT_SPARSE: only the fields a page group prints, as a list, so a group that prints two of fourteen fields
+    writes two entries instead of fourteen empty ones."""
+    item = {"type": "object", "properties": {"field": {"type": "string", "enum": list(fields)}, "value": {"type": "string"},
+                                             "lines": {"type": "array", "items": {"type": "string"}}, "confidence": CONF},
+            "required": ["field", "value", "lines", "confidence"]}
+    props: dict = {"found": {"type": "array", "items": item}}
+    req = ["found"]
+    if with_table and doc_type in TABLES:
+        tname, ts = _table_schema(doc_type)
+        props[tname] = ts
         req.append(tname)
     return {"type": "object", "properties": props, "required": req}
 

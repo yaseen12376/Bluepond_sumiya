@@ -23,12 +23,21 @@ _D_DMY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?[\s-]+([A-Za-z]{3,9})\.?[\s,-]+
 
 MONEY_HINTS = ("amount", "total", "limit", "deductible", "rcv", "acv", "depreciation", "reserve", "sublimit",
                "price", "overhead", "subtotal", "tax", "paid", "balance")
+# Amounts that are always taken off: printed as "($15,270.00)", "-15,270.00" or "15,270.00" depending on the form.
+# They are compared and stored as magnitudes (the raw text is kept), so a sign the model copies or drops cannot flip
+# the settlement arithmetic (qwen3.5:9b returned -15270.00 for the estimate's depreciation, which passed the old check).
+DEDUCTIONS = {"depreciation", "deductible", "amount", "prior_payments", "amount_paid"}
+
+
+MONEY_NAMES = {"building_value", "contents_value", "bi_value", "other_value", "tiv"}  # statement-of-values columns
 
 
 def kind_of(name: str) -> str:
     n = name.lower()
     if n in ("qty", "quantity"):
         return "number"
+    if n in MONEY_NAMES:
+        return "money"
     if any(h in n for h in MONEY_HINTS):
         return "money"
     if "date" in n or n in ("period_start", "period_end"):
@@ -46,14 +55,19 @@ def norm(s: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", str(s).lower()).split())
 
 
-def canonical(value, kind: str, chk: dict):
+def is_deduction(name: str | None) -> bool:
+    return bool(name) and str(name).lower() in DEDUCTIONS
+
+
+def canonical(value, kind: str, chk: dict, name: str | None = None):
     """Display form of a verified value. Small VLMs sometimes garble the symbols around a correct number
     (qwen3.5:9b wrote "She3500000.00" for "$3,500,000.00"); the digits were checked against the page, so the
-    canonical form comes from them. Callers keep the raw model text next to it, so nothing is overwritten."""
-    if kind == "money" and value is not None and (chk or {}).get("status") in ("verified", "relocated"):
+    canonical form comes from them. A deduction is kept as its magnitude. Callers keep the raw model text next to it,
+    so nothing is overwritten."""
+    if kind == "money" and value is not None and (chk or {}).get("status") in ("verified", "relocated", "conflict"):
         d = to_decimal(value)
         if d is not None:
-            return f"{d:.2f}"
+            return f"{abs(d) if is_deduction(name) else d:.2f}"
     return value
 
 
@@ -73,11 +87,20 @@ def to_decimal(s) -> Decimal | None:
 
 
 def numbers_in(text: str) -> list[Decimal]:
+    return [abs(d) for d in signed_numbers_in(text)]
+
+
+def signed_numbers_in(text: str) -> list[Decimal]:
+    """Printed numbers with their sign: "(1,200.00)" and "-1,200.00" are negative. A hyphen joined to a word or a
+    number before it ("PN-456721", "2026-03-05", "$1,000-$2,000") is a separator, not a minus."""
     out = []
     for m in _NUM.finditer(text):
-        d = to_decimal(m.group())
+        tok = m.group()
+        if tok.startswith("-") and m.start() > 0 and (text[m.start() - 1].isalnum() or text[m.start() - 1] in "$/.-"):
+            tok = tok[1:]
+        d = to_decimal(tok)
         if d is not None:
-            out.append(abs(d))
+            out.append(d)
     return out
 
 
@@ -124,9 +147,37 @@ def fuzzy_contains(needle: str, hay: str) -> float:
     return best
 
 
-def score(value, text: str, kind: str) -> float:
+def _idn(s: str) -> str:
+    return re.sub(r"[^a-z0-9@.]", "", str(s).lower()).strip(".")
+
+
+def _id_tokens(text: str) -> list[str]:
+    """Printed tokens for identifier matching. Hyphens, slashes and dots stay inside a token: PAY-77105 is one token."""
+    return [t for t in (_idn(x) for x in re.split(r"[\s|,;:()\[\]{}<>\"'#]+", text)) if t]
+
+
+def id_match(value, text: str) -> tuple[float, bool]:
+    """(score, partial) for an identifier. A match must cover whole printed tokens (one, or 2-3 adjacent ones when the
+    form prints "PN 456721"); a value that is only part of a token, like 77105 inside PAY-77105, is `partial`."""
+    cv = _idn(value)
+    toks = _id_tokens(text)
+    if not cv or not toks:
+        return 0.0, False
+    joins = ["".join(toks[i:i + n]) for n in (1, 2, 3) for i in range(len(toks) - n + 1)]
+    if cv in joins:
+        return 1.0, False
+    best = max((SequenceMatcher(None, cv, j).ratio() for j in joins if abs(len(j) - len(cv)) <= 2), default=0.0)
+    partial = best < THRESH["id"] and any(cv in j for j in joins)
+    return best, partial
+
+
+def score(value, text: str, kind: str, signed: bool = True) -> float:
+    """How well `value` is supported by `text` (0-1). Money is sign-aware unless `signed` is False (deductions)."""
     if value in (None, ""):
         return 0.0
+    if kind == "money" and signed:
+        v = to_decimal(value)
+        return 1.0 if v is not None and any(abs(v - n) < Decimal("0.005") for n in signed_numbers_in(text)) else 0.0
     if kind in ("money", "number"):
         v = to_decimal(value)
         return 1.0 if v is not None and any(abs(abs(v) - n) < Decimal("0.005") for n in numbers_in(text)) else 0.0
@@ -150,6 +201,8 @@ def score(value, text: str, kind: str) -> float:
         cv, ct = re.sub(r"[^a-z0-9@.]", "", str(value).lower()), re.sub(r"[^a-z0-9@.]", "", text.lower())
         if len(cv) <= 3:
             return 1.0 if cv and cv in norm(text).split() else 0.0
+        if kind == "id":
+            return id_match(value, text)[0]
         if cv in ct:
             return 1.0
         return fuzzy_contains(value, text)
@@ -172,15 +225,20 @@ def _tokens(s: str) -> set[str]:
     return {t for t in norm(s).split() if len(t) >= 3 or t.isdigit()}
 
 
-def verify(value, kind: str, cited: list[str], lmap: dict[str, Line], ordered: list[Line]) -> dict:
-    """Return {status, match, lines, refs, ocr_conf}. status: verified|relocated|unverified|missing."""
+def verify(value, kind: str, cited: list[str], lmap: dict[str, Line], ordered: list[Line], signed: bool = True) -> dict:
+    """Return {status, match, lines, refs, ocr_conf}. status: verified|relocated|partial|unverified|missing.
+    `partial`: an identifier that is only part of a printed token (77105 for PAY-77105), shown with its line for review."""
     if value in (None, "") or (isinstance(value, str) and value.strip().lower() in ("not found", "n/a", "none", "null")):
         return {"status": "missing", "match": 0.0, "lines": [], "refs": [], "ocr_conf": None}
     th = THRESH.get(kind, 1.0)
     cl = [lmap[i] for i in dict.fromkeys(cited) if i in lmap]
-    if cl and score(value, " ".join(l.text for l in cl), kind) >= th:
-        hits = [l for l in cl if score(value, l.text, kind) >= th]
-        return _result("verified", score(value, " ".join(l.text for l in cl), kind), hits or cl)
+
+    def sc(v, text, k):  # the module score with this field's sign rule
+        return score(v, text, k, signed)
+
+    if cl and sc(value, " ".join(l.text for l in cl), kind) >= th:
+        hits = [l for l in cl if sc(value, l.text, kind) >= th]
+        return _result("verified", sc(value, " ".join(l.text for l in cl), kind), hits or cl)
     # relocate: search windows of 1-3 consecutive lines, prefer the ones nearest the cited lines
     pos = {l.id: i for i, l in enumerate(ordered)}
     seeds = [pos[l.id] for l in cl if l.id in pos]
@@ -199,7 +257,7 @@ def verify(value, kind: str, cited: list[str], lmap: dict[str, Line], ordered: l
             txt = " ".join(l.text for l in win)
             if need and not (need & _tokens(txt)):
                 continue
-            s = score(value, txt, kind)
+            s = sc(value, txt, kind)
             if s < th:
                 continue
             d += size * 0.1
@@ -207,7 +265,13 @@ def verify(value, kind: str, cited: list[str], lmap: dict[str, Line], ordered: l
                 best, best_ev, best_d = s, win, d
     if best_ev:
         return _result("verified" if cl and best_d <= 1.5 else "relocated", best, best_ev)
-    return {"status": "unverified", "match": round(max([score(value, l.text, kind) for l in cl] or [0.0]), 3),
+    if kind == "id":  # only part of a printed token: show where, never call it verified
+        part = [l for l in cl if id_match(value, l.text)[1]] or [l for l in ordered if id_match(value, l.text)[1]][:1]
+        if part:
+            r = _result("partial", max(id_match(value, l.text)[0] for l in part), part)
+            r["note"] = "Only part of a printed reference; check the full identifier"
+            return r
+    return {"status": "unverified", "match": round(max([sc(value, l.text, kind) for l in cl] or [0.0]), 3),
             "lines": [l.id for l in cl], "refs": _union(cl), "ocr_conf": None}
 
 
@@ -218,13 +282,13 @@ def _result(status: str, s: float, ev: list[Line]) -> dict:
 
 
 MODEL_CONF = {"high": 0.9, "medium": 0.7, "low": 0.4}
-GROUND = {"verified": 1.0, "relocated": 0.85, "unverified": 0.3, "missing": 0.0}
+GROUND = {"verified": 1.0, "relocated": 0.85, "partial": 0.5, "conflict": 0.5, "unverified": 0.3, "missing": 0.0}
 
 
 def confidence(check: dict, model_conf: str | None) -> float | None:
     if check["status"] == "missing":
         return None
-    g = 0.3 if check["status"] == "unverified" else GROUND[check["status"]] * check["match"]
+    g = 0.3 if check["status"] == "unverified" else GROUND.get(check["status"], 0.3) * (check.get("match") or 0)
     ocr = check.get("ocr_conf")
     ocr_f = 1.0 if ocr is None else max(0.5, min(1.0, ocr))
     m = MODEL_CONF.get(model_conf or "", 0.6)

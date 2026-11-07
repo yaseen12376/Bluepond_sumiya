@@ -6,7 +6,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import now
-from app.models import OPEN_FINDING, STAGES, AIOutput, Approval, Calculation, Claim, Document, Finding, Job, Payment, Stage
+from app.models import OPEN_FINDING, PACKET, STAGES, AIOutput, Approval, Calculation, Claim, Document, Finding, Job, Payment, Stage
 
 STAGE_DOCS = {"initial_review": {"fnol"}, "coverage": {"policy"}, "adjuster": {"adjuster_report", "photo"},
               "estimate": {"estimate"}, "financials": {"invoice"}}
@@ -33,7 +33,8 @@ def refresh(db: Session, claim_id: str) -> None:
     if not claim:
         return
     ensure_stages(db, claim)
-    docs = [d for d in claim.documents if d.status not in ("duplicate",)]
+    # failed files stay in (they need review); repeats, retired parts and split files (their parts count instead) do not
+    docs = [d for d in claim.documents if d.status not in ("duplicate", "retired") and d.effective_type != PACKET]
     jobs = db.scalars(select(Job).where(Job.claim_id == claim_id, Job.status.in_(("queued", "running")))).all()
     busy_docs = {j.document_id for j in jobs if j.document_id}
     pending = dict(db.execute(select(AIOutput.stage_key, func.count()).where(

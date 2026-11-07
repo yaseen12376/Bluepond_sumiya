@@ -1,0 +1,311 @@
+"""Files into a claim: what a file is (sniff), how it becomes a Document (register), and the reading copy of an
+email, spreadsheet or Word file (reading_copy) that the viewer, citations and extraction then use like a PDF.
+
+Email attachments become child documents of the email (parent_id = the email; unlike a segment they have their own
+bytes and pages) and each goes through intake like an upload. A statement of values (SOV) in a spreadsheet is read by
+rules (app.intake.sheets): its outputs carry the sheet row of every value and need no model."""
+from __future__ import annotations
+
+import hashlib
+import io
+import re
+import zipfile
+from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import filetype
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.db import new_id, now
+from app.intake import mail, sheets, word
+from app.models import AIOutput, Claim, Document, User
+from app.services import audit, storage
+from app.services.docs import children
+from app.services.jobs import enqueue
+
+MAX_BYTES = 60 * 1024 * 1024
+MAX_DEPTH = 3  # an email attached to an email attached to an email ...
+SOV_VERSION = "sov-v1"
+BINARY = {"application/pdf": "pdf", "image/jpeg": "image", "image/png": "image", "image/webp": "image", "image/tiff": "image",
+          "image/heic": "image", "image/bmp": "image"}
+DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+EML = "message/rfc822"
+CSV = "text/csv"
+COPY_KINDS = ("email", "sheet", "docx")  # read through a reading copy
+OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+OLE_HINT = {".msg": "an Outlook .msg file: save the email as .eml (for example forward it as an attachment and save that) "
+                    "and upload the .eml",
+            ".doc": "an older Word file: save it as .docx or PDF", ".xls": "an older Excel file: save it as .xlsx or .csv"}
+_EMAIL_KEYS = ("from:", "to:", "subject:", "date:", "received:", "mime-version:", "message-id:", "return-path:", "content-type:")
+
+
+class Unsupported(ValueError):
+    """A file intake cannot read; the message says what it is and what to do instead."""
+
+
+def _zip_names(data: bytes) -> list[str]:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return z.namelist()
+    except (zipfile.BadZipFile, OSError):
+        return []
+
+
+def looks_like_email(data: bytes) -> bool:
+    head = data[:16384].decode("latin-1", "replace")
+    return sum(1 for ln in head.splitlines()[:120] if ln.lower().startswith(_EMAIL_KEYS)) >= 3
+
+
+def sniff(data: bytes, filename: str = "", content_type: str | None = None) -> tuple[str, str]:
+    """(mime, kind) of a file: kind is pdf | image | email | sheet | docx. Raises Unsupported."""
+    ext = Path(filename or "").suffix.lower()
+    g = filetype.guess(data)
+    mime = g.mime if g else (content_type or "")
+    if mime in BINARY:
+        return mime, BINARY[mime]
+    if data[:4] == b"PK\x03\x04":
+        names = set(_zip_names(data))
+        if "word/document.xml" in names:
+            return DOCX, "docx"
+        if "xl/workbook.xml" in names:
+            return XLSX, "sheet"
+        raise Unsupported("a ZIP archive or an Office file other than Word or Excel: upload the files inside it, or a PDF")
+    if data[:8] == OLE:
+        raise Unsupported(OLE_HINT.get(ext, "an older or encrypted Office file: save it as .docx, .xlsx or PDF"))
+    if ext == ".eml" or content_type == EML or not ext:
+        if looks_like_email(data):
+            return EML, "email"
+        if ext == ".eml":
+            raise Unsupported("not a readable email: the file has no email headers")
+    if (ext in (".csv", ".tsv") or content_type in (CSV, "text/tab-separated-values")) and b"\x00" not in data[:4096]:
+        return CSV, "sheet"
+    raise Unsupported(f"unsupported type {mime or ext or 'unknown'} (PDF, image, email, Word or Excel expected)")
+
+
+def dedupe_pool(db: Session, claim_id: str) -> dict[str, Document]:
+    """sha256 -> the document a new identical file repeats (retired, failed and repeat documents never count)."""
+    docs = db.scalars(select(Document).where(Document.claim_id == claim_id).order_by(Document.uploaded_at)).all()
+    out: dict[str, Document] = {}
+    for d in docs:
+        if d.status not in ("retired", "failed", "duplicate"):
+            out.setdefault(d.sha256, d)
+    return out
+
+
+def register(db: Session, claim: Claim, filename: str, data: bytes, *, user: User | None = None, parent: Document | None = None,
+             source: dict | None = None, sniffed: tuple[str, str] | None = None, pool: dict[str, Document] | None = None,
+             order: int = 0) -> Document:
+    """A new Document for the file (a repeat of an identical file is kept and marked), and its ingest job."""
+    mime, kind = sniffed or sniff(data, filename)
+    sha, rel = storage.save_original(data, filename or "upload")
+    pool = dedupe_pool(db, claim.id) if pool is None else pool
+    dup = pool.get(sha)
+    d = Document(id=new_id("DOC"), claim_id=claim.id, filename=(filename or "upload")[:250], sha256=sha, mime=mime, size=len(data),
+                 kind=kind, storage_path=rel, uploaded_by=user.id if user else (parent.uploaded_by if parent else None),
+                 status="duplicate" if dup else "uploaded", duplicate_of=dup.id if dup else None,
+                 status_detail=f"Identical to {dup.filename}"[:300] if dup else None, parent_id=parent.id if parent else None,
+                 source=source)
+    if parent is not None:
+        d.uploaded_at = now() + timedelta(microseconds=order)
+    db.add(d)
+    db.flush()
+    pool.setdefault(sha, d)
+    after = {"filename": d.filename, "sha256": sha, "size": d.size, "kind": kind, "duplicate_of": d.duplicate_of}
+    if parent is not None:
+        after["email_id"] = parent.id
+    audit.record(db, "document.attachment_filed" if parent is not None else "document.uploaded", user=user, claim_id=claim.id,
+                 entity="document", entity_id=d.id, after=after, actor=None if user else "intake")
+    if not dup:
+        enqueue(db, "ingest", claim.id, d.id, message="Waiting to read pages", priority=3)
+    return d
+
+
+# ---------- reading copies ----------
+
+def reading_copy(doc: Document) -> tuple[Path, str, dict, dict]:
+    """(copy path, its storage path, facts for doc.meta, objects for the next step) for an email, sheet or Word file."""
+    src = storage.abs_path(doc.storage_path)
+    dst, rel = storage.derived_path(doc.id, "copy.pdf")
+    data = src.read_bytes()
+    if doc.kind == "email":
+        p = mail.parse(data)
+        dst.write_bytes(mail.reading_copy(p))
+        info = {"email": {**p.headers, "body_type": p.body_type, "body_chars": len(p.body), "attachments": len(p.attachments),
+                          "inline_images_skipped": p.skipped_inline, "other_parts_skipped": p.skipped_other}}
+        return dst, rel, info, {"parsed": p}
+    if doc.kind == "sheet":
+        shs = sheets.read_csv(data) if doc.mime == CSV else sheets.read_xlsx(data)
+        sov = sheets.find_sov(shs)
+        if sov:  # the SOV sheet first, so its rows are the first "R<n> |" lines of the copy
+            shs = sorted(shs, key=lambda s: s.name != sov.sheet)
+        dst.write_bytes(sheets.reading_copy(doc.filename, shs, sov))
+        info = {"sheet": {"sheets": len(shs), "hidden_sheets": sum(s.hidden for s in shs), "rows": sum(len(s.rows) for s in shs),
+                          "cells": sum(1 for s in shs for r in s.rows for v in r if v), "sov": sov.summary() if sov else None,
+                          "reader": "csv" if doc.mime == CSV else "openpyxl"}}
+        return dst, rel, info, {"sov": sov}
+    if doc.kind == "docx":
+        made = word.reading_copy(src, dst, doc.filename, settings.docx_renderer)
+        return dst, rel, {"docx": made}, {}
+    raise ValueError(f"no reading copy for kind {doc.kind}")
+
+
+def file_attachments(db: Session, email: Document, parsed: mail.Parsed) -> dict:
+    """Each attachment of the email becomes a child document (once: a re-read files only new ones)."""
+    claim = db.get(Claim, email.claim_id)
+    depth = int((email.source or {}).get("depth", 0)) + 1
+    known = {k.sha256 for k in children(db, email) if k.status != "retired"}
+    pool = dedupe_pool(db, claim.id)
+    filed, repeats, not_filed = 0, 0, []
+    for i, a in enumerate(parsed.attachments):
+        reason = None
+        try:
+            sniffed = sniff(a.data, a.filename, a.content_type)
+        except Unsupported as e:
+            sniffed, reason = None, str(e)
+        if sniffed and len(a.data) > MAX_BYTES:
+            reason = "larger than 60 MB"
+        if sniffed and sniffed[1] == "email" and depth > MAX_DEPTH:
+            reason = f"an email nested more than {MAX_DEPTH} levels deep"
+        if reason:
+            not_filed.append({"filename": a.filename, "reason": reason[:200]})
+            continue
+        if hashlib.sha256(a.data).hexdigest() in known:
+            continue
+        d = register(db, claim, a.filename, a.data, parent=email, sniffed=sniffed, pool=pool, order=i + 1,
+                     source={"channel": "email", "email_id": email.id, "part": a.part, "inline": a.inline,
+                             "content_id": a.content_id, "depth": depth})
+        filed += 1
+        repeats += d.status == "duplicate"
+    return {"filed": filed, "repeats": repeats, "not_filed": not_filed}
+
+
+# ---------- statement of values: outputs by rules ----------
+
+_ROW = re.compile(r"^R(\d+) \|")
+TABLE_COLS = ("location_no", "building_no", "address", "city", "state", "zip", "occupancy", "building_value", "contents_value",
+              "bi_value", "tiv")
+TOTAL_FIELDS = {"total_tiv": "tiv", "total_building": "building_value", "total_contents": "contents_value", "total_bi": "bi_value"}
+
+
+def _row_lines(content) -> dict[int, list[tuple[int, object]]]:
+    """Sheet row -> [(page, Line)] of its reading-copy row (a row too wide for the page continues on the next line)."""
+    out: dict[int, list] = {}
+    sheet_heads, cur = 0, None
+    for p in content.pages:
+        for ln in p.lines:
+            if ln.text.startswith("Sheet: "):
+                sheet_heads += 1
+                cur = None
+                continue
+            if sheet_heads != 1:  # only the first sheet section: the SOV sheet
+                continue
+            m = _ROW.match(ln.text)
+            if m:
+                cur = int(m.group(1))
+                out.setdefault(cur, []).append((p.number, ln))
+            elif cur is not None and not ln.text.startswith(("Row |", "Statement of values")):
+                out[cur].append((p.number, ln))
+    return out
+
+
+def _parts_sum(cells: dict, parts: list[str]) -> Decimal | None:
+    vals = [Decimal(m) for f in parts if (m := sheets.money(cells.get(f, ""))) is not None]
+    return sum(vals, Decimal("0")) if vals else None
+
+
+def _refs(doc_id: str, hits: list[tuple[int, object]]) -> list[dict]:
+    by_page: dict[int, list] = {}
+    for page, ln in hits:
+        by_page.setdefault(page, []).append(ln)
+    refs = []
+    for page, lns in sorted(by_page.items()):
+        bb = [min(l.bbox[0] for l in lns), min(l.bbox[1] for l in lns), max(l.bbox[2] for l in lns), max(l.bbox[3] for l in lns)]
+        refs.append({"document_id": doc_id, "page": page, "bbox": [round(v, 4) for v in bb], "lines": [l.id for l in lns]})
+    return refs
+
+
+def sov_outputs(db: Session, doc: Document, sov: sheets.Sov, content) -> dict:
+    """Classification, totals and one location row per SOV row, each citing its reading-copy lines. Values are the
+    cells as read; totals are added up with Decimal and compared with the sheet's own totals row."""
+    db.execute(update(AIOutput).where(AIOutput.document_id == doc.id, AIOutput.output_type.in_(
+        ("classification", "segmentation", "extraction", "line_item")), AIOutput.review_status != "superseded")
+        .values(review_status="superseded"))
+    rows = _row_lines(content)
+    parts = [f for f in ("building_value", "contents_value", "bi_value", "other_value") if f in sov.columns]
+    meta = {"provider": "rules", "model": "rules", "prompt_version": SOV_VERSION, "reader": (doc.meta or {}).get("sheet", {}).get("reader"),
+            "sheet_header_row": sov.header_row, "columns": sorted(sov.columns), "value_columns": sov.values}
+    if "tiv" in sov.columns and parts:  # how many rows print a TIV equal to their building + contents + BI + other
+        meta["tiv_equals_parts_rows"] = sum(
+            1 for it in sov.items if (t := sheets.money(it["cells"].get("tiv", ""))) is not None
+            and (s := _parts_sum(it["cells"], parts)) is not None and abs(s - Decimal(t)) <= Decimal("0.01"))
+    n = len(sov.items)
+    db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key="intake", document_id=doc.id, output_type="classification",
+                    key="doc_type", content={"doc_type": "sov", "title": "Statement of values", "how": "rules",
+                                             "reason": f"{n} location rows under a header with address and value columns "
+                                                       f"(sheet row {sov.header_row})"},
+                    source_refs=_refs(doc.id, [h for it in sov.items[:1] for h in rows.get(it["row"], [])]) or
+                    [{"document_id": doc.id, "page": 1}], confidence=1.0, model_metadata=meta, needs_review=False))
+    all_hits = [h for it in sov.items for h in rows.get(it["row"], [])]
+    sums, review = sov.sums(), 0
+    total_hits = rows.get(sov.totals_row, []) if sov.totals_row else []
+
+    def field(key: str, value, status: str, note: str, refs: list[dict], alts: list | None = None) -> None:
+        nonlocal review
+        flag = status not in ("verified", "computed")
+        review += flag
+        check = {"status": status, "note": note, **({"alternatives": alts} if alts else {})}
+        db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key="coverage", document_id=doc.id, output_type="extraction",
+                        key=key, content={"value": value, "kind": "money" if key.startswith("total_") else "text", "doc_type": "sov",
+                                          "check": check, "method": "rules"},
+                        source_refs=refs, confidence=1.0 if not flag else 0.6, model_metadata=meta, needs_review=flag))
+
+    field("locations", str(n), "computed", f"{n} location rows read from the sheet", _refs(doc.id, all_hits))
+    v = sov.values or {}
+    parts_txt = " + ".join(sheets.LABEL[f].lower() if f != "bi_value" else "BI" for f in parts)
+    agree = (f" {parts_txt[:1].upper() + parts_txt[1:]} equals the TIV on {meta['tiv_equals_parts_rows']} of {n} rows."
+             if "tiv_equals_parts_rows" in meta else "")
+    for key, col in TOTAL_FIELDS.items():
+        printed, added = sov.totals.get(col), sums.get(col)
+        if col == "tiv" and added is None and parts:  # no TIV column: building + contents + BI + other
+            added = f"{sum((Decimal(sums[f]) for f in parts if f in sums), Decimal('0')):.2f}"
+        if printed is None and added is None:
+            continue
+        extra = agree if col == "tiv" else ""
+        if col == "tiv" and v.get("other_sets"):  # e.g. two years of values side by side: a person picks the current one
+            field(key, printed or added, "conflict", f"Another set of value columns also adds up to its own TIV on "
+                  f"{v['other_set_rows']} rows (for example another year or valuation). The set read is the one that adds "
+                  f"up on most rows ({v['rows_adding_up']} of {v['rows']}); check that it is the current one.{extra}",
+                  _refs(doc.id, total_hits or all_hits))
+        elif printed is not None and added is not None and abs(Decimal(printed) - Decimal(added)) <= Decimal("0.01"):
+            field(key, printed, "verified", f"The totals row matches the sum of the {n} location rows.{extra}",
+                  _refs(doc.id, total_hits))
+        elif printed is not None:
+            field(key, printed, "conflict", f"The totals row says {sheets.amount(printed)}; the {n} location rows add up to "
+                  f"{sheets.amount(added) if added else 'nothing'}.{extra}", _refs(doc.id, total_hits),
+                  [{"value": added, "note": "sum of the location rows"}] if added else None)
+        else:
+            how = "summed over" if col in sov.columns else "building + contents + BI + other, summed over"
+            field(key, added, "computed", f"Added up by rules: {how} {n} location rows (the sheet has no totals row).{extra}",
+                  _refs(doc.id, all_hits))
+    for i, it in enumerate(sov.items, 1):
+        cells = {c: it["cells"].get(c) for c in TABLE_COLS if it["cells"].get(c)}
+        arith = {}
+        if "tiv" in sov.columns and parts and (t := sheets.money(it["cells"].get("tiv", ""))) is not None:
+            s = _parts_sum(it["cells"], parts)
+            if s is not None:  # shown next to the row; a row that does not add up is a signal, not a correction
+                arith = {"calc": f"{s:.2f}", "ok": abs(s - Decimal(t)) <= Decimal("0.01"), "rule": f"{parts_txt} = TIV"}
+        db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key="coverage", document_id=doc.id, output_type="line_item",
+                        key=f"locations[{i}]", content={"table": "locations", "row": i, "sheet_row": it["row"], "doc_type": "sov",
+                                                        "cells": cells, "cell_checks": {c: "verified" for c in cells},
+                                                        "arith": arith, "method": "rules"},
+                        source_refs=_refs(doc.id, rows.get(it["row"], [])), confidence=1.0, model_metadata=meta,
+                        needs_review=False))
+    doc.doc_type, doc.doc_type_confidence = "sov", 1.0
+    doc.status = "needs_review" if review else "processed"
+    audit.record(db, "document.sov_read", claim_id=doc.claim_id, entity="document", entity_id=doc.id, actor=SOV_VERSION,
+                 after={"locations": n, "totals_row": sov.totals_row, "needs_review": review, "cited_rows": len(rows)})
+    return {"locations": n, "needs_review": review, "cited_rows": sum(1 for it in sov.items if it["row"] in rows)}

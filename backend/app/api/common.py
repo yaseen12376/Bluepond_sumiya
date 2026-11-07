@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import CLAIM_STATUSES, OPEN_FINDING, ROLES, AIOutput, Claim, Document, Finding, User
+from app.models import CLAIM_STATUSES, INACTIVE, OPEN_FINDING, PACKET, ROLES, AIOutput, Claim, Document, Finding, User
 from app.services import facts
 from app.services.auth import user_perms
 
@@ -59,7 +59,9 @@ def exposure(db: Session, claim: Claim) -> dict:
 
 def claim_card(db: Session, c: Claim, users: dict[str, User] | None = None) -> dict:
     users = users or {}
-    n_docs = db.scalar(select(func.count()).select_from(Document).where(Document.claim_id == c.id, Document.status != "duplicate"))
+    n_docs = db.scalar(select(func.count()).select_from(Document).where(  # a split file counts as its parts
+        Document.claim_id == c.id, Document.status.notin_(INACTIVE),
+        func.coalesce(Document.doc_type_corrected, Document.doc_type, "") != PACKET))
     n_open = db.scalar(select(func.count()).select_from(Finding).where(Finding.claim_id == c.id, Finding.status.in_(OPEN_FINDING)))
     n_rev = db.scalar(select(func.count()).select_from(AIOutput).where(AIOutput.claim_id == c.id, AIOutput.needs_review.is_(True),
                                                                       AIOutput.review_status == "unreviewed"))

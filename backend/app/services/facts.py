@@ -8,12 +8,12 @@ from app.vision.grounding import canonical
 from app.models import AIOutput, Correction, Document, User
 from app.vision.schemas import FIELDS
 
-STATUS_RANK = {"verified": 0, "cited": 1, "relocated": 2, "unverified": 3, "missing": 4}
+STATUS_RANK = {"verified": 0, "cited": 1, "relocated": 2, "partial": 3, "conflict": 3, "unverified": 3, "missing": 4}
 
 
 def docs_of(db: Session, claim_id: str, doc_type: str) -> list[Document]:
     docs = db.scalars(select(Document).where(Document.claim_id == claim_id).order_by(Document.uploaded_at)).all()
-    return [d for d in docs if d.effective_type == doc_type and d.status not in ("duplicate", "failed")]
+    return [d for d in docs if d.effective_type == doc_type and d.active]  # not a repeat, failed, retired or split file
 
 
 def corrections_for(db: Session, output_ids: list[str]) -> dict[str, list[Correction]]:
@@ -34,7 +34,8 @@ def output_view(o: AIOutput, doc: Document | None, corr: list[Correction], users
     last = corr[-1] if corr else None
     c = o.content or {}
     raw = c.get("raw_value") or c.get("value")
-    machine = canonical(c.get("value"), c.get("kind") or "", c.get("check") or {})  # also cleans outputs stored before
+    # also cleans outputs stored before: garbled symbols, and a deduction read with its printed minus sign
+    machine = canonical(c.get("value"), c.get("kind") or "", c.get("check") or {}, o.key)
     refs = refs_of(o)
     return {
         "output_id": o.id, "key": o.key, "document_id": o.document_id, "document_name": doc.filename if doc else None,

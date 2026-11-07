@@ -74,6 +74,40 @@
       ],
       "port": 8004,
       "url": "http://127.0.0.1:8004"
+    },
+    {
+      "name": "wt-api",
+      "runtimeExecutable": "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\backend\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": [
+        "-m",
+        "uvicorn",
+        "app.main:app",
+        "--app-dir",
+        "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\.claude\\worktrees\\infallible-nobel-411697\\backend",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8010"
+      ],
+      "port": 8010,
+      "url": "http://127.0.0.1:8010"
+    },
+    {
+      "name": "wt-ui",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\.claude\\worktrees\\infallible-nobel-411697\\frontend\\node_modules\\vite\\bin\\vite.js",
+        "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\.claude\\worktrees\\infallible-nobel-411697\\frontend",
+        "--port",
+        "5180",
+        "--strictPort",
+        "--host",
+        "127.0.0.1",
+        "--mode",
+        "wt"
+      ],
+      "port": 5180,
+      "url": "http://127.0.0.1:5180"
     }
   ]
 }
