@@ -128,8 +128,11 @@ function Attention({ claims }: { claims: ClaimCard[] }) {
                 {c.priority === "high" && <Pill tone="red">High</Pill>}
               </div>
               <div className="truncate text-xs text-slate-500">{c.insured_name}</div>
+              {/* own line: beside the name, the chips squeezed the column until the priority pill ran into them */}
+              <div className="mt-1.5">
+                <AttentionChips c={c} />
+              </div>
             </div>
-            <AttentionChips c={c} />
             <ArrowRight className="size-4 shrink-0 text-slate-300 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-brand-500" />
           </Link>
         </li>
