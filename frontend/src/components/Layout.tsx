@@ -145,6 +145,16 @@ function Sidebar({ onNavigate, attention }: { onNavigate?: () => void; attention
 function AiStatus() {
   const h = useQuery({ queryKey: ["health"], queryFn: () => api.get<HealthT>("/api/health"), refetchInterval: 15_000 });
   if (!h.data) return null;
+  if (h.data.hosted_demo)
+    return (
+      <span
+        title="This hosted copy shows claims that were already processed. Uploads and AI processing run on the local install, and changes here reset from time to time."
+        className="hidden h-8 items-center gap-1.5 rounded-full bg-white px-3 text-xs font-medium text-slate-600 shadow-[0_1px_2px_rgb(10_18_48/0.05)] ring-1 ring-inset ring-slate-200 sm:inline-flex"
+      >
+        <Cpu className="size-3.5" />
+        Hosted demo
+      </span>
+    );
   const ok = h.data.ollama?.ok;
   const m = h.data.models;
   const running = h.data.jobs?.running ?? 0;

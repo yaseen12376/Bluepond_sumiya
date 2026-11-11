@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -39,6 +41,28 @@ def recheck_open_claims() -> int:
     return len(ids)
 
 
+def hosted_demo_start() -> None:
+    """Hosted demo cold start (config.HOSTED_DEMO): tables up to date, and every demo user signs in with DEMO_PASSWORD.
+    The bundle carries no password hashes, so without DEMO_PASSWORD nobody can sign in."""
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.models import User
+    from app.services.auth import hash_password
+
+    init_db()
+    runner.after_job = workflow.refresh  # also set by lifespan; set here in case the host skips lifespan events
+    h = hash_password(settings.demo_password) if settings.demo_password else "!"
+    with SessionLocal() as db:
+        for u in db.scalars(select(User)):
+            u.password_hash = h
+        db.commit()
+
+
+if settings.hosted_demo:
+    hosted_demo_start()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
@@ -54,15 +78,33 @@ app = FastAPI(title=settings.app_name, lifespan=lifespan)
 for r in (auth.router, claims.router, documents.router, review.router, stages.router, settlement.router, reports.router):
     app.include_router(r)
 
+UPLOADS = re.compile(r"^/api/(claims/[^/]+/documents|documents/[^/]+/reprocess)$")
+HOSTED_OFF = "Uploads and AI processing are off in this hosted demo. They run on the local install."
+
+if settings.hosted_demo:
+    @app.middleware("http")
+    async def hosted_demo_guard(request: Request, call_next):
+        """No uploads or model work in the hosted demo. The rule passes a change queues run before the answer goes out,
+        because the function is frozen once it has answered."""
+        if request.method == "POST" and UPLOADS.match(request.url.path):
+            return JSONResponse({"detail": HOSTED_OFF}, status_code=403)
+        response = await call_next(request)
+        if request.method in ("POST", "PATCH", "PUT", "DELETE"):
+            await run_in_threadpool(runner.drain, "cpu", {"crosscheck"})
+        return response
+
 
 @app.get("/api/health")
 def health():
     lanes = dict(runner.current)
-    return {"ok": True, "ollama": provider.health(), "gpu": provider.gpu_status(),
-            "jobs": {"running": sum(1 for v in lanes.values() if v), "lanes": lanes, "last_model": runner.last_model},
-            "models": {"extract": settings.model_extract, "fast": settings.model_fast, "photo": settings.model_photo,
-                       "text": settings.model_text, "vision": settings.model_vision,
-                       "second": settings.model_second, "second_opinion": settings.second_opinion}}
+    out = {"ok": True, "hosted_demo": settings.hosted_demo,
+           "jobs": {"running": sum(1 for v in lanes.values() if v), "lanes": lanes, "last_model": runner.last_model},
+           "models": {"extract": settings.model_extract, "fast": settings.model_fast, "photo": settings.model_photo,
+                      "text": settings.model_text, "vision": settings.model_vision,
+                      "second": settings.model_second, "second_opinion": settings.second_opinion}}
+    if settings.hosted_demo:
+        return {**out, "ollama": {"ok": False, "error": HOSTED_OFF}}
+    return {**out, "ollama": provider.health(), "gpu": provider.gpu_status()}
 
 
 INDEX = settings.static_dir / "index.html"

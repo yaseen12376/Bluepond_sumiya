@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import os
+import shutil
+import tempfile
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent  # backend/
+BUNDLE = BASE / "demo_bundle"  # the hosted demo's database and files (scripts/build_demo_bundle.py)
 
 
 def _load_env() -> None:
@@ -30,6 +33,13 @@ def _on(name: str, default: str) -> bool:
     return os.environ.get(name, default).strip().lower() in ("on", "1", "true", "yes")
 
 
+# Vercel sets VERCEL=1 in its functions. There the API runs as a read-only demo: the code folder is read-only, so the
+# bundled demo database and files are copied to a temp folder on a cold start, no model jobs run and Ollama is never
+# called. Changes last only as long as that instance does.
+HOSTED_DEMO = _on("HOSTED_DEMO", "on" if os.environ.get("VERCEL") else "off")
+RUNTIME = Path(os.environ.get("DEMO_RUNTIME_DIR") or Path(tempfile.gettempdir()) / "pcr-demo")
+
+
 def _layers(spec: str) -> dict[str, list[tuple[int, int]]]:
     """GPU_LAYERS="qwen3.5:4b=33:3900/32:2800,qwen3:4b-instruct-2507-q4_K_M=37:3250" ->
     {model: [(layers, MB of VRAM it needs), ... fallbacks]}. The first step that fits the free VRAM is used; if none
@@ -53,8 +63,10 @@ def _layers(spec: str) -> dict[str, list[tuple[int, int]]]:
 
 class Settings:
     app_name = "Property Claim Review & Settlement"
-    app_secret = os.environ.get("APP_SECRET", "dev-secret-change-me")
-    demo_password = os.environ.get("DEMO_PASSWORD", "demo")
+    hosted_demo = HOSTED_DEMO
+    app_secret = os.environ.get("APP_SECRET", "" if HOSTED_DEMO else "dev-secret-change-me")
+    # the hosted demo has no fallback password: without DEMO_PASSWORD nobody can sign in there
+    demo_password = os.environ.get("DEMO_PASSWORD", "" if HOSTED_DEMO else "demo")
     ollama_url = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
     model_extract = os.environ.get("MODEL_EXTRACT", "qwen3.5:9b")
     model_fast = os.environ.get("MODEL_FAST", "qwen3.5:4b")
@@ -78,20 +90,42 @@ class Settings:
     docx_renderer = os.environ.get("DOCX_RENDERER", "word").strip().lower()  # word | python
     ocr_engine = os.environ.get("OCR_ENGINE", "rapidocr")
     second_opinion = os.environ.get("SECOND_OPINION", "off").lower() in ("on", "1", "true")
-    run_jobs = os.environ.get("RUN_JOBS", "on").lower() in ("on", "1", "true")
+    run_jobs = os.environ.get("RUN_JOBS", "off" if HOSTED_DEMO else "on").lower() in ("on", "1", "true")
     ruleset = "RS-DEMO-1"
-    data_dir = BASE / "data"
+    data_dir = RUNTIME / "data" if HOSTED_DEMO else BASE / "data"
     # STORAGE_DIR lets tests and throwaway copies keep their files apart from the real store
-    storage_dir = Path(os.environ["STORAGE_DIR"]) if os.environ.get("STORAGE_DIR") else BASE / "storage"
+    storage_dir = (Path(os.environ["STORAGE_DIR"]) if os.environ.get("STORAGE_DIR")
+                   else RUNTIME / "storage" if HOSTED_DEMO else BASE / "storage")
     # STATIC_DIR lets a sandbox serve its own UI build while the real server keeps backend/static
     static_dir = Path(os.environ["STATIC_DIR"]) if os.environ.get("STATIC_DIR") else BASE / "static"
     token_hours = 12
 
     @property
     def db_url(self) -> str:
-        return os.environ.get("DATABASE_URL", f"sqlite:///{(self.data_dir / 'app.db').as_posix()}")
+        own = f"sqlite:///{(self.data_dir / 'app.db').as_posix()}"
+        # the hosted demo always runs on its own throwaway copy: its cold start resets every user's password
+        return own if self.hosted_demo else os.environ.get("DATABASE_URL", own)
+
+
+def _unpack_bundle(s: Settings) -> None:
+    """Hosted demo cold start: copy the bundled database and files into the writable runtime folder, once."""
+    if not s.app_secret:
+        raise RuntimeError("Hosted demo: set APP_SECRET (a long random string) in the project's environment variables")
+    db = s.data_dir / "app.db"
+    if db.exists():
+        return
+    if not (BUNDLE / "app.db").exists():
+        raise RuntimeError("Hosted demo: backend/demo_bundle/app.db is missing (run scripts/build_demo_bundle.py)")
+    s.data_dir.mkdir(parents=True, exist_ok=True)
+    if (BUNDLE / "storage").exists():
+        shutil.copytree(BUNDLE / "storage", s.storage_dir, dirs_exist_ok=True)
+    part = db.with_suffix(".part")
+    shutil.copyfile(BUNDLE / "app.db", part)
+    os.replace(part, db)  # last, so a half-copied bundle is never taken for a ready one
 
 
 settings = Settings()
+if settings.hosted_demo:
+    _unpack_bundle(settings)
 settings.data_dir.mkdir(parents=True, exist_ok=True)
 settings.storage_dir.mkdir(parents=True, exist_ok=True)

@@ -97,9 +97,11 @@ class Runner:
             if lane in (None, name):
                 e.set()
 
-    def _next(self, db: Session, lane: str) -> Job | None:
+    def _next(self, db: Session, lane: str, kinds: set[str] | None = None) -> Job | None:
         q = (select(Job).where(Job.status == "queued", Job.lane == lane, or_(Job.run_after.is_(None), Job.run_after <= now()))
              .order_by(Job.priority, Job.id).limit(50))
+        if kinds:
+            q = q.where(Job.kind.in_(kinds))
         jobs = db.scalars(q).all()
         if not jobs:
             return None
@@ -113,48 +115,61 @@ class Runner:
         db.refresh(job)
         return job
 
+    def _run_next(self, lane: str, kinds: set[str] | None = None) -> bool:
+        """Run the next queued job of a lane in this thread. False when there was none."""
+        with SessionLocal() as db:
+            job = self._next(db, lane, kinds)
+            if not job:
+                return False
+            self.current[lane] = job.id
+            jid, claim_id = job.id, job.claim_id
+            try:
+                HANDLERS[job.kind](db, job)
+                job = db.get(Job, jid)
+                job.status, job.finished_at = "done", now()
+                job.message = job.message if job.message and job.message != "Running" else "Done"
+                db.commit()
+            except Exception as e:  # noqa: BLE001
+                db.rollback()
+                log.exception("job %s failed", jid)
+                job = db.get(Job, jid)
+                job.error = traceback.format_exc()[-3000:]
+                if job.attempts < MAX_ATTEMPTS:
+                    job.status, job.run_after = "queued", now() + timedelta(seconds=15 * 2 ** job.attempts)
+                    job.message = f"Retrying after error: {e}"[:300]
+                else:
+                    job.status, job.finished_at, job.message = "failed", now(), f"Failed: {e}"[:300]
+                    fail = HANDLERS.get(f"{job.kind}:failed")
+                    if fail:
+                        fail(db, job)
+                db.commit()
+            finally:
+                self.current[lane] = None
+                if lane == "gpu":
+                    self.last_model, self.last_setup = job.model, setup_of(job)
+            if self.after_job:
+                try:
+                    self.after_job(db, claim_id)
+                    db.commit()
+                except Exception:  # noqa: BLE001
+                    db.rollback()
+                    log.exception("after_job hook failed")
+        return True
+
+    def drain(self, lane: str, kinds: set[str] | None = None, limit: int = 20) -> int:
+        """Run queued jobs in the calling thread until none is left (the hosted demo has no worker threads: a function
+        is frozen once it has answered, so its rule passes run before the answer goes out)."""
+        n = 0
+        while n < limit and self._run_next(lane, kinds):
+            n += 1
+        return n
+
     def _loop(self, lane: str) -> None:
         while not self._stop.is_set():
             try:
-                with SessionLocal() as db:
-                    job = self._next(db, lane)
-                    if not job:
-                        self._wake[lane].wait(2.0)
-                        self._wake[lane].clear()
-                        continue
-                    self.current[lane] = job.id
-                    jid, claim_id = job.id, job.claim_id
-                    try:
-                        HANDLERS[job.kind](db, job)
-                        job = db.get(Job, jid)
-                        job.status, job.finished_at = "done", now()
-                        job.message = job.message if job.message and job.message != "Running" else "Done"
-                        db.commit()
-                    except Exception as e:  # noqa: BLE001
-                        db.rollback()
-                        log.exception("job %s failed", jid)
-                        job = db.get(Job, jid)
-                        job.error = traceback.format_exc()[-3000:]
-                        if job.attempts < MAX_ATTEMPTS:
-                            job.status, job.run_after = "queued", now() + timedelta(seconds=15 * 2 ** job.attempts)
-                            job.message = f"Retrying after error: {e}"[:300]
-                        else:
-                            job.status, job.finished_at, job.message = "failed", now(), f"Failed: {e}"[:300]
-                            fail = HANDLERS.get(f"{job.kind}:failed")
-                            if fail:
-                                fail(db, job)
-                        db.commit()
-                    finally:
-                        self.current[lane] = None
-                        if lane == "gpu":
-                            self.last_model, self.last_setup = job.model, setup_of(job)
-                    if self.after_job:
-                        try:
-                            self.after_job(db, claim_id)
-                            db.commit()
-                        except Exception:  # noqa: BLE001
-                            db.rollback()
-                            log.exception("after_job hook failed")
+                if not self._run_next(lane):
+                    self._wake[lane].wait(2.0)
+                    self._wake[lane].clear()
             except Exception:  # noqa: BLE001
                 log.exception("job loop error")
                 self._stop.wait(2.0)

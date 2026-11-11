@@ -1,5 +1,7 @@
 # Direct dependencies of the API, pipeline, seed scripts and tests (versions as tested on 7 Nov 2026).
 # The venv is created with --system-site-packages, so OpenCV, PyMuPDF and NumPy may already come from the system Python.
+# Linux lines are the Vercel demo build (read-only, no OCR or model jobs): headless OpenCV, since its runtime has no
+# libGL, and no OCR stack (rapidocr would pull in the GUI OpenCV and the bundle must stay under 500 MB).
 fastapi==0.136.0
 uvicorn==0.44.0
 sqlalchemy==2.1.8
@@ -9,12 +11,13 @@ pyjwt==2.15.1
 httpx==0.28.1
 reportlab==5.1.0
 pymupdf==1.27.2.3
-opencv-python==4.13.0.92
+opencv-python==4.13.0.92; sys_platform != "linux"
+opencv-python-headless==4.13.0.92; sys_platform == "linux"
 pillow==12.1.1
 numpy==2.4.3
-rapidocr==3.10.0
-onnxruntime==1.31.1
+rapidocr==3.10.0; sys_platform != "linux"
+onnxruntime==1.31.1; sys_platform != "linux"
 imagehash==4.3.2
 filetype==1.2.0
 defusedxml==0.7.1
-pytest==9.1.1
+pytest==9.1.1; sys_platform != "linux"

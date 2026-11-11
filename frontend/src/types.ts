@@ -396,6 +396,7 @@ export interface GpuT {
 
 export interface HealthT {
   ok: boolean;
+  hosted_demo?: boolean;
   ollama: { ok: boolean; models?: string[]; error?: string };
   gpu?: GpuT;
   jobs?: { running: number; lanes?: Record<string, number | null>; last_model: string | null };

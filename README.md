@@ -35,6 +35,19 @@ cloudflared tunnel --url http://localhost:8000
 
 This prints a `https://….trycloudflare.com` address that changes on every start. Anyone with the address reaches the login page, so set a long `DEMO_PASSWORD` and `APP_SECRET` before you share it.
 
+### Hosted demo on Vercel (read-only)
+
+`vercel.json` deploys two services on one domain. `frontend` is the Vite build. `backend` is FastAPI and serves `/api/*` and `/files/*`. On Vercel the API runs as a read-only demo (`HOSTED_DEMO`, on whenever `VERCEL` is set):
+- **Data:** each cold start copies `backend/demo_bundle` (the database and its files) into `/tmp`. Changes last only as long as that instance does.
+- **AI:** uploads and reprocessing answer 403. Ollama is never called. Rule passes run inside the request.
+
+1. Rebuild the bundle from the local database whenever the demo state should change. Stop the API first. The script refuses claims that are not seeded demo data, and blanks the password hashes.
+   ```bash
+   .venv/Scripts/python scripts/build_demo_bundle.py
+   ```
+2. In the Vercel project, set `APP_SECRET` (a long random string) and `DEMO_PASSWORD`. Without `APP_SECRET` the API refuses to start. Without `DEMO_PASSWORD`, nobody can sign in.
+3. Deploy from GitHub or with `vercel deploy`. `.vercelignore` keeps `backend/data`, `backend/storage`, `samples/`, `docs/`, `.claude/` and `.env` out of CLI uploads.
+
 ### Save and restore the demo state
 
 Rehearse the demo, then put the claim back the way it was. Stop the server first.

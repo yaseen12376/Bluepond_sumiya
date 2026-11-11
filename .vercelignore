@@ -1,0 +1,18 @@
+# Kept out of every Vercel upload. Claim files, the confidential PRD and secrets stay on this machine.
+# The hosted demo starts from backend/demo_bundle (seeded demo data only: scripts/build_demo_bundle.py).
+.env
+backend/.env
+backend/.venv/
+backend/data/
+backend/storage/
+backend/static/
+backend/seed/out/
+backend/seed/photos_src/
+samples/
+docs/
+graphify-out/
+.claude/
+frontend/dist/
+**/node_modules/
+**/__pycache__/
+**/.pytest_cache/

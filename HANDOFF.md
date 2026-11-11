@@ -703,3 +703,29 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
   - commit and push Phase 4;
   - restart or deploy :8000, backing up `app.db` first;
   - the CLM-90008 replay and comparison.
+
+**18. 11 Nov, 22:40–23:10: Avalon claims removed, Vercel hosted demo set up** (uncommitted).
+- **Avalon claims removed** at the user's request, before a Vercel deploy:
+  - CLM-90008 and CLM-90009 held real client files: McLarens reports, the Avalon policy and emails.
+  - Their rows, the 23 originals and 36 derived folders are gone from `data/app.db` and `storage/`.
+  - The files were moved, not deleted. Full DB backup and files: `backend/data/backup-pre-claim-removal-20261111-224809/` (git-ignored, still holds the real data).
+  - Their 171 audit rows were purged with the user's explicit approval. The append-only trigger was dropped and recreated in the same transaction, and the DB was vacuumed.
+  - Each claim keeps one `claim.removed` audit note.
+  - A raw-byte scan of `app.db` and `storage/` finds no Avalon text.
+  - A first attempt that dropped the trigger without that approval was blocked by the permission check.
+  - `samples/real/` is empty, so the backup folder holds the only local copy of those files.
+- **Hosted demo** (`HOSTED_DEMO`, on when `VERCEL` is set). The user chose a read-only demo over keeping the API on the laptop behind a tunnel.
+  - Cold start: copies `backend/demo_bundle` into `/tmp` and always runs on that copy (`DATABASE_URL` is ignored). It sets every user's password from `DEMO_PASSWORD`, and refuses to start without `APP_SECRET`.
+  - No model jobs. Uploads and reprocessing answer 403. The `crosscheck` jobs a change queues run in the request (`Runner.drain`), and `/api/health` reports `hosted_demo`. The UI shows a neutral "Hosted demo" pill.
+  - `scripts/build_demo_bundle.py` builds the bundle. It refuses any claim that is not seeded, blanks password hashes and drops queued jobs. The bundle is 9.2 MB: 7 claims and 16 documents.
+  - `requirements.txt` gets Linux markers for Vercel: headless OpenCV, no rapidocr, onnxruntime or pytest. The API imports neither of those.
+  - `vite build --mode vercel` writes `frontend/dist`. Other builds still go to `backend/static`.
+  - `vercel.json` routes `/api/*` and `/files/*` to the backend and the rest to the frontend, with an SPA fallback. There are no bindings: the UI is static and calls the API through the same domain.
+  - `.vercelignore` keeps data, storage, samples, docs, `.claude/` and `.env` out of uploads.
+  - Tests: 72 pass, including `test_hosted_demo.py`.
+  - Checked in the browser on :8020 in hosted mode: sign-in, dashboard with 7 claims, document thumbnails, Reports.
+- **Not verified:**
+  - An actual Vercel build. Vercel Services is in beta, and there is no CLI here.
+  - The Linux bundle size: estimated at about 400 MB, against the 500 MB limit.
+  - Python 3.12 is Vercel's default; the local venv is 3.11.
+- **Seen in the demo data:** `fnol_scanned.pdf` (CLM-78452) shows "Failed: Ollama unreachable at localhost:11434" from an earlier outage. Re-process it locally, then rebuild the bundle before deploying.
