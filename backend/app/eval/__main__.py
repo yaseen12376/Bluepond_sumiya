@@ -10,6 +10,7 @@ import sys
 import time
 from difflib import SequenceMatcher
 
+from app import gpu_lock
 from app.config import settings
 from app.vision import document
 from app.vision import grounding as g
@@ -69,6 +70,12 @@ def main(argv=None) -> None:
     ap.add_argument("--e2e", action="store_true", help="long set: classify -> split -> route -> extract, as the pipeline does")
     a = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
+    # one measurement at a time on the shared GPU (waits for other sessions and for the main app's queue)
+    with gpu_lock.hold(f"eval {a.set} set" + (f" ({a.tag})" if a.tag else "")):
+        return _run(a)
+
+
+def _run(a) -> None:
     if a.set == "long":
         from app.eval.long import main as long_main
 

@@ -16,9 +16,10 @@ import time
 
 import httpx
 
+from app import gpu_lock
 from app.config import settings
 
-GPU_LOCK = threading.Lock()
+GPU_LOCK = threading.Lock()  # one call at a time in this process; app/gpu_lock.py coordinates across processes
 
 
 class ProviderError(RuntimeError):
@@ -261,6 +262,7 @@ class OllamaProvider:
                 "messages": [{"role": "system", "content": system}, user], "options": options}
         if "thinking" in self.capabilities(model):
             body["think"] = False
+        gpu_lock.wait_turn()  # a worktree server pauses while another session measures on the GPU
         t0 = time.time()
         with GPU_LOCK:
             self.ensure_only(model)
@@ -288,6 +290,7 @@ class OllamaProvider:
         return data, meta
 
     def embed(self, texts: list[str], model: str | None = None) -> list[list[float]]:
+        gpu_lock.wait_turn()
         with GPU_LOCK:
             self.ensure_only(model or settings.model_embed)
             r = httpx.post(f"{self.url}/api/embed", json={"model": model or settings.model_embed, "input": texts, "keep_alive": "2m"}, timeout=300)

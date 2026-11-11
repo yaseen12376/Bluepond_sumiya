@@ -1,9 +1,11 @@
-"""Exit 0 only when the main app's job queue is empty, so a GPU step here cannot fight it for the 4 GB card.
+"""Exit 0 only when the main app is not working through jobs, so a GPU step here cannot fight it for the 4 GB card.
 
     python -I scripts/gpu_free.py [--db <path to app.db>] [--quiet]
 
 - Opens the MAIN checkout's backend/data/app.db strictly read-only (sqlite URI `mode=ro`), never writes to it.
-- Exit 1 while any job there is queued or running (any lane), exit 2 if the database cannot be read.
+- Exit 1 while any job there is queued or running (any lane) AND the main app answers on :8000; a stopped app's queue
+  is paused, so it does not hold the GPU. Exit 2 if the database cannot be read.
+- Measurements take the machine-wide lock in app/gpu_lock.py, which runs the same check; this script reports it.
 - Prints counts and times only: no claim content, no file names.
 - Also reports what Ollama has loaded (`/api/ps`) and the card's memory use (`nvidia-smi`), for information.
 """
@@ -13,6 +15,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -62,6 +65,21 @@ def gpu_mem() -> str:
         return f"unavailable ({type(e).__name__})"
 
 
+def main_alive(timeout: float = 5.0) -> bool:
+    """Whether the main app answers on :8000 (a slow answer counts; a refused connection does not)."""
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=timeout):
+            return True
+    except urllib.error.HTTPError:
+        return True
+    except urllib.error.URLError as e:
+        return isinstance(e.reason, TimeoutError)
+    except TimeoutError:
+        return True
+    except OSError:
+        return False
+
+
 def main() -> int:
     db_path = Path(_arg("--db", str(DEFAULT_DB)))
     try:
@@ -69,12 +87,19 @@ def main() -> int:
     except Exception as e:  # noqa: BLE001
         print(f"gpu_free: cannot read {db_path.name} read-only: {type(e).__name__}: {e}")
         return 2
-    busy = sum(st["active"].values())
+    waiting = sum(st["active"].values())
+    up = main_alive() if waiting else None
+    busy = waiting if up else 0
     if "--quiet" not in sys.argv:
         print(f"main queue: {st['active'] or 'empty'}; running: {st['running'] or 'none'}; "
               f"last finished: {st['last_finished']}; failed total: {st['failed_total']}")
         print(f"ollama loaded: {ollama_ps() or 'nothing'}; gpu: {gpu_mem()}")
-    print("GPU FREE" if not busy else f"GPU BUSY: {busy} job(s) queued or running on the main app")
+    if busy:
+        print(f"GPU BUSY: {busy} job(s) queued or running on the main app")
+    elif waiting:
+        print(f"GPU FREE: the main app is not running, so its {waiting} queued/running job(s) are paused")
+    else:
+        print("GPU FREE")
     return 0 if not busy else 1
 
 

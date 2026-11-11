@@ -4,7 +4,8 @@
 
 For each configuration: unload everything, make one cold call (includes the load) and one warm call with the same
 prompt, then read /api/ps (size, size_vram) and nvidia-smi. The prompt is the synthetic policy's text layer, so no
-claim data is involved. Prints numbers only. Refuses to start while the main app has jobs queued or running.
+claim data is involved. Prints numbers only. Holds the machine-wide GPU lock (app/gpu_lock.py) while it runs, so it
+waits for another session's measurement and for the main app's queue.
 """
 from __future__ import annotations
 
@@ -19,9 +20,9 @@ import httpx
 BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
+from app import gpu_lock  # noqa: E402
 from app.vision import document  # noqa: E402
 from app.vision.document import image_for_model  # noqa: E402
-from scripts.gpu_free import main as gpu_free  # noqa: E402
 
 URL = "http://127.0.0.1:11434"
 GT = BACKEND / "seed" / "out" / "CLM-78452"
@@ -103,9 +104,11 @@ def placement(model: str) -> dict:
 
 
 def main() -> int:
-    if gpu_free() != 0:
-        print("fit_probe: the main app is busy; not starting")
-        return 1
+    with gpu_lock.hold("fit_probe"):
+        return _probe()
+
+
+def _probe() -> int:
     doc = document.load(GT / "policy.pdf")
     text = doc.text(max_chars=6000)
     prompt = "Fields: policy_number, named_insured, period_start, period_end, deductible.\n\nDocument lines:\n" + text

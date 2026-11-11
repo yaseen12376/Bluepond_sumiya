@@ -8,7 +8,9 @@
   claim and waits until every job has finished. The new claim gets a neutral name: no claim details are copied.
 - Uses the worktree's own backend/.env DEMO_PASSWORD to sign in (never the main .env).
 - Prints counts and times only: no file names, no text, no values. Writes data/eval/replay_<claim>.json (counts).
-- Refuses to start while the main app's job queue is busy (scripts/gpu_free.py), and reports if it becomes busy.
+- Holds the machine-wide GPU lock (app/gpu_lock.py) for the whole replay. It waits while another session measures or
+  the main app is working through jobs, and reports if the main app becomes busy. This worktree's own servers keep
+  running model calls; servers in other worktrees pause until the replay ends.
 """
 from __future__ import annotations
 
@@ -26,7 +28,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve()
 BACKEND = HERE.parents[1]
 sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(BACKEND))
 import gpu_free  # noqa: E402
+
+from app import gpu_lock  # noqa: E402
 
 MAIN_BACKEND = gpu_free.MAIN / "backend"
 
@@ -74,10 +79,11 @@ def main() -> int:
     if not src:
         raise SystemExit(__doc__)
     dst, user = _arg("--as", f"{src}R"), _arg("--user", "hannah")
-    state = sum(gpu_free.queue_state(gpu_free.DEFAULT_DB)["active"].values())
-    if state:
-        print("main job queue is busy; not starting")
-        return 1
+    with gpu_lock.hold(f"replay {src}", allow_checkout=BACKEND.parent):
+        return _replay(src, dst, user, api)
+
+
+def _replay(src: str, dst: str, user: str, api: Api) -> int:
     con = sqlite3.connect(f"file:{gpu_free.DEFAULT_DB.as_posix()}?mode=ro", uri=True, timeout=10)
     docs = con.execute("SELECT filename, storage_path, mime FROM documents WHERE claim_id=? AND status!='duplicate' "
                        "ORDER BY uploaded_at", (src,)).fetchall()
@@ -109,7 +115,7 @@ def main() -> int:
         by = {}
         for j in jobs:
             by[j["status"]] = by.get(j["status"], 0) + 1
-        if sum(gpu_free.queue_state(gpu_free.DEFAULT_DB)["active"].values()):
+        if gpu_lock.main_busy():  # the main app started working meanwhile: the timings are shared
             busy_seen += 1
         if time.time() - last > 120:
             print(f"t={time.time() - t0:6.0f}s jobs {by}" + (f" (main queue was busy {busy_seen}x)" if busy_seen else ""), flush=True)
