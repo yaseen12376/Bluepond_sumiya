@@ -51,6 +51,19 @@ def _layers(spec: str) -> dict[str, list[tuple[int, int]]]:
     return out
 
 
+def _ctx(spec: str) -> dict[str, int]:
+    """NUM_CTX_MODEL="qwen3-vl:4b-instruct=4096" -> {model: context size}. Models not named use OLLAMA_NUM_CTX. Each
+    model keeps one size, so it is not reloaded between calls. For models whose cache grows fast with the context
+    (Qwen3-VL uses full attention: about 1.2 GB at 8192 tokens for the 4B), which a photo call (about 3k tokens) does
+    not need. Extraction budgets (route._budget) assume OLLAMA_NUM_CTX: do not shrink the context of an extraction model."""
+    out: dict[str, int] = {}
+    for item in (spec or "").split(","):
+        model, _, n = item.strip().rpartition("=")
+        if model and n.strip().isdigit():
+            out[model] = int(n)
+    return out
+
+
 class Settings:
     app_name = "Property Claim Review & Settlement"
     app_secret = os.environ.get("APP_SECRET", "dev-secret-change-me")
@@ -59,13 +72,18 @@ class Settings:
     model_extract = os.environ.get("MODEL_EXTRACT", "qwen3.5:9b")
     model_fast = os.environ.get("MODEL_FAST", "qwen3.5:4b")
     model_second = os.environ.get("MODEL_SECOND", "gemma4:12b")
-    model_photo = os.environ.get("MODEL_PHOTO", os.environ.get("MODEL_EXTRACT", "qwen3.5:9b"))
+    # photos: measured 14 Nov 2026 on 8 photos and 11 photos printed in PDFs. Qwen3-VL 4B took 166 s for the 8 against
+    # 245 s for qwen3.5:4b, with the same caption checks, box IoU 0.933 against 0.91, and no cut-off answers. On a 4 GB
+    # card it needs its GPU_LAYERS entry (.env.example), else Ollama keeps part of it on the CPU
+    model_photo = os.environ.get("MODEL_PHOTO", "qwen3-vl:4b-instruct")
     model_embed = os.environ.get("MODEL_EMBED", "bge-m3")
     # text-only calls (digital pages) and image calls (scans, photos of documents) can use different models: a text model
     # carries no vision encoder, so it fits on the 4 GB card whole and runs several times faster
     model_text = os.environ.get("MODEL_TEXT", model_extract)
     model_vision = os.environ.get("MODEL_VISION", model_extract)
     num_ctx = _int("OLLAMA_NUM_CTX", 8192)
+    # per-model context size (photo models), see _ctx. Qwen3-VL photo calls use about 1.5k tokens in and up to 1.1k out
+    num_ctx_model = _ctx(os.environ.get("NUM_CTX_MODEL", "qwen3-vl:4b-instruct=4096,qwen3-vl:2b-instruct=4096"))
     num_gpu = _int("OLLAMA_NUM_GPU", None)  # None = let Ollama decide GPU layer offload
     num_gpu_text = _int("NUM_GPU_TEXT", None)  # layers on the GPU for text-only calls with MODEL_TEXT (None = Ollama decides)
     # layers per model, forced only while the card has room (else Ollama's own, more cautious placement is used)
@@ -86,6 +104,9 @@ class Settings:
     # STATIC_DIR lets a sandbox serve its own UI build while the real server keeps backend/static
     static_dir = Path(os.environ["STATIC_DIR"]) if os.environ.get("STATIC_DIR") else BASE / "static"
     token_hours = 12
+
+    def ctx_for(self, model: str) -> int:
+        return self.num_ctx_model.get(model, self.num_ctx)
 
     @property
     def db_url(self) -> str:

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import {
   Camera,
   Check,
@@ -8,6 +9,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   Focus,
   MapPin,
   ScanSearch,
@@ -16,12 +18,66 @@ import {
   TriangleExclamationPoint as TriangleAlert,
   ZoomOut,
 } from "lucide-react";
-import type { PhotoT } from "../types";
+import type { CaptionMatch, PhotoSourceT, PhotoT } from "../types";
 import { titleCase } from "../format";
 import { isActive, useJobs } from "./jobs";
 import { isTyping, useHotkey, vars } from "./motion";
 import { ReviewActions, ReviewPill } from "./review";
-import { Confidence, cx, Empty, KV, Notice, Pill, Spinner } from "./ui";
+import { Confidence, cx, Empty, KV, Notice, Pill, Spinner, type Tone } from "./ui";
+
+const MATCH: Record<CaptionMatch, { tone: Tone; label: string }> = {
+  yes: { tone: "green", label: "Caption matches" },
+  partly: { tone: "amber", label: "Caption partly matches" },
+  no: { tone: "amber", label: "Caption doesn't match" },
+  unclear: { tone: "slate", label: "Caption check unclear" },
+  none: { tone: "slate", label: "No caption" },
+};
+const KIND: Record<string, string> = { damage_photo: "Damage photo", document: "Document", diagram: "Diagram", other: "Other image" };
+
+/** Where a photo printed in a file was found (its page, its place on the page, the caption printed with it), and
+ * whether the model sees what the caption says. The caption is the file's own, unverified words: a mismatch is a
+ * prompt for review, never a finding. */
+function PhotoSource({ claimId, src, a }: { claimId: string; src: PhotoSourceT; a: PhotoT["analysis"] }) {
+  const m = a?.caption_match;
+  const flag = m === "no" || m === "partly";
+  return (
+    <div className={cx("rounded-xl p-3 ring-1 transition-colors duration-300", flag ? "bg-amber-50/60 ring-amber-200/80" : "bg-slate-50/70 ring-slate-200/80")}>
+      <Link
+        to={`/claims/${claimId}/documents/${src.parent_id}?page=${src.page}`}
+        className="group/src flex min-w-0 items-center gap-1.5 text-sm font-medium text-brand-700 hover:text-brand-800"
+        title="Open the page this photo is printed on"
+      >
+        <FileText className="size-4 shrink-0" />
+        <span className="truncate">
+          From {src.parent_filename ?? "another file of this claim"} · page {src.page}
+        </span>
+        <ExternalLink className="size-3.5 shrink-0 opacity-60 transition-transform duration-200 group-hover/src:translate-x-0.5 motion-reduce:transition-none" />
+      </Link>
+      <div className="mt-0.5 text-xs text-slate-500">
+        Photo {src.k} of {src.of} on this page
+      </div>
+      {src.caption ? (
+        <figure className="mt-2.5">
+          <figcaption className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Caption in the file</figcaption>
+          <blockquote className="mt-0.5 text-sm text-slate-800">“{src.caption}”</blockquote>
+        </figure>
+      ) : (
+        <p className="mt-2 text-xs text-slate-500">No caption is printed with this photo.</p>
+      )}
+      {m && m !== "none" && (
+        <div className="mt-2.5 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Pill tone={MATCH[m].tone} dot>
+              {MATCH[m].label}
+            </Pill>
+            {flag && <span className="text-xs font-medium text-amber-800">Needs review</span>}
+          </div>
+          {a?.caption_note && <p className="text-xs text-slate-600">{a.caption_note}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export const SEV_COLOR: Record<string, string> = { minor: "#eab308", moderate: "#f97316", severe: "#ef4444" };
 export const sevColor = (s: string) => SEV_COLOR[s] ?? "#38bdf8";
@@ -323,6 +379,11 @@ export function PhotoViewer({
               >
                 <img src={p.thumb} alt="" loading="lazy" className="size-full object-cover" />
                 {w && <span className="absolute top-1 left-1 size-2.5 rounded-full ring-2 ring-white" style={{ background: sevColor(w) }} />}
+                {p.source && (
+                  <span className="absolute bottom-1 left-1 rounded bg-navy-950/75 px-1 text-[10px] font-medium text-white backdrop-blur">
+                    p. {p.source.page}
+                  </span>
+                )}
                 {p.review_status && p.review_status !== "unreviewed" && (
                   <span className="absolute right-1 bottom-1 grid size-4 place-items-center rounded-full bg-emerald-500 text-white">
                     <Check className="size-3" />
@@ -363,12 +424,13 @@ export function PhotoViewer({
         </header>
 
         <div className="space-y-4 px-5 py-4">
+          {photo.source && <PhotoSource claimId={claimId} src={photo.source} a={a} />}
           {analyzing ? (
             <div className="flex items-start gap-3 rounded-xl bg-brand-50/70 p-3 text-sm text-brand-900 ring-1 ring-brand-100">
               <Spinner className="mt-0.5" />
               <div>
                 <div className="font-medium">Analyzing this photo</div>
-                <div className="text-brand-800/80">The local vision model is describing visible damage. This takes about one to two minutes on this GPU.</div>
+                <div className="text-brand-800/80">The local vision model is describing visible damage. This takes about half a minute per photo on this GPU.</div>
               </div>
             </div>
           ) : failed ? (
@@ -379,6 +441,12 @@ export function PhotoViewer({
             <>
               {!a.is_damage_photo && (
                 <Notice tone="warn">The model does not see property damage in this photo. Check that it belongs to this claim.</Notice>
+              )}
+              {(a.subject || a.image_kind) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {a.image_kind && <Pill tone={a.image_kind === "damage_photo" ? "blue" : "slate"}>{KIND[a.image_kind] ?? titleCase(a.image_kind)}</Pill>}
+                  {a.subject && <span className="text-sm font-medium text-slate-800">{a.subject}</span>}
+                </div>
               )}
               {a.summary && (
                 <div>
@@ -530,6 +598,12 @@ export function PhotoViewer({
               <KV label="Exposure">{q ? (q.too_dark ? "Too dark" : q.overexposed ? "Overexposed" : "OK") : "—"}</KV>
               <KV label="Image hash">{photo.meta?.phash ? <span className="font-mono text-xs">{photo.meta.phash}</span> : "—"}</KV>
             </dl>
+            {a?.context?.text && (
+              <div className="border-t border-slate-100 px-3 py-2.5">
+                <div className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Context given to the model</div>
+                <p className="mt-1 text-xs whitespace-pre-line text-slate-600">{a.context.text}</p>
+              </div>
+            )}
           </details>
         </div>
 

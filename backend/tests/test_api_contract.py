@@ -103,7 +103,8 @@ def test_photo_repeats_are_merged(monkeypatch):
     monkeypatch.setattr(ollama.OllamaProvider, "chat_json", fake)
     r = photo.analyze_photo(_jpeg(), model="qwen3.5:4b")
     assert r["merged_duplicates"] == 1 and len(r["observations"]) == 3
-    assert r["meta"]["prompt_version"] == "photo-v2" and "standing_water = pooled water" in seen["prompt"]
+    assert r["meta"]["prompt_version"] == "photo-v3" and "standing_water = pooled water" in seen["prompt"]
+    assert r["caption_match"] == "none" and "Context from the claim file" not in seen["prompt"]  # no caption, no context
     assert photo._iou([0, 0, 0.5, 0.5], [0, 0, 0.5, 0.5]) == pytest.approx(1.0)
     assert photo._iou([0, 0, 0.2, 0.2], [0.5, 0.5, 1, 1]) == 0.0
 

@@ -1,7 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useMutation } from "@tanstack/react-query";
-import { Copy, CornerDownRight, FileText, Grid2x2, Layers, Mail, Paperclip, Rows3, ScanText, Search, Sigma, SquarePen, RefreshCw, X } from "lucide-react";
+import { ArrowRight, Camera, Copy, CornerDownRight, FileText, Grid2x2, Layers, Mail, Paperclip, Rows3, ScanText, Search, Sigma, SquarePen, RefreshCw, X } from "lucide-react";
 import { api } from "../../api";
 import { useAuth } from "../../auth";
 import { useDocs, useRefreshClaim, useUpload } from "../../hooks";
@@ -100,9 +100,37 @@ export function TypeModal({ doc, claimId, onClose }: { doc: DocT | null; claimId
 export const partPages = (d: Pick<DocT, "page_from" | "page_to">) =>
   d.page_from == null ? "" : d.page_to && d.page_to !== d.page_from ? `pp. ${d.page_from}–${d.page_to}` : `p. ${d.page_from}`;
 
-function Badges({ d, parent }: { d: DocT; parent?: DocT }) {
+/** A photo printed on a page of another file, filed as its own document (fig-v1). Shown through its file's chip. */
+const isFigure = (d: DocT) => d.source?.channel === "figure";
+
+/** "Scan read on page 6": a scanned paper placed on a page with text, read into that page by OCR. Not shown when every
+ * page is a scan (the OCR badge already says so). */
+function scanNote(d: DocT): string | null {
+  const f = d.meta?.figures;
+  const pages = f?.document_pages ?? [];
+  if (!f?.documents || (pages.length && pages.length >= d.pages)) return null;
+  if (!pages.length) return `${f.documents} scan${f.documents === 1 ? "" : "s"} read by OCR`;
+  return `Scan read on page${pages.length === 1 ? "" : "s"} ${pages.join(", ")}`;
+}
+
+function Badges({ d, parent, photos }: { d: DocT; parent?: DocT; photos?: { n: number; href: string } }) {
+  const scans = scanNote(d);
   return (
     <div className="flex flex-wrap gap-1">
+      {photos && photos.n > 0 && (
+        <Link
+          to={photos.href}
+          className="press group/ph inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-brand-700 ring-1 ring-brand-600/20 ring-inset transition-colors hover:bg-brand-100"
+        >
+          <Camera className="size-3" /> {photos.n} photo{photos.n === 1 ? "" : "s"} found in this file
+          <ArrowRight className="size-3 transition-transform duration-200 group-hover/ph:translate-x-0.5 motion-reduce:transition-none" />
+        </Link>
+      )}
+      {scans && (
+        <Pill tone="slate">
+          <ScanText className="size-3" /> {scans}
+        </Pill>
+      )}
       {d.kind === "email" && (
         <Pill tone="blue">
           <Mail className="size-3" /> Email
@@ -173,7 +201,7 @@ function emailOf(d: DocT, byId: Map<string, DocT>): DocT | null {
 /** One card in the file grid, or an email with every file that arrived with it. */
 type Entry = { doc: DocT } | { email: DocT; items: DocT[]; total: number };
 
-function DocCard({ d, i, href, parent, actions }: { d: DocT; i: number; href: string; parent?: DocT; actions: ReactNode }) {
+function DocCard({ d, i, href, parent, actions, photos }: { d: DocT; i: number; href: string; parent?: DocT; actions: ReactNode; photos?: { n: number; href: string } }) {
   const busy = BUSY.has(d.status);
   return (
     <li className="reveal group flex flex-col overflow-hidden rounded-xl bg-white ring-1 ring-slate-200 transition-shadow duration-200 hover:shadow-[0_12px_28px_-18px_rgb(15_26_61/0.5)]" style={vars({ "--i": Math.min(i, 10) })}>
@@ -210,7 +238,7 @@ function DocCard({ d, i, href, parent, actions }: { d: DocT; i: number; href: st
             {d.doc_type && <Confidence value={d.doc_type_confidence} />}
           </div>
         </div>
-        <Badges d={d} parent={parent} />
+        <Badges d={d} parent={parent} photos={photos} />
         {d.status_detail && <p className="line-clamp-2 text-xs text-slate-500">{d.status_detail}</p>}
         <div className="mt-auto flex items-center justify-between pt-1 text-[11px] text-slate-400">
           <span title={dateTime(d.uploaded_at)}>
@@ -278,8 +306,19 @@ export default function Documents() {
   const canRetry = can("job.retry") && !c.locked;
 
   // parts replaced by a re-split or "treat as one document" stay in the record but not in the file list
-  const all = useMemo(() => (docs.data ?? []).filter((d) => d.status !== "retired"), [docs.data]);
-  const byId = useMemo(() => new Map(all.map((d) => [d.id, d])), [all]);
+  const active = useMemo(() => (docs.data ?? []).filter((d) => d.status !== "retired"), [docs.data]);
+  const byId = useMemo(() => new Map(active.map((d) => [d.id, d])), [active]);
+  // photos printed in a file are listed once, as a chip on that file ("10 photos found in this file"), not as cards
+  const { all, photosIn } = useMemo(() => {
+    const n = new Map<string, number>();
+    const rest = active.filter((d) => {
+      if (!isFigure(d) || !d.parent_id || !byId.has(d.parent_id)) return true;
+      n.set(d.parent_id, (n.get(d.parent_id) ?? 0) + 1);
+      return false;
+    });
+    return { all: rest, photosIn: n };
+  }, [active, byId]);
+  const photosOf = (d: DocT) => (photosIn.get(d.id) ? { n: photosIn.get(d.id)!, href: `/claims/${c.id}/photos?from=${d.id}` } : undefined);
   const types = useMemo(() => {
     const m = new Map<string, number>();
     all.forEach((d) => m.set(d.doc_type_label, (m.get(d.doc_type_label) ?? 0) + 1));
@@ -405,13 +444,13 @@ export default function Documents() {
           <ul className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {entries.map((e, i) =>
               "doc" in e ? (
-                <DocCard key={e.doc.id} d={e.doc} i={i} href={href(e.doc)} parent={parentOf(e.doc)} actions={actionsFor(e.doc)} />
+                <DocCard key={e.doc.id} d={e.doc} i={i} href={href(e.doc)} parent={parentOf(e.doc)} actions={actionsFor(e.doc)} photos={photosOf(e.doc)} />
               ) : (
                 <li key={e.email.id} className="reveal col-span-full rounded-2xl bg-brand-50/45 p-3 ring-1 ring-brand-200/60 sm:p-4" style={vars({ "--i": Math.min(i, 10) })}>
                   <EmailHead email={e.email} href={href(e.email)} files={e.total - 1} hidden={e.total - e.items.length} />
                   <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-label={`Files from the email ${e.email.meta?.email?.subject || e.email.filename}`}>
                     {e.items.map((d, j) => (
-                      <DocCard key={d.id} d={d} i={i + j + 1} href={href(d)} parent={parentOf(d)} actions={actionsFor(d)} />
+                      <DocCard key={d.id} d={d} i={i + j + 1} href={href(d)} parent={parentOf(d)} actions={actionsFor(d)} photos={photosOf(d)} />
                     ))}
                   </ul>
                 </li>
@@ -449,7 +488,7 @@ export default function Documents() {
                     </td>
                     <td>
                       <div className="text-slate-700">{d.doc_type_label}</div>
-                      <Badges d={d} parent={d.parent_id ? byId.get(d.parent_id) : undefined} />
+                      <Badges d={d} parent={d.parent_id ? byId.get(d.parent_id) : undefined} photos={photosOf(d)} />
                     </td>
                     <td>{d.doc_type ? <Confidence value={d.doc_type_confidence} /> : <span className="text-xs text-slate-400">—</span>}</td>
                     <td className="text-right tabular">{d.pages}</td>

@@ -114,11 +114,13 @@ def register(db: Session, claim: Claim, filename: str, data: bytes, *, user: Use
     db.add(d)
     db.flush()
     pool.setdefault(sha, d)
+    figure = (source or {}).get("channel") == "figure"
     after = {"filename": d.filename, "sha256": sha, "size": d.size, "kind": kind, "duplicate_of": d.duplicate_of}
     if parent is not None:
-        after["email_id"] = parent.id
-    audit.record(db, "document.attachment_filed" if parent is not None else "document.uploaded", user=user, claim_id=claim.id,
-                 entity="document", entity_id=d.id, after=after, actor=None if user else "intake")
+        after["parent_id" if figure else "email_id"] = parent.id
+    event = "document.figure_filed" if figure else "document.attachment_filed" if parent is not None else "document.uploaded"
+    audit.record(db, event, user=user, claim_id=claim.id, entity="document", entity_id=d.id, after=after,
+                 actor=None if user else "intake")
     if not dup:
         enqueue(db, "ingest", claim.id, d.id, message="Waiting to read pages", priority=3)
     return d
@@ -181,6 +183,50 @@ def file_attachments(db: Session, email: Document, parsed: mail.Parsed) -> dict:
         filed += 1
         repeats += d.status == "duplicate"
     return {"filed": filed, "repeats": repeats, "not_filed": not_filed}
+
+
+# ---------- photos printed in a file ----------
+
+FIGURES_MAX = 60  # photos filed per file; beyond this they are counted, not filed (the pages still show them)
+
+
+def file_figures(db: Session, doc: Document, pdf: Path, content) -> dict:
+    """Each photo printed on the file's pages (vision/figures.py, kind "photo") becomes a child document: a JPEG of
+    the photo as the page shows it, with its page, box, caption and nearby lines in `source`, so it is analysed and
+    reviewed like an uploaded photo and cited back to its page. Filed once: a re-read files only new ones."""
+    import fitz
+
+    from app.vision import figures as vfig
+
+    found = [(p.number, f) for p in content.pages for f in (p.meta or {}).get("figures") or []]
+    photos = [(n, f) for n, f in found if f.get("kind") == "photo"]
+    out = {"version": vfig.VERSION, "photos": len(photos), "documents": len(found) - len(photos), "filed": 0,
+           "repeats": 0, "not_filed": max(0, len(photos) - FIGURES_MAX),
+           "document_pages": sorted({n for n, f in found if f.get("kind") != "photo"})}
+    if not photos:
+        return out
+    claim = db.get(Claim, doc.claim_id)
+    known = {((k.source or {}).get("page"), (k.source or {}).get("k")) for k in children(db, doc)
+             if (k.source or {}).get("channel") == "figure" and k.status != "retired"}
+    per_page: dict[int, int] = {}
+    for n, _ in photos:
+        per_page[n] = per_page.get(n, 0) + 1
+    pool = dedupe_pool(db, claim.id)
+    stem = Path(doc.filename or "file").stem[:120]
+    with fitz.open(pdf) as pdfdoc:
+        for i, (n, f) in enumerate(photos[:FIGURES_MAX]):
+            if (n, f["k"]) in known:
+                continue
+            data = vfig.crop(pdfdoc[n - 1], f["bbox"])
+            d = register(db, claim, f"{stem} p{n} photo {f['k']}.jpg", data, parent=doc, sniffed=("image/jpeg", "image"),
+                         pool=pool, order=i + 1,
+                         source={"channel": "figure", "parent_id": doc.id, "page": n, "k": f["k"], "of": per_page[n],
+                                 "bbox": f["bbox"], "caption": f.get("caption") or "",
+                                 "caption_lines": f.get("caption_lines") or [], "nearby": f.get("nearby") or [],
+                                 "version": vfig.VERSION})
+            out["filed"] += 1
+            out["repeats"] += d.status == "duplicate"
+    return out
 
 
 # ---------- statement of values: outputs by rules ----------

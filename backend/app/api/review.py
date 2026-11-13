@@ -143,13 +143,22 @@ def photos(claim_id: str, db: Session = Depends(get_db), user: User = Depends(cu
     docs = db.scalars(select(Document).where(Document.claim_id == claim_id).order_by(Document.uploaded_at)).all()
     outs = {o.document_id: o for o in db.scalars(select(AIOutput).where(
         AIOutput.claim_id == claim_id, AIOutput.output_type == "image_observation", AIOutput.review_status != "superseded"))}
+    by_id = {d.id: d for d in docs}
     res = []
     for d in docs:
-        if d.effective_type != "photo":
+        if d.effective_type != "photo" or d.kind != "image":  # a file of photos is listed through its photos
             continue
         o = outs.get(d.id)
+        s = d.source or {}
+        src = None
+        if s.get("channel") == "figure":  # a photo printed on a page of another file of the claim
+            p = by_id.get(s.get("parent_id"))
+            src = {"parent_id": s.get("parent_id"), "parent_filename": p.filename if p else None, "page": s.get("page"),
+                   "k": s.get("k"), "of": s.get("of"), "caption": s.get("caption") or "",
+                   "caption_lines": s.get("caption_lines") or [], "bbox": s.get("bbox")}
         res.append({"document_id": d.id, "filename": d.filename, "status": d.status,
                     "image": f"/files/documents/{d.id}/pages/1", "thumb": f"/files/documents/{d.id}/thumb/1",
+                    "source": src,
                     "meta": d.meta, "output_id": o.id if o else None, "analysis": o.content if o else None,
                     "confidence": o.confidence if o else None, "model": (o.model_metadata or {}).get("model") if o else None,
                     "needs_review": bool(o and o.needs_review and o.review_status == "unreviewed"),

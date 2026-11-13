@@ -82,6 +82,75 @@ def test_forced_layers_step_down_when_the_card_is_short(monkeypatch):
     assert p.fallback["need_mb"] == 3900 and p.fallback["free_mb"] == 2100 and p.fallback["layers"] is None
 
 
+def test_layers_are_chosen_after_the_previous_model_is_unloaded(monkeypatch):
+    """A model still loaded holds compute buffers that /api/ps does not report. Checked before the unload, they read as
+    another app's VRAM and the forced layers step down for nothing (13 Nov: the photo 4B ran half on the CPU after the
+    2B). The check runs after the unload, on a fresh nvidia-smi read."""
+    state = {"loaded": [{"name": "other", "size_vram": 1701 * 2**20}]}
+    sent = {}
+
+    def fake_get(url, timeout=None):
+        return _Resp({"models": state["loaded"]})
+
+    def fake_post(url, json=None, timeout=None):  # noqa: A002
+        if url.endswith("/api/show"):
+            return _Resp({"capabilities": ["completion", "vision"]})
+        if url.endswith("/api/generate"):  # keep_alive 0: unload
+            state["loaded"] = [m for m in state["loaded"] if m["name"] != json["model"]]
+            return _Resp({})
+        sent.update(json)
+        return _Resp({"message": {"content": "{}"}, "done_reason": "stop", "eval_count": 10, "eval_duration": 1e9,
+                      "prompt_eval_count": 50})
+
+    # the card: 2720 MiB used while "other" (1701 MiB of weights, the rest buffers) is loaded, 8 MiB once it is gone
+    monkeypatch.setattr(ollama, "_nvidia_smi", lambda: {"used_mb": 2720 if state["loaded"] else 8, "total_mb": 4096,
+                                                         "util_pct": 0})
+    monkeypatch.setattr(ollama.httpx, "get", fake_get)
+    monkeypatch.setattr(ollama.httpx, "post", fake_post)
+    monkeypatch.setattr(ollama.time, "sleep", lambda s: None)
+    monkeypatch.setattr(settings, "gpu_layers", {"vl": [(37, 3900), (33, 2700)]})
+    p = OllamaProvider("http://ollama.test")
+    assert p._fits("vl", 3900)[0] is False  # while "other" is loaded, its buffers look taken by another app
+    p.chat_json(model="vl", system="s", prompt="x", schema={"type": "object"}, images=[b"img"], task="photo")
+    assert state["loaded"] == [] and sent["options"]["num_gpu"] == 37 and p.fallback is None
+
+
+def test_a_model_left_loaded_by_another_process_gets_its_planned_layers(monkeypatch):
+    """A new process (the next eval, a restarted server) holds no placement for a model another process left loaded:
+    that model's own buffers read as taken (14 Nov: the figure eval ran the 4B at 33 layers after the photo eval). When
+    the planned step does not fit, the model is unloaded and the card checked again; when it fits, nothing reloads."""
+    state = {"loaded": [{"name": "vl", "size_vram": 3300 * 2**20}], "unloaded": []}
+    sent = {}
+
+    def fake_get(url, timeout=None):
+        return _Resp({"models": state["loaded"]})
+
+    def fake_post(url, json=None, timeout=None):  # noqa: A002
+        if url.endswith("/api/show"):
+            return _Resp({"capabilities": ["completion", "vision"]})
+        if url.endswith("/api/generate"):
+            state["unloaded"].append(json["model"])
+            state["loaded"] = [m for m in state["loaded"] if m["name"] != json["model"]]
+            return _Resp({})
+        sent.update(json)
+        return _Resp({"message": {"content": "{}"}, "done_reason": "stop", "eval_count": 10, "eval_duration": 1e9,
+                      "prompt_eval_count": 50})
+
+    used = {"vl": 3900, "small": 2900}  # nvidia-smi with the model loaded: weights plus buffers /api/ps does not report
+    monkeypatch.setattr(ollama, "_nvidia_smi", lambda: {"used_mb": sum(used[m["name"]] for m in state["loaded"]) or 8,
+                                                         "total_mb": 4096, "util_pct": 0})
+    monkeypatch.setattr(ollama.httpx, "get", fake_get)
+    monkeypatch.setattr(ollama.httpx, "post", fake_post)
+    monkeypatch.setattr(ollama.time, "sleep", lambda s: None)
+    monkeypatch.setattr(settings, "gpu_layers", {"vl": [(37, 3900), (33, 2700)], "small": [(32, 2800)]})
+    p = OllamaProvider("http://ollama.test")
+    p.chat_json(model="vl", system="s", prompt="x", schema={"type": "object"}, images=[b"img"], task="photo")
+    assert state["unloaded"] == ["vl"] and sent["options"]["num_gpu"] == 37 and p.fallback is None
+    state.update(loaded=[{"name": "small", "size_vram": 2500 * 2**20}], unloaded=[])
+    p.chat_json(model="small", system="s", prompt="x", schema={"type": "object"}, task="extract")
+    assert state["unloaded"] == [] and sent["options"]["num_gpu"] == 32  # fits as it is: no reload
+
+
 # ---------------------------------------------------------------- routing and grouping
 def _filler(n: int, words: int = 160) -> list[str]:
     return [f"Clause {n}.{i} " + "lorem ipsum dolor sit amet " * (words // 5 // 8) for i in range(8)]

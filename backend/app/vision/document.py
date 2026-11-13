@@ -189,33 +189,75 @@ def _image_ocr(pg, pix, words, i: int) -> tuple[list[Line] | None, dict]:
     return group_rows(items + kept, hi.width, hi.height, i), meta
 
 
+def _figure_ocr(pg, words, figs, i: int) -> tuple[list[Line], int]:
+    """Pictures of paper on a text page: their OCR rows join the page's text-layer words. Words printed on such a
+    picture are dropped, as in _image_ocr, because the OCR reads what they say."""
+    from app.vision import figures as fig
+
+    W, H = pg.rect.width, pg.rect.height
+    s = OCR_DPI / 72
+    items = []
+    for f in figs:
+        items += f.ocr if f.ocr is not None else fig._ocr_clip(pg, f.bbox)
+    kept = [(w[0] * s, w[1] * s, w[2] * s, w[3] * s, w[4], None) for w in words
+            if not any(fig.inside((w[0] + w[2]) / 2 / W, (w[1] + w[3]) / 2 / H, f.bbox) for f in figs)]
+    return group_rows(items + kept, W * s, H * s, i), len(kept)
+
+
+def _figures(pg, png: bytes, words, i: int, lines: list[Line], source: str, meta: dict) -> tuple[list[Line], str]:
+    """fig-v1 (vision/figures.py): the page's pictures, their kinds and captions, in meta["figures"]. A picture of
+    paper on a text page is read by OCR into the page's lines (the page becomes an OCR page, so extraction also sends
+    its image); photos are filed as photos of their own at ingest."""
+    from app.vision import figures as fig
+
+    W, H = pg.rect.width or 1.0, pg.rect.height or 1.0
+    ocr_lines = [l for l in lines if l.conf is not None]
+    figs = fig.find(pg, words, png, [(*l.bbox, l.text, l.conf) for l in ocr_lines] if ocr_lines else None)
+    if not figs:
+        return lines, source
+    if source == "text":
+        read = [f for f in figs if f.kind == "document" and f.words_inside <= fig.OCR_MAX_WORDS_INSIDE]
+        if read:
+            lines, kept = _figure_ocr(pg, words, read, i)
+            source = "ocr"
+            meta.update({"ocr": "figure", "text_words_kept": kept})
+    fig.attach_captions(figs, fig.word_items(words, W, H, figs) if words else fig.line_items(lines, figs), lines, H / W)
+    meta["figures"] = [f.to_dict() for f in figs]
+    meta["figures_version"] = fig.VERSION
+    return lines, source
+
+
 def load_pdf(path: Path, ocr: bool = True, force_ocr: bool = False) -> DocContent:
     doc = fitz.open(path)
     pages = []
     for i, pg in enumerate(doc, 1):
         pix = pg.get_pixmap(dpi=RENDER_DPI)
+        png = _png(pix)
         words = pg.get_text("words")
         if len(words) >= MIN_TEXT_WORDS and not force_ocr:
             lines, meta = _image_ocr(pg, pix, words, i) if ocr else (None, {})
-            if lines is not None:
-                pages.append(Page(i, pix.width, pix.height, _png(pix), "ocr", lines, meta=meta))
-                continue
-            W, H = pg.rect.width, pg.rect.height
-            lines = group_rows([(w[0], w[1], w[2], w[3], w[4], None) for w in words], W, H, i)
-            pages.append(Page(i, pix.width, pix.height, _png(pix), "text", lines, meta=meta))
+            source = "ocr" if lines is not None else "text"
+            if lines is None:
+                W, H = pg.rect.width, pg.rect.height
+                lines = group_rows([(w[0], w[1], w[2], w[3], w[4], None) for w in words], W, H, i)
+            if ocr and meta.get("image_cover"):
+                lines, source = _figures(pg, png, words, i, lines, source, meta)
+            pages.append(Page(i, pix.width, pix.height, png, source, lines, meta=meta))
         elif ocr:
             from app.vision import profile as prof
 
             cover, rect = prof.image_cover(pg)
             meta = {"image_cover": cover}
             if cover >= prof.IMAGE_OCR_COVER:
-                meta["scan_like"] = prof.scan_like(_png(pix), rect)
+                meta["scan_like"] = prof.scan_like(png, rect)
             hi = pg.get_pixmap(dpi=OCR_DPI)
             img = Image.frombytes("RGB" if hi.n >= 3 else "L", (hi.width, hi.height), hi.samples)
             lines = group_rows(ocr_items(img), hi.width, hi.height, i)
-            pages.append(Page(i, pix.width, pix.height, _png(pix), "ocr", lines, meta=meta))
+            if cover:
+                lines, _ = _figures(pg, png, words, i, lines, "ocr", meta)
+            pages.append(Page(i, pix.width, pix.height, png, "ocr", lines, meta=meta))
         else:
-            pages.append(Page(i, pix.width, pix.height, _png(pix), "none", []))
+            pages.append(Page(i, pix.width, pix.height, png, "none", []))
     return DocContent("pdf", pages)
 
 

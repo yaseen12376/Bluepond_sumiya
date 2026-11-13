@@ -58,7 +58,7 @@ def calibrate(model: str) -> dict:
     prompt = (f"Find the red rectangle, the blue rectangle and the green rectangle. For each give its label and box_2d = tight "
               f"bounding box as {FORMAT_TEXT[asked['order']]} normalised to 0-1000.")
     out, meta = provider.chat_json(model=model, system="You locate objects in images precisely.", prompt=prompt, schema=SCHEMA,
-                                   images=[image()], temperature=0.0)
+                                   images=[image()], task="calibrate", num_predict=400)  # temperature: settings (0)
     truth = {k: (v[0][0] / W, v[0][1] / H, v[0][2] / W, v[0][3] / H) for k, v in SHAPES.items()}
     scores = {}
     for order in ("xyxy", "yxyx"):

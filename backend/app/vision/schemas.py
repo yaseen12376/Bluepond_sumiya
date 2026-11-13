@@ -189,6 +189,10 @@ COMPONENTS = ["ceiling", "wall", "floor", "baseboard_trim", "door", "window", "c
               "equipment", "inventory_contents", "roof", "plumbing", "electrical", "hvac", "signage", "exterior", "other"]
 
 PHOTO_SCHEMA = {"type": "object", "properties": {
+    "subject": {"type": "string"},  # photo-v3: what the photo shows, in a few words
+    "image_kind": {"type": "string", "enum": ["damage_photo", "document", "diagram", "other"]},
+    "caption_match": {"type": "string", "enum": ["yes", "partly", "no", "unclear", "none"]},
+    "caption_note": {"type": "string"},
     "is_damage_photo": {"type": "boolean"},
     "area": {"type": "string"},
     "image_quality": {"type": "string", "enum": ["good", "fair", "poor"]},
@@ -199,6 +203,9 @@ PHOTO_SCHEMA = {"type": "object", "properties": {
         "description": {"type": "string"},
         "box_2d": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4},
         "confidence": CONF}, "required": ["component", "damage_type", "severity", "description", "box_2d", "confidence"]}},
-    "limitations": {"type": "array", "items": {"type": "string"}},
-    "summary": {"type": "string"}},
-    "required": ["is_damage_photo", "area", "image_quality", "observations", "limitations", "summary"]}
+    # summary before limitations, and at most 6 of them: Qwen3-VL repeated a limitation until the output cap, so the
+    # summary after it was never written (14 Nov, 2 of 8 eval photos). Answers that end normally give 2 to 6
+    "summary": {"type": "string"},
+    "limitations": {"type": "array", "maxItems": 6, "items": {"type": "string"}}},
+    "required": ["subject", "image_kind", "caption_match", "caption_note", "is_damage_photo", "area", "image_quality",
+                 "observations", "summary", "limitations"]}

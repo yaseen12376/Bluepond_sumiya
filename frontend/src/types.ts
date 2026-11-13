@@ -311,7 +311,27 @@ export interface DocMeta extends PhotoMeta {
   sheet?: SheetMetaT;
   docx?: { renderer: "word" | "python"; note?: string; fallback?: string };
   copy?: string;
+  /** Pictures found on a PDF's pages (fig-v1): photos filed as child documents, scans read into the page text. */
+  figures?: { version: string; photos: number; documents: number; filed: number; repeats: number; not_filed: number; document_pages?: number[] };
 }
+
+/** Where a photo printed on a page of another file of the claim was found (fig-v1); null for an uploaded photo. */
+export interface PhotoSourceT {
+  parent_id: string;
+  parent_filename: string | null;
+  page: number;
+  /** k-th photo of `of` on that page, in reading order. */
+  k: number;
+  of: number;
+  /** The caption printed with the photo, as the file has it (unverified); "" when there is none. */
+  caption: string;
+  caption_lines: string[];
+  /** The photo's box on the parent page, 0-1 of the page width and height. */
+  bbox: number[] | null;
+}
+
+/** photo-v3: does the photo visibly show what its caption says ("none": no caption). A review signal, not a finding. */
+export type CaptionMatch = "yes" | "partly" | "no" | "unclear" | "none";
 
 export interface PhotoT {
   document_id: string;
@@ -319,6 +339,7 @@ export interface PhotoT {
   status: string;
   image: string;
   thumb: string;
+  source: PhotoSourceT | null;
   meta: PhotoMeta | null;
   output_id: string | null;
   analysis: {
@@ -330,6 +351,13 @@ export interface PhotoT {
     summary: string;
     guardrail_flags: string[];
     merged_duplicates?: number;
+    /** photo-v3 fields (absent on older analyses). */
+    subject?: string;
+    image_kind?: "damage_photo" | "document" | "diagram" | "other";
+    caption_match?: CaptionMatch;
+    caption_note?: string;
+    /** The neutral context the model was given (page, caption, nearby lines), as sent. */
+    context?: { text: string; page?: number; k?: number; of?: number; doc_type?: string | null; filename?: string; caption?: string; nearby?: string[] } | null;
   } | null;
   confidence: number | null;
   model: string | null;
@@ -649,6 +677,9 @@ export interface EstFlagT {
   refs: Ref[];
   other?: PricedLineT;
   variance_qty?: string;
+  /** Price flags: the price-record version and what the line was checked against. */
+  pricing_version?: string;
+  pricing_basis?: PricingBasis;
   finding: FindingT | null;
 }
 
@@ -668,14 +699,78 @@ export interface CategoryAmountsT extends AmountsByStatusT {
   label: string;
 }
 
+/** What a line's unit price was checked against: an applicable public record, the demo list, or nothing (context). */
+export type PricingBasis = "public" | "demo" | "context";
+
+/** One price printed in a public record (services/price_records.json), with whether it may flag this claim's lines. */
+export interface PriceRecordT {
+  item: string;
+  source: string;
+  page: number;
+  vendor: string;
+  printed: string;
+  unit_printed: string;
+  column: string;
+  price_printed: string;
+  unit: string;
+  price: string;
+  /** May this record flag a line under the region policy (same state, within 36 months of the loss)? */
+  applicable: boolean;
+  why: string;
+  short: string;
+  issuer: string;
+  title: string;
+  kind: string;
+  url: string;
+  effective: string;
+  region: { state: string; area?: string };
+}
+
+export interface PublicPricesT {
+  item: string;
+  label: string;
+  unit: string;
+  version: string;
+  policy: string;
+  low: string;
+  high: string;
+  n: number;
+  sources: number;
+  applicable: number;
+  applicable_high: string | null;
+  records: PriceRecordT[];
+}
+
+export interface PriceSourceT {
+  id: string;
+  short: string;
+  issuer: string;
+  title: string;
+  kind: string;
+  url: string;
+  effective: string;
+  effective_note: string | null;
+  region: { state: string; area?: string };
+  retrieved: string;
+  sha256: string;
+  note: string;
+  records: number;
+}
+
 export interface BenchmarkT {
   code: string | null;
   description: string | null;
   unit: string | null;
   unit_price: string;
-  reference: string;
+  /** null when the public records are context only and nothing else covers the line. */
+  reference: string | null;
   reference_label: string;
-  within: boolean;
+  /** null: not checked (context only). */
+  within: boolean | null;
+  basis: PricingBasis;
+  pricing_version: string;
+  policy: string;
+  public: PublicPricesT | null;
   refs: Ref[];
 }
 
@@ -698,7 +793,12 @@ export interface EstimateViewT {
   flags: EstFlagT[];
   benchmarks: BenchmarkT[];
   scope: ScopeRowT[];
+  /** The demo reference (made up), used where no applicable public record covers a line. */
   pricing_source: { name: string; region: string; effective: string; note: string };
+  pricing_sources: PriceSourceT[];
+  pricing_version: string;
+  region_policy: { id: string; text: string; months: number };
+  loss_state: string | null;
   summary: { by_category: CategoryAmountsT[]; total: AmountsByStatusT };
   findings: FindingT[];
   tolerances: { total: string; quantity_pct: string; price_pct: string };

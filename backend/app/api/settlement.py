@@ -119,6 +119,8 @@ def estimate_view(claim_id: str, db: Session = Depends(get_db), user: User = Dep
     return {"stage": _stage(c, "estimate"), "versions": [version_view(v, v is cur) for v in b["versions"]],
             "current": cur["label"] if cur else None, "reconciliation": b["reconciliation"], "deltas": b["deltas"],
             "flags": flags, "benchmarks": b["benchmarks"], "scope": b["scope"], "pricing_source": pricing.SOURCE,
+            "pricing_sources": pricing.sources_view(), "pricing_version": pricing.VERSION, "region_policy": pricing.policy(),
+            "loss_state": pricing.state_of(c.property_address),
             "summary": {"by_category": [{"category": k, "label": est_rules.CATEGORY[k], **by_status(cats.get(k, []))}
                                         for k in est_rules.CATEGORY],
                         "total": by_status([f for v in cats.values() for f in v])},

@@ -736,3 +736,112 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
 - **Tests:**
   - 70 tests pass, and ruff is clean.
   - No code or TypeScript changed, so tsc and the graph update were not run.
+
+**20. 13–14 Nov: photos inside PDFs read in context, a faster photo model, and public price records** (worktree `infallible-nobel-411697`, branch `claude/infallible-nobel-411697`, started from `main` at `3c3808b`; nothing committed).
+
+- **The bug the user reported:** a photo printed in a PDF never reached a model.
+  - A page with 8 or more text-layer words was read as text only, so classification and extraction saw only the captions.
+  - The photo analysis ran only for files typed `photo`, and for a PDF it would have failed, because it read the PDF's bytes as an image.
+- **Photos in PDFs (`fig-v1`, new `app/vision/figures.py`):**
+  - Finds the pictures placed on each page. Tiled pieces are joined, and logos, signatures and icons are dropped (under 2.5% of the page, or a side under 1.2 in).
+  - Tells a photo from a photographed document. A picture is a document when it looks like paper, or when OCR finds 25 or more confident words in it.
+  - Links each photo to its caption: a `Photo N` line first, else the lines just below or above. Line ids are kept, so the caption can be cited. The result is stored in `Page.meta["figures"]`.
+  - A photographed document on a text page is OCR'd into that page (`meta.ocr = "figure"`), so extraction sees it.
+  - `intake.file_figures` files every photo as a child document: `source.channel = "figure"` with the parent, page, k, box, caption, caption line ids and nearby lines.
+    - Each (parent, page, k) is filed once, with the audit event `document.figure_filed`.
+    - The parent's `meta.figures` counts what was filed.
+  - Photo pages are left out of extraction calls. A PDF typed `photo` no longer gets a photo job on its own bytes.
+- **Photo prompt `photo-v3`:**
+  - The model is told where the photo sits: document type, file, page, and "photo k of n". It also gets the caption and the lines printed above it, labelled as the document's own unverified words.
+  - It never gets the claim's loss, cause or coverage, and caption sentences that state a cause are dropped before sending.
+  - New fields: `subject`, `image_kind`, `caption_match` and `caption_note`. A `no` or `partly` match sends the photo to review. It is a signal for a person, not a finding.
+  - Source refs add the parent's page and the box on that page.
+  - **Changed on 14 Nov, before release:** the summary now comes before the limitations, with at most 6 limitations, each kept once. Qwen3-VL repeated one limitation until the 1,100-token cap on 2 of 8 photos, so the summary was never written.
+- **UI:**
+  - Photos shows "From <file> · page N", which links to the page, plus the caption and the caption check. Thumbnails carry "p. N".
+  - Documents folds a file's photos into one chip, "N photos found in this file", which opens Photos filtered to that file.
+  - The analysing message now says about half a minute per photo.
+- **Photo model, measured on this machine.** The test set is 8 public photos and 11 photos printed in synthetic PDFs (`app/eval/figures.py`, `seed/generate_figures.py`). Both models ran the same code on 14 Nov.
+
+  | | `qwen3-vl:4b-instruct` | `qwen3.5:4b` |
+  |---|---|---|
+  | 8 photos | 166 s, none cut off, 53 tok/s | 245 s, none cut off, 43 tok/s |
+  | 11 photos in PDFs | 22.8 s mean | 29.3 s mean |
+  | Swapped captions caught / false alarms | 2/2 / 0 | 2/2 / 0 |
+  | True captions confirmed / subject right | 8/8 / 11/11 | 8/8 / 11/11 |
+  | Box calibration IoU / invalid answers | 0.933 / 0 | 0.91 / 0 |
+  | Layers on the GPU / context | 37 (all) / 4096 | 32 / 8192 |
+
+  - **The default is now `qwen3-vl:4b-instruct`** (`config.py` `model_photo`, `.env.example` `MODEL_PHOTO`).
+    - On a 4 GB card it needs the `GPU_LAYERS` entry `qwen3-vl:4b-instruct=37:3900/33:2700`. Without it, Ollama keeps about half of it on the CPU.
+    - It runs at a 4096 context (`NUM_CTX_MODEL`, which defaults to that in `config.py`).
+  - It writes cause-like phrases a little more often: 2 guardrail flags on the 11 figures, against 0. They are stripped and sent to review, as designed.
+  - `qwen3-vl:2b-instruct` was dropped:
+    - it confirmed both swapped captions (0/2);
+    - box IoU 0.741;
+    - 3 of its 8 photo answers hit the output cap.
+- **Provider fixes for forced GPU layers (`ollama.py`):**
+  - **Bug:** the forced-layer check counted the previous model's compute buffers as another app's VRAM, because `/api/ps` does not report them. So the 4B stepped down to 33 layers and ran part on the CPU.
+    - **Fix:** the check now runs after other models are unloaded, and after the VRAM reads as released (`_settle_vram`).
+  - **Bug:** a model left loaded by another process (the next eval, or a restarted server) was checked against its own buffers too.
+    - **Fix:** when its planned step does not fit, it is unloaded and checked again. When the step fits, nothing reloads.
+  - The 37-layer step needs 3,900 MB. The old 3,950 MB could never fit: 4,088 MB free, minus the 150 MB margin.
+  - The 13 Nov photo timings were taken with these bugs and are superseded by the table above.
+- **Public price records `PUB-2026-11` (`app/services/price_records.json`):**
+  - 10 records from 2 public government documents:
+    - Mississippi DFA Emergency Repair, Exhibit C (Aug 2022);
+    - the Iowa state contract with Elite Restoration (May 2026).
+  - They cover air movers, LGR dehumidifiers and dumpsters, each with its page, the printed text and the unit as printed.
+  - **Region policy `same_state_36m`** (the user's choice): a record can flag a line only for a loss in its own state, within 36 months of the record's effective date. Other records are shown as context. Tolerance is 5% (`PRICE_TOLERANCE_PCT`).
+  - The Chicago demo claim has no Illinois record, so the made-up demo reference still does the flagging there, labelled as such. The public records show beside each line.
+  - **Price reference tab:** each line shows the estimate price, the public records with source chips (document, page, date, state, link), the reference used, and the result. The notice reads "Public records, not an approved pricing source (PRD 14.3)".
+  - `seed/fetch_price_sources.py` downloads the source PDFs into the git-ignored `backend/data/pricing_sources/` and checks their sha256.
+  - `tests/test_price_records.py` checks that the printed text is on the cited page whenever the PDF is present.
+  - `backend/data/pricing_sources/tx_fortbend_r25_005/` is a 5 KB error page from a failed download. The user can delete it.
+- **Regression evals:**
+  - **12-document set, re-run on 14 Nov with tag `fig2`:**
+    - fields 0.987, cells 0.9955, class 1.0 and verified precision 0.987, all unchanged;
+    - extraction took 360 s, against 274 s on 7 Nov.
+  - All 13 first-pass calls send exactly what they sent on 7 Nov: same prompt size, images, budget and pages. The extra time comes from Ollama updating itself from 0.40.14 to 0.40.16 on 12 Nov at 05:20:
+    - `policy.pdf`'s answer now runs to its cap and is split into 2 more calls (+47 s);
+    - every call has about 2 s more overhead (7 s against 4.8 s).
+  - The 13 Nov run took 464 s for the same tokens. It probably ran into the layer bug as well.
+  - **Long set** (13 Nov), the same as on 7 Nov:
+    - 27/27 parts, 26 exact;
+    - cut precision and recall 1.0;
+    - the repeat found.
+  - **Figure detection** on the synthetic PDFs: 12/12 found, kinds 12/12, captions 12/12.
+- **Real files** (counts only, no model calls): 16 PDFs with 947 pages.
+  - Pictures:
+    - 859 photos on 421 pages, 845 of them captioned;
+    - 69 photographed documents, OCR'd into 11 pages;
+    - 4 photo pages, now left out of extraction.
+  - One 199-page photo report holds 380 of the photos.
+  - Reading the files took 636 s (0.67 s a page, OCR included).
+  - **Cost of re-processing:** the real claim would queue about 860 photo jobs, about 5 hours of GPU time with the new model (about 7 with qwen3.5:4b).
+    - Photo jobs run at priority 6, after classification and every document, so the documents are read first.
+  - Five small files each hold one mid-page picture on page 4, in two pairs of identical pictures. They look like versions of one report. The repeats signal covers them.
+- **End to end** on the synthetic sandbox (`data/synthfig`, copied from `data/synthfig_src`, 127.0.0.1:8006), with `qwen3-vl:4b-instruct` for photos:
+  - **Setup:** the two synthetic figure PDFs were uploaded as a new claim. The sandbox numbered it CLM-90008, which is a synthetic claim, not the real one. All 43 jobs finished in 961 s, including the demo claim's queue ahead of it.
+  - **Filing:** all 11 printed photos were filed as photo evidence. The placed scanned invoice was OCR'd ("Scan read on page 6") and split off as an invoice.
+  - **Captions:** both swapped captions came back `no` and went to review. The model's note named the difference: "a roof … but the photo shows an interior ceiling". The 8 true captions came back `yes`.
+  - **UI:**
+    - the Documents chip ("10 photos found in this file") opens the filtered Photos page;
+    - the viewer shows "From figures_report.pdf · page 3 · Photo 4 of 4", the caption, "Caption doesn't match · Needs review", and the subject.
+  - **Price reference tab** on the demo claim:
+    - air movers $29–$40 and LGR dehumidifiers $125–$182 per EA-DAY appear as context from MS and IA;
+    - the demo reference still checks each line, and the LVP flag is unchanged (+14.3%, $1,800);
+    - the sources footer lists both documents and the region policy.
+  - The launcher is `launch_synthfig.py` in the session scratchpad. It was run through a temporary `.claude/launch.json` entry, removed afterwards.
+- **Gates:**
+  - 90 tests pass, 3 of them new on 14 Nov: the swap, a model left loaded by another process, and the limitations cap.
+  - ruff is clean, and `npx tsc --noEmit` is clean.
+  - The graph was updated with `.claude/graphify_code_update.py`: 2,304 nodes, all 278 PRD nodes kept.
+- **For :8000, once this code runs there:**
+  - In `backend/.env`, change `MODEL_PHOTO=qwen3.5:4b` to `MODEL_PHOTO=qwen3-vl:4b-instruct`.
+  - Add `,qwen3-vl:4b-instruct=37:3900/33:2700` to the end of the `GPU_LAYERS` line.
+  - Edit the existing lines. An appended copy is ignored, because `config._load_env` keeps the first value of a key.
+- **Not done:**
+  - nothing committed;
+  - :8000 untouched;
+  - CLM-90008 not re-processed.

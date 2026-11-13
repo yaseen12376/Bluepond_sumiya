@@ -175,8 +175,10 @@ def measured(text: str | None) -> tuple[Decimal, str] | None:
     return (g.to_decimal(m.group(1)), m.group(2).upper()) if m else None
 
 
-def flags(v: dict, inventory: list[dict], cov_decisions: dict[str, dict]) -> tuple[list[dict], list[dict], list[dict]]:
-    """(flags, benchmarked lines, scope rows) for one estimate version."""
+def flags(v: dict, inventory: list[dict], cov_decisions: dict[str, dict],
+          where: dict | None = None) -> tuple[list[dict], list[dict], list[dict]]:
+    """(flags, benchmarked lines, scope rows) for one estimate version. `where`: the loss's {"state", "loss_date"},
+    which decide the public price records that may flag a line (pricing.REGION_POLICY)."""
     out, bench, scope = [], [], []
     lines = v["lines"]
 
@@ -217,21 +219,29 @@ def flags(v: dict, inventory: list[dict], cov_decisions: dict[str, dict]) -> tup
                  f"{plain(l['qty'])} {l['unit']}", f"{plain(meas)} {l['unit']} measured", over * l["unit_price"],
                  [r for i, _ in hits for r in i.get("refs") or []], {"variance_qty": plain(over)})
 
-    # unit prices against the configured reference (EST-04, AC-040)
+    # unit prices against public records or the demo reference (EST-04, AC-040; the region policy is in pricing.py)
+    where = where or {}
     for l in lines:
-        ref = pricing.reference_for(l["description"], l["unit"])
+        ref = pricing.reference_for(l["description"], l["unit"], where.get("state"), where.get("loss_date"))
         if not ref or l["unit_price"] is None or l["qty"] is None:
             continue
+        row = {"code": l["code"], "description": l["description"], "unit": l["unit"], "unit_price": money(l["unit_price"]),
+               "reference": money(ref["unit_price"]), "reference_label": ref["label"], "basis": ref["basis"],
+               "within": None, "refs": l["refs"], "pricing_version": pricing.VERSION, "policy": pricing.REGION_POLICY,
+               "public": ref["public"]}
+        bench.append(row)
+        if ref["unit_price"] is None:  # public records shown as context only: nothing to check against
+            continue
         above = l["unit_price"] > ref["unit_price"] * (1 + PRICE_TOLERANCE_PCT / 100)
-        bench.append({"code": l["code"], "description": l["description"], "unit": l["unit"], "unit_price": money(l["unit_price"]),
-                      "reference": money(ref["unit_price"]), "reference_label": ref["label"], "within": not above,
-                      "refs": l["refs"]})
+        row["within"] = not above
         if above:
-            flag("price", l, f"{l['code']} unit price is above the reference",
-                 f"Unit price vs reference (+{PRICE_TOLERANCE_PCT}% tolerance)",
-                 f"{ref['name']}, {ref['region']}, effective {ref['effective']} ({ref['note']})",
+            public = ref["basis"] == "public"
+            flag("price", l, f"{l['code']} unit price is above the {'public records' if public else 'reference'}",
+                 f"Unit price vs {'the highest applicable public record' if public else 'reference'} "
+                 f"(+{PRICE_TOLERANCE_PCT}% tolerance)", pricing.source_text(ref),
                  f"{usd(l['unit_price'])} / {l['unit']}", f"{usd(ref['unit_price'])} / {ref['unit']} ({ref['label']})",
-                 (l["unit_price"] - ref["unit_price"]) * l["qty"], [])
+                 (l["unit_price"] - ref["unit_price"]) * l["qty"], [],
+                 {"pricing_version": pricing.VERSION, "pricing_basis": ref["basis"]})
 
     # scope against the adjuster inventory and coverage decisions (EST-06)
     for l in lines:
@@ -273,7 +283,8 @@ def build(db: Session, claim: Claim) -> dict:
     vs = versions(db, claim)
     current = vs[-1] if vs else None
     inventory = adj.build(db, claim)["inventory"] if current else []
-    fl, bench, scope = flags(current, inventory, decisions_for(db, claim.id, "coverage")) if current else ([], [], [])
+    where = {"state": pricing.state_of(claim.property_address), "loss_date": claim.loss_date}
+    fl, bench, scope = flags(current, inventory, decisions_for(db, claim.id, "coverage"), where) if current else ([], [], [])
     return {"versions": vs, "current": current, "reconciliation": reconcile(current) if current else [],
             "deltas": [delta(a, b) for a, b in zip(vs, vs[1:])], "flags": fl, "benchmarks": bench, "scope": scope,
             "rule_version": settings.ruleset}
@@ -297,5 +308,6 @@ def run(db: Session, claim_id: str, sink) -> None:
                  detail=f"{f['rule']}. Submitted {f['submitted']}; reference {f['reference'] or '—'} ({f['source']}). "
                         f"Potential impact {f['rcv_impact']} RCV / {f['acv_impact']} ACV. A potential variance for review, "
                         "not a finding of overcharging.",
-                 refs=f["refs"], data={k: f[k] for k in ("code", "rule", "source", "submitted", "reference", "rcv_impact",
-                                                         "acv_impact", "category_label")})
+                 refs=f["refs"], data={**{k: f[k] for k in ("code", "rule", "source", "submitted", "reference", "rcv_impact",
+                                                            "acv_impact", "category_label")},
+                                       **{k: f[k] for k in ("pricing_version", "pricing_basis") if k in f}})

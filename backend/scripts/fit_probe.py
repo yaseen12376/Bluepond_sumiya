@@ -1,6 +1,7 @@
 """How much of each model fits on the 4 GB card, and how fast it runs there (Phase 0 measurement).
 
     python scripts/fit_probe.py [--skip-image] [--out data/eval/fit_probe.json]
+        [--configs model@layers,...] [--image-models model,...] [--image-gpu auto,30] [--num-ctx 8192]
 
 For each configuration: unload everything, make one cold call (includes the load) and one warm call with the same
 prompt, then read /api/ps (size, size_vram) and nvidia-smi. The prompt is the synthetic policy's text layer, so no
@@ -28,6 +29,7 @@ URL = "http://127.0.0.1:11434"
 GT = BACKEND / "seed" / "out" / "CLM-78452"
 TEXT_MODEL = "qwen3:4b-instruct-2507-q4_K_M"
 VL_MODEL = "qwen3.5:4b"
+NUM_CTX = int(sys.argv[sys.argv.index("--num-ctx") + 1]) if "--num-ctx" in sys.argv else 8192  # as NUM_CTX_MODEL sets it
 SCHEMA = {"type": "object", "properties": {n: {"type": "object", "properties": {
     "value": {"type": "string"}, "lines": {"type": "array", "items": {"type": "string"}}}, "required": ["value", "lines"]}
     for n in ("policy_number", "named_insured", "period_start", "period_end", "deductible")},
@@ -62,7 +64,7 @@ def smi() -> int | None:
 def call(model: str, prompt: str, num_gpu: int | None, images: list[bytes] | None = None) -> dict:
     import base64
 
-    opts = {"temperature": 0, "seed": 42, "num_ctx": 8192, "num_predict": 256, "top_k": 20, "top_p": 0.95,
+    opts = {"temperature": 0, "seed": 42, "num_ctx": NUM_CTX, "num_predict": 256, "top_k": 20, "top_p": 0.95,
             "presence_penalty": 0, "repeat_penalty": 1}
     if num_gpu is not None:
         opts["num_gpu"] = num_gpu
@@ -139,17 +141,20 @@ def _probe() -> int:
         img = image_for_model(p1.image, 1280)[0]
         iprompt = ("Fields: policy_number, named_insured, period_start, period_end, deductible (empty if not printed)."
                    "\n\nThe page image is attached.\n\nDocument lines:\n" + scan.text(pages=[1], max_chars=4000))
-        for ng in image_gpu:
-            unload_all()
-            base = smi()
-            cold = call(VL_MODEL, iprompt, ng, [img])
-            warm = call(VL_MODEL, iprompt, ng, [img]) if "error" not in cold else {}
-            res = {"model": VL_MODEL, "num_gpu": ng if ng is not None else "auto", "task": "image", "gpu_mb_before": base,
-                   "gpu_mb_loaded": smi(), **placement(VL_MODEL), "cold": cold, "warm": warm}
-            results.append(res)
-            print(f"{VL_MODEL:34s} IMAGE {res['num_gpu']!s:5s} on_gpu={res.get('on_gpu')} vram={res.get('vram_mb')}MB"
-                  f"/{res.get('size_mb')}MB  cold load={cold.get('load_s')}s  warm gen={warm.get('gen_tok_s')} tok/s"
-                  f"  prompt={warm.get('prompt_tok_s')} tok/s  wall={warm.get('wall_s')}s {cold.get('error') or ''}", flush=True)
+        image_models = sys.argv[sys.argv.index("--image-models") + 1].split(",") if "--image-models" in sys.argv else [VL_MODEL]
+        for vm in image_models:
+            for ng in image_gpu:
+                unload_all()
+                base = smi()
+                cold = call(vm, iprompt, ng, [img])
+                warm = call(vm, iprompt, ng, [img]) if "error" not in cold else {}
+                res = {"model": vm, "num_gpu": ng if ng is not None else "auto", "task": "image", "num_ctx": NUM_CTX,
+                       "gpu_mb_before": base, "gpu_mb_loaded": smi(), **placement(vm), "cold": cold, "warm": warm}
+                results.append(res)
+                print(f"{vm:34s} IMAGE {res['num_gpu']!s:5s} ctx={NUM_CTX} on_gpu={res.get('on_gpu')} vram={res.get('vram_mb')}MB"
+                      f"/{res.get('size_mb')}MB  gpu={res.get('gpu_mb_loaded')}MB  cold load={cold.get('load_s')}s  "
+                      f"warm gen={warm.get('gen_tok_s')} tok/s  prompt={warm.get('prompt_tok_s')} tok/s  "
+                      f"wall={warm.get('wall_s')}s {cold.get('error') or ''}", flush=True)
     unload_all()
     out = Path(sys.argv[sys.argv.index("--out") + 1]) if "--out" in sys.argv else BACKEND / "data" / "eval" / "fit_probe.json"
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -136,6 +136,19 @@ def _nvidia_smi() -> dict | None:
     return val
 
 
+def _settle_vram(tries: int = 12, pause: float = 0.25) -> None:
+    """After an unload: read nvidia-smi afresh (not the 10 s cache) until the used memory stops falling. The runner frees
+    its VRAM as it exits, a moment after /api/ps stops listing the model."""
+    last = None
+    for _ in range(tries):
+        _smi_cache["at"] = 0.0
+        card = _nvidia_smi()
+        if not card or (last is not None and card["used_mb"] >= last):
+            return
+        last = card["used_mb"]
+        time.sleep(pause)
+
+
 class OllamaProvider:
     name = "ollama"
 
@@ -202,23 +215,41 @@ class OllamaProvider:
         free = card["total_mb"] - max(0, card["used_mb"] - ours)
         return free >= need_mb + 150, int(free)
 
+    def _resident(self, model: str) -> bool:
+        return any(m.get("name") == model for m in self._loaded())
+
+    def _unload(self, names: list[str]) -> None:
+        """Unload `names` (keep_alive 0). Returns once they are gone and the VRAM they held reads as released."""
+        if not names:
+            return
+        for name in names:
+            httpx.post(f"{self.url}/api/generate", json={"model": name, "keep_alive": 0}, timeout=60)
+        for _ in range(40):  # wait until the VRAM is actually released
+            if not any(m["name"] in names for m in httpx.get(f"{self.url}/api/ps", timeout=5).json().get("models", [])):
+                break
+            time.sleep(0.5)
+        _settle_vram()
+
     def ensure_only(self, model: str) -> None:
-        """4 GB GPU: unload every other model so the requested one gets all of the VRAM."""
+        """4 GB GPU: unload every other model so the requested one gets all of the VRAM. Returns once the memory is
+        released, so the forced-layer check made next (options) sees the card as other apps leave it."""
         try:
             loaded = [m["name"] for m in httpx.get(f"{self.url}/api/ps", timeout=5).json().get("models", [])]
-            others = [n for n in loaded if n != model]
-            for name in others:
-                httpx.post(f"{self.url}/api/generate", json={"model": name, "keep_alive": 0}, timeout=60)
-            for _ in range(40 if others else 0):  # wait until the VRAM is actually released
-                if all(m["name"] == model for m in httpx.get(f"{self.url}/api/ps", timeout=5).json().get("models", [])):
-                    break
-                time.sleep(0.5)
+            self._unload([n for n in loaded if n != model])
         except httpx.HTTPError:
             return
 
+    def _first_fit(self, model: str, ladder: list[tuple[int, int]]) -> tuple[int | None, int | None]:
+        free = None
+        for n, need in ladder:  # the first step that fits the free VRAM
+            fits, free = self._fits(model, need)
+            if fits:
+                return n, free
+        return None, free
+
     def options(self, model: str, *, images: bool, num_predict: int | None) -> dict:
         o = {"temperature": settings.temperature, "seed": settings.model_seed, "top_k": 20, "top_p": 0.95,
-             "presence_penalty": 0, "repeat_penalty": 1, "num_ctx": settings.num_ctx}
+             "presence_penalty": 0, "repeat_penalty": 1, "num_ctx": settings.ctx_for(model)}
         if num_predict:
             o["num_predict"] = int(num_predict)
         layers = settings.num_gpu
@@ -226,17 +257,21 @@ class OllamaProvider:
         if ladder:
             layers, free = None, None
             placed = self._placed.get(model)
-            if placed is not None and any(n == placed for n, _ in ladder) and \
-                    any(m.get("name") == model for m in self._loaded()):
+            if placed is not None and any(n == placed for n, _ in ladder) and self._resident(model):
                 # still resident with this placement: keep it. Re-checking would count the model's own compute buffers
                 # (which /api/ps does not report) as taken and flip between steps, reloading the model on every call.
                 layers = placed
             else:
-                for n, need in ladder:  # the first step that fits the free VRAM
-                    fits, free = self._fits(model, need)
-                    if fits:
-                        layers = n
-                        break
+                layers, free = self._first_fit(model, ladder)
+                if layers != ladder[0][0] and self._resident(model):
+                    # left loaded by another process (this one holds no placement for it): its own compute buffers read
+                    # as taken. Unload it and check the card again (14 Nov: the figure eval ran the photo 4B at 33
+                    # layers because the photo eval before it had left the model loaded at 37)
+                    try:
+                        self._unload([model])
+                        layers, free = self._first_fit(model, ladder)
+                    except (httpx.HTTPError, ValueError):
+                        pass  # keep the first answer
                 if layers is not None:
                     self._placed[model] = layers
             if layers != ladder[0][0]:  # not the planned placement: forcing more would spill into shared memory
@@ -257,15 +292,18 @@ class OllamaProvider:
         user: dict = {"role": "user", "content": prompt}
         if images:
             user["images"] = [base64.b64encode(b).decode() for b in images]
-        options = self.options(model, images=bool(images), num_predict=num_predict)
-        body = {"model": model, "stream": False, "format": schema, "keep_alive": settings.keep_alive,
-                "messages": [{"role": "system", "content": system}, user], "options": options}
-        if "thinking" in self.capabilities(model):
-            body["think"] = False
+        think = "thinking" in self.capabilities(model)
         gpu_lock.wait_turn()  # a worktree server pauses while another session measures on the GPU
         t0 = time.time()
         with GPU_LOCK:
+            # other models out first: the compute buffers of a model still loaded (which /api/ps does not report) would
+            # count as another app's VRAM, and the forced-layer check would step down, or give up, for nothing
             self.ensure_only(model)
+            options = self.options(model, images=bool(images), num_predict=num_predict)
+            body = {"model": model, "stream": False, "format": schema, "keep_alive": settings.keep_alive,
+                    "messages": [{"role": "system", "content": system}, user], "options": options}
+            if think:
+                body["think"] = False
             try:
                 r = httpx.post(f"{self.url}/api/chat", json=body, timeout=timeout)
             except httpx.HTTPError as e:

@@ -8,14 +8,16 @@ import {
   CircleMinus,
   CircleX,
   Copy,
+  ExternalLink,
   GitCompareArrows,
+  Landmark,
   Layers,
   ListChecks,
   Scale,
   Tag,
 } from "lucide-react";
 import { api } from "../../api";
-import type { DeltaChangeT, DeltaT, EstFlagT, EstimateVersionT, EstimateViewT, PricedLineT, ScopeRowT } from "../../types";
+import type { DeltaChangeT, DeltaT, EstFlagT, EstimateVersionT, EstimateViewT, PricedLineT, PriceRecordT, PublicPricesT, ScopeRowT } from "../../types";
 import { date, money, titleCase } from "../../format";
 import { SourceButton } from "../../components/Evidence";
 import { FindingActions, isOpenFinding } from "../../components/review";
@@ -489,14 +491,73 @@ function ScopeCheck({ rows }: { rows: ScopeRowT[] }) {
   );
 }
 
+const STATE_NAME: Record<string, string> = {
+  AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware",
+  DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa",
+  KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota",
+  MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey",
+  NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon",
+  PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah",
+  VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
+};
+const stateName = (s: string | null | undefined) => (s ? (STATE_NAME[s] ?? s) : "this state");
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Why a line's public records may or may not flag it, in a few words. */
+function recordsNote(p: PublicPricesT, lossState: string | null, months: number): string {
+  if (p.applicable) return `${p.applicable} of ${p.n} apply to this loss`;
+  if (!lossState) return "context: the loss's state is not known";
+  if (p.records.every((r) => r.region.state !== lossState)) return p.sources === 1 ? "context: another state" : "context: other states";
+  return `context: not within ${months} months of the loss`;
+}
+
+/** One chip per public source of a line: state, cited pages and year, linking to the PDF at the first cited page. */
+function RecordChips({ recs }: { recs: PriceRecordT[] }) {
+  const by = new Map<string, PriceRecordT[]>();
+  recs.forEach((r) => by.set(r.source, [...(by.get(r.source) ?? []), r]));
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1">
+      {[...by.values()].map((rs) => {
+        const r = rs[0];
+        const pages = [...new Set(rs.map((x) => x.page))].sort((a, b) => a - b);
+        const printed = rs.map((x) => `p. ${x.page}, ${x.vendor}: "${x.printed}" ${x.price_printed} (${x.unit_printed})`).join("\n");
+        const tip = `${r.issuer}\n${r.title}\nEffective ${r.effective}\n${printed}\n${r.applicable ? "Applies to this loss." : `Context only: ${r.why}.`}`;
+        return (
+          <a
+            key={r.source}
+            href={`${r.url}#page=${pages[0]}`}
+            target="_blank"
+            rel="noreferrer"
+            title={tip}
+            className={cx("chip transition-colors", r.applicable ? "bg-brand-50 text-brand-700 hover:bg-brand-100" : "hover:bg-slate-200/70")}
+          >
+            {r.region.state} · p. {pages.join(", ")} · {r.effective.slice(0, 4)}
+            <ExternalLink className="size-3 opacity-60" aria-hidden />
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
 function Prices({ v }: { v: EstimateViewT }) {
-  const s = v.pricing_source;
+  const demo = v.pricing_source;
+  const demoName = demo.name.charAt(0).toLowerCase() + demo.name.slice(1);
+  const ls = v.loss_state;
+  const nPublic = v.benchmarks.filter((b) => b.basis === "public").length;
+  const nDemo = v.benchmarks.filter((b) => b.basis === "demo").length;
+  const impact = new Map(v.flags.filter((f) => f.category === "price").map((f) => [f.code, f.rcv_impact]));
+  const status = nPublic
+    ? `${plural(nPublic, "line is", "lines are")} checked against ${stateName(ls)} public records${nDemo ? `, and ${plural(nDemo, "line")} against the ${demoName}` : ""}.`
+    : ls
+      ? `There is no ${stateName(ls)} record within ${v.region_policy.months} months of the loss yet, so the ${demoName} checks these lines and the public records are context.`
+      : `The loss's state is not known, so the public records are context and the ${demoName} checks these lines.`;
   return (
     <>
       <div className="border-b border-slate-100 px-5 py-3">
         <Notice tone="warn">
-          <b>{s.name}</b>, {s.region}, effective {date(s.effective)}. {s.note} A price above the reference by more than {v.tolerances.price_pct}% is a
-          potential variance for review, not a finding of overcharging.
+          <b>Public records, not an approved pricing source (PRD 14.3).</b> {status} A price above the checked price by more than{" "}
+          {v.tolerances.price_pct}% is a potential variance for review, not a finding of overcharging.
         </Notice>
       </div>
       {v.benchmarks.length ? (
@@ -506,45 +567,108 @@ function Prices({ v }: { v: EstimateViewT }) {
               <tr>
                 <th className="w-14">Line</th>
                 <th>Description</th>
-                <th>Reference item</th>
                 <th className="text-right">Estimate</th>
-                <th className="text-right">Reference</th>
+                <th>Public records</th>
+                <th>Checked against</th>
                 <th>Result</th>
               </tr>
             </thead>
             <tbody>
-              {v.benchmarks.map((b, i) => (
-                <tr key={`${b.code}-${i}`} className={cx("reveal", !b.within && "bg-violet-50/40")} style={vars({ "--i": Math.min(i, 14) })}>
-                  <td>
-                    <span className="mono-id rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">{b.code}</span>
-                  </td>
-                  <td className="min-w-[200px] text-ink">{b.description}</td>
-                  <td className="text-slate-600">{b.reference_label}</td>
-                  <td className="num text-right">
-                    {money(b.unit_price, true)} <span className="text-slate-400">/ {b.unit}</span>
-                  </td>
-                  <td className="num text-right text-slate-600">
-                    {money(b.reference, true)} <span className="text-slate-400">/ {b.unit}</span>
-                  </td>
-                  <td>
-                    {b.within ? (
-                      <Pill tone="green" dot>
-                        Within tolerance
-                      </Pill>
-                    ) : (
-                      <FlagChip category="price" />
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {v.benchmarks.map((b, i) => {
+                const p = b.public;
+                const over = b.within === false && b.reference ? (Number(b.unit_price) / Number(b.reference) - 1) * 100 : null;
+                return (
+                  <tr key={`${b.code}-${i}`} className={cx("reveal align-top", b.within === false && "bg-violet-50/40")} style={vars({ "--i": Math.min(i, 14) })}>
+                    <td>
+                      <span className="mono-id rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">{b.code}</span>
+                    </td>
+                    <td className="min-w-[190px]">
+                      <div className="text-ink">{b.description}</div>
+                      <div className="mt-0.5 text-xs text-slate-500">Matched: {b.reference_label}</div>
+                    </td>
+                    <td className="num text-right whitespace-nowrap">
+                      {money(b.unit_price, true)} <span className="text-slate-400">/ {b.unit}</span>
+                    </td>
+                    <td className="min-w-[220px]">
+                      {p ? (
+                        <>
+                          <div className="num whitespace-nowrap text-slate-700">
+                            {money(p.low, true)}
+                            {p.low !== p.high && <> – {money(p.high, true)}</>} <span className="text-slate-400">/ {p.unit}</span>
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            {plural(p.n, "record")}, {plural(p.sources, "source")} · {recordsNote(p, ls, v.region_policy.months)}
+                          </div>
+                          <RecordChips recs={p.records} />
+                        </>
+                      ) : (
+                        <span className="text-xs text-slate-500">No public record for this item</span>
+                      )}
+                    </td>
+                    <td className="whitespace-nowrap">
+                      {b.basis === "context" || !b.reference ? (
+                        <span className="text-xs text-slate-500">Not checked</span>
+                      ) : (
+                        <>
+                          <div className="num text-slate-700">
+                            {money(b.reference, true)} <span className="text-slate-400">/ {b.unit}</span>
+                          </div>
+                          <div className="text-xs text-slate-500">{b.basis === "public" ? `Highest ${stateName(ls)} record` : "Demo reference (made up)"}</div>
+                        </>
+                      )}
+                    </td>
+                    <td>
+                      {b.within === null ? (
+                        <Pill tone="slate">Context only</Pill>
+                      ) : b.within ? (
+                        <Pill tone="green" dot>
+                          Within tolerance
+                        </Pill>
+                      ) : (
+                        <div className="space-y-1">
+                          <FlagChip category="price" />
+                          <div className="num text-xs whitespace-nowrap text-slate-600">
+                            {over !== null && `+${over.toFixed(1)}%`}
+                            {impact.get(b.code) && ` · ${money(impact.get(b.code), true)} potential variance`}
+                          </div>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
       ) : (
-        <Empty icon={<Tag className="size-6" />} title="No lines matched the reference">
-          The reference lists common water-loss items; lines without a match are not price-checked.
+        <Empty icon={<Tag className="size-6" />} title="No lines matched a price record">
+          The public records and the demo list cover common water-loss items. Lines without a match are not price-checked.
         </Empty>
       )}
+      <div className="space-y-2 border-t border-slate-100 px-5 py-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-0.5 text-xs font-medium text-slate-500">Sources</span>
+          {v.pricing_sources.map((s) => (
+            <a
+              key={s.id}
+              href={s.url}
+              target="_blank"
+              rel="noreferrer"
+              title={`${s.issuer}\n${s.title}\n${s.note}${s.effective_note ? `\n${s.effective_note}` : ""}\nRetrieved ${s.retrieved} · sha256 ${s.sha256.slice(0, 12)}…`}
+              className="chip transition-colors hover:bg-slate-200/70"
+            >
+              <Landmark className="size-3" aria-hidden /> {s.short} · effective {date(s.effective)} · {s.region.state}
+              <ExternalLink className="size-3 opacity-60" aria-hidden />
+            </a>
+          ))}
+          <span className="chip" title={demo.note}>
+            {demo.name} · {demo.region}
+          </span>
+        </div>
+        <p className="text-xs text-slate-500">
+          Region policy: {v.region_policy.text} Price records {v.pricing_version}.
+        </p>
+      </div>
     </>
   );
 }

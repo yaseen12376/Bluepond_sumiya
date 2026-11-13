@@ -1,22 +1,35 @@
-"""Damage photo analysis: visible components and damage with boxes, severity and limitations.
+"""Damage photo analysis: what a photo shows, visible components and damage with boxes, severity and limitations.
 
 Guardrail (PRD 2.2 / 6): describe visible damage only. No cause, coverage, safety or fraud conclusions;
-any such statement is stripped and flagged. The model gets no claim context, so it cannot be primed to
-"see" the reported loss."""
+any such statement is stripped and flagged. The model never gets the claim's reported loss, cause or coverage,
+so it cannot be primed to "see" the reported loss. A photo printed in a file is told only where it sits and what
+its caption says (photo-v3), and it checks the caption against what it can see."""
 from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 
 from app.config import settings
 from app.vision.document import image_for_model
 from app.vision.grounding import MODEL_CONF
 from app.vision.providers.ollama import provider
-from app.vision.schemas import PHOTO_SCHEMA
+from app.vision.schemas import PHOTO_SCHEMA, TYPE_LABELS
 
-PROMPT_VERSION = "photo-v2"
+PROMPT_VERSION = "photo-v3"
 # v2: definitions for the damage types models confused in the 8-photo bake-off (ceiling stains labelled
 # "standing_water"), and an explicit no-repeat rule; repeats that still come back are merged by _dedupe.
+# v3 (13 Nov 2026): context. A photo printed in a file is told its place (document type, file, page, photo k of n),
+# its caption and the lines printed just above it, labelled as the document's own unverified words; caption
+# sentences that state a cause or coverage are dropped before sending. The answer also says what the photo shows
+# (subject, image_kind) and whether it visibly shows what its caption says (caption_match): a mismatch sends the
+# photo to review. It is a signal for a person, not a finding. Before release (14 Nov) the schema put the summary
+# before the limitations and capped them at 6, each kept once: Qwen3-VL repeated one until the output cap.
+IMAGE_KINDS = ("damage_photo", "document", "diagram", "other")
+MATCHES = ("yes", "partly", "no", "unclear", "none")
+NUM_PREDICT = 1100  # six observations, the summary and the context answers fit well inside this
+CAMERA_NAME = re.compile(r"^(img|dsc[nf]?|dcim|pxl|mvimg|photo|image|pic|screenshot|whatsapp image|signal-|\d)[\W_]*\d|^[\d\W_]+$",
+                         re.I)
 TYPE_GUIDE = ("Damage type meanings: water_staining = discoloration, rings or tide marks on a surface (ceilings and walls "
               "stain, they do not hold standing water); standing_water = pooled water on a floor or other horizontal surface; "
               "wet_saturated_material = material that looks wet or darkened by moisture; delamination_peeling = paint, plaster "
@@ -108,18 +121,80 @@ def _dedupe(obs: list[dict]) -> tuple[list[dict], int]:
     return out, len(obs) - len(out)
 
 
-def analyze_photo(image: bytes, model: str | None = None, max_side: int = 1024) -> dict:
+def _once(items: list) -> list[str]:
+    """Each limitation once (case and spacing ignored), in the model's order."""
+    seen, out = set(), []
+    for t in items:
+        key = " ".join(str(t or "").lower().split())
+        if key and key not in seen:
+            seen.add(key)
+            out.append(str(t).strip())
+    return out
+
+
+def _clean(text: str, limit: int = 240) -> str:
+    """The document's own words without sentences that state a cause, coverage or safety (BANNED): they could prime."""
+    keep = [s.strip() for s in re.split(r"(?<=[.!?;])\s+", text or "") if s.strip() and not BANNED.search(s)]
+    return re.sub(r"\s+", " ", " ".join(keep)).strip().strip('"')[:limit]
+
+
+def context_text(ctx: dict | None) -> str:
+    """The context paragraph of the prompt (empty when there is nothing worth saying). `ctx` comes from
+    pipeline.photo_context: {"where": "figure", "doc_type", "filename", "page", "k", "of", "caption", "nearby"} for a
+    photo printed in a file, {"where": "upload", "filename"} for a photo sent on its own."""
+    if not ctx:
+        return ""
+    bits = []
+    if ctx.get("where") == "figure":
+        label = TYPE_LABELS.get(ctx.get("doc_type") or "", "")
+        where = f"This photo is printed on page {ctx.get('page')}"
+        if (ctx.get("of") or 1) > 1:
+            where += f" (photo {ctx.get('k')} of {ctx.get('of')} on that page)"
+        where += f" of a document filed as {label}" if label else " of a document"
+        name = _clean(ctx.get("filename") or "", 120)
+        bits.append(where + (f' (file "{name}").' if name else "."))
+        cap = _clean(ctx.get("caption") or "")
+        if cap:
+            bits.append(f'Its caption in that document reads: "{cap}".')
+        near = [t for t in (_clean(x, 160) for x in ctx.get("nearby") or []) if t]
+        if near:
+            bits.append("Printed just above it: " + " / ".join(f'"{t}"' for t in near) + ".")
+    elif ctx.get("filename") and not CAMERA_NAME.match(Path(ctx["filename"]).stem):
+        name = _clean(ctx["filename"], 120)
+        if name:
+            bits.append(f'The photo was sent as a file named "{name}".')
+    if not bits:
+        return ""
+    return ("Context from the claim file (the document's own words, not verified): " + " ".join(bits) + " Use it only to "
+            "understand where the photo was taken and what it is meant to show. Describe only what you can see.")
+
+
+def has_caption(ctx: dict | None) -> bool:
+    return bool(ctx and ctx.get("where") == "figure" and _clean(ctx.get("caption") or ""))
+
+
+def analyze_photo(image: bytes, model: str | None = None, max_side: int = 1024, context: dict | None = None) -> dict:
     model = model or settings.model_photo
     data, w, h = image_for_model(image, max_side)
     fmt = box_format(model)
-    prompt = ("Analyse this photo. List each distinct area of visible damage once (at most 6; fewer is fine). Two entries "
+    ctx_text = context_text(context)
+    captioned = has_caption(context)
+    prompt = ((ctx_text + "\n\n" if ctx_text else "") +
+              "Analyse this photo. First say what it shows: subject (a few words, e.g. 'stained ceiling tiles in a "
+              "stockroom') and image_kind (damage_photo, document, diagram or other). "
+              + ("Then caption_match: does the photo visibly show what its caption says (yes, partly, no or unclear), and "
+                 "caption_note: one short sentence on what matches or differs. "
+                 if captioned else "There is no caption: caption_match is none and caption_note is empty. ") +
+              "List each distinct area of visible damage once (at most 6; fewer is fine). Two entries "
               "must differ in location or in damage type; never repeat one. For each give: component, damage_type, "
               "severity (minor / moderate / severe, from the visible extent only), description (one short sentence of what "
               f"is visible), box_2d = tight bounding box of the damaged area as {FORMAT_TEXT[fmt['order']]} "
               f"{'in pixels' if fmt['scale'] == 'pixels' else 'normalised to 0-1000'}, and confidence. {TYPE_GUIDE} "
               "Also give: is_damage_photo, area (room or area, e.g. 'retail sales floor', 'utility room'), image_quality, "
-              "limitations (what cannot be determined from this photo) and a one or two sentence summary of visible facts.")
-    out, meta = provider.chat_json(model=model, system=SYSTEM, prompt=prompt, schema=PHOTO_SCHEMA, images=[data])
+              "a one or two sentence summary of visible facts, and limitations (what cannot be determined from this photo, "
+              "each said once).")
+    out, meta = provider.chat_json(model=model, system=SYSTEM, prompt=prompt, schema=PHOTO_SCHEMA, images=[data],
+                                   task="photo", num_predict=NUM_PREDICT)
     flags: list[str] = []
     obs = []
     for o in out.get("observations") or []:
@@ -130,9 +205,16 @@ def analyze_photo(image: bytes, model: str | None = None, max_side: int = 1024) 
                     "confidence": MODEL_CONF.get(o.get("confidence"), 0.6) * (1.0 if o.get("box_2d") else 0.8)})
     obs, merged = _dedupe(obs)
     meta.update({"prompt_version": PROMPT_VERSION, "postprocess": POSTPROCESS_VERSION, "box_format": fmt, "sent_size": [w, h],
-                 "merged_duplicates": merged})
+                 "merged_duplicates": merged, "context_sent": bool(ctx_text)})
+    kind = out.get("image_kind") if out.get("image_kind") in IMAGE_KINDS else "other"
+    match = (out.get("caption_match") if out.get("caption_match") in MATCHES[:4] else "unclear") if captioned else "none"
+    note = _scrub(out.get("caption_note", ""), flags) if captioned else ""
     return {"is_damage_photo": bool(out.get("is_damage_photo")), "area": out.get("area", ""),
+            "subject": _scrub(out.get("subject", ""), flags), "image_kind": kind,
+            "caption_match": match, "caption_note": note,
+            "context": {**(context or {}), "text": ctx_text} if ctx_text else None,
             "image_quality": out.get("image_quality"), "observations": obs, "merged_duplicates": merged,
-            "limitations": [l for l in (out.get("limitations") or []) if l],
+            "limitations": _once(out.get("limitations") or []),
             "summary": _scrub(out.get("summary", ""), flags), "guardrail_flags": flags,
-            "review": bool(flags) or not obs or any(o["bbox"] is None for o in obs), "meta": meta}
+            "review": bool(flags) or not obs or any(o["bbox"] is None for o in obs) or match in ("no", "partly"),
+            "meta": meta}

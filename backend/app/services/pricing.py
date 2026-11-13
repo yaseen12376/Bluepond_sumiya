@@ -1,18 +1,33 @@
-"""Unit-price reference for estimate rate checks (PRD 5.7 EST-04, AC-040).
+"""Unit-price references for estimate rate checks (PRD 5.7 EST-04, AC-040).
 
-DEMO DATA, not an approved pricing source: which benchmark the carrier licenses is an open decision (PRD 14.3).
-Every comparison discloses this reference's name, region, effective date and unit, and a price above it is shown as a
-potential variance for a person to review, never as an inflated charge.
+Two kinds, never mixed up:
+- public records (price_records.json, PUB-2026-11): unit prices printed in public government records (state contract
+  rate schedules). Each record cites its document, page, the words printed there, the region and the effective date.
+  A record can raise a potential variance only under the region policy (REGION_POLICY "same_state_36m": the source
+  covers the loss's state and took effect within 36 months of the loss date). Every other record is shown beside the
+  line as context and never flags it. Prices are as printed: no unit is converted and nothing is derived;
+- the demo reference (SOURCE and ITEMS, made up for this build): used for a line that no applicable public record
+  covers, and labelled as made up wherever it is shown.
+Neither is an approved pricing source (PRD 14.3: which benchmark the carrier licenses is an open decision). A price
+above a reference is a potential variance for a person to review, never an inflated charge.
 """
 from __future__ import annotations
 
+import json
 import re
+from datetime import date
 from decimal import Decimal
+from functools import lru_cache
+from pathlib import Path
 
-SOURCE = {"name": "Demo unit-price reference", "region": "Chicago, IL", "effective": "2026-01-01",
-          "note": "Demo data for this build, not an approved pricing source."}
+RECORDS_PATH = Path(__file__).with_name("price_records.json")
+REGION_POLICY = "same_state_36m"
+POLICY_MONTHS = 36
 
-# (pattern on the line description, unit, unit price, reference item)
+SOURCE = {"name": "Demo reference (made up)", "region": "Chicago, IL", "effective": "2026-01-01",
+          "note": "Demo reference (made up), not a public or approved source."}
+
+# demo reference: (pattern on the line description, unit, unit price, reference item)
 ITEMS: list[tuple[str, str, str, str]] = [
     (r"water extraction", "SF", "1.20", "Water extraction, hard surface"),
     (r"air mover", "EA-DAY", "35.00", "Air mover, per 24 h"),
@@ -30,11 +45,140 @@ ITEMS: list[tuple[str, str, str, str]] = [
     (r"final clean", "SF", "0.30", "Final construction cleaning"),
 ]
 
+US_STATES = set("AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC "
+                "ND OH OK OR PA PR RI SC SD TN TX UT VT VA WA WV WI WY".split())
 
-def reference_for(description: str | None, unit: str | None) -> dict | None:
+
+@lru_cache(maxsize=1)
+def data() -> dict:
+    return json.loads(RECORDS_PATH.read_text(encoding="utf-8"))
+
+
+VERSION = data()["version"]
+
+
+def sources() -> list[dict]:
+    return data()["sources"]
+
+
+def policy() -> dict:
+    return {**data()["region_policy"], "months": POLICY_MONTHS}
+
+
+def sources_view() -> list[dict]:
+    """The public sources for the UI and the API: where each price comes from, and how many records it gives."""
+    counts: dict[str, int] = {}
+    for r in data()["records"]:
+        counts[r["source"]] = counts.get(r["source"], 0) + 1
+    keys = ("id", "short", "issuer", "title", "kind", "url", "effective", "effective_note", "region", "retrieved", "sha256",
+            "note")
+    return [{**{k: s.get(k) for k in keys}, "records": counts.get(s["id"], 0)} for s in sources()]
+
+
+def state_of(address: str | None) -> str | None:
+    """The two-letter state of a US address line ("123 Lakeview Ave, Chicago, IL 60614" -> "IL"), else None."""
+    t = (address or "").strip()
+    m = re.search(r"\b([A-Z]{2})\s+\d{5}(?:-\d{4})?\b", t) or re.search(r",\s*([A-Z]{2})\s*$", t)
+    return m.group(1) if m and m.group(1) in US_STATES else None
+
+
+def months_apart(a: date, b: date) -> int:
+    """Whole months between two dates, in either order."""
+    a, b = sorted((a, b))
+    return (b.year - a.year) * 12 + b.month - a.month - (1 if b.day < a.day else 0)
+
+
+def applicable(src: dict, loss_state: str | None, loss_date: date | None) -> tuple[bool, str]:
+    """(may this source's records flag a line, why) under REGION_POLICY."""
+    st = (src.get("region") or {}).get("state")
+    if not loss_state:
+        return False, "the loss's state is not known"
+    if st != loss_state:
+        return False, f"{st} record; the loss is in {loss_state}"
+    if loss_date is None:
+        return False, "the loss date is not known"
+    m = months_apart(date.fromisoformat(src["effective"]), loss_date)
+    if m > POLICY_MONTHS:
+        return False, f"took effect {m} months from the loss date (more than {POLICY_MONTHS})"
+    return True, f"{st} record that took effect {m} months from the loss date"
+
+
+def item_for(description: str | None, unit: str | None) -> str | None:
+    """The public-record item an estimate line is (same unit as printed, words of the item in its description)."""
+    t, u = (description or "").lower(), (unit or "").upper()
+    for key, it in data()["items"].items():
+        if it["unit"] == u and re.search(it["match"], t) and not (it.get("exclude") and re.search(it["exclude"], t)):
+            return key
+    return None
+
+
+def public_for(description: str | None, unit: str | None, loss_state: str | None = None,
+               loss_date: date | None = None) -> dict | None:
+    """The public records for a line: their range and count, and each record with its source and whether it applies."""
+    key = item_for(description, unit)
+    if not key:
+        return None
+    by_id = {s["id"]: s for s in sources()}
+    recs = []
+    for r in data()["records"]:
+        if r["item"] != key:
+            continue
+        s = by_id[r["source"]]
+        ok, why = applicable(s, loss_state, loss_date)
+        recs.append({**r, "applicable": ok, "why": why, "short": s["short"], "issuer": s["issuer"], "title": s["title"],
+                     "kind": s["kind"], "url": s["url"], "effective": s["effective"], "region": s["region"]})
+    if not recs:
+        return None
+    prices = [Decimal(r["price"]) for r in recs]
+    app = [Decimal(r["price"]) for r in recs if r["applicable"]]
+    it = data()["items"][key]
+    return {"item": key, "label": it["label"], "unit": it["unit"], "version": VERSION, "policy": REGION_POLICY,
+            "low": str(min(prices)), "high": str(max(prices)), "n": len(recs), "sources": len({r["source"] for r in recs}),
+            "applicable": len(app), "applicable_high": str(max(app)) if app else None, "records": recs}
+
+
+def _demo_for(description: str | None, unit: str | None) -> dict | None:
     t = (description or "").lower()
     u = (unit or "").upper()
     for pat, ref_unit, price, label in ITEMS:
         if ref_unit == u and re.search(pat, t):
             return {"label": label, "unit": ref_unit, "unit_price": Decimal(price), **SOURCE}
     return None
+
+
+def reference_for(description: str | None, unit: str | None, loss_state: str | None = None,
+                  loss_date: date | None = None) -> dict | None:
+    """What a line's unit price is checked against (None when nothing covers the line):
+    - basis "public": the highest applicable public record (a price above every record that may flag);
+    - basis "demo": the demo reference, when no applicable public record covers the line;
+    - basis "context": public records exist but none may flag and the demo list has nothing, so there is no check.
+    `public` carries the line's public records (applicable and context) in every case."""
+    pub = public_for(description, unit, loss_state, loss_date)
+    if pub and pub["applicable"]:
+        app = [r for r in pub["records"] if r["applicable"]]
+        return {"basis": "public", "label": pub["label"], "unit": pub["unit"], "unit_price": Decimal(pub["applicable_high"]),
+                "name": "Public records", "region": loss_state, "effective": max(r["effective"] for r in app),
+                "note": f"Highest of {len(app)} applicable public record(s); not an approved pricing source.",
+                "public": pub, "version": VERSION}
+    demo = _demo_for(description, unit)
+    if demo:
+        return {**demo, "basis": "demo", "public": pub, "version": VERSION}
+    if pub:
+        return {"basis": "context", "label": pub["label"], "unit": pub["unit"], "unit_price": None,
+                "name": "Public records (context only)", "region": None, "effective": None,
+                "note": "No record applies under the region policy.", "public": pub, "version": VERSION}
+    return None
+
+
+def source_text(ref: dict) -> str:
+    """The comparison source named in a finding: each applicable record (issuer, title, page, vendor, effective date,
+    state), or the demo reference with its own label."""
+    if ref.get("basis") != "public":
+        return f"{ref['name']}, {ref['region']}, effective {ref['effective']} ({ref['note']})"
+    seen, parts = set(), []
+    for r in ref["public"]["records"]:
+        if r["applicable"] and (r["source"], r["page"], r["vendor"]) not in seen:
+            seen.add((r["source"], r["page"], r["vendor"]))
+            parts.append(f"{r['issuer']}, {r['title']}, p. {r['page']} ({r['vendor']}), effective {r['effective']}, "
+                         f"{r['region']['state']}")
+    return "; ".join(parts) + f" [{VERSION}, {REGION_POLICY}; public records, not an approved pricing source]"

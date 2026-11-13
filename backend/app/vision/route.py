@@ -7,7 +7,9 @@ grouped:
 - text-layer pages go together up to a character budget (they need no image);
 - OCR / no-text pages go at most two per call, with their page images at 1280 px;
 - a table is requested only from pages that look like table rows (or policy clause pages), and not at all when the
-  text layer already parses into rows (vision/tables.py).
+  text layer already parses into rows (vision/tables.py);
+- photo pages (nearly all photos, little text: vision/figures.photo_page) are not read for fields at all: their
+  photos are analysed as photos, with the page's captions as context.
 Each call gets an output budget (num_predict) sized to what it asks for, so a runaway answer stops early.
 """
 from __future__ import annotations
@@ -18,6 +20,7 @@ from dataclasses import dataclass, field
 from app.config import settings
 from app.vision.document import DocContent
 from app.vision.document import Page as VPage
+from app.vision.figures import photo_page
 from app.vision.schemas import FIELDS, TABLES
 
 MAX_GROUP_CHARS = 9000  # text per call: ~3k tokens, leaves room for fields, a table and the answer in num_ctx 8192
@@ -101,6 +104,8 @@ def field_pages(doc: DocContent, doc_type: str) -> dict[str, list[tuple[float, i
         rx = re.compile(pat, re.I)
         scored = []
         for p in doc.pages:
+            if photo_page(p):
+                continue
             s = _hits(rx, p)
             if s and doc_type == "policy" and any(POLICY_HOME.search(l.text) for l in p.lines[:HEAD_LINES + 4]):
                 s += 6.0
@@ -136,6 +141,11 @@ def table_rows_on(p: VPage) -> int:
 
 
 def select_pages(doc: DocContent, doc_type: str) -> list[int]:
+    skip = {p.number for p in doc.pages if photo_page(p)}
+    return [x for x in _select_pages(doc, doc_type) if x not in skip]
+
+
+def _select_pages(doc: DocContent, doc_type: str) -> list[int]:
     n = len(doc.pages)
     nums = [p.number for p in doc.pages]
     if n <= SHORT_DOC:
@@ -179,7 +189,7 @@ def plan_calls(doc: DocContent, doc_type: str, pages: list[int], *, fields: list
     spec = [n for n, _ in FIELDS.get(doc_type, FIELDS["other"])]
     names = [n for n in spec if not fields or n in fields]
     by_no = {p.number: p for p in doc.pages}
-    chosen = [by_no[n] for n in pages if n in by_no]
+    chosen = [by_no[n] for n in pages if n in by_no and not photo_page(by_no[n])]
     has_table = want_table and doc_type in TABLES
 
     def img_page(p: VPage) -> bool:

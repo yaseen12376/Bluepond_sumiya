@@ -1,0 +1,79 @@
+{
+  "version": "PUB-2026-11",
+  "about": "Unit prices printed in public government records, for estimate rate checks (PRD 5.7 EST-04, AC-040). Each record cites the document, page and the words printed there. Prices are as printed: no unit is converted and nothing is derived. A record can raise a potential variance only under the region policy; every other record is shown as context. Not an approved pricing source (PRD 14.3).",
+  "region_policy": {
+    "id": "same_state_36m",
+    "text": "A record can flag a line only when its source covers the loss's state and took effect within 36 months of the loss date. Records from other states, or further from the loss date, are shown beside the line as context and never flag it."
+  },
+  "items": {
+    "air_mover": {"label": "Air mover, per unit per day", "unit": "EA-DAY", "match": "air mover"},
+    "dehumidifier_lgr": {"label": "Dehumidifier, refrigerant (LGR), per unit per day", "unit": "EA-DAY", "match": "dehumidifier", "exclude": "desiccant"},
+    "dumpster": {"label": "Dumpster, each", "unit": "EA", "match": "dumpster"}
+  },
+  "sources": [
+    {
+      "id": "ms_dfa_exhibit_c",
+      "short": "Mississippi DFA, Exhibit C",
+      "issuer": "Mississippi Department of Finance and Administration, Office of Personal Service Contract Review",
+      "title": "Emergency Repair and Remediation Services Preapproved Vendor List, Exhibit C: Compensation Rates",
+      "kind": "State contract rate schedule (preapproved vendors)",
+      "url": "https://www.dfa.ms.gov/sites/default/files/Personal%20Service%20Contract%20Review%20Home/Preapproved%20Vendor%20Information/Emergency%20Repair%20and%20Remediation/Emergency%20Repair%20Contract%20Exhibit%20C.pdf",
+      "effective": "2022-08-14",
+      "effective_note": "No date is printed on the exhibit: this is the file's own creation date (PDF metadata).",
+      "region": {"state": "MS", "area": "Statewide"},
+      "retrieved": "2026-11-13",
+      "sha256": "6196007784f40f315acea8074762639a6b972012fff6fa0be7d795c75474d97a",
+      "bytes": 696680,
+      "pages": 16,
+      "note": "Rates the listed vendors charge the State of Mississippi. Contract prices, not a market survey. Equipment rates exclude labor."
+    },
+    {
+      "id": "ia_elite_2026",
+      "short": "Iowa contract, Elite Restoration",
+      "issuer": "State of Iowa (contract document published on bidopportunities.iowa.gov)",
+      "title": "Elite Restoration Services of Iowa: Labor Rate Schedule and equipment rates",
+      "kind": "Vendor rate schedule filed with a State of Iowa contract",
+      "url": "https://bidopportunities.iowa.gov/Home/ShowContractDocument/e132f511-2c0b-41a6-a393-2988798774dd",
+      "effective": "2026-05-22",
+      "effective_note": "Printed on each page: \"Effective: May 22, 2026\".",
+      "region": {"state": "IA", "area": "Statewide (labor discounts in the Des Moines metro)"},
+      "retrieved": "2026-11-13",
+      "sha256": "fbd9afb4221203b6c5063789994c768cfbfe69caa6f7c4dc108461d054aba02b",
+      "bytes": 171080,
+      "pages": 9,
+      "note": "One vendor's rates under a State of Iowa contract. Contract prices, not a market survey."
+    }
+  ],
+  "records": [
+    {"item": "air_mover", "source": "ms_dfa_exhibit_c", "page": 3, "vendor": "Guarantee Restoration Services",
+     "printed": "Air Mover/Axial Fan", "unit_printed": "Each", "column": "Daily Rate", "price_printed": "$40.00",
+     "unit": "EA-DAY", "price": "40.00"},
+    {"item": "air_mover", "source": "ms_dfa_exhibit_c", "page": 3, "vendor": "Guarantee Restoration Services",
+     "printed": "Air Mover/Whistle Fan", "unit_printed": "Each", "column": "Daily Rate", "price_printed": "$30.00",
+     "unit": "EA-DAY", "price": "30.00"},
+    {"item": "dehumidifier_lgr", "source": "ms_dfa_exhibit_c", "page": 4, "vendor": "Guarantee Restoration Services",
+     "printed": "Dehumidifier, Large LGR - >130 AHAM PPD", "unit_printed": "Each", "column": "Daily Rate",
+     "price_printed": "$135.00", "unit": "EA-DAY", "price": "135.00"},
+    {"item": "dumpster", "source": "ms_dfa_exhibit_c", "page": 7, "vendor": "Guarantee Restoration Services",
+     "printed": "Dumpster (20 yard)", "unit_printed": "Each", "column": "Daily/Unit Rate", "price_printed": "$550.00",
+     "unit": "EA", "price": "550.00"},
+    {"item": "dumpster", "source": "ms_dfa_exhibit_c", "page": 7, "vendor": "Guarantee Restoration Services",
+     "printed": "Dumpster (30 yard)", "unit_printed": "Each", "column": "Daily/Unit Rate", "price_printed": "$700.00",
+     "unit": "EA", "price": "700.00"},
+    {"item": "air_mover", "source": "ms_dfa_exhibit_c", "page": 9, "vendor": "Service Master Restoration by One Call",
+     "printed": "Air Mover/Axial Fan", "unit_printed": "Each", "column": "Daily Rate", "price_printed": "$30.00",
+     "unit": "EA-DAY", "price": "30.00"},
+    {"item": "dehumidifier_lgr", "source": "ms_dfa_exhibit_c", "page": 10, "vendor": "Service Master Restoration by One Call",
+     "printed": "Dehumidifier, Large LGR - >130 AHAM PPD", "unit_printed": "Each", "column": "Daily Rate",
+     "price_printed": "$182.00", "unit": "EA-DAY", "price": "182.00"},
+    {"item": "air_mover", "source": "ia_elite_2026", "page": 4, "vendor": "Elite Restoration Services of Iowa",
+     "printed": "Air Mover", "unit_printed": "Day", "column": "Daily Rate", "price_printed": "$29.00",
+     "unit": "EA-DAY", "price": "29.00"},
+    {"item": "dehumidifier_lgr", "source": "ia_elite_2026", "page": 4, "vendor": "Elite Restoration Services of Iowa",
+     "printed": "Dehumidifier (Refrigerant) - X-Large 70-109 ppd", "unit_printed": "Day", "column": "Daily Rate",
+     "price_printed": "$125.00", "unit": "EA-DAY", "price": "125.00"},
+    {"item": "dehumidifier_lgr", "source": "ia_elite_2026", "page": 4, "vendor": "Elite Restoration Services of Iowa",
+     "printed": "Dehumidifier (Refrigerant) - XX-Large 110-159 ppd", "unit_printed": "Day", "column": "Daily Rate",
+     "price_printed": "$145.00", "unit": "EA-DAY", "price": "145.00"}
+  ]
+}

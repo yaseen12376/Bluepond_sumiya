@@ -11,7 +11,7 @@ Nothing leaves the machine. The models run in Ollama and the data in SQLite.
 
 ## Run it
 
-You need Windows, Python 3.11, Node 20+ and [Ollama](https://ollama.com) with `qwen3.5:4b`. `gemma4:12b` and `bge-m3` are optional.
+You need Windows, Python 3.11, Node 20+ and [Ollama](https://ollama.com) with `qwen3.5:4b` and `qwen3-vl:4b-instruct` (photos). `gemma4:12b` and `bge-m3` are optional.
 
 ```bash
 cd backend

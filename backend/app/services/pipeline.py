@@ -13,9 +13,10 @@ from app.config import settings
 from app.db import new_id
 from app.models import PACKET, AIOutput, Claim, Document, Job, Page
 from app.services import audit, intake, segments, storage
-from app.services.docs import pages_of
+from app.services.docs import children, pages_of
 from app.services.jobs import CLASSIFY_PRIORITY, HANDLERS, enqueue, handler, priority_for
 from app.vision import document as vdoc
+from app.vision import figures as vfig
 from app.vision import imagecheck
 from app.vision import profile as vprofile
 from app.vision.document import DocContent, Line
@@ -71,10 +72,12 @@ def ingest(db: Session, job: Job) -> None:
         doc.kind, "Reading pages")
     db.commit()
     extra: dict = {}
+    pdf = src if doc.kind == "pdf" else None  # the PDF the pages come from (photos are cut from it)
     if doc.kind in intake.COPY_KINDS:  # the reading copy is what the viewer shows and citations point at
         copy, copy_rel, info, extra = intake.reading_copy(doc)
         doc.meta = {**info, "copy": copy_rel}
         content = vdoc.load_pdf(copy)
+        pdf = copy
     else:
         content = vdoc.load_pdf(src) if doc.kind == "pdf" else vdoc.load_image(src, ocr=True)
     db.query(Page).filter(Page.document_id == doc.id).delete()
@@ -90,16 +93,18 @@ def ingest(db: Session, job: Job) -> None:
         data = src.read_bytes()
         meta, qual, ph = imagecheck.metadata(data), imagecheck.quality(data), imagecheck.phash(data)
         claim = db.get(Claim, doc.claim_id)
-        others = {f"{d.filename} ({d.claim_id})": d.meta["phash"] for d in
-                  db.scalars(select(Document).where(Document.kind == "image", Document.id != doc.id))
-                  if d.meta and d.meta.get("phash")}
-        doc.meta = {"exif": meta, "quality": qual, "phash": ph,
-                    "signals": imagecheck.signals(meta, qual, claim.loss_date, None, others, ph)}
+        doc.meta = {"exif": meta, "quality": qual, "phash": ph, "signals": _image_signals(db, doc, claim, meta, qual, ph)}
     job.message = f"{doc.page_count} page(s) via {'OCR' if doc.ocr_used else 'text layer'}"
     after = {"pages": doc.page_count, "ocr": doc.ocr_used, "image_pages_ocr": image_ocr}
+    figs = intake.file_figures(db, doc, pdf, content) if pdf is not None else None
+    if figs and (figs["photos"] or figs["documents"]):
+        doc.meta = {**(doc.meta or {}), "figures": figs}
+        after["figures"] = figs
     if doc.kind in intake.COPY_KINDS:
         job.message = f"{doc.page_count} page(s) in the reading copy"
         after["reading_copy"] = doc.kind
+    if figs and figs["photos"]:
+        job.message += f"; {figs['photos']} photo(s) found on its pages"
     if doc.kind == "email":
         filed = intake.file_attachments(db, doc, extra["parsed"])
         doc.meta = {**doc.meta, "email": {**doc.meta["email"], **filed}}
@@ -111,7 +116,50 @@ def ingest(db: Session, job: Job) -> None:
         job.message = f"Statement of values: {r['locations']} location rows read by rules"
         enqueue(db, "crosscheck", doc.claim_id, message="Waiting for rule checks")
         return
+    if (doc.source or {}).get("channel") == "figure":
+        _figure_typed(db, doc)
+        return
     enqueue_classify(db, doc, content)
+
+
+def _image_signals(db: Session, doc: Document, claim: Claim, meta: dict, qual: dict, ph: str | None) -> list[dict]:
+    """Authenticity and quality signals (review signals, never accusations). A photo printed in a file of this claim
+    that is also in another file or upload of the claim is expected (the same photo in the report and the estimate):
+    that is an info note. A near-identical photo anywhere else stays a review signal."""
+    figure = (doc.source or {}).get("channel") == "figure"
+    others, same = {}, {}
+    for d in db.scalars(select(Document).where(Document.kind == "image", Document.id != doc.id)):
+        if not (d.meta and d.meta.get("phash")):
+            continue
+        label = f"{d.filename} ({d.claim_id})"
+        if d.claim_id == doc.claim_id and (figure or (d.source or {}).get("channel") == "figure"):
+            same[label] = d.meta["phash"]
+        else:
+            others[label] = d.meta["phash"]
+    out = imagecheck.signals(meta, qual, claim.loss_date, None, others, ph)
+    if figure:
+        out = [{**s, "message": "Cut from a page of a file: the photo's own camera details (date, place) are not "
+                                "kept in the file."} if s["code"] == "no_metadata" else s for s in out]
+    if ph:
+        out += [{"code": "same_photo", "severity": "info", "message": f"The same photo as {label}."}
+                for label, h in same.items() if imagecheck.hamming(ph, h) <= 6]
+    return out
+
+
+def _figure_typed(db: Session, doc: Document) -> None:
+    """A photo cut from a page of a file (intake.file_figures) is a photo by rule: no classifier call."""
+    s = doc.source or {}
+    rule = s.get("version") or vfig.VERSION
+    doc.doc_type, doc.doc_type_confidence = "photo", 0.95
+    db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key="intake", document_id=doc.id,
+                    output_type="classification", key="doc_type",
+                    content={"doc_type": "photo", "title": None, "how": "figure", "image": True,
+                             "reason": f"A photo printed on page {s.get('page')} of the file it came in"},
+                    source_refs=[{"document_id": s.get("parent_id"), "page": s.get("page"), "bbox": s.get("bbox")}],
+                    confidence=0.95, model_metadata={"provider": "rules", "rule": rule}, needs_review=False))
+    audit.record(db, "document.classified", claim_id=doc.claim_id, entity="document", entity_id=doc.id,
+                 after={"doc_type": "photo", "confidence": 0.95, "how": "figure"}, actor=rule)
+    route(db, doc)
 
 
 def enqueue_classify(db: Session, doc: Document, content: DocContent | None = None) -> Job:
@@ -235,11 +283,17 @@ def route(db: Session, doc: Document) -> None:
         # a statement of values the rules found is read again by the rules, not by a model
         enqueue(db, "ingest", doc.claim_id, doc.id, message="Reading the statement of values again", priority=3)
         return
-    if t == "photo":
+    if t == "photo" and doc.kind != "image":
+        # a file of photos (a PDF, or a Word file's reading copy): each photo on its pages was filed as a photo of its
+        # own at ingest and is analysed on its own; the file's bytes are not one image
+        n = ((doc.meta or {}).get("figures") or {}).get("photos", 0)
+        doc.status = "processed"
+        doc.status_detail = f"{n} photo(s) on its pages are analysed one by one" if n else "No photos found on its pages"
+    elif t == "photo":
         enqueue(db, "photo", doc.claim_id, doc.id, model=settings.model_photo, payload={"setup": "vision"},
                 priority=priority_for("photo"), message="Waiting for photo analysis")
-    elif t in FIELDS:
-        scans = any(p.source in ("ocr", "none") for p in pages_of(db, doc))
+    elif t in FIELDS:  # photo pages are not read for fields (route.select_pages), so they do not call for the vision model
+        scans = any(p.source in ("ocr", "none") and not vfig.photo_page(p) for p in content_for(db, doc).pages)
         enqueue(db, "extract", doc.claim_id, doc.id, model=settings.model_vision if scans else settings.model_text,
                 payload={"setup": "vision" if scans else "text"}, priority=priority_for(t), message="Waiting for extraction")
     else:
@@ -351,22 +405,61 @@ def photo_job(db: Session, job: Job) -> None:
         job.message = "Skipped: the document is no longer active"
         return
     data = storage.abs_path(doc.storage_path).read_bytes()
+    ctx = photo_context(db, doc)
     db.commit()
-    r = analyze_photo(data, job.model)
+    r = analyze_photo(data, job.model, context=ctx)
     doc = db.get(Document, job.document_id)
     _supersede(db, doc.id, ("image_observation",))
     obs = r["observations"]
     conf = round(sum(o["confidence"] for o in obs) / len(obs), 3) if obs else None
     db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key="adjuster", document_id=doc.id,
                     output_type="image_observation", key="photo", content={k: v for k, v in r.items() if k != "meta"},
-                    source_refs=[{"document_id": doc.id, "page": 1, "bbox": o["bbox"], "observation": i}
-                                 for i, o in enumerate(obs) if o["bbox"]],
+                    source_refs=photo_refs(doc, obs),
                     confidence=conf, model_metadata=_meta(r["meta"]), needs_review=r["review"]))
     doc.status = "needs_review" if r["review"] else "processed"
-    job.message = f"{len(obs)} damage observation(s)"
+    job.message = f"{len(obs)} damage observation(s)" + ("; the caption does not match what is visible"
+                                                       if r["caption_match"] in ("no", "partly") else "")
     audit.record(db, "photo.analyzed", claim_id=doc.claim_id, entity="document", entity_id=doc.id,
-                 after={"observations": len(obs), "guardrail_flags": len(r["guardrail_flags"])}, actor=r["meta"]["model"])
+                 after={"observations": len(obs), "guardrail_flags": len(r["guardrail_flags"]),
+                        "caption_match": r["caption_match"]}, actor=r["meta"]["model"])
     enqueue(db, "crosscheck", doc.claim_id, message="Waiting for rule checks")
+
+
+def photo_context(db: Session, doc: Document) -> dict:
+    """What the photo analysis is told about where a photo sits (tasks/photo.py, photo-v3): only the file's own words
+    (caption, lines printed above it) and its place, never the claim's reported loss, cause or coverage."""
+    s = doc.source or {}
+    if s.get("channel") != "figure":
+        return {"where": "upload", "filename": doc.filename}
+    parent = db.get(Document, s.get("parent_id"))
+    page = s.get("page") or 1
+    holder = parent
+    if parent is not None:  # a split file: the part that holds the page says what the document is
+        holder = next((k for k in children(db, parent) if k.is_segment and k.status != "retired"
+                       and k.page_from <= page <= (k.page_to or k.page_from)), parent)
+    t = holder.effective_type if holder is not None else None
+    return {"where": "figure", "doc_type": None if t in (None, PACKET, "photo") else t,  # "photo": a file of photos says nothing more
+            "filename": parent.filename if parent is not None else None, "page": page, "k": s.get("k"),
+            "of": s.get("of") or 1, "caption": s.get("caption") or "", "nearby": s.get("nearby") or []}
+
+
+def photo_refs(doc: Document, obs: list[dict]) -> list[dict]:
+    """Each observation's box on the photo; for a photo printed in a file, also the same box on that file's page."""
+    refs = [{"document_id": doc.id, "page": 1, "bbox": o["bbox"], "observation": i} for i, o in enumerate(obs) if o["bbox"]]
+    s = doc.source or {}
+    fb = s.get("bbox")
+    if s.get("channel") != "figure" or not fb:
+        return refs
+    w, h = fb[2] - fb[0], fb[3] - fb[1]
+    for i, o in enumerate(obs):
+        b = o["bbox"]
+        box = [round(fb[0] + b[0] * w, 4), round(fb[1] + b[1] * h, 4), round(fb[0] + b[2] * w, 4), round(fb[1] + b[3] * h, 4)] \
+            if b else fb
+        refs.append({"document_id": s.get("parent_id"), "page": s.get("page"), "bbox": box, "observation": i,
+                     "via": "figure"})
+    if not obs:
+        refs.append({"document_id": s.get("parent_id"), "page": s.get("page"), "bbox": fb, "via": "figure"})
+    return refs
 
 
 @handler("crosscheck")
