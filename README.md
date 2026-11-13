@@ -122,6 +122,15 @@ Each stage ends with **Complete & proceed**. Open non-blocking flags do not stop
 - Photo analysis describes visible damage only. Authenticity checks are review signals, never fraud findings.
 - Potential leakage counts as savings only after a reviewer confirms it.
 
+## Open source and data
+
+- **What it is built from:** open-source packages and open-weight models that all run on this machine.
+- **Real data in the repository:** only eight openly licensed photos from Wikimedia Commons.
+- **Made up:** the demo claim, its documents and its people.
+- **Never committed:** real claim files.
+
+Every source, version and license is in [`OPEN_SOURCE.md`](OPEN_SOURCE.md).
+
 ## Development
 
 | Task | Command (from `backend/`) |

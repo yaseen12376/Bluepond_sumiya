@@ -18,6 +18,20 @@
       "port": 8000
     },
     {
+      "name": "claims-ui",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\frontend\\node_modules\\vite\\bin\\vite.js",
+        "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\frontend",
+        "--port",
+        "5173",
+        "--strictPort",
+        "--host",
+        "127.0.0.1"
+      ],
+      "port": 5173
+    },
+    {
       "name": "claims-sandbox",
       "runtimeExecutable": "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\backend\\.venv\\Scripts\\python.exe",
       "runtimeArgs": [
@@ -109,5 +123,6 @@
       "port": 5180,
       "url": "http://127.0.0.1:5180"
     }
-  ]
+  ],
+  "autoVerify": false
 }

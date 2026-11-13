@@ -703,3 +703,36 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
   - commit and push Phase 4;
   - restart or deploy :8000, backing up `app.db` first;
   - the CLM-90008 replay and comparison.
+
+**19. 13 Nov: preview config, open-source notice, and `main` holding every branch except the Vercel demo** (worktree `infallible-nobel-411697`; entry 18 exists only on `vercl_demo`).
+- **The worktree had been half-deleted by the app's clean-up.**
+  - Its `.git` file, `.claude/` and `backend/app/` were gone, and git no longer listed it.
+  - It was re-registered on `claude/infallible-nobel-411697`, and its tracked files were restored from `main`.
+  - Its ignored data was left in place, and it holds the real sample claim:
+    - `backend/data/`, the old :8010 database;
+    - `backend/storage/`, 900 files;
+    - `samples/real/`, 3 real files.
+- **`.claude/launch.json`:**
+  - Added `claims-ui`, the Vite dev server on :5173, which proxies to :8000.
+  - Added `"autoVerify": false`, the same line `vercl_demo` has. The other servers are unchanged.
+- **Preview:** `claims-app` (:8000) was started from the main checkout, which is on `vercl_demo`.
+  - Health is ok, with qwen3.5:4b as the model. The server log shows no errors.
+  - No jobs are queued: 88 are done and 1 failed.
+- **`OPEN_SOURCE.md` (new, linked from `README.md`):**
+  - Every Python and npm package, model, OCR model and outside tool, with its version, license and source.
+  - Which data is real (8 Wikimedia Commons photos), made up (the demo claim and its documents) or confidential (the PRD, the UI references and real claim files).
+  - PyMuPDF's AGPL-3.0 is flagged for a decision before any client deployment.
+- **`backend/requirements.txt`:** added `openpyxl`, `psutil` and `pywin32` (Windows only). The app imports all three, but a fresh venv would not have them.
+- **Merge:**
+  - Every branch except `vercl_demo` was already in `main`: `build-1-workbench` and the three `claude/*` branches. `main` now also has this entry's commit.
+  - `vercl_demo` stays apart at the user's request. It holds the hosted demo and the dashboard chip fix `0b6556d`.
+  - Pushing `main` to origin waits for the user's OK.
+- **Not merged, left as they are:** uncommitted work in two other worktrees.
+  - `gpu-speed-accuracy-00b7d3`: `backend/app/services/gpu.py`, a 504-line GPU guard that can close listed apps to free VRAM. Nothing imports it yet.
+  - `photos-fnol-insights-aa1afd`: a `--mode wtb` proxy in `frontend/vite.config.ts`, for a :8011 server that no longer exists.
+- **Checked on `vercl_demo`:**
+  - The bundle holds only the 7 seeded claims, CLM-78399 to CLM-78488.
+  - All 8 of its password hashes are the `!` placeholder.
+- **Tests:**
+  - 70 tests pass, and ruff is clean.
+  - No code or TypeScript changed, so tsc and the graph update were not run.
