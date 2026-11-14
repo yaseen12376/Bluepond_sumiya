@@ -966,3 +966,60 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
 - **Branches:**
   - The three files are identical on `vercl_demo`, which the :8000 server runs, so the fix applies there unchanged.
   - :8000 serves `backend/static`, so it shows the fix only after `npm run build` in that checkout. A browser reload is enough; no server restart is needed.
+
+**18B. 11–14 Nov: photos in PDFs tied to the adjuster's photo references, a likely FNOL to confirm, grouped AI Insights with a Bottom line, and fewer false estimate and invoice flags** (Session B of the 11 Nov two-session plan; worktree `photos-fnol-insights-aa1afd`, branch `claude/photos-fnol-insights-aa1afd`, on top of `main` at `8708e7e`. Numbered 18B as its brief asked; in time it comes after 23. B3 was finished and B4 built by the other account on `claude/b-finish`, which this branch fast-forwarded to, then completed.)
+
+- **B1, photos inside PDFs** (finding them is entry 20's `vision/figures.py`; this adds the links):
+  - **Photo references:** an adjuster's "see photo 12" is matched to the caption of a photo cut from a PDF (`rules/adjuster.py`, `tests/test_photo_refs.py`).
+  - **Viewer:** a cut photo's Document panel says "From PDF p. N" with a link to the page it came from (`DocumentView.tsx`).
+  - **Uploaded photos skip the classifier** (`photo-check-v1`, `vision/tasks/classify.photo_check`): an image with fewer than 25 confident OCR words (conf ≥ 0.75) that does not look like paper with 5 or more words is typed photo by rule, as a cut photo is. It goes straight to photo analysis, with a classification output (`how: photo_check`) and an audit event. Photographed and scanned documents still go to the model.
+- **B2, FNOL detection** (`vision/fnol.py`, `rules/initial.fnol_candidate`):
+  - A rules scorer reads page wording (title, loss-notice fields, reporting lines) and finds where a first notice starts and ends, also inside packets and emails.
+  - **Classification (classify-v3)** runs the scorer first. A STRONG score is the type even when the model answers otherwise, and the disagreement goes to review. A LIKELY score is the keyword prior.
+  - **Likely FNOL:** when no document is typed FNOL, the best LIKELY candidate shows on Initial Review with its pages, reason and cue chips. **Confirm as FNOL** stores a type correction and an audit event; **Not the FNOL** stores a `not_fnol` decision. Nothing changes without a person.
+  - **Fixtures** (`seed.generate_docs` → `seed/out/FNOL`, `scripts/fnol_fixtures.py`): 4 forms an FNOL takes, 4 look-alikes. 4/4 found and 0/4 false, with the model and with the scorer alone.
+  - **Known miss, not fixed:** on :8011 the look-alike `neg_cover_letter.pdf` ("Re: Claim … – Repair estimate", "Dear Ms. Ortiz") was typed estimate at 0.95 with no review; its answer key says correspondence. `title_prior` tries `\bestimate\b` before the "Dear"/"Re:" letter rule, and the model agreed. A likely fix is to leave a "Re:"/"Subject:" line out of the other title rules. It needs the 12-document and long-set evals re-run.
+- **B3, AI Insights** (`services/insights.py`; `GET /api/claims/{id}/insights` and `/insights/summary`):
+  - One card per stage and rule family, with the item count and the money at stake (Decimal, summed on the server). Ranked blocker > high > medium > info, then by amount. The drawer shows the top 5–8, then "N more".
+  - Each card: a headline of at most 12 words, one evidence line, one next step and source links. The badge counts cards. Notes such as "not a saving until a reviewer confirms it" are listed once, under the cards.
+  - **Bottom line:** 2–3 sentences by `qwen3.5:4b` (MODEL_FAST) from the cards' facts only, run as a `bottom_line` GPU job only while the drawer is open, one job at a time per claim. One answer per facts hash, stored in `ai_outputs` as a summary.
+    - **Priority 3** (`4d022b2`; it was 8): ahead of photo analysis by more than the GPU lane's affinity window of 2, behind classification and the FNOL. At 8 it waited behind every photo job, which on CLM-90009 would be about an hour. A numbers check (amounts, counts, dates, numbers written as words, magnitude words) and banned claims (fraud, savings) keep the templated text when the answer fails; the failed answer stays on record.
+- **B4, fewer false flags** (`rules/estimate.py`, `rules/financial.py`, `rules/semantic.py`):
+  - **EST.duplicate within a room:** the rows' room cell, else sections from the page text (a column header printed again mid-page, or an all-caps heading row; page furniture ignored). Two lines that each name a building part the other does not ("paint walls", "paint ceiling") are different work.
+  - **Scope matching tiers:** damage id, then description, then words, then meaning (bge-m3 on the CPU only, `num_gpu 0`, cosine ≥ 0.80, vectors cached in `embeddings`). The meaning tier is skipped when another process holds the GPU lock, Ollama is down, a copy of bge-m3 is on the GPU, more than 1 other model is loaded or RAM is short. A match by meaning only clears a scope flag; it never feeds the quantity or price checks.
+  - **FIN.out_of_scope:** one finding per invoice, its charges listed inside.
+  - **Fix:** the `embeddings` table is made on the rule run's own connection; a second connection waited on the run's open write until SQLite gave up ("database is locked").
+- **Real claim CLM-90009** (counts only; rules re-run on a copy of the main database, `backend/data/real/`, git-ignored):
+
+  | Rule | Before | After |
+  |---|---|---|
+  | Open findings | 1331 | **332** |
+  | FIN.out_of_scope | 801 | **1** (801 charges inside) |
+  | EST.duplicate | 272 | **73** (104 with sections alone) |
+  | EST.out_of_scope | 209 | 209 |
+  | FIN.price · FIN.quantity · FIN.payment_unverified | 31 · 5 · 2 | 31 · 5 · 2 |
+  | Every other rule | 1 each | 1 each |
+
+  - **Likely FNOL:** yes, pages 1–4 of a document typed otherwise (level likely, score 3.5). No document is typed FNOL.
+  - **Insights:** 8 cards shown of 14 groups (332 items).
+  - **Why meaning matched nothing:** the 212 estimate lines that no damage item (63 in the inventory) matches by words all score under 0.65 against every item. Of the 801 invoice charges not in the estimate, 25 score 0.75–0.80 and none 0.80 or more. The demo's planted out-of-scope lines score 0.548 (D4) and 0.615 (signage).
+  - **EST.out_of_scope stays at 209:** most of the estimate does not match the adjuster's 63 items in words or meaning.
+  - **Photos printed in its PDFs** (read with `vision/figures.py` from the main storage, read-only, no model calls, 809 s at idle CPU priority):
+    - 14 PDFs with 742 pages; 1 more PDF is not in storage.
+    - 478 photos on 229 pages, 464 of them captioned; 67 photographed documents.
+    - **Kept:** at FIGURES_MAX = 60 per file, 158 would be filed and 320 not. All 320 come from one report with 380 photos; the other files hold 34, 29, 29 and six with 1.
+    - **Analysed:** none in this run. The database copy predates figure filing, and the GPU was busy.
+- **Gates:**
+  - pytest 140 passed, 2 skipped; ruff F,E9 and tsc clean.
+  - 12-document eval: classification 1.0, fields 0.987, cells 0.9955 (unchanged); extraction 348 s against 360 s.
+  - Long set: 27/27 parts, 26 exact (unchanged). FNOL fixtures 4/4 with no false FNOL.
+  - Planted leakage exact: $5,000 + $3,500 + $2,000 + $2,000.
+  - **Demo CLM-78452 on :8011:** seeded fresh and processed by the local models (qwen3.5:4b; qwen3-vl:4b-instruct for photos), then the reviewer decisions of `scripts/sandbox_demo_prep.py` (a copy that allows 8011). Live net **$122,960.00**, no issues.
+  - **UI** (previews on 127.0.0.1:5181 → :8011, synthetic claims only): the Likely FNOL card (Initial Review), the "From PDF p. 1" label (document viewer) and the AI Insights drawer, at 1440 and 375 px. No sideways scroll and no failed requests. At 375 px the drawer's subtitle was cut off; it now wraps (`7834954`). The motion follows section 10's Carbon motion guide and Emil Kowalski's animation tips: short ease-out entrances, severity bars that grow in, a live dot only while the Bottom line is being written.
+- **Running it:** the `wtb-api` (127.0.0.1:8011, this worktree's own `backend/data/app.db`) and `wtb-ui` (:5181, `vite --mode wtb`) launch entries. `.claude/launch.json` is skip-worktree here: never commit it.
+- **Open for the user:**
+  - **Photo analysis cap:** FIGURES_MAX = 60 per file means 158 photo jobs for CLM-90009 (about an hour of GPU). The alternative is 40 per claim, with the rest analysed on request.
+  - **Scope threshold:** 0.80 kept. At 0.75, 25 more invoice charges would clear on CLM-90009, but their precision cannot be checked without reading the lines.
+  - **Cover letters typed estimate:** the miss above (title rules).
+  - **Leftovers:** the `b-finish` worktree still holds 3 uncommitted edits, now committed here in finished form. `claude/a-finish` and `claude/a-accuracy` are Session A's.
+  - **Numbering:** this entry is numbered 18B, as its brief asked.
