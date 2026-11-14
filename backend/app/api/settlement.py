@@ -156,7 +156,8 @@ def financials_view(claim_id: str, db: Session = Depends(get_db), user: User = D
     b = fin_rules.build(db, c)
     fs = {f.id: f for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == "financials")
                                          .order_by(Finding.created_at))}
-    flags = _join(b["flags"], fs, lambda f: finding_id(claim_id, f"FIN.{f['category']}", f"{f['document_id']}:{f['row'] or 0}:{f['category']}"))
+    # the charges of one invoice that are not in the estimate share one finding (fin_rules.finding_key)
+    flags = _join(b["flags"], fs, lambda f: finding_id(claim_id, f"FIN.{f['category']}", fin_rules.finding_key(f)))
     per_doc: dict[str, list[dict]] = {}
     for f in flags:
         per_doc.setdefault(f["document_id"], []).append(f)

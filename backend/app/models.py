@@ -298,3 +298,19 @@ class Approval(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
     amount: Mapped[Decimal | None] = mapped_column(Money)  # amount approved at this level
     authority_rule: Mapped[str | None] = mapped_column(String(240))  # routing / authority rule applied
+
+
+# ---------------------------------------------------------------- matching by meaning (B4, 14 Nov 2026)
+from sqlalchemy import LargeBinary  # noqa: E402  (appended with the table below)
+
+
+class Embedding(Base):
+    """A text's vector for matching by meaning (services/rules/semantic.py), one per (model, text). Only a hash of the
+    text is kept, never the text itself. The rule run fills it; the screens read it, so they give the rule run's answer
+    without calling a model."""
+    __tablename__ = "embeddings"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha1 of the model name and the cleaned text
+    model: Mapped[str] = mapped_column(String(60))
+    dim: Mapped[int] = mapped_column(Integer)
+    vector: Mapped[bytes] = mapped_column(LargeBinary)  # float32, unit length
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
