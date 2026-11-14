@@ -3,7 +3,15 @@ confidence (signals, fit, threshold) and the OCR word re-read. Everything is bui
 or generated fixture is needed (the PDFs some tests draw are made here)."""
 from __future__ import annotations
 
-from app.vision import kv
+import io
+from types import SimpleNamespace
+
+import fitz
+import numpy as np
+from PIL import Image, ImageFilter
+
+from app.vision import confidence as cf
+from app.vision import document, kv, ocr_reread, reread
 from app.vision import labels as lab
 from app.vision.document import DocContent, Line, Page
 
@@ -108,3 +116,209 @@ def test_second_reader_on_ocr_words_uses_their_positions():
     got = kv.read(doc(p), "fnol")
     assert got["date_of_loss"].value == "2026-03-05" and got["date_of_loss"].how == "below"
     assert got["policy_number"].value == "PN-456721" and got["policy_number"].value_box[0] == 0.55
+
+
+# ---------------------------------------------------------------- signals
+def _field(value, lines, status="verified", kind=None, conf="high", match=1.0):
+    return {"value": value, "raw_value": None, "kind": kind, "model_lines": lines, "model_confidence": conf,
+            "check": {"status": status, "match": match, "lines": lines, "refs": [], "ocr_conf": None}}
+
+
+def test_signals_name_the_second_reader_checks_and_other_documents():
+    d = doc(page(1, ["ESTIMATE", "Replacement cost value (RCV) | $171,488.00", "Less depreciation | ($15,270.00)",
+                     "Actual cash value (ACV) | $156,218.00"]))
+    fields = {"rcv": _field("171488.00", ["p1:L2"]), "depreciation": _field("15270.00", ["p1:L3"]),
+              "acv": _field("165218.00", ["p1:L4"], status="unverified", match=0.6)}
+    ctx = cf.context(d, "estimate", fields)
+    s = cf.field_signals("rcv", fields["rcv"], d, "estimate", ctx)
+    assert s["ground_verified"] == 1 and s["kv_agree"] == 1 and s["kv_disagree"] == 0
+    assert s["check_bad"] == 1 and "is not the ACV" in s["check_note"]  # 171,488 - 15,270 != 165,218
+    a = cf.field_signals("acv", fields["acv"], d, "estimate", ctx)
+    assert a["kv_disagree"] == 1 and a["kv_raw"] == "$156,218.00" and a["ground_verified"] == 0
+    assert a["ocr"] == 0 and a["ocr_doubt"] == 0 and a["blur"] == 0  # a text layer: no OCR signals
+    # the same date of loss in another document of the claim agrees; a verified different one disagrees
+    fn = doc(page(1, ["Date of loss | 03/05/2026"]))
+    f = {"date_of_loss": _field("2026-03-05", ["p1:L1"])}
+    ok = cf.field_signals("date_of_loss", f["date_of_loss"], fn, "fnol",
+                          cf.context(fn, "fnol", f, peers={"date_of_loss": [("2026-03-05", True, "policy")]}))
+    bad = cf.field_signals("date_of_loss", f["date_of_loss"], fn, "fnol",
+                           cf.context(fn, "fnol", f, peers={"date_of_loss": [("2026-03-06", True, "policy")]}))
+    assert ok["xdoc_agree"] == 1 and bad["xdoc_disagree"] == 1 and bad["xdoc_peer"] == "2026-03-06"
+    assert cf.format_ok("contact_phone", "phone", "555-0148") is False
+    assert cf.format_ok("date_of_loss", "date", "2026-03-05") and not cf.format_ok("date_of_loss", "date", "1890-01-01")
+
+
+def test_ocr_signals_take_the_lowest_score_of_the_value_words():
+    meta = {"words": [[0, 0.08, 0.30, "Policy number", 0.99], [0, 0.40, 0.60, "PN-456721", 0.71],
+                      [0, 0.70, 0.90, "Page 1", 0.55]], "words_v": 1}
+    p = page(1, ["Policy number | PN-456721 | Page 1"], source="ocr", meta=meta)
+    d = doc(p)
+    f = _field("PN-456721", ["p1:L1"], kind="id")
+    s = cf.field_signals("policy_number", f, d, "fnol", cf.context(d, "fnol", {"policy_number": f}))
+    assert s["ocr"] == 1 and s["ocr_min"] == 0.71 and s["ocr_words"] == ["PN-456721"]  # not the footer's 0.55
+    assert abs(s["ocr_doubt"] - 0.29) < 1e-9
+    assert cf.quality_blur(7000) == 0 and cf.quality_blur(50) == 1 and 0 < cf.quality_blur(600) < 1
+    assert cf.quality_low_contrast(0.6) == 0 and cf.quality_low_contrast(0.05) == 1
+
+
+def test_page_quality_tells_a_sharp_page_from_a_blurred_one():
+    pdf = fitz.open()
+    pg = pdf.new_page(width=612, height=792)
+    for i in range(30):
+        pg.insert_text((50, 60 + 22 * i), f"Line {i}: Replacement cost value $171,488.00 dated 03/05/2026", fontsize=10)
+    pix = pg.get_pixmap(dpi=150)
+    sharp_png = pix.tobytes("png")
+    img = Image.open(io.BytesIO(sharp_png)).convert("L")
+    buf = io.BytesIO()
+    img.filter(ImageFilter.GaussianBlur(1.6)).save(buf, "PNG")
+    sharp = cf.page_quality(Page(1, pix.width, pix.height, sharp_png, "ocr", []))
+    blurred = cf.page_quality(Page(1, pix.width, pix.height, buf.getvalue(), "ocr", []))
+    assert sharp["sharpness"] > 5 * blurred["sharpness"]
+    assert cf.quality_blur(blurred["sharpness"]) > cf.quality_blur(sharp["sharpness"])
+
+
+# ---------------------------------------------------------------- calibration
+def _examples(n_ok=300, seed=0):
+    rng = np.random.default_rng(seed)
+    out = []
+    for i in range(n_ok + 40):
+        wrong = i >= n_ok
+        x = {n: 0.0 for n in cf.NAMES}
+        x["ground_verified"] = 1.0 if (not wrong or rng.random() < 0.5) else 0.0
+        x["ground_match"] = x["ground_verified"]
+        x["kv_agree"] = 1.0 if (not wrong and rng.random() < 0.7) else 0.0
+        x["kv_disagree"] = 1.0 if (wrong and rng.random() < 0.6) else 0.0
+        x["ocr"] = 1.0 if rng.random() < 0.4 else 0.0
+        x["ocr_doubt"] = x["ocr"] * (rng.uniform(0.2, 0.5) if wrong else rng.uniform(0.0, 0.08))
+        x["model_doubt"] = 1.0 if rng.random() < 0.03 else 0.0  # the model's rating carries nothing here
+        x["xdoc_agree"] = 1.0 if (wrong and rng.random() < 0.3) else 0.0  # pulls the wrong way: must stay at 0
+        out.append(cf.Example(x=x, y=0 if wrong else 1, group=f"g{i % 12}", field="f", kind="money",
+                              status="verified" if x["ground_verified"] else "unverified", key=f"k{i}", set="s"))
+    return out
+
+
+def test_fit_respects_signs_and_learns_the_disagreement():
+    ex = _examples()
+    X = np.array([[e.x[n] for n in cf.NAMES] for e in ex])
+    y = np.array([e.y for e in ex], dtype=float)
+    w, b = cf.fit(X, y, cf.SIGNS, l2=1.0)
+    W = dict(zip(cf.NAMES, w))
+    assert W["kv_disagree"] < -1 and W["ocr_doubt"] < 0 and W["kv_agree"] > 0 and W["ground_verified"] > 0
+    assert W["xdoc_agree"] == 0  # its data says "agreement means wrong": the sign constraint holds it at 0
+    assert all(s * v >= -1e-9 for s, v in zip(cf.SIGNS, w))
+    assert W["reread_agree"] == 0 and W["blur"] == 0  # constant features get no weight
+
+
+def test_threshold_is_the_lowest_with_the_target_precision():
+    p = np.array([0.99, 0.98, 0.97, 0.96, 0.95, 0.94, 0.5, 0.4])
+    y = np.array([1, 1, 1, 0, 1, 1, 0, 1], dtype=float)
+    # p >= 0.97: 3/3; p >= 0.96: 3/4; p >= 0.94: 5/6 -> only 0.97 and above reach precision 1.0
+    assert cf.pick_threshold(p, y, target=0.99, min_n=1) == 0.97
+    assert cf.pick_threshold(p, y, target=0.8, min_n=1) == 0.94
+    assert cf.pick_threshold(p, y, target=0.99, min_n=5) == 1.01  # not enough values above any threshold
+    assert cf.wilson_low(99, 100) < 0.99 < 1 and cf.ece(np.array([0.9, 0.9]), np.array([1.0, 1.0])) == 0.1
+
+
+def test_calibrate_reports_held_out_precision_and_explains_failures():
+    rep = cf.calibrate(_examples(), target=0.99, l2=1.0)
+    h = rep["held_out"]
+    assert rep["examples"] == 340 and rep["errors"] == 40 and rep["groups"] == 12
+    assert h["precision"] is None or h["precision"] >= 0.99
+    assert 0 < h["coverage"] < 1 and h["ece"] < 0.1 and h["auc"] > 0.9
+    assert rep["today"]["precision"] < h["precision"]  # grounding alone verifies some wrong values
+    model = cf.Model(names=cf.NAMES, w=np.array([rep["weights"][n] for n in cf.NAMES]), b=rep["bias"],
+                     threshold=rep["threshold"])
+    sig = {"status": "verified", "kind": "money", "kv_raw": "$156,218.00", **{n: 0.0 for n in cf.NAMES},
+           "ground_verified": 1.0, "ground_match": 1.0, "kv_disagree": 1.0}
+    out = cf.score(sig, model)
+    assert not out["verified"] and out["failed"][0] == "The value printed after its label reads “$156,218.00”"
+    ok = cf.score({**sig, "kv_disagree": 0.0, "kv_agree": 1.0}, model)
+    assert ok["verified"] and ok["failed"] == [] and ok["x"]["kv_agree"] == 1.0
+
+
+def test_corrections_become_examples_without_text():
+    ex = cf.examples_from_corrections([{"x": {"kv_disagree": 1, "ground_verified": 1}, "correct": False, "group": "CLM-1",
+                                        "field": "acv"}])
+    assert ex[0].y == 0 and ex[0].x["kv_disagree"] == 1.0 and ex[0].x["ocr"] == 0.0 and ex[0].group == "CLM-1"
+
+
+# ---------------------------------------------------------------- targeted re-read
+def _pdf(tmp_path, rows: list[str]):
+    pdf = fitz.open()
+    pg = pdf.new_page(width=612, height=792)
+    for i, t in enumerate(rows):
+        pg.insert_text((50, 80 + 24 * i), t, fontsize=10)
+    path = tmp_path / "doc.pdf"
+    pdf.save(path)
+    return path
+
+
+def test_reread_routing():
+    base = {"value": "156218.00", "has_region": True, "narrative": False, "ground_verified": 1.0, "ocr": 0.0,
+            "ocr_min": None}
+    assert not reread.wanted(base)
+    assert reread.wanted({**base, "kv_disagree": 1.0})
+    assert reread.wanted({**base, "ground_verified": 0.0})
+    assert reread.wanted({**base, "ocr": 1.0, "ocr_min": 0.72})
+    assert not reread.wanted({**base, "ocr": 1.0, "ocr_min": 0.95})
+    assert not reread.wanted({**base, "kv_disagree": 1.0, "narrative": True})
+    assert not reread.wanted({**base, "kv_disagree": 1.0, "has_region": False})
+    sigs = {"a": {**base, "ocr": 1.0, "ocr_min": 0.8}, "b": {**base, "kv_disagree": 1.0}, "c": base,
+            "d": {**base, "check_bad": 1.0}}
+    assert reread.plan(sigs) == ["b", "d", "a"] and reread.plan(sigs, limit=1) == ["b"]
+
+
+def test_reread_field_reads_the_cited_region_at_300_dpi(tmp_path):
+    path = _pdf(tmp_path, ["ESTIMATE SUMMARY", "Replacement cost value | $171,488.00",
+                           "Actual cash value (ACV) | $156,218.00"])
+    d = document.load_pdf(path, ocr=False)
+    acv_line = next(ln for ln in d.pages[0].lines if "Actual" in ln.text)
+    f = _field("165218.00", [acv_line.id], status="unverified", match=0.6)
+    sig = cf.field_signals("acv", f, d, "estimate", cf.context(d, "estimate", {"acv": f}))
+    assert reread.wanted(sig)
+    calls = []
+
+    def chat_json(**kw):
+        calls.append(kw)
+        return ({"value": "$156,218.00", "label": "Actual cash value (ACV)", "legible": True},
+                {"model": kw["model"], "latency_s": 0.4})
+
+    r = reread.reread_field(d, "estimate", "acv", f, sig, provider=SimpleNamespace(chat_json=chat_json))
+    assert r["value"] == "156218.00" and r["status"] == "disagree" and r["agrees_with"] == "kv"
+    assert r["model"] == reread.MODEL and r["meta"]["model"] == reread.MODEL and calls[0]["num_predict"] == 200
+    assert calls[0]["task"] == "reread" and len(calls[0]["images"]) == 1
+    ref = r["source_refs"][0]
+    assert ref["page"] == 1 and ref["dpi"] == 300 and acv_line.id in ref["lines"]
+    w, h = r["crop_px"]
+    assert w > 1.5 * h and h < 300  # one line and its label, not the page
+    # the re-read result becomes a signal of the field
+    s2 = cf.field_signals("acv", f, d, "estimate", cf.context(d, "estimate", {"acv": f}, reread={"acv": r}))
+    assert s2["reread_disagree"] == 1 and s2["reread_value"] == "$156,218.00"
+
+
+# ---------------------------------------------------------------- OCR re-read of unsure digits
+def test_ocr_reread_cuts_unsure_digits_and_keeps_the_originals(tmp_path, monkeypatch):
+    path = _pdf(tmp_path, ["Invoice total | $9,420.00"])
+    d = document.load_pdf(path, ocr=False)
+    p = d.pages[0]
+    ln = p.lines[0]
+    p.lines[0] = Line(ln.id, 1, "Invoice total | $9,428.00", ln.bbox, 0.8)
+    p.meta = {"words": [[0, 0.08, 0.2, "Invoice total", 0.99], [0, 0.22, 0.34, "$9,428.00", 0.61]], "words_v": 1}
+    words = ocr_reread.unsure_words(p)
+    assert [w.text for w in words] == ["$9,428.00"]  # the sure label is left alone
+    seen = []
+
+    class Engine:
+        def recognize_txt(self, imgs):
+            seen.extend(imgs)
+            return SimpleNamespace(txts=("$9,420.00",), scores=[0.97])
+
+    monkeypatch.setattr(document, "_ocr_engine", lambda: Engine())
+    res = ocr_reread.reread_words(d, p, words)
+    assert res[0]["new"] == "$9,420.00" and res[0]["accept"] and res[0]["dpi"] == 300
+    assert seen[0].ndim == 3 and seen[0].shape[2] == 3 and seen[0].shape[0] < 120  # one word, at 300 DPI
+    assert ocr_reread.apply(p, res) == 1
+    assert p.lines[0].text == "Invoice total | $9,420.00" and p.meta["words"][1][3:] == ["$9,420.00", 0.97]
+    assert p.meta["words_reread"][0]["old"] == "$9,428.00" and p.meta["words_reread"][0]["old_score"] == 0.61
+    # a reading that is not clearly better, or changes the token's shape, is not accepted
+    assert not ocr_reread._shape_ok("$9,428.00", "Total") and ocr_reread._shape_ok("03/05/2026", "03/06/2026")
