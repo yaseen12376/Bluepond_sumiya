@@ -356,7 +356,8 @@ def _place(m: Model, toks: list[Tok], how: str) -> tuple[list[Tok], dict[str, li
         col = col_at(cell.xc)
         if col in ("code", "date") and len(words) == 1 and cell.x1 < first_num:
             cols.setdefault(col, []).append(cell)
-        elif col == "unit" and cell.x1 < first_num and len(words) <= 2                 and all(UNIT.match(w.text) and len(w.text) <= 6 for w in words):
+        elif col == "unit" and cell.x1 < first_num and len(words) <= 2 \
+                and all(UNIT.match(w.text) and len(w.text) <= 6 for w in words):
             cols.setdefault(col, []).append(cell)  # a unit column before the quantities (DATE ITEM DESCRIPTION UNIT QTY)
         elif cell.x0 < first_num or col in (None, "description"):
             desc.append(cell)
@@ -604,12 +605,31 @@ def refine(m: Model, p: VPage, toks: list[list[Tok]], start: int) -> Model | Non
 
 # ---------------------------------------------------------------- the document
 def read(doc: DocContent, doc_type: str | None = None, *, find_tables: bool = True) -> Result:
-    """Rule-read rows of every table in the document (estimate and invoice line items, ledgers)."""
+    """Rule-read rows of every table in the document (estimate and invoice line items, ledgers). The reading is decided
+    page by page: a text-layer page from its PDF words, an OCR page from its OCR word boxes, and a page the words do not
+    reconcile also from PyMuPDF's table finder when the PDF is known (`doc.path`)."""
     res = Result()
-    model: Model | None = None
-    room: str | None = None
     all_rows: list[_Row] = []
     grands: list[dict] = []
+    pdf = _Pdf(doc.path if find_tables else None)
+    try:
+        _read_pages(doc, res, pdf, all_rows, grands)
+    finally:
+        pdf.close()
+    _reconcile(all_rows, res, grands)
+    res.rows = [_out(i, r, doc) for i, r in enumerate(all_rows, 1)]
+    by_page: dict[int, list[dict]] = {}
+    for r in res.rows:
+        by_page.setdefault(r["page"], []).append(r)
+    for pg, rs in by_page.items():
+        (res.pages_done if all(not r["review"] for r in rs) else res.pages_open).add(pg)
+    res.row_lines = {x for r in res.rows if not r["review"] for x in r["lines"]}
+    return res
+
+
+def _read_pages(doc: DocContent, res: Result, pdf: _Pdf, all_rows: list[_Row], grands: list[dict]) -> None:
+    model: Model | None = None
+    room: str | None = None
     for p in doc.pages:
         if not p.lines:
             continue
@@ -632,9 +652,12 @@ def read(doc: DocContent, doc_type: str | None = None, *, find_tables: bool = Tr
             model = None  # the table ended on an earlier page
             continue
         method = "words"
-        if find_tables and doc.path is not None and best["rows"] and _score(best["rows"]) < len(best["rows"]):
-            alt = _find_tables(doc, p, room)
+        # the second candidate, for a page whose words leave rows unchecked (or find a header but no rows)
+        if pdf.path is not None and (_score(best["rows"]) < len(best["rows"]) or (found and not best["rows"])):
+            alt = _find_tables(pdf, p, room)
             if alt is not None and _score(alt["rows"]) > _score(best["rows"]):
+                # the printed subtotals and totals are the same lines whichever candidate read the rows
+                alt["subs"], alt["grands"], alt["room"] = best["subs"], best["grands"], best["room"]
                 best, method = alt, "find_tables"
         room = best["room"]
         res.models[p.number] = used
@@ -643,15 +666,6 @@ def read(doc: DocContent, doc_type: str | None = None, *, find_tables: bool = Tr
         all_rows += best["rows"]
         res.subtotals += best["subs"]
         grands += best["grands"]
-    _reconcile(all_rows, res, grands)
-    res.rows = [_out(i, r, doc) for i, r in enumerate(all_rows, 1)]
-    by_page: dict[int, list[dict]] = {}
-    for r in res.rows:
-        by_page.setdefault(r["page"], []).append(r)
-    for pg, rs in by_page.items():
-        (res.pages_done if all(not r["review"] for r in rs) else res.pages_open).add(pg)
-    res.row_lines = {x for r in res.rows if not r["review"] for x in r["lines"]}
-    return res
 
 
 def _sum(rows: list[_Row], col: str) -> Decimal | None:
@@ -753,6 +767,8 @@ def _out(i: int, r: _Row, doc: DocContent) -> dict:
         if val is None:
             continue
         cells[col] = {"value": val, "check": {"status": "verified", "match": 1.0, "lines": r.lines}}
+    if "qty" not in cells and "hours" in cells:  # a labour line priced by the hour: its hours are the quantity
+        cells["qty"] = {**cells["hours"], "check": {**cells["hours"]["check"], "derived": "hours"}}
     if "unit_price" not in cells and r.arith.get("price") is not None:
         # Xactimate prints REMOVE and REPLACE; the unit price is their sum, confirmed by the printed total
         cells["unit_price"] = {"value": f"{Decimal(r.arith['price']):.2f}",
@@ -764,25 +780,52 @@ def _out(i: int, r: _Row, doc: DocContent) -> dict:
 
 
 # ---------------------------------------------------------------- second candidate: PyMuPDF find_tables
-def _find_tables(doc: DocContent, p: VPage, room: str | None) -> dict | None:
-    """Rows from PyMuPDF's table finder on one page (ruling lines, then text alignment), in read_page's shape."""
-    try:
-        import fitz
+class _Pdf:
+    """The document's PDF, opened on first use and once per read (a 115-page ledger asks for many pages)."""
 
-        with fitz.open(doc.path) as pdf:
-            if p.number > len(pdf):
+    def __init__(self, path):
+        self.path = path
+        self._doc = None
+        self._failed = False
+
+    def page(self, number: int):
+        if self.path is None or self._failed:
+            return None
+        if self._doc is None:
+            try:
+                import fitz
+
+                self._doc = fitz.open(self.path)
+            except Exception:  # noqa: BLE001  (no PDF at that path: the words' rows stand)
+                self._failed = True
                 return None
-            pg = pdf[p.number - 1]
-            W, H = pg.rect.width or 1, pg.rect.height or 1
-            for strategy in ("lines", "text"):
-                tabs = pg.find_tables(strategy=strategy)
-                for t in tabs.tables:
-                    out = _ft_rows(t, p, W, H, room)
-                    if out and out["rows"]:
-                        return out
+        return self._doc[number - 1] if 0 < number <= len(self._doc) else None
+
+    def close(self) -> None:
+        if self._doc is not None:
+            self._doc.close()
+            self._doc = None
+
+
+def _find_tables(pdf: _Pdf, p: VPage, room: str | None) -> dict | None:
+    """Rows from PyMuPDF's table finder on one page, in read_page's shape: ruling lines first, then text alignment,
+    and of every table found the one with the most rows that check out."""
+    best = None
+    try:
+        pg = pdf.page(p.number)
+        if pg is None:
+            return None
+        W, H = pg.rect.width or 1, pg.rect.height or 1
+        for strategy in ("lines", "text"):
+            for t in pg.find_tables(strategy=strategy).tables:
+                out = _ft_rows(t, p, W, H, room)
+                if out and out["rows"] and (best is None or _score(out["rows"]) > _score(best["rows"])):
+                    best = out
+            if best is not None and _score(best["rows"]) == len(best["rows"]):
+                break  # every row checks out: the text strategy cannot do better
     except Exception:  # noqa: BLE001  (a candidate only: the words' rows stand)
-        return None
-    return None
+        return best
+    return best
 
 
 def _ft_rows(t, p: VPage, W: float, H: float, room: str | None) -> dict | None:

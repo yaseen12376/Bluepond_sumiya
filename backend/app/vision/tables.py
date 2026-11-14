@@ -57,12 +57,16 @@ def _wraps(prev, first, ln) -> bool:
     return ln.page == prev.page and -0.2 * h <= ln.bbox[1] - prev.bbox[3] <= 1.3 * h and ln.bbox[0] > first.bbox[0] + 0.015
 
 
-def parse(doc: DocContent) -> list[dict]:
-    """Rows in reading order: {"values": {...}, "lines": [line ids]}. Wrapped description lines are joined back."""
+def parse(doc: DocContent, pages: set[int] | None = None) -> list[dict]:
+    """Rows in reading order: {"values": {...}, "lines": [line ids]}. Wrapped description lines are joined back.
+    `pages`: only these pages' lines (the text-layer pages)."""
     rows: list[dict] = []
     last: dict | None = None
     prev = None
     for ln in doc.lines:
+        if pages is not None and ln.page not in pages:
+            last = None
+            continue
         text = ln.text.strip()
         cells = [c.strip() for c in text.split(SEP)]
         row = parse_cells(cells)
@@ -86,10 +90,13 @@ def use_layout(rows: list[dict]) -> bool:
 
 
 def grounded_rows(doc: DocContent, cols: list[str]) -> list[dict] | None:
-    """Rows in the shape `extract.ground` produces, or None when the text layer has no usable table."""
-    if doc.ocr_used:
+    """Rows in the shape `extract.ground` produces, or None when the text layer has no usable table.
+    Decided page by page (it used to give up on the whole document when any page was OCR'd): OCR pages are left out,
+    since their lines are not clean ` | ` cells (vision/rows.py reads them from the OCR word boxes)."""
+    text_pages = {p.number for p in doc.pages if p.source == "text"}
+    if not text_pages:
         return None
-    rows = parse(doc)
+    rows = parse(doc, text_pages)
     if not use_layout(rows):
         return None
     lmap = doc.line_map()

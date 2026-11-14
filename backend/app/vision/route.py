@@ -147,6 +147,41 @@ def table_rows_on(p: VPage) -> int:
     return sum(1 for l in p.lines if l.text.count(" | ") >= 2)
 
 
+CLAUSE_START = re.compile(r"^\s*(?:[A-Z]\.\d+(?:\.[a-z\d]+)*\b|\d{1,2}\.\s|[A-Z]{1,4}-\d{1,4}\b|"
+                          r"(?:SECTION|ENDORSEMENT|EXCLUSION|CONDITION)S?\b)")
+
+
+def clause_rows_on(p: VPage, skip: frozenset[str] = frozenset()) -> int:
+    """Clause rows a policy page can give: paragraphs that open with a reference (B.1.g, 2., WD-01, SECTION,
+    ENDORSEMENT) and mention a clause keyword, plus schedule lines (` | ` columns) that mention one. Sizes the answer
+    of a clause-table call: on 14 Nov the 3-page synthetic policy was budgeted for its 6 schedule lines (1,765 tokens),
+    while its 15 or so clauses and 11 fields needed about 1,800, so the answer was cut off and read again in halves."""
+    n, para = 0, []
+
+    def close() -> int:
+        return int(bool(para) and bool(CLAUSE.search(" ".join(para))))
+
+    for l in p.lines:
+        if l.id in skip:
+            continue
+        if " | " in l.text:
+            n += close() + int(bool(CLAUSE.search(l.text)))
+            para = []
+        elif CLAUSE_START.match(l.text):
+            n += close()
+            para = [l.text]
+        elif para:
+            para.append(l.text)
+    return n + close()
+
+
+def expected_rows(p: VPage, doc_type: str, skip: frozenset[str] = frozenset()) -> int:
+    """Rows a table call on this page should have room for (route._budget)."""
+    if doc_type == "policy":
+        return max(table_rows_on(p), clause_rows_on(p, skip))
+    return table_rows_on(p)
+
+
 def select_pages(doc: DocContent, doc_type: str, done: set[int] | None = None, skip: frozenset[str] = frozenset()) -> list[int]:
     """Pages to read. `done`: pages whose table rows the rules read and checked; such a page is read only when it
     prints a field's label or is the first page (without its row lines, `skip`)."""
@@ -259,8 +294,8 @@ def plan_calls(doc: DocContent, doc_type: str, pages: list[int], *, fields: list
             continue
         if not tbl:
             rows = 0
-        elif doc_type == "policy":
-            rows = sum(table_rows_on(p) for p in grp)
+        elif doc_type == "policy":  # the answer is sized by the clauses the pages hold (grouping stays by characters)
+            rows = sum(expected_rows(p, doc_type, skip) for p in grp)
         else:
             rows = sum(rows_on(p) for p in grp)
         calls.append(Call(pages=[p.number for p in grp], images=is_img, fields=list(names), table=tbl, skip=skip,

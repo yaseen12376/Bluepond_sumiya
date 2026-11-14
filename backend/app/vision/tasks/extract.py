@@ -18,10 +18,8 @@ extract-v3 (7 Nov 2026):
 from __future__ import annotations
 
 import re
-from decimal import Decimal
 
 from app.config import settings
-from app.money import q as money_q
 from app.vision import grounding as g
 from app.vision import route
 from app.vision import rows as tablerows
@@ -121,7 +119,7 @@ def _after_cutoff(doc: DocContent, doc_type: str, c: Call, out: dict, meta: dict
     if not missing and not table_cut:
         return []
     if table_cut and c.extra.get("cont", 0) < MAX_CONTINUE:
-        nxt = _continue_table(doc, c, out.get(tname) or [], missing)
+        nxt = _continue_table(doc, doc_type, c, out.get(tname) or [], missing)
         if nxt is not None:
             return [nxt]
     if c.split >= MAX_SPLITS:
@@ -130,7 +128,7 @@ def _after_cutoff(doc: DocContent, doc_type: str, c: Call, out: dict, meta: dict
 
     def mk(pgs: list[int], fields: list[str], tbl: bool) -> Call:
         ps = [by_no[x] for x in pgs]
-        rows = sum(route.table_rows_on(p) for p in ps) if tbl else 0
+        rows = sum(route.expected_rows(p, doc_type, c.skip) for p in ps) if tbl else 0
         al = {n: v for n, v in c.aligned.items() if n in pgs}
         return Call(pages=pgs, images=c.images, fields=fields, table=tbl, split=c.split + 1, note=c.note, extra=c.extra,
                     skip=c.skip, aligned=al,
@@ -151,7 +149,7 @@ def _line_id(s: str) -> str:
     return s[1:s.index("]")] if s.startswith("[") and "]" in s else ""
 
 
-def _continue_table(doc: DocContent, c: Call, done_rows: list, missing: list[str]) -> Call | None:
+def _continue_table(doc: DocContent, doc_type: str, c: Call, done_rows: list, missing: list[str]) -> Call | None:
     """The rest of a cut-off table: the same pages from the last line the complete rows cite, without the lines up to
     it, under the table's header. None when no complete row cites a line (nothing to continue from)."""
     order = {l.id: i for i, l in enumerate(doc.lines)}
@@ -175,7 +173,10 @@ def _continue_table(doc: DocContent, c: Call, done_rows: list, missing: list[str
         aligned[n] = head + [x for x in lines if not x.startswith("[header") and _line_id(x) not in before]
     by_no = {p.number: p for p in doc.pages}
     ps = [by_no[n] for n in pages]
-    left = sum(1 for l in doc.lines if l.page in pages and l.id not in skip and route.ROW_START.search(l.text))
+    if doc_type == "policy":
+        left = sum(route.clause_rows_on(p, skip) for p in ps)
+    else:
+        left = sum(1 for l in doc.lines if l.page in pages and l.id not in skip and route.ROW_START.search(l.text))
     note = f"The table rows up to line {last} were already read: list only the rows after it."
     return Call(pages=pages, images=c.images, fields=missing, table=True, split=c.split + 1,
                 note=f"{c.note} {note}".strip() if c.note and note not in c.note else note,

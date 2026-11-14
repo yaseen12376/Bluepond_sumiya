@@ -694,10 +694,10 @@ def ledger_invoice(path: Path) -> dict:
         s.text(122, section, "Helvetica-Bold", 8)
         s.down(12)
         sec_total = Decimal(0)
-        for date, code, desc, unit, qty, price in rows:
+        for day, code, desc, unit, qty, price in rows:
             total = _q(Decimal(qty.replace(",", "")) * Decimal(price))
             s.need(11)
-            for (name, x, right), v in zip(cols, (date, code, desc, unit, qty, price, _m(total))):
+            for (name, x, right), v in zip(cols, (day, code, desc, unit, qty, price, _m(total))):
                 s.text(x, v, right=right)
             s.down(11)
             sec_total += total

@@ -13,7 +13,7 @@ from app.config import settings
 from app.db import new_id
 from app.models import PACKET, AIOutput, Claim, Document, Job, Page
 from app.services import audit, intake, segments, storage
-from app.services.docs import children, pages_of
+from app.services.docs import children, pages_of, pdf_path
 from app.services.jobs import CLASSIFY_PRIORITY, HANDLERS, enqueue, handler, priority_for
 from app.vision import document as vdoc
 from app.vision import figures as vfig
@@ -46,7 +46,8 @@ def content_for(db: Session, doc: Document) -> DocContent:
         path = storage.abs_path(p.image_path)
         lines = [Line(l["id"], l["page"], l["text"], tuple(l["bbox"]), l.get("conf")) for l in (p.lines or [])]
         pages.append(VPage(p.number, p.width, p.height, None, p.source, lines, loader=path.read_bytes, meta=p.meta or {}))
-    return DocContent("image" if doc.kind == "image" else "pdf", pages)  # emails, sheets, Word: their reading copy (a PDF)
+    return DocContent("image" if doc.kind == "image" else "pdf", pages,  # emails, sheets, Word: their reading copy (a PDF)
+                      path=pdf_path(db, doc))  # Session A: vision/rows.py's find_tables candidate reads the PDF
 
 
 def _gone(doc: Document | None) -> bool:
