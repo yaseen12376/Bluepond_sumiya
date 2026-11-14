@@ -67,10 +67,12 @@ def key(text: str) -> str:
 
 
 def _table(db: Session) -> None:
-    """Scripts that open a database without init_db (counts on a copy) get the table too."""
+    """Scripts that open a database without init_db (counts on a copy) get the table too. It is made on the session's
+    own connection: the rule run has written findings by now, and a second connection would wait on that open write
+    until SQLite gives up ("database is locked")."""
     bind = db.get_bind()
     if id(bind) not in _tables:
-        Embedding.__table__.create(bind=bind, checkfirst=True)
+        Embedding.__table__.create(bind=db.connection(), checkfirst=True)
         _tables.add(id(bind))
 
 

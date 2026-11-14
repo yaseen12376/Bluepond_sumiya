@@ -193,6 +193,23 @@ def test_scope_by_meaning_after_words_fail_and_its_cache(monkeypatch):
     assert est.scope_vectors(None, lines, INVENTORY, compute=True) is None
 
 
+def test_a_copy_without_the_embeddings_table_gets_it_inside_the_rule_run(tmp_path):
+    """A database opened without init_db (counts on a copy): the table is made on the session's own connection. On a
+    second connection it would wait on the rule run's open write until SQLite gave up ("database is locked")."""
+    from sqlalchemy import create_engine, inspect, text
+    from sqlalchemy.orm import Session as Sess
+
+    eng = create_engine(f"sqlite:///{(tmp_path / 'copy.db').as_posix()}", connect_args={"timeout": 1})
+    with eng.begin() as c:
+        c.execute(text("CREATE TABLE findings_copy (x INTEGER)"))
+    with Sess(eng) as db:
+        db.execute(text("INSERT INTO findings_copy VALUES (1)"))  # the findings the rule run has written by then
+        assert semantic.cached(db, {"R&R sheetrock"}) == {}
+        db.commit()
+    assert "embeddings" in inspect(eng).get_table_names()
+    eng.dispose()
+
+
 # ---------------------------------------------------------------- the model is called only when that is safe
 def _ps(monkeypatch, models, free_mb=8000, taken=False):
     monkeypatch.setattr(semantic, "_lock_taken", lambda: taken)
