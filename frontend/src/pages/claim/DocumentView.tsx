@@ -297,7 +297,15 @@ export default function DocumentView() {
                 </Link>
               </KV>
             )}
-            {d.parent && !d.is_segment && (
+            {d.parent && !d.is_segment && d.source?.channel === "figure" && (
+              // a photo cut from a page of another file (fig-v1): it points back to that page, not to an email
+              <KV label={`From PDF p. ${Number(d.source.page) || 1}`}>
+                <Link to={`/claims/${c.id}/documents/${d.parent.id}?page=${Number(d.source.page) || 1}`} className="link break-all">
+                  {d.parent.filename}
+                </Link>
+              </KV>
+            )}
+            {d.parent && !d.is_segment && d.source?.channel !== "figure" && (
               <KV label="From email">
                 <Link to={`/claims/${c.id}/documents/${d.parent.id}`} className="link break-all">
                   {d.parent.filename}
