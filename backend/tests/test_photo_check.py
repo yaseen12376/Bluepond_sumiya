@@ -100,3 +100,6 @@ def test_an_uploaded_damage_photo_is_filed_as_a_photo_by_rule(client, monkeypatc
         queued = db.scalars(select(Job).where(Job.claim_id == cid, Job.status == "queued")).all()
         assert [j.kind for j in queued] == ["photo"]  # straight to photo analysis, no classify job
         assert pipeline.priority_for("photo") == queued[0].priority
+        for j in queued:  # the test database is shared: later tests drain every queued job with their own fake model
+            db.delete(j)
+        db.commit()
