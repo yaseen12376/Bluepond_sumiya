@@ -939,3 +939,30 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
 - **Running `main` locally:**
   - `main`'s code runs only where `main` is checked out (the `gpu-speed-accuracy-00b7d3` worktree), and only when a server is started there.
   - The `claims-app` (:8000) and `claims-ui` (:5173) launch entries run the main checkout, which is on `vercl_demo`.
+
+**23. 14 Nov: the New claim page no longer skips emails, Word files and spreadsheets** (worktree `infallible-nobel-411697`, branch `claude/infallible-nobel-411697`).
+
+- **The bug the user reported:**
+  - Dropping `.eml` and `.xlsx` files on the New claim page showed "Skipped …: PDF or image files up to 60 MB only". The drop zone itself says it takes emails, Word files and spreadsheets.
+  - The cause: `pages/Intake.tsx` kept its own check (`OK_TYPE`, PDF and image MIME types only) from before Phase 4. The backend has read these types since Phase 4.
+- **Fix:**
+  - **Upload rules in `components/Dropzone.tsx`:** the rules now live here and mirror `services/intake.sniff`. All three upload spots use them: New claim, the claim's Upload dialog and Documents.
+    - **How a file is matched:** by extension first, then by MIME type. Windows often gives a file no type, or Excel's type for a `.csv`. A file with no extension goes through as an email, since the backend reads it as one when it has email headers.
+    - **Files left out, each with a reason:**
+      - older Office files, with the backend's own advice (for a `.msg`: save the email as `.eml`);
+      - empty files;
+      - files over 60 MB;
+      - any other type.
+    - **Why it matters:** the backend checks a whole upload before it files anything, so one such file used to stop the whole upload. Now the other files still go through.
+  - **File list:** `pages/Intake.tsx` lists each file with its kind (PDF, Photo, Email, Word, Spreadsheet) and the `KindIcon` the Documents page uses. Before, every file that was not an image said "PDF".
+  - **Help texts:** the claim's Upload dialog and the API intake tab still said "PDF or images"; both are corrected.
+- **Checks:**
+  - tsc and the build are clean.
+  - **Synthetic sandbox** (127.0.0.1:8007, with all its jobs held, so no GPU work): 9 synthetic files were dropped on the New claim page.
+    - Six were listed with the right kinds: the email (no type), the spreadsheet (no type), a `.csv` with Excel's type, the Word file, the PDF and the photo.
+    - Three were left out with their reasons: the `.msg`, a `.txt` and an empty file.
+    - An extension-less email was listed as an email.
+  - The frontend has no test runner, so the rules have no automated test.
+- **Branches:**
+  - The three files are identical on `vercl_demo`, which the :8000 server runs, so the fix applies there unchanged.
+  - :8000 serves `backend/static`, so it shows the fix only after `npm run build` in that checkout. A browser reload is enough; no server restart is needed.
