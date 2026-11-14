@@ -11,13 +11,20 @@ score is the type even when the model answers otherwise (the disagreement goes t
 keyword prior, ahead of the "Dear"/"Re:" correspondence rule; a "date of loss" on every page no longer makes an FNOL
 prior on its own. The prompt describes each class (schemas.DOC_DESCRIPTIONS). A long document with no keyword prior
 is no longer capped at 0.75 across the board: its confidence follows how many of its pages carry the wording of the
-type the model chose."""
+type the model chose.
+
+Photo check (photo-check-v1, 14 Nov 2026): an uploaded image first gets the test a picture found in a PDF gets
+(vision/figures.py): 25 or more confident OCR words, or 5 or more on an image that looks like paper, make it a
+photographed or scanned document, which the model classifies as before. Anything else is a photo, by rule and without
+a model call (a damage photo was sometimes typed adjuster_report)."""
 from __future__ import annotations
 
 import re
 
 from app.config import settings
+from app.vision import figures as vfig
 from app.vision import fnol
+from app.vision import profile as prof
 from app.vision.document import DocContent, image_for_model
 from app.vision.grounding import MODEL_CONF
 from app.vision.providers.ollama import provider
@@ -123,11 +130,41 @@ def fnol_prior(prior: str | None, fn: fnol.Score) -> str | None:
     return prior
 
 
+PHOTO_CHECK = "photo-check-v1"
+
+
+def photo_check(doc: DocContent) -> dict | None:
+    """An uploaded image: a photo, or a photographed or scanned document? The thresholds of pictures found in a PDF
+    (vision/figures.py), on page 1's OCR lines. None for anything but an image."""
+    if doc.kind != "image" or not doc.pages:
+        return None
+    p1 = doc.pages[0]
+    words = sum(len(l.text.replace(" | ", " ").split()) for l in p1.lines
+                if l.conf is None or l.conf >= vfig.DOC_OCR_CONF)
+    paper = words >= vfig.PAPER_OCR_WORDS and prof.scan_like(p1.image)
+    kind = "document" if words >= vfig.DOC_OCR_WORDS or paper else "photo"
+    return {"kind": kind, "ocr_words": words, "paper": bool(paper), "rule": PHOTO_CHECK}
+
+
+def photo_result(chk: dict) -> dict:
+    """classify()'s answer for an image the photo check calls a photo: a rules result, no model call."""
+    return {"doc_type": "photo", "confidence": 0.95, "model_confidence": None, "keyword_prior": "photo",
+            "family_counts": {}, "image": True, "title": "",
+            "reason": f"A photo: {chk['ocr_words']} confident OCR word(s) and {'paper-like' if chk['paper'] else 'not paper-like'}"
+                      " (a document needs 25 words, or 5 on paper)",
+            "review": False, "meta": {"provider": "rules", "rule": PHOTO_CHECK, "model": None, "prompt_version": PROMPT_VERSION},
+            "fnol": None, "overruled": None, "photo_check": chk}
+
+
 def classify(doc: DocContent, model: str | None = None, *, text_model: str | None = None,
              vision_model: str | None = None, email: bool = False) -> dict:
     """`model` forces one model for the call (eval, CLI); otherwise text-only calls use MODEL_TEXT and image calls
     the vision-capable MODEL_FAST. `email`: the document is an email's reading copy (its whole body is scored for a
-    first notice; its attachments are documents of their own)."""
+    first notice; its attachments are documents of their own). An image the photo check calls a photo is typed by
+    rule (photo_result)."""
+    chk = photo_check(doc)
+    if chk and chk["kind"] == "photo":
+        return photo_result(chk)
     p1 = doc.pages[0]
     counts = family_counts(doc)
     fn = fnol.score(doc, email=email)

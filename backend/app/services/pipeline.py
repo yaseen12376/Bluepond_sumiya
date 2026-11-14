@@ -24,7 +24,7 @@ from app.vision.document import Page as VPage
 from app.vision.providers.ollama import compact
 from app.vision.schemas import CRITICAL, FIELDS
 from app.vision.tasks import segment as vseg
-from app.vision.tasks.classify import classify, needs_image
+from app.vision.tasks.classify import classify, needs_image, photo_check, photo_result
 from app.vision.tasks.extract import extract, ground, run_model
 from app.vision.tasks.photo import analyze_photo
 
@@ -119,6 +119,10 @@ def ingest(db: Session, job: Job) -> None:
     if (doc.source or {}).get("channel") == "figure":
         _figure_typed(db, doc)
         return
+    chk = photo_check(content) if doc.kind == "image" else None
+    if chk and chk["kind"] == "photo" and not doc.doc_type_corrected:
+        _photo_typed(db, doc, chk)
+        return
     enqueue_classify(db, doc, content)
 
 
@@ -159,6 +163,19 @@ def _figure_typed(db: Session, doc: Document) -> None:
                     confidence=0.95, model_metadata={"provider": "rules", "rule": rule}, needs_review=False))
     audit.record(db, "document.classified", claim_id=doc.claim_id, entity="document", entity_id=doc.id,
                  after={"doc_type": "photo", "confidence": 0.95, "how": "figure"}, actor=rule)
+    route(db, doc)
+
+
+def _photo_typed(db: Session, doc: Document, chk: dict) -> None:
+    """An uploaded image the photo check calls a photo (classify.photo_check: few confident OCR words, not paper) is a
+    photo by rule, as a picture cut from a PDF is: no classifier call. Photographed and scanned documents are
+    classified by the model as before."""
+    r = photo_result(chk)
+    doc.doc_type, doc.doc_type_confidence = "photo", r["confidence"]
+    db.add(_cls_output(doc, r, {"how": "photo_check", "photo_check": chk}))
+    audit.record(db, "document.classified", claim_id=doc.claim_id, entity="document", entity_id=doc.id,
+                 after={"doc_type": "photo", "confidence": r["confidence"], "how": "photo_check",
+                        "ocr_words": chk["ocr_words"], "paper": chk["paper"]}, actor=chk["rule"])
     route(db, doc)
 
 
