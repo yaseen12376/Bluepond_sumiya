@@ -236,6 +236,18 @@ def test_calibrate_reports_held_out_precision_and_explains_failures():
     assert ok["verified"] and ok["failed"] == [] and ok["x"]["kv_agree"] == 1.0
 
 
+def test_a_value_its_rules_reject_is_never_verified():
+    w = np.array([{"ground_verified": 5.0, "check_bad": -1.0}.get(n, 0.0) for n in cf.NAMES])
+    model = cf.Model(names=cf.NAMES, w=w, b=0.0, threshold=0.9)
+    sig = {"status": "verified", "kind": "money", **{n: 0.0 for n in cf.NAMES}, "ground_verified": 1.0,
+           "check_bad": 1.0, "check_note": "RCV 182,400.00 - depreciation 182,400.00 is not the ACV 164,160.00"}
+    out = cf.score(sig, model)
+    assert out["p"] > 0.9 and not out["verified"] and out["veto"] == ["check_bad"]
+    assert "is not the ACV" in out["failed"][0]  # the broken rule is the first reason shown
+    ok = cf.score({**sig, "check_bad": 0.0}, model)
+    assert ok["verified"] and ok["veto"] == [] and ok["failed"] == []
+
+
 def test_corrections_become_examples_without_text():
     ex = cf.examples_from_corrections([{"x": {"kv_disagree": 1, "ground_verified": 1}, "correct": False, "group": "CLM-1",
                                         "field": "acv"}])

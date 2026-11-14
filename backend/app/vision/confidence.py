@@ -502,15 +502,33 @@ def explain(sig: dict, model: Model, x: dict[str, float] | None = None, top: int
     return out[:top]
 
 
+# Rules validate (PRD §6): a value its own checks reject is never Verified, whatever its score: a sum it breaks
+# (RCV - depreciation != ACV), a format it fails, or a verified different value in another document of the claim.
+# The score stays as fitted; only the verdict is vetoed, and app/eval/calibrate.py picks the threshold under the same
+# rule. On the 14 Nov calibration these fired on 233 values, 229 of them wrong; without the veto two depreciation
+# values read as the RCV (a failed sum) were Verified at p 0.995 and 0.999.
+VETO = ("check_bad", "format_bad", "xdoc_disagree")
+
+
+def vetoes(x: dict) -> list[str]:
+    return [n for n in VETO if float(x.get(n) or 0.0) > 0]
+
+
 def score(sig: dict, model: Model | None = None) -> dict | None:
     model = model or load_weights()
     if model is None:
         return None
     x = features(sig)
     p = model.prob(x)
-    ok = p >= model.threshold and not sig.get("narrative")
+    veto = vetoes(x)
+    ok = p >= model.threshold and not sig.get("narrative") and not veto
+    failed: list[str] = []
+    if not ok:
+        why = explain(sig, model, x, top=len(model.names))
+        why = [r for r in why if r["signal"] in veto] + [r for r in why if r["signal"] not in veto]
+        failed = [r["text"] for r in why[:max(3, len(veto))]]
     return {"p": round(p, 4), "verified": bool(ok), "threshold": round(model.threshold, 4), "version": model.version,
-            "failed": [] if ok else [r["text"] for r in explain(sig, model, x)], "x": {k: round(v, 4) for k, v in x.items() if v}}
+            "failed": failed, "veto": veto, "x": {k: round(v, 4) for k, v in x.items() if v}}
 
 
 def annotate(result: dict, doc: DocContent, doc_type: str, *, peers: dict | None = None, reread: dict | None = None,
@@ -822,8 +840,9 @@ def calibrate(examples: list[Example], target: float = 0.99, l2: float = 1.0) ->
         te = groups == gname
         w, b = fit(X[~te], y[~te], SIGNS, l2)
         oof[te] = _prob(X[te], w, b)
-    t = pick_threshold(oof, y, target)
-    sel = oof >= t
+    veto = np.array([bool(vetoes(e.x)) for e in examples], dtype=bool)
+    t = pick_threshold(np.where(veto, -1.0, oof), y, target)  # the verdict the app gives: score and no veto
+    sel = (oof >= t) & ~veto
     today = np.array([e.status == "verified" for e in examples])
     w, b = fit(X, y, SIGNS, l2)
     full = _prob(X, w, b)
