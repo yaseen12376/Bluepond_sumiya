@@ -422,10 +422,54 @@ export interface GpuT {
   hint: string | null;
 }
 
+/** An app holding GPU memory. kind: auto (closed automatically when a job needs the room), protected (never closed:
+ *  Windows, Ollama, this app, editors, terminals), click (an administrator may close it). */
+export interface GpuHolderT {
+  pid: number;
+  name: string;
+  mb: number;
+  kind: "auto" | "protected" | "click";
+  app: string | null;
+}
+
+export interface GpuCloseT {
+  id: number;
+  at: number; // epoch seconds
+  name: string | null;
+  pid: number | null;
+  mb: number | null;
+  how: string; // closed | terminated | failed | gone
+  auto: boolean;
+  by: string | null;
+}
+
+/** The GPU guard (backend services/gpu.py): before each GPU job it makes room for the model, or says why the job waits. */
+export interface GpuGuardT {
+  state: "idle" | "ok" | "waiting" | "override" | "unknown" | "off";
+  model: string | null;
+  free_mb: number | null;
+  need_mb: number | null;
+  since: number | null; // epoch seconds: when the current wait began
+  checked_at: number | null;
+  message: string | null;
+  override: boolean;
+  override_by: string | null;
+  override_why: "click" | "timeout" | null;
+  fallback: boolean; // running at a lower GPU step than planned
+  planned_layers: number | null;
+  enabled: boolean;
+  wait_max_s: number;
+  closed: GpuCloseT[];
+  holders: GpuHolderT[];
+  autoclose: string[];
+  auto_close: boolean;
+}
+
 export interface HealthT {
   ok: boolean;
   ollama: { ok: boolean; models?: string[]; error?: string };
   gpu?: GpuT;
+  guard?: GpuGuardT;
   jobs?: { running: number; lanes?: Record<string, number | null>; last_model: string | null };
   models: { extract: string; fast: string; photo: string; second: string; second_opinion: boolean; text?: string; vision?: string };
 }

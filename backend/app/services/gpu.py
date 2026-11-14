@@ -1,20 +1,25 @@
-"""GPU guard: keep the extraction model wholly where it was planned on the 4 GB card (11 Nov 2026).
+"""GPU guard: keep each model wholly where it was planned on the 4 GB card (written 11 Nov 2026, wired in 14 Nov).
 
 Measured on this laptop (RTX 3050 Ti, 4 GB): qwen3.5:4b at 32/34 GPU layers answers a call in about 12 s. When other
 apps held VRAM, Ollama placed it at 16/34 layers (25 s per call) or 5/34 (181 s). So before each GPU job the GPU lane
-(services/jobs.py) calls `ensure(model)`:
+(`Runner._gpu_room` in services/jobs.py) calls `ensure(job.model)`:
 
-1. other Ollama models are unloaded (/api/ps, then keep_alive 0);
+1. other Ollama models are unloaded and their VRAM released (the provider's `ensure_only`). A copy of this model that
+   is resident at another placement, or was left loaded by another process, is unloaded too: its own compute buffers,
+   which /api/ps does not report, would read as another app's memory;
 2. if free VRAM is below what the model's planned GPU_LAYERS step needs, the apps on GPU_AUTOCLOSE (game launchers and
    overlays, which the user agreed may be closed automatically) are closed: a window close, then after 5 s a
    terminate. Only as many as the shortfall needs are closed, and none when closing all of them could not cover it.
-   Each close writes a `gpu.app_closed` audit event with no claim id;
-3. if memory is still short, the lane waits ("Waiting for GPU memory"), listing the other holders by name and MB, and
-   checks again every 10 s. "Run anyway (slower)" lets the current batch run with Ollama's own placement.
+   Each close writes a `gpu.app_closed` audit event with no claim id. Without GPU_AUTOCLOSE only the main checkout's
+   server closes apps; a worktree server (a side session's) lists them and waits;
+3. if memory is still short, the job waits ("Waiting for GPU memory"), listing the other holders by name and MB, and
+   checks again every 10 s. "Run anyway (slower)" in the header's GPU panel (api/system.py) lets the current batch run
+   with Ollama's own placement, and so does a wait longer than GPU_WAIT_MAX_S (180 s by default; 0 waits for the
+   click). The override lasts until the GPU queue runs dry (`end_batch`).
 
 Never closed, even when listed: Windows processes, Ollama, Python and Node (this app and the other servers), Claude,
 code editors and terminals. Any other holder is only listed; an administrator can close it with a click
-(api/system.py). Nothing here concludes anything about an app: it only frees memory.
+(api/system.py). Nothing here concludes anything about an app: it only frees memory. GPU_GUARD=off turns it off.
 
 Free VRAM comes from nvidia-smi. Per-process numbers come from the `GPU Process Memory` performance counters, because
 nvidia-smi shows N/A per process on a WDDM laptop; both work without admin rights. psutil names the processes.
@@ -32,6 +37,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from app import gpu_lock
 from app.config import settings
 
 log = logging.getLogger("gpu")
@@ -46,6 +52,7 @@ OURS_OVERHEAD_MB = 110  # CUDA context and buffers of a loaded runner that /api/
 POLL_S = 10.0
 CLOSE_WAIT_S = 5.0
 LIST_MIN_MB = 1  # holders below this are not worth listing (an idle overlay holds a few KB)
+WAIT_MAX_S = 180.0  # default for GPU_WAIT_MAX_S
 
 DEFAULT_AUTOCLOSE = ["EpicGamesLauncher", "EOSOverlayRenderer-Win64-Shipping", "steam", "steamwebhelper", "Discord",
                      "NVIDIA Overlay", "NVIDIA Share", "Battle.net", "EADesktop", "UbisoftConnect", "GalaxyClient",
@@ -84,7 +91,18 @@ def enabled() -> bool:
 
 
 def autoclose_names() -> set[str]:
-    return {base(n) for n in _env_list("GPU_AUTOCLOSE", DEFAULT_AUTOCLOSE)}
+    """Apps the guard may close on its own. GPU_AUTOCLOSE lists them (empty: none). Without it the main checkout's
+    server uses DEFAULT_AUTOCLOSE and a worktree server closes nothing: side sessions never close the user's apps."""
+    return {base(n) for n in _env_list("GPU_AUTOCLOSE", DEFAULT_AUTOCLOSE if gpu_lock.IS_MAIN else [])}
+
+
+def wait_max_s() -> float:
+    """How long a GPU job waits for memory before it runs anyway with Ollama's own placement (GPU_WAIT_MAX_S; 0 waits
+    until someone clicks Run anyway). Processing never stalls for good because nobody is watching."""
+    try:
+        return max(0.0, float(os.environ.get("GPU_WAIT_MAX_S", WAIT_MAX_S)))
+    except ValueError:
+        return WAIT_MAX_S
 
 
 def base(name: str | None) -> str:
@@ -192,12 +210,19 @@ def holders(c: dict | None = None, vram: dict[int, int] | None = None) -> list[d
     return sorted(out, key=lambda h: (-h["mb"], h["name"].lower()))
 
 
-def need_mb(model: str | None) -> int | None:
-    """VRAM the model's planned placement needs (GPU_LAYERS first step plus the margin), or None if none is planned."""
+def need_steps(model: str | None) -> tuple[int, int] | None:
+    """(MB for the planned placement, MB for the lowest forced step), margins included, or None if none is planned.
+    Below the lowest GPU_LAYERS step Ollama places the model itself, part of it on the CPU (several times slower)."""
     ladder = settings.gpu_layers.get(model or "")
     if not ladder or not ladder[0][1]:
         return None
-    return ladder[0][1] + MARGIN_MB
+    return ladder[0][1] + MARGIN_MB, min(n for _, n in ladder if n) + MARGIN_MB
+
+
+def need_mb(model: str | None) -> int | None:
+    """VRAM the model's planned placement needs (GPU_LAYERS first step plus the margin), or None if none is planned."""
+    steps = need_steps(model)
+    return steps[0] if steps else None
 
 
 def planned_layers(model: str | None) -> int | None:
@@ -214,20 +239,12 @@ def free_for_model(c: dict | None, loaded: list[dict] | None = None) -> int | No
     return int(c["total_mb"] - max(0.0, c["used_mb"] - ours))
 
 
-def unload_others(model: str | None) -> list[str]:
-    """Unload every Ollama model except `model` and wait until its VRAM is released."""
-    loaded = [m.get("name") for m in ollama_ps()]
-    others = [n for n in loaded if n and n != model]
-    for n in others:
-        try:
-            httpx.post(f"{settings.ollama_url}/api/generate", json={"model": n, "keep_alive": 0}, timeout=60)
-        except httpx.HTTPError:
-            continue
-    for _ in range(40 if others else 0):
-        if all(m.get("name") == model for m in ollama_ps()):
-            break
-        time.sleep(0.5)
-    return others
+def unload_others(model: str) -> None:
+    """Every other Ollama model out, with its VRAM released (the provider waits for /api/ps, then for nvidia-smi), so
+    the reading taken next is not a model on its way out."""
+    from app.vision.providers.ollama import provider
+
+    provider.ensure_only(model)
 
 
 # ---------------------------------------------------------------- closing apps
@@ -319,7 +336,7 @@ _seq = [0]
 
 @dataclass
 class State:
-    state: str = "idle"  # idle | ok | waiting | override | off | unknown
+    state: str = "idle"  # idle | ok | waiting | override | unknown ("off" is reported by status() when disabled)
     model: str | None = None
     free_mb: int | None = None
     need_mb: int | None = None
@@ -329,6 +346,8 @@ class State:
     message: str | None = None
     override_by: str | None = None
     override: bool = False
+    override_why: str | None = None  # "click" (Run anyway) | "timeout" (waited GPU_WAIT_MAX_S)
+    fallback: bool = False  # running at a lower GPU_LAYERS step than planned (a few seconds slower, all on the GPU)
 
 
 STATE = State()
@@ -346,7 +365,7 @@ def _note_close(result: dict, mb: int | None, auto: bool, by: str | None) -> dic
 
 def recent_closes() -> list[dict]:
     with _lock:
-        return list(_closed)
+        return [dict(c) for c in _closed]
 
 
 def cached_holders(max_age: float = 8.0) -> list[dict]:
@@ -366,63 +385,114 @@ class Verdict:
     override: bool = False
 
 
-def _placed_as_planned(model: str) -> bool | None:
-    """True when the provider loaded `model` with its planned layers and it is still resident; False when it is
-    resident with a fallback placement; None when it is not loaded."""
-    from app.vision.providers.ollama import provider
+_UNSET = object()
 
-    if not any(m.get("name") == model for m in ollama_ps()):
-        return None
-    return provider._placed.get(model) == planned_layers(model)
+
+def _override_on() -> bool:
+    with _lock:
+        return STATE.override
+
+
+def _auto_running() -> bool:
+    """Whether any app on the close-automatically list runs at all (process names only: no counter read)."""
+    if not autoclose_names():
+        return False
+    import psutil
+
+    for p in psutil.process_iter(["name"]):
+        if autoclose_match(p.info.get("name")):
+            return True
+    return False
+
+
+def _make_room(free: int, target: int, hs: list[dict], model: str, need: int) -> tuple[int, list[dict]]:
+    """Close listed apps, biggest first, until `target` MB are free. Only when closing all of them reaches it."""
+    cands = [h for h in hs if h["kind"] == "auto"]
+    closed: list[dict] = []
+    if not cands or free + sum(h["mb"] for h in cands) < target:
+        return free, closed
+    for h in cands:
+        r = close_app(h["pid"], expect_name=h["name"], auto=True)
+        item = _note_close(r, h["mb"], True, None)
+        _audit(r, auto=True, extra={"mb": h["mb"], "free_mb_before": free, "need_mb": need, "model": model})
+        closed.append({**r, "mb": h["mb"], "id": item["id"]})
+        log.warning("gpu guard: %s %s (%s MB) to make room for %s", r["how"], r["name"], h["mb"], model)
+        free = _settle(free)
+        if free >= target:
+            break
+    return free, closed
 
 
 def ensure(model: str | None) -> Verdict:
-    """Before a GPU job: make room for `model` at its planned placement, or say why not (the lane then waits)."""
+    """Before a GPU job: make room for `model` on the GPU, or say why not (the lane then waits).
+
+    The card fits the planned (first) GPU_LAYERS step: go. It fits a lower step: go as well, after closing listed apps
+    if that reaches the planned step (the provider picks the step; a lower one is a few seconds slower per call, all on
+    the GPU). It fits no step: close listed apps if that is enough, else wait until there is room, someone clicks Run
+    anyway, or GPU_WAIT_MAX_S passes.
+
+    A resident copy of the model is unloaded first, so the card is measured without its compute buffers (which /api/ps
+    does not report), when another process left it loaded, or when a new batch starts and it sits below its planned
+    step. Within a batch a copy at a lower step (or at Ollama's own placement during a Run anyway) keeps running: no
+    reload on every job."""
     if not enabled() or not model:
         return Verdict(ok=True, reason="guard off")
-    unload_others(model)
-    need = need_mb(model)
-    if need is None:
+    steps = need_steps(model)
+    if steps is None:
         return Verdict(ok=True, reason="no planned placement")
-    placed = _placed_as_planned(model)
-    if placed:
-        _set(State(state="ok", model=model, need_mb=need, checked_at=time.time()))
-        return Verdict(ok=True, need_mb=need, reason="resident as planned")
-    c = card()
-    if c is None:
-        _set(State(state="unknown", model=model, need_mb=need, checked_at=time.time(), message="nvidia-smi did not answer"))
-        return Verdict(ok=True, need_mb=need, reason="no card reading")
-    free = free_for_model(c)
+    full, least = steps
+    from app.vision.providers.ollama import GPU_LOCK, provider
+
     closed: list[dict] = []
-    if free is not None and free < need:
-        hs = holders(c)
-        _holders_cache.update(at=time.time(), value=hs)
-        cands = [h for h in hs if h["kind"] == "auto"]
-        if cands and free + sum(h["mb"] for h in cands) >= need:  # closing can actually make room
-            for h in cands:
-                r = close_app(h["pid"], expect_name=h["name"], auto=True)
-                item = _note_close(r, h["mb"], True, None)
-                _audit(r, auto=True, extra={"mb": h["mb"], "free_mb_before": free, "need_mb": need, "model": model})
-                closed.append({**r, "mb": h["mb"], "id": item["id"]})
-                log.warning("gpu guard: %s %s (%s MB) to make room for %s", r["how"], r["name"], h["mb"], model)
-                free = _settle(free)
-                if free >= need:
-                    break
-        others = [h for h in hs if h["pid"] not in {x["pid"] for x in closed} and h["kind"] != "protected"]
-    else:
-        others = []
-    if free is None or free >= need:
-        if placed is False:  # resident at a fallback placement and room is back: reload at the planned one
-            _unload(model)
-        _set(State(state="ok", model=model, free_mb=free, need_mb=need, checked_at=time.time()))
-        return Verdict(ok=True, free_mb=free, need_mb=need, closed=closed, reason="fits")
-    msg = f"Waiting for GPU memory: {free:,} MB free, {need:,} MB needed"
+    others: list[dict] = []
     with _lock:
-        override, by = STATE.override, STATE.override_by
+        fresh = STATE.state == "idle"  # the first job since the GPU queue ran dry (or since the server started)
+    with GPU_LOCK:  # never between another thread's model call and its answer
+        unload_others(model)
+        resident = any(m.get("name") == model for m in ollama_ps())
+        placed = provider._placed.get(model, _UNSET) if resident else _UNSET
+        if resident and placed == planned_layers(model):
+            _set(State(state="ok", model=model, need_mb=full, checked_at=time.time()))
+            return Verdict(ok=True, need_mb=full, reason="resident as planned")
+        on_step = resident and placed is not _UNSET and placed is not None  # ours, at a lower forced step
+        keep = (on_step and not fresh) or (resident and placed is None and _override_on())
+        if resident and not keep:
+            _unload(model)
+            resident = on_step = False
+        c = card()
+        if c is None:
+            _set(State(state="unknown", model=model, need_mb=full, checked_at=time.time(), message="nvidia-smi did not answer"))
+            return Verdict(ok=True, need_mb=full, reason="no card reading")
+        free = free_for_model(c)  # a resident copy of the model counts as free
+        if free < full:
+            short = free < least and not resident  # no step fits: the job would wait
+            if short or _auto_running():
+                hs = holders(c)
+                _holders_cache.update(at=time.time(), value=hs)
+                target = full if free + sum(h["mb"] for h in hs if h["kind"] == "auto") >= full else least
+                if target == full or short:
+                    free, closed = _make_room(free, target, hs, model, full)
+                others = [h for h in hs if h["pid"] not in {x["pid"] for x in closed} and h["kind"] != "protected"]
+        if on_step and free >= full:
+            _unload(model)  # room for the planned step again: the next load goes there
+    if resident or free >= least:
+        _set(State(state="ok", model=model, free_mb=free, need_mb=full, checked_at=time.time(),
+                   fallback=free < full, holders=others[:8]))
+        return Verdict(ok=True, free_mb=free, need_mb=full, closed=closed, holders=others,
+                       reason="fits" if free >= full else "fits a lower step")
+    msg = f"Waiting for GPU memory: {free:,} MB free, {least:,} MB needed"
+    with _lock:
+        override, by, why = STATE.override, STATE.override_by, STATE.override_why
         since = STATE.since if STATE.state in ("waiting", "override") and STATE.since else time.time()
-    _set(State(state="override" if override else "waiting", model=model, free_mb=free, need_mb=need, since=since,
-               checked_at=time.time(), holders=others[:8], message=msg, override=override, override_by=by))
-    return Verdict(ok=override, free_mb=free, need_mb=need, closed=closed, holders=others, reason=msg, override=override)
+    limit = wait_max_s()
+    if not override and limit and time.time() - since >= limit:
+        override, by, why = True, None, "timeout"
+        log.warning("gpu guard: %s waited %.0f s for %s MB; running with Ollama's own placement", model,
+                    time.time() - since, least)
+    _set(State(state="override" if override else "waiting", model=model, free_mb=free, need_mb=least, since=since,
+               checked_at=time.time(), holders=others[:8], message=msg, override=override, override_by=by,
+               override_why=why))
+    return Verdict(ok=override, free_mb=free, need_mb=least, closed=closed, holders=others, reason=msg, override=override)
 
 
 def _settle(before: int) -> int:
@@ -437,27 +507,28 @@ def _settle(before: int) -> int:
 
 
 def _unload(model: str) -> None:
+    """Unload `model` and wait until its VRAM reads as released; its next load picks the placement step that fits."""
     from app.vision.providers.ollama import provider
 
     try:
-        httpx.post(f"{settings.ollama_url}/api/generate", json={"model": model, "keep_alive": 0}, timeout=60)
-        provider._placed.pop(model, None)
-    except httpx.HTTPError:
+        provider._unload([model])
+    except (httpx.HTTPError, ValueError):
         pass
+    provider._placed.pop(model, None)
 
 
 def _set(s: State) -> None:
     global STATE
     with _lock:
         if s.state not in ("waiting", "override"):
-            s.override, s.override_by = STATE.override, STATE.override_by
+            s.override, s.override_by, s.override_why = STATE.override, STATE.override_by, STATE.override_why
         STATE = s
 
 
 def run_anyway(by: str | None) -> dict:
     """Let the current batch run without waiting (Ollama places the model itself, slower)."""
     with _lock:
-        STATE.override, STATE.override_by = True, by
+        STATE.override, STATE.override_by, STATE.override_why = True, by, "click"
         if STATE.state == "waiting":
             STATE.state = "override"
     return status(include_holders=False)
@@ -466,7 +537,7 @@ def run_anyway(by: str | None) -> dict:
 def end_batch() -> None:
     """The GPU queue ran dry: an override lasts for one batch only."""
     with _lock:
-        STATE.override, STATE.override_by = False, None
+        STATE.override, STATE.override_by, STATE.override_why = False, None, None
         if STATE.state in ("waiting", "override", "ok"):
             STATE.state = "idle"
 
@@ -488,17 +559,21 @@ def manual_close(pid: int, name: str, user) -> dict:
 
 
 def status(include_holders: bool = True) -> dict:
-    """What the header chip and its popover show."""
+    """What the header chip and its GPU panel show. Without holders it reads no counters (cheap: /api/health)."""
     with _lock:
         s = STATE
-        out = {"state": s.state, "model": s.model, "free_mb": s.free_mb, "need_mb": s.need_mb, "since": s.since,
-               "checked_at": s.checked_at, "message": s.message, "override": s.override, "override_by": s.override_by,
-               "planned_layers": planned_layers(s.model or settings.model_text), "enabled": enabled()}
+        out = {"state": s.state if enabled() else "off", "model": s.model, "free_mb": s.free_mb, "need_mb": s.need_mb,
+               "since": s.since, "checked_at": s.checked_at, "message": s.message, "override": s.override,
+               "override_by": s.override_by, "override_why": s.override_why, "fallback": s.fallback,
+               "planned_layers": planned_layers(s.model or settings.model_text), "enabled": enabled(),
+               "wait_max_s": wait_max_s()}
         waiting_holders = list(s.holders)
-    out["closed"] = [{**c, "at": c["at"]} for c in recent_closes()]
+    out["closed"] = recent_closes()
     if include_holders:
         out["holders"] = [h for h in cached_holders() if h["kind"] != "protected" or h["mb"] >= 64]
     else:
         out["holders"] = waiting_holders
-    out["autoclose"] = sorted(autoclose_names())
+    names = autoclose_names()
+    out["autoclose"] = sorted(names)
+    out["auto_close"] = bool(names)
     return out

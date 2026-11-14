@@ -5,7 +5,6 @@ import {
   Bell,
   BriefcaseBusiness,
   ChartColumn,
-  Cpu,
   FilePlus as FilePlus2,
   LayoutDashboard,
   LogOut,
@@ -16,8 +15,9 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { useAuth, useUser } from "../auth";
-import type { DashboardT, HealthT } from "../types";
+import type { DashboardT } from "../types";
 import { CommandPalette } from "./CommandPalette";
+import { GpuChip } from "./GpuPanel";
 import { Logo } from "./Logo";
 import { isTyping, useHotkey, usePresence } from "./motion";
 import { Avatar, cx, ErrorBoundary, Loading, Toaster } from "./ui";
@@ -142,40 +142,6 @@ function Sidebar({ onNavigate, attention }: { onNavigate?: () => void; attention
   );
 }
 
-function AiStatus() {
-  const h = useQuery({ queryKey: ["health"], queryFn: () => api.get<HealthT>("/api/health"), refetchInterval: 15_000 });
-  if (!h.data) return null;
-  const ok = h.data.ollama?.ok;
-  const m = h.data.models;
-  const running = h.data.jobs?.running ?? 0;
-  return (
-    <span
-      title={
-        ok
-          ? `Local models on this machine. Extract: ${m.extract} · Classify: ${m.fast} · Photos: ${m.photo}`
-          : `Local AI offline: ${h.data.ollama?.error ?? "Ollama not reachable"}`
-      }
-      className={cx(
-        "hidden h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium ring-1 ring-inset sm:inline-flex",
-        !ok
-          ? "bg-red-50 text-red-700 ring-red-200"
-          : running
-            ? "bg-brand-50 text-brand-700 ring-brand-200"
-            : "bg-white text-slate-600 ring-slate-200 shadow-[0_1px_2px_rgb(10_18_48/0.05)]",
-      )}
-    >
-      {ok && running ? (
-        <span className="live-dot text-brand-500" />
-      ) : ok ? (
-        <span className="live-dot text-emerald-500" />
-      ) : (
-        <Cpu className="size-3.5" />
-      )}
-      {!ok ? "Local AI offline" : running ? `AI working · ${running} job${running === 1 ? "" : "s"}` : "Local AI ready"}
-    </span>
-  );
-}
-
 function title(path: string): string {
   if (path === "/") return "Property Claim Review & Settlement";
   if (path.startsWith("/intake")) return "Claim Intake";
@@ -266,7 +232,7 @@ export default function Layout() {
             >
               <Search className="size-5" />
             </button>
-            <AiStatus />
+            <GpuChip />
             <Link
               to="/claims?attention=1"
               className="press relative rounded-full p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800"

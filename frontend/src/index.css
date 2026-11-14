@@ -407,6 +407,15 @@ body {
 .ov-quick[data-state="open"] {
   animation: fade-in var(--d-2) var(--ease-enter) both;
 }
+.ov-popover {
+  transform-origin: top right;
+}
+.ov-popover[data-state="open"] {
+  animation: pop-in var(--d-3) var(--ease-snap) both;
+}
+.ov-popover[data-state="closed"] {
+  animation: pop-out var(--d-2) var(--ease-exit) both;
+}
 .toast[data-state="open"] {
   animation: toast-in var(--d-4) var(--ease-snap) both;
 }

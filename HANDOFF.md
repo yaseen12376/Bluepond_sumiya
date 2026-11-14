@@ -845,3 +845,76 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
   - nothing committed;
   - :8000 untouched;
   - CLM-90008 not re-processed.
+
+**21. 14 Nov: the 11 Nov GPU guard wired into the app** (worktree `infallible-nobel-411697`, branch `claude/infallible-nobel-411697`. The guard, `backend/app/services/gpu.py`, was found untracked in the `gpu-speed-accuracy-00b7d3` worktree. It was first committed unchanged as `f568e7a`, then wired in on top.)
+
+- **Entry 20's work** was committed as `a7d6815`, fast-forwarded into `main` and pushed to origin on 14 Nov.
+- **What it does:** before each GPU job, `Runner._gpu_room` (`services/jobs.py`) waits for the machine-wide GPU lock's turn, then calls `gpu.ensure(job.model)`:
+  - Other Ollama models are unloaded and the card is read (nvidia-smi). Free memory is compared with the model's `GPU_LAYERS` steps, plus the provider's 150 MB margin.
+  - **The planned step fits:** the job runs.
+  - **Only a lower step fits:** the job runs at once, at that step. Listed apps are closed first only when that reaches the planned step.
+  - **No step fits:**
+    - Listed apps are closed if that is enough.
+    - Otherwise the job waits, and its message says why ("Waiting for GPU memory: 4,088 MB free, 9,150 MB needed"). The wait ends when there is room, when someone clicks Run anyway, or when `GPU_WAIT_MAX_S` passes (default 180 s; 0 = wait for the click).
+    - The job then runs at Ollama's own placement, which is slower.
+  - Run anyway lasts until the GPU queue runs dry (`gpu.end_batch()` in the lane loop).
+  - A guard error is logged, and the job runs as it would have without the guard.
+- **Changes from the 11 Nov draft:**
+  - **Waiting:** the draft waited whenever the planned step did not fit. `qwen3-vl:4b-instruct` at 37 layers needs 4,050 of the card's 4,096 MB, so nearly every photo job would have waited. Now a job waits only when no step fits.
+  - **A copy left loaded at a lower step:** it is unloaded and measured again at the start of each batch, so the planned step gets its chance. Within a batch it is kept, with no reload per job.
+  - **Closing apps automatically:**
+    - Only the main checkout's server does it. It uses a built-in list of game launchers and overlays (Steam, Epic, EOS overlay, Discord, NVIDIA overlay, Battle.net, EA, Ubisoft, GOG, Riot, Overwolf), or the names in `GPU_AUTOCLOSE` (empty = none).
+    - Worktree servers and sandboxes close nothing unless `GPU_AUTOCLOSE` is set.
+    - Windows, Ollama, Python, Node, Claude, editors and terminals are never closed.
+- **Provider fix (`vision/providers/ollama.py`):**
+  - The bug: since the 14 Nov "left loaded by another process" check, a model that Ollama placed itself (no `GPU_LAYERS` step fitted) was unloaded and reloaded on every call.
+  - The fix: `_placed` now records `None` for Ollama's own placement, and keeps it while the model stays loaded.
+- **API (`app/api/system.py`, new):**
+  - `GET /api/system/gpu` (any signed-in user) returns the guard state, the card, the models, the apps holding GPU memory and recent closes. `/api/health` carries the guard too, without the app list.
+  - `POST /api/system/gpu/run-anyway` (`job.retry`) writes the audit event `gpu.run_anyway`.
+  - `POST /api/system/gpu/close` (`admin.manage`, body `{pid, name}`) writes the audit event `gpu.app_closed`. It refuses, with a 409, protected apps and apps that no longer hold memory.
+  - Both POSTs accept only requests from the app's own pages (403 otherwise).
+  - These audit events carry no claim id, so the audit CSV export, which lists claim events only, does not show them.
+- **UI:**
+  - **Header chip** (`components/GpuPanel.tsx`, replacing `AiStatus` in `Layout.tsx`):
+    - It reads "Waiting for GPU memory", "AI working · slower", "AI working · N jobs", "Local AI ready" or "Local AI offline".
+    - It is hidden on phones, as before.
+  - **Panel** (a click on the chip) shows:
+    - GPU memory;
+    - the wait, with Run anyway;
+    - the apps using GPU memory, with Close for administrators behind an inline confirmation;
+    - recent closes;
+    - the models.
+  - **Jobs banner:** the claim's banner shows the wait with Run anyway, plus the time the jobs run anyway when `GPU_WAIT_MAX_S` is above 0.
+- **Settings (`.env.example`):** `GPU_GUARD=on`, `GPU_WAIT_MAX_S=180`, and a commented `GPU_AUTOCLOSE` example.
+- **Tests:**
+  - `tests/test_gpu_guard.py` (new, 22 tests) fakes the card, Ollama, the apps and the closes. It covers the lane, the API's roles, origin check and audit, and the provider fix.
+  - `conftest.py` turns the guard off for every other test and empties the close list.
+  - `scripts/sandbox.py` loads `conftest.py` for the test password, so it now turns the guard back on. It still closes nothing unless `GPU_AUTOCLOSE` is set at launch.
+- **End to end** on the synthetic sandbox (`data/gpuguard`, copied from `data/synthfig_src`, 127.0.0.1:8007). Every `GPU_LAYERS` need was set to 9,000 MB, with `GPU_WAIT_MAX_S=0` and `GPU_AUTOCLOSE` empty.
+  - **The wait:** the demo claim's queued classification waited. "Waiting for GPU memory: 4,088 MB free, 9,150 MB needed" showed in the jobs banner, with Run anyway, and the header chip read "Waiting for GPU memory".
+  - **The app list:** the panel listed one app holding GPU memory, an overlay using 7 MB. Its Close opened the inline confirmation, and Cancel dismissed it. No close request reached the server.
+  - **Run anyway** (clicked as Avery Admin):
+    - The guard moved to override, and the waiting job ran.
+    - The next jobs ran without waiting, including a photo job on `qwen3-vl:4b-instruct`, and the chip read "AI working · slower".
+    - The audit row `gpu.run_anyway` keeps the state before the click: waiting, 4,088 MB free, 9,150 MB needed.
+  - **Speed:** Ollama put 1,817 of `qwen3.5:4b`'s 3,602 MB on the GPU. One extraction took about 5 minutes, so the rest of the queue was held in the sandbox database to end the batch.
+  - **End of the batch:** when the GPU queue ran dry, the guard went back to idle, the override was cleared, and the chip read "Local AI ready". No job failed.
+  - **The next batch:** the next job was released from the hold. It started a new batch, was measured again, and waited again, with the chip and banner back to the wait.
+  - **Found and fixed during the check:**
+    - `scripts/sandbox.py` had turned the guard off through `conftest.py`.
+    - The chip wrapped onto two lines at 800 px; it now has `whitespace-nowrap`, and the page title truncates instead.
+  - **How it was run:** with `launch_gpuguard.py` in the session scratchpad, through a temporary `.claude/launch.json` entry that was removed afterwards.
+- **Gates:**
+  - 112 tests pass, 22 of them new (all in `test_gpu_guard.py`).
+  - ruff is clean, and `npx tsc --noEmit` is clean.
+  - The graph was updated with `.claude/graphify_code_update.py`: 2,438 nodes, all 278 PRD nodes kept.
+- **For :8000, once main runs there:**
+  - The guard is on by default.
+  - The main checkout's server closes the listed launchers and overlays when a job needs their memory.
+  - To change that in `backend/.env`: `GPU_AUTOCLOSE=` (empty) turns closing off, and `GPU_GUARD=off` turns the guard off.
+- **Follow-up, not changed here:** `scripts/sandbox.py` also inherits `GPU_LOCK=off` from `conftest.py`. So sandboxes never take the machine-wide GPU lock, and haven't since `135c742`.
+- **Commit:**
+  - This work is committed on the branch, on top of `f568e7a`, and fast-forwarded into `main`.
+  - `main` is checked out in the `gpu-speed-accuracy-00b7d3` worktree. Its untracked copy of the 11 Nov file was removed first; it was identical to the copy in `f568e7a`.
+  - Not pushed.

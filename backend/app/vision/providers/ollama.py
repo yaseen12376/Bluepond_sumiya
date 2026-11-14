@@ -20,6 +20,7 @@ from app import gpu_lock
 from app.config import settings
 
 GPU_LOCK = threading.Lock()  # one call at a time in this process; app/gpu_lock.py coordinates across processes
+_UNSET = object()  # no placement known for a model (`_placed`), unlike None: loaded at Ollama's own placement
 
 
 class ProviderError(RuntimeError):
@@ -156,7 +157,7 @@ class OllamaProvider:
         self.url = (url or settings.ollama_url).rstrip("/")
         self._caps: dict[str, list[str]] = {}
         self.fallback: dict | None = None  # the last time forced GPU layers did not fit and Ollama placed the model itself
-        self._placed: dict[str, int] = {}  # model -> GPU layers it was last loaded with (kept while it stays resident)
+        self._placed: dict[str, int | None] = {}  # model -> GPU layers it was last loaded with (None: Ollama's own)
 
     def health(self) -> dict:
         try:
@@ -256,10 +257,12 @@ class OllamaProvider:
         ladder = settings.gpu_layers.get(model)
         if ladder:
             layers, free = None, None
-            placed = self._placed.get(model)
-            if placed is not None and any(n == placed for n, _ in ladder) and self._resident(model):
-                # still resident with this placement: keep it. Re-checking would count the model's own compute buffers
-                # (which /api/ps does not report) as taken and flip between steps, reloading the model on every call.
+            placed = self._placed.get(model, _UNSET)
+            if placed is not _UNSET and (placed is None or any(n == placed for n, _ in ladder)) and self._resident(model):
+                # still resident with the placement this process gave it (None: Ollama's own): keep it. Re-checking
+                # would count the model's own compute buffers (which /api/ps does not report) as taken and flip between
+                # steps, reloading the model on every call. The GPU guard (services/gpu.py) unloads it before a job
+                # when the card has room for a better step again.
                 layers = placed
             else:
                 layers, free = self._first_fit(model, ladder)
@@ -272,8 +275,7 @@ class OllamaProvider:
                         layers, free = self._first_fit(model, ladder)
                     except (httpx.HTTPError, ValueError):
                         pass  # keep the first answer
-                if layers is not None:
-                    self._placed[model] = layers
+                self._placed[model] = layers  # None too: loaded at Ollama's own placement, kept while resident
             if layers != ladder[0][0]:  # not the planned placement: forcing more would spill into shared memory
                 self.fallback = {"model": model, "at": time.time(), "free_mb": free, "need_mb": ladder[0][1], "layers": layers}
             elif self.fallback and self.fallback.get("model") == model:

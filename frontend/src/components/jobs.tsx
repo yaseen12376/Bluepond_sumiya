@@ -1,10 +1,11 @@
 import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Cpu, Gauge } from "lucide-react";
+import { Cpu, Gauge, Timer } from "lucide-react";
 import { api } from "../api";
 import { useDocs } from "../hooks";
-import type { HealthT, JobT } from "../types";
+import type { JobT } from "../types";
 import { elapsed, dateTime } from "../format";
+import { RunAnyway, runsAnywayAt, useHealth } from "./GpuPanel";
 import { Empty, Pill, Spinner } from "./ui";
 
 export const JOB_LABEL: Record<string, string> = {
@@ -46,12 +47,15 @@ const progressOf = (j: JobT) => (j.message && !["Running", "Queued", "Done"].inc
 export function JobsBanner({ claimId }: { claimId: string }) {
   const jobs = useJobs(claimId);
   const docs = useDocs(claimId);
-  const health = useQuery({ queryKey: ["health"], queryFn: () => api.get<HealthT>("/api/health"), refetchInterval: 15_000 });
+  const health = useHealth();
   const active = (jobs.data ?? []).filter(isActive);
   if (!active.length) return null;
   const running = active.find((j) => j.status === "running");
   const name = (id: string | null) => (id ? docs.data?.find((d) => d.id === id)?.filename ?? "" : "");
   const gpu = health.data?.gpu;
+  const guard = health.data?.guard;
+  const waiting = guard?.state === "waiting";
+  const at = runsAnywayAt(guard);
   const progress = running ? progressOf(running) : null;
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-brand-50 px-4 py-2.5 text-sm text-brand-900 ring-1 ring-brand-100">
@@ -70,11 +74,23 @@ export function JobsBanner({ claimId }: { claimId: string }) {
       <span className="ml-auto text-xs text-brand-700">
         {active.length} step{active.length === 1 ? "" : "s"} left · screens update as each finishes
       </span>
-      {gpu?.degraded && gpu.hint && (
-        <span className="flex w-full items-start gap-1.5 text-xs text-amber-800" role="status">
-          <Gauge className="mt-px size-3.5 shrink-0" aria-hidden />
-          {gpu.hint}
+      {waiting ? (
+        <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-amber-900" role="status">
+          <Timer className="size-3.5 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">
+            The model needs more GPU memory than is free, so jobs wait rather than run partly on the CPU. Close an app that
+            uses the GPU (the Local AI chip at the top lists them), or run now, slower.{at && ` They run anyway at ${at}.`}
+          </span>
+          <RunAnyway />
         </span>
+      ) : (
+        gpu?.degraded &&
+        gpu.hint && (
+          <span className="flex w-full items-start gap-1.5 text-xs text-amber-800" role="status">
+            <Gauge className="mt-px size-3.5 shrink-0" aria-hidden />
+            {gpu.hint}
+          </span>
+        )
       )}
     </div>
   );

@@ -2,7 +2,10 @@
 at a time - the 4 GB GPU holds one model). Jobs run by priority (classification first, then extraction by document
 type: FNOL, policy, estimates/invoices/reports, correspondence, other). The gpu lane keeps the model setup that is
 loaded (model + text/vision) while a job for it is within AFFINITY priority steps of the most urgent one, so a batch
-of uploads is classified together, then extracted together, with few model reloads."""
+of uploads is classified together, then extracted together, with few model reloads.
+
+Before each gpu job the GPU guard (services/gpu.py) makes room for the job's model at its planned placement; while it
+cannot, the job waits and says why in its message (`_gpu_room`)."""
 from __future__ import annotations
 
 import logging
@@ -13,8 +16,10 @@ from datetime import timedelta
 from sqlalchemy import or_, select, update
 from sqlalchemy.orm import Session
 
+from app import gpu_lock
 from app.db import SessionLocal, now
 from app.models import Job
+from app.services import gpu
 
 log = logging.getLogger("jobs")
 HANDLERS: dict = {}
@@ -113,18 +118,50 @@ class Runner:
         db.refresh(job)
         return job
 
+    def _gpu_room(self, db: Session, job: Job) -> bool:
+        """Before a gpu job: the GPU guard makes room for the job's model at its planned placement. While it cannot,
+        the job waits, its message saying why ("Waiting for GPU memory: ..."), until there is room, someone clicks Run
+        anyway, GPU_WAIT_MAX_S passes, or the server stops (False: the job stays claimed and is re-queued at the next
+        start). A failing guard never fails the job: it runs as it would have without the guard."""
+        if not job.model or not gpu.enabled():
+            return True
+        gpu_lock.wait_turn()  # another session's measurement first: never unload its model from under it
+        waited = False
+        while not self._stop.is_set():
+            try:
+                v = gpu.ensure(job.model)
+            except Exception:  # noqa: BLE001
+                log.exception("gpu guard failed; job %s runs without it", job.id)
+                return True
+            if v.ok:
+                if waited:  # its time starts now, not while it waited
+                    job.started_at, job.message = now(), "Running"
+                    db.commit()
+                return True
+            if job.message != v.reason[:300]:
+                job.message = v.reason[:300]
+                db.commit()
+            waited = True
+            self._wake["gpu"].wait(gpu.POLL_S)  # Run anyway (api/system.py) wakes the lane at once
+            self._wake["gpu"].clear()
+        return False
+
     def _loop(self, lane: str) -> None:
         while not self._stop.is_set():
             try:
                 with SessionLocal() as db:
                     job = self._next(db, lane)
                     if not job:
+                        if lane == "gpu":
+                            gpu.end_batch()  # the queue ran dry: a Run anyway lasts for one batch
                         self._wake[lane].wait(2.0)
                         self._wake[lane].clear()
                         continue
                     self.current[lane] = job.id
                     jid, claim_id = job.id, job.claim_id
                     try:
+                        if lane == "gpu" and not self._gpu_room(db, job):
+                            continue  # the server is stopping: the job is re-queued at the next start
                         HANDLERS[job.kind](db, job)
                         job = db.get(Job, jid)
                         job.status, job.finished_at = "done", now()

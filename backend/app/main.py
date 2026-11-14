@@ -7,9 +7,10 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import auth, claims, documents, reports, review, settlement, stages
+from app.api import auth, claims, documents, reports, review, settlement, stages, system
 from app.config import settings
 from app.db import init_db
+from app.services import gpu
 from app.services import pipeline  # noqa: F401  (registers job handlers)
 from app.services import workflow
 from app.services.jobs import runner
@@ -51,14 +52,15 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
-for r in (auth.router, claims.router, documents.router, review.router, stages.router, settlement.router, reports.router):
+for r in (auth.router, claims.router, documents.router, review.router, stages.router, settlement.router, reports.router,
+          system.router):
     app.include_router(r)
 
 
 @app.get("/api/health")
 def health():
     lanes = dict(runner.current)
-    return {"ok": True, "ollama": provider.health(), "gpu": provider.gpu_status(),
+    return {"ok": True, "ollama": provider.health(), "gpu": provider.gpu_status(), "guard": gpu.status(include_holders=False),
             "jobs": {"running": sum(1 for v in lanes.values() if v), "lanes": lanes, "last_model": runner.last_model},
             "models": {"extract": settings.model_extract, "fast": settings.model_fast, "photo": settings.model_photo,
                        "text": settings.model_text, "vision": settings.model_vision,
