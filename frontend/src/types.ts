@@ -1230,3 +1230,31 @@ export interface ReportsT {
   events: number;
   can_export: boolean;
 }
+
+/* ---------- FNOL detection (backend vision/fnol.py, rules/initial.fnol_candidate) ---------- */
+
+/** The document whose pages read most like a first notice of loss, proposed when no document is typed FNOL. A rules
+ *  result (no model): a person confirms it (stored as a type correction) or turns it down. */
+export interface FnolCandidateT {
+  document_id: string;
+  filename: string;
+  doc_type: string | null;
+  /** First and last page of the notice in that document (real page numbers). */
+  pages: [number, number];
+  score: number;
+  level: "strong" | "likely";
+  title: string | null;
+  fields: string[];
+  reporting: number;
+  reason: string;
+  version: string;
+  refs: Ref[];
+}
+
+export interface InitialReviewT {
+  fnol_candidate?: FnolCandidateT | null;
+}
+
+export interface ValidationT {
+  candidate?: FnolCandidateT | null;
+}

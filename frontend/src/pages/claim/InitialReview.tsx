@@ -1,11 +1,12 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CircleCheck,
   CircleDashed,
   CircleX,
   ClipboardList,
+  FileSearch,
   FileText,
   ListChecks,
   LoaderCircle,
@@ -13,13 +14,28 @@ import {
   TriangleExclamationPoint as TriangleAlert,
 } from "lucide-react";
 import { api } from "../../api";
-import type { CompletenessT, InitialReviewT, ValidationT } from "../../types";
+import type { CompletenessT, FnolCandidateT, InitialReviewT, ValidationT } from "../../types";
 import { SourceButton } from "../../components/Evidence";
 import { STAGE_LABEL } from "../../components/ClaimTable";
 import { FieldTable, ValidationList } from "../../components/review";
 import { StageBar } from "../../components/StageControls";
 import { Ring, vars } from "../../components/motion";
-import { btnClass, Card, cx, Empty, ErrorBox, Notice, Pill, SectionHeader, Skeleton, Stat, Tabs } from "../../components/ui";
+import {
+  btnClass,
+  Card,
+  cx,
+  Empty,
+  ErrorBox,
+  errText,
+  Notice,
+  Pill,
+  ReasonModal,
+  SectionHeader,
+  Skeleton,
+  Stat,
+  Tabs,
+  toast,
+} from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
 
 type Sec = "fnol" | "validations" | "completeness" | "summary";
@@ -123,6 +139,93 @@ function Summary({ summary }: { summary: InitialReviewT["summary"] }) {
   );
 }
 
+const pagesText = (p: [number, number]) => (p[0] === p[1] ? `page ${p[0]}` : `pages ${p[0]}–${p[1]}`);
+
+/** No document is typed FNOL, but one reads like a first notice (rules/initial.fnol_candidate). A person confirms it
+ *  (a type correction: the machine's type is kept, the change is audited) or says it is not the FNOL. */
+function LikelyFnol({ cand, claimId, canAct }: { cand: FnolCandidateT; claimId: string; canAct: boolean }) {
+  const qc = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const done = () => qc.invalidateQueries({ queryKey: ["claim", claimId] });
+  const confirm = useMutation({
+    mutationFn: () => api.post(`/api/claims/${claimId}/fnol/confirm`, { document_id: cand.document_id }),
+    onSuccess: () => {
+      toast(`${cand.filename} is now the FNOL. Reading its fields`);
+      done();
+    },
+    onError: (e) => toast(errText(e), "error"),
+  });
+  const dismiss = useMutation({
+    mutationFn: (reason: string) => api.post(`/api/claims/${claimId}/fnol/dismiss`, { document_id: cand.document_id, reason }),
+    onSuccess: () => {
+      setAsking(false);
+      toast("Noted. The next likely document is shown if there is one", "info");
+      done();
+    },
+  });
+  const cues = [cand.title && `“${cand.title}”`, ...cand.fields.slice(0, 4)].filter(Boolean) as string[];
+  return (
+    <div className="anim-fade relative overflow-hidden rounded-xl bg-white ring-1 ring-brand-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
+      <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-brand-500 to-violet-500" />
+      <div className="flex flex-wrap items-start gap-4 px-5 py-4 pl-6">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-700 ring-1 ring-brand-200">
+          <FileSearch className="size-5" />
+        </span>
+        <div className="min-w-0 flex-1 basis-[260px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-[15px] font-semibold text-ink">Likely FNOL found</h3>
+            <span className={cx("chip", cand.level === "strong" ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200" : "bg-amber-50 text-amber-800 ring-1 ring-amber-200")}>
+              {cand.level === "strong" ? "Strong match" : "Likely match"}
+            </span>
+          </div>
+          <p className="mt-1 text-sm text-slate-700">
+            <Link to={`/claims/${claimId}/documents/${cand.document_id}?page=${cand.pages[0]}`} className="link font-medium break-all">
+              {cand.filename}
+            </Link>
+            <span className="text-slate-500"> · {pagesText(cand.pages)}</span>
+          </p>
+          <p className="mt-1 text-sm text-slate-600">No document is typed FNOL. This one reads like a first notice of loss because of {cand.reason}.</p>
+          {cues.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {cues.map((x, i) => (
+                <span key={x} className="reveal chip bg-slate-100 text-slate-700" style={vars({ "--i": i })}>
+                  {x}
+                </span>
+              ))}
+            </div>
+          )}
+          <p className="mt-2 text-xs text-slate-500">
+            Found by rules in the page wording, not by a model. Confirming sets the document type to FNOL and reads its fields; the type the AI gave stays on record and the change is audited.
+          </p>
+        </div>
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-col sm:items-stretch">
+          <SourceButton refs={cand.refs} title={`Likely FNOL: ${cand.filename}`} label="View pages" />
+          {canAct && (
+            <>
+              <button type="button" className={btnClass("primary", "sm")} disabled={confirm.isPending} onClick={() => confirm.mutate()}>
+                {confirm.isPending ? <LoaderCircle className="size-3.5 animate-spin" /> : <CircleCheck className="size-3.5" />} Confirm as FNOL
+              </button>
+              <button type="button" className={btnClass("secondary", "sm")} onClick={() => setAsking(true)}>
+                Not the FNOL
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+      <ReasonModal
+        open={asking}
+        title="Not the FNOL"
+        description={`${cand.filename} will no longer be proposed as the first notice of loss.`}
+        confirmLabel="Turn down"
+        busy={dismiss.isPending}
+        error={dismiss.error}
+        onClose={() => setAsking(false)}
+        onSubmit={(reason) => dismiss.mutate(reason)}
+      />
+    </div>
+  );
+}
+
 function BlockingNotice({ items, onOpen }: { items: ValidationT[]; onOpen: () => void }) {
   if (!items.length) return null;
   return (
@@ -193,6 +296,8 @@ export default function InitialReview() {
 
       <BlockingNotice items={d.blocking} onOpen={() => setSec("validations")} />
 
+      {d.fnol_candidate && <LikelyFnol cand={d.fnol_candidate} claimId={c.id} canAct={d.can_review && !c.locked} />}
+
       <Tabs<Sec>
         value={sec}
         onChange={setSec}
@@ -218,7 +323,12 @@ export default function InitialReview() {
             }
             flush
           >
-            <FieldTable fields={d.fields} claimId={c.id} canReview={d.can_review && !c.locked} empty="No FNOL fields extracted yet" />
+            <FieldTable
+              fields={d.fields}
+              claimId={c.id}
+              canReview={d.can_review && !c.locked}
+              empty={d.fnol_candidate ? "No FNOL fields yet. Confirm the likely FNOL above to read them" : "No FNOL fields extracted yet"}
+            />
           </Card>
         )}
         {sec === "validations" && (
