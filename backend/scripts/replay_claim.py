@@ -49,6 +49,10 @@ def _arg(flag: str, default: str | None = None) -> str | None:
 
 
 def _password() -> str:
+    import os
+
+    if os.environ.get("DEMO_PASSWORD"):  # a replay server seeded with its own test password
+        return os.environ["DEMO_PASSWORD"]
     for line in (BACKEND / ".env").read_text(encoding="utf-8").splitlines():
         if line.strip().startswith("DEMO_PASSWORD="):
             return line.split("=", 1)[1].strip()
