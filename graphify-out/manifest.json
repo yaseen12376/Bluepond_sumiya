@@ -862,5 +862,11 @@
     "seen": 1794623903.117364,
     "ast_hash": "f7ad33b0824d8aac6d5a5d8e61bda48f",
     "semantic_hash": "f7ad33b0824d8aac6d5a5d8e61bda48f"
+  },
+  "vercel.json": {
+    "mtime": 1794625116.2979684,
+    "seen": 1794625154.81092,
+    "ast_hash": "fc42c300c471819f445928b1dc4972b0",
+    "semantic_hash": "fc42c300c471819f445928b1dc4972b0"
   }
 }

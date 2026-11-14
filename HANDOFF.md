@@ -918,3 +918,24 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
   - This work is committed on the branch, on top of `f568e7a`, and fast-forwarded into `main`.
   - `main` is checked out in the `gpu-speed-accuracy-00b7d3` worktree. Its untracked copy of the 11 Nov file was removed first; it was identical to the copy in `f568e7a`.
   - Not pushed.
+
+**22. 14 Nov: `main` never deploys to Vercel** (worktree `infallible-nobel-411697`, branch `claude/infallible-nobel-411697`).
+
+- **Why:**
+  - The Vercel project `bluepond_hack` is connected to the GitHub repo, which is private. Vercel builds every branch that is pushed.
+  - The hosted demo is `vercl_demo`, which is also the repo's default branch on GitHub. It has the two Vercel files:
+    - `vercel.json` defines the FastAPI and Vite services;
+    - `.vercelignore` keeps claim files, the PRD and secrets out of the upload.
+  - `main` has neither file, so every push to `main` (`3c3808b`, `a7d6815`, `d10655d`) started a Vercel deployment that failed.
+  - The user asked that `main` be served only when they start a dev server.
+- **Change:** `main` now has a `vercel.json` holding only `"git": {"deploymentEnabled": false}`.
+  - Vercel reads it from the pushed commit. So `main`, and every branch cut from it (the `claude/*` worktree branches), never deploys automatically.
+  - `vercl_demo` keeps its own `vercel.json` and deploys as before.
+  - A manual `vercel deploy` run from a checkout is not affected by this setting.
+- **Merging between `main` and `vercl_demo`:**
+  - `vercel.json` differs between them on purpose, so a merge conflicts on it (added on both sides).
+  - Keep each branch's own copy: `vercl_demo`'s when merging `main` into `vercl_demo`, and `main`'s when merging the other way.
+  - Taking `main`'s copy into `vercl_demo` would stop the demo's deployments.
+- **Running `main` locally:**
+  - `main`'s code runs only where `main` is checked out (the `gpu-speed-accuracy-00b7d3` worktree), and only when a server is started there.
+  - The `claims-app` (:8000) and `claims-ui` (:5173) launch entries run the main checkout, which is on `vercl_demo`.
