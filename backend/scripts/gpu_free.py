@@ -66,18 +66,24 @@ def gpu_mem() -> str:
 
 
 def main_alive(timeout: float = 5.0) -> bool:
-    """Whether the main app answers on :8000 (a slow answer counts; a refused connection does not)."""
+    """Whether the main claims app answers on :8000, as app/gpu_lock.main_alive decides it: a slow answer or an error
+    page counts; a refused connection, a 404 or a page without the health JSON's "jobs" (another program) does not."""
     try:
-        with urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=timeout):
-            return True
-    except urllib.error.HTTPError:
-        return True
+        with urllib.request.urlopen("http://127.0.0.1:8000/api/health", timeout=timeout) as r:
+            raw = r.read(1 << 16)
+    except urllib.error.HTTPError as e:
+        return e.code != 404
     except urllib.error.URLError as e:
         return isinstance(e.reason, TimeoutError)
     except TimeoutError:
         return True
     except OSError:
         return False
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(body, dict) and "jobs" in body
 
 
 def main() -> int:
