@@ -16,7 +16,7 @@ import time
 
 import httpx
 
-from app import gpu_lock
+from app import checkpoints, gpu_lock
 from app.config import settings
 
 GPU_LOCK = threading.Lock()  # one call at a time in this process; app/gpu_lock.py coordinates across processes
@@ -324,7 +324,13 @@ class OllamaProvider:
                   task: str = "extract", num_predict: int | None = None, timeout: float = 1200) -> tuple[dict, dict]:
         """One structured call. Returns (data, meta). A cut-off (`done_reason == "length"`) or invalid JSON answer is
         salvaged: complete fields are kept and `meta["salvaged"]` lists the cut-off keys, so the caller can split the
-        request instead of repeating it. Raises ProviderError only when Ollama itself fails."""
+        request instead of repeating it. Raises ProviderError only when Ollama itself fails. Inside a job, the answer is
+        checkpointed (app/checkpoints.py): a restarted or retried job gets it back for the same request, at no GPU cost."""
+        ck = checkpoints.key(model=model, system=system, prompt=prompt, schema=schema, images=images, task=task,
+                             num_predict=num_predict) if checkpoints.current() is not None else None
+        hit = checkpoints.get(ck) if ck else None
+        if hit:
+            return hit[0], {**hit[1], "checkpoint": True}
         user: dict = {"role": "user", "content": prompt}
         if images:
             user["images"] = [base64.b64encode(b).decode() for b in images]
@@ -362,6 +368,8 @@ class OllamaProvider:
             # which is not the same as answered empty; the list names keys whose value was cut off mid-way
             data, partial = salvage_json(content)
             meta["salvaged"] = partial
+        if ck:
+            checkpoints.put(ck, data, meta)
         return data, meta
 
     def embed(self, texts: list[str], model: str | None = None) -> list[list[float]]:

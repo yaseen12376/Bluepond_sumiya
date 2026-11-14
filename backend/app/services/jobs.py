@@ -5,26 +5,37 @@ loaded (model + text/vision) while a job for it is within AFFINITY priority step
 of uploads is classified together, then extracted together, with few model reloads.
 
 Before each gpu job the GPU guard (services/gpu.py) makes room for the job's model at its planned placement; while it
-cannot, the job waits and says why in its message (`_gpu_room`)."""
+cannot, the job waits and says why in its message (`_gpu_room`).
+
+Restarts (Session A3, 14 Nov 2026): a claimed job gets a lease (`job_leases`: this runner's instance id, its process
+and a heartbeat every HEARTBEAT_S). At start, and with every heartbeat, a server re-queues only running jobs that no
+live server holds (`recover`): its own from before the restart, whose process is gone, or a dead server's. A job
+another live server is working on is left alone. An interrupted run counts as an attempt, and the job says so; after
+MAX_ATTEMPTS it fails instead of being run again, so a job that stops the server cannot loop. The model answers a job
+had got are checkpointed (app/checkpoints.py), so it resumes at the call it had reached."""
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import traceback
+import uuid
 from datetime import timedelta
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import gpu_lock
+from app import checkpoints, gpu_lock
 from app.db import SessionLocal, now
-from app.models import Job
+from app.models import Job, JobLease
 from app.services import gpu
 
 log = logging.getLogger("jobs")
 HANDLERS: dict = {}
 LANES = {"ingest": "cpu", "crosscheck": "cpu", "classify": "gpu", "extract": "gpu", "photo": "gpu", "second_opinion": "gpu"}
 MAX_ATTEMPTS = 3
+HEARTBEAT_S = 15.0
+STALE_S = 120.0  # a lease without a heartbeat this long is a dead server's, even if its pid runs again
 CLASSIFY_PRIORITY = 1
 TYPE_PRIORITY = {"fnol": 2, "policy": 3, "estimate": 4, "invoice": 4, "adjuster_report": 4, "engineering_report": 4,
                  "correspondence": 5, "sov": 3, "photo": 6, "other": 7}
@@ -72,6 +83,32 @@ def enqueue(db: Session, kind: str, claim_id: str, document_id: str | None = Non
     return j
 
 
+def _started(pid: int) -> float | None:
+    try:
+        import psutil
+
+        return psutil.Process(pid).create_time()
+    except Exception:  # noqa: BLE001 - psutil missing, or the process is gone
+        return None
+
+
+def _alive(pid: int | None, started: float | None) -> bool | None:
+    """Whether the process still runs: the same pid with the same start time. None when it cannot be told."""
+    if not pid:
+        return False
+    try:
+        import psutil
+    except ImportError:
+        return None
+    try:
+        t = psutil.Process(pid).create_time()
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.Error:  # it exists, but this user may not inspect it
+        return True
+    return started is None or abs(t - started) < 2
+
+
 class Runner:
     def __init__(self):
         self._stop = threading.Event()
@@ -81,16 +118,73 @@ class Runner:
         self.current: dict[str, int | None] = {"cpu": None, "gpu": None}
         self.after_job = None  # callback(db, job) - workflow refresh
         self.started = False
+        self.instance = uuid.uuid4().hex[:12]  # this server process; its leases carry it
+        self.pid = os.getpid()
+        self.pid_started = _started(self.pid)
 
     def start(self) -> None:
         if self.started:
             return
         with SessionLocal() as db:
-            db.execute(update(Job).where(Job.status == "running").values(status="queued", message="Re-queued after restart"))
-            db.commit()
+            self.recover(db)
         for lane in ("cpu", "gpu"):
             threading.Thread(target=self._loop, args=(lane,), daemon=True, name=f"jobs-{lane}").start()
+        threading.Thread(target=self._beat, daemon=True, name="jobs-heartbeat").start()
         self.started = True
+
+    def held(self, lease: JobLease) -> bool:
+        """Whether a live server holds the lease: this runner, or another whose process runs and whose heartbeat is
+        fresh."""
+        if lease.owner == self.instance:
+            return True
+        if _alive(lease.pid, lease.pid_started) is False:
+            return False
+        return lease.heartbeat_at is not None and (now() - lease.heartbeat_at).total_seconds() < STALE_S
+
+    def recover(self, db: Session) -> list[int]:
+        """Running jobs that no live server holds go back to the queue, or fail once they have used MAX_ATTEMPTS
+        (each claim counts one). Returns their ids."""
+        jobs = db.scalars(select(Job).where(Job.status == "running")).all()
+        leases = {x.job_id: x for x in db.scalars(select(JobLease).where(JobLease.job_id.in_([j.id for j in jobs])))} if jobs else {}
+        out = []
+        for job in jobs:
+            lease = leases.get(job.id)
+            if lease is not None and self.held(lease):
+                continue
+            done = checkpoints.count(db, job.id)
+            if (job.attempts or 0) >= MAX_ATTEMPTS:
+                job.status, job.finished_at = "failed", now()
+                job.message = f"Failed: the server stopped during each of its {job.attempts} attempts"[:300]
+                checkpoints.drop(db, job.id)
+                fail = HANDLERS.get(f"{job.kind}:failed")
+                if fail:
+                    fail(db, job)
+            else:
+                job.status, job.run_after = "queued", None
+                job.message = (f"Re-queued: the server stopped during attempt {job.attempts} of {MAX_ATTEMPTS}"
+                               + (f"; it resumes after its {done} finished model call(s)" if done else ""))[:300]
+            if lease is not None:
+                db.delete(lease)
+            out.append(job.id)
+            log.warning("job %s (%s): %s", job.id, job.kind, job.message)
+        db.commit()
+        return out
+
+    def _beat(self) -> None:
+        """Heartbeat for this runner's leases, and the same recovery as at start for jobs a dead server left."""
+        while not self._stop.wait(HEARTBEAT_S):
+            try:
+                with SessionLocal() as db:
+                    db.execute(update(JobLease).where(JobLease.owner == self.instance).values(heartbeat_at=now()))
+                    db.commit()
+                    self.recover(db)
+            except Exception:  # noqa: BLE001
+                log.exception("job heartbeat failed")
+
+    def _release(self, db: Session, job_id: int, *, drop_checkpoints: bool) -> None:
+        db.execute(delete(JobLease).where(JobLease.job_id == job_id))
+        if drop_checkpoints:
+            checkpoints.drop(db, job_id)
 
     def stop(self) -> None:
         self._stop.set()
@@ -112,6 +206,9 @@ class Runner:
         # Claim with a conditional update so a second server on the same database never runs the job twice
         claimed = db.execute(update(Job).where(Job.id == job.id, Job.status == "queued").values(
             status="running", started_at=now(), attempts=Job.attempts + 1, message="Running")).rowcount
+        if claimed:  # the lease is written with the claim, in one commit
+            db.merge(JobLease(job_id=job.id, owner=self.instance, pid=self.pid, pid_started=self.pid_started,
+                              claimed_at=now(), heartbeat_at=now()))
         db.commit()
         if not claimed:
             return None
@@ -157,44 +254,59 @@ class Runner:
                         self._wake[lane].wait(2.0)
                         self._wake[lane].clear()
                         continue
-                    self.current[lane] = job.id
-                    jid, claim_id = job.id, job.claim_id
-                    try:
-                        if lane == "gpu" and not self._gpu_room(db, job):
-                            continue  # the server is stopping: the job is re-queued at the next start
-                        HANDLERS[job.kind](db, job)
-                        job = db.get(Job, jid)
-                        job.status, job.finished_at = "done", now()
-                        job.message = job.message if job.message and job.message != "Running" else "Done"
-                        db.commit()
-                    except Exception as e:  # noqa: BLE001
-                        db.rollback()
-                        log.exception("job %s failed", jid)
-                        job = db.get(Job, jid)
-                        job.error = traceback.format_exc()[-3000:]
-                        if job.attempts < MAX_ATTEMPTS:
-                            job.status, job.run_after = "queued", now() + timedelta(seconds=15 * 2 ** job.attempts)
-                            job.message = f"Retrying after error: {e}"[:300]
-                        else:
-                            job.status, job.finished_at, job.message = "failed", now(), f"Failed: {e}"[:300]
-                            fail = HANDLERS.get(f"{job.kind}:failed")
-                            if fail:
-                                fail(db, job)
-                        db.commit()
-                    finally:
-                        self.current[lane] = None
-                        if lane == "gpu":
-                            self.last_model, self.last_setup = job.model, setup_of(job)
-                    if self.after_job:
-                        try:
-                            self.after_job(db, claim_id)
-                            db.commit()
-                        except Exception:  # noqa: BLE001
-                            db.rollback()
-                            log.exception("after_job hook failed")
+                    self._run(db, job, lane)
             except Exception:  # noqa: BLE001
                 log.exception("job loop error")
                 self._stop.wait(2.0)
+
+    def _run(self, db: Session, job: Job, lane: str) -> None:
+        """One claimed job to its end: done, back in the queue (an error with attempts left, or the server stopping
+        while it waited for the GPU) or failed. Its lease goes with it; its checkpoints stay only for a retry."""
+        self.current[lane] = job.id
+        jid, claim_id = job.id, job.claim_id
+        try:
+            if lane == "gpu" and not self._gpu_room(db, job):
+                # the server is stopping while the job waited for the GPU: it never ran, so it goes back to the
+                # queue as it was (a hard stop leaves it to `recover`, where it counts as one attempt)
+                job.status, job.attempts = "queued", max(0, (job.attempts or 1) - 1)
+                job.message = "Queued: the server stopped while this job waited for the GPU"
+                self._release(db, jid, drop_checkpoints=False)
+                db.commit()
+                return
+            with checkpoints.bind(jid):
+                HANDLERS[job.kind](db, job)
+            job = db.get(Job, jid)
+            job.status, job.finished_at = "done", now()
+            job.message = job.message if job.message and job.message != "Running" else "Done"
+            self._release(db, jid, drop_checkpoints=True)
+            db.commit()
+        except Exception as e:  # noqa: BLE001
+            db.rollback()
+            log.exception("job %s failed", jid)
+            job = db.get(Job, jid)
+            job.error = traceback.format_exc()[-3000:]
+            if job.attempts < MAX_ATTEMPTS:  # the retry resumes from the answers checkpointed so far
+                job.status, job.run_after = "queued", now() + timedelta(seconds=15 * 2 ** job.attempts)
+                job.message = f"Retrying after error: {e}"[:300]
+                self._release(db, jid, drop_checkpoints=False)
+            else:
+                job.status, job.finished_at, job.message = "failed", now(), f"Failed: {e}"[:300]
+                self._release(db, jid, drop_checkpoints=True)
+                fail = HANDLERS.get(f"{job.kind}:failed")
+                if fail:
+                    fail(db, job)
+            db.commit()
+        finally:
+            self.current[lane] = None
+            if lane == "gpu":
+                self.last_model, self.last_setup = job.model, setup_of(job)
+        if self.after_job:
+            try:
+                self.after_job(db, claim_id)
+                db.commit()
+            except Exception:  # noqa: BLE001
+                db.rollback()
+                log.exception("after_job hook failed")
 
 
 runner = Runner()

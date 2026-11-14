@@ -282,3 +282,160 @@ def test_a_cut_off_table_is_continued_after_its_last_complete_row(monkeypatch):
     got = res["tables"]["line_items"]
     assert [r["cells"]["total"]["value"] for r in got] == [f"{i * 10}.00" for i in range(1, 9)]
     assert res["fields"]["invoice_number"]["value"] == "INV-9"
+
+
+# ---------------------------------------------------------------- A3: restarts, leases and call checkpoints
+@pytest.fixture()
+def jobdb(tmp_path, monkeypatch):
+    """A database of its own: recovery looks at every running job, and must never touch other tests' rows."""
+    from sqlalchemy import create_engine, event
+    from sqlalchemy.orm import sessionmaker
+
+    import app.db as appdb
+    from app import models  # noqa: F401  (register the tables)
+    from app.services import jobs
+
+    eng = create_engine(f"sqlite:///{(tmp_path / 'jobs.db').as_posix()}", connect_args={"check_same_thread": False})
+    event.listen(eng, "connect", lambda conn, _: conn.execute("PRAGMA journal_mode=WAL"))
+    appdb.Base.metadata.create_all(eng)
+    maker = sessionmaker(eng, expire_on_commit=False)
+    monkeypatch.setattr(appdb, "SessionLocal", maker)  # app/checkpoints.py opens its sessions from here
+    monkeypatch.setattr(jobs, "SessionLocal", maker)
+    yield maker
+    eng.dispose()
+
+
+class ServerStopped(BaseException):
+    """The process going away mid-call: not an error the job runner catches."""
+
+
+def _ollama_http(monkeypatch, stop_at: int | None = None) -> list[str]:
+    """Ollama's HTTP answers, faked under the real chat_json (so its checkpoint lookup and write run): a prompt
+    "call N" is answered {"n": N}. `stop_at`: the server stops during that request."""
+    import json
+
+    sent: list[str] = []
+
+    class Resp:
+        status_code, text = 200, ""
+
+        def __init__(self, body):
+            self.body = body
+
+        def json(self):
+            return self.body
+
+    def post(url, **kw):
+        prompt = kw["json"]["messages"][1]["content"]
+        sent.append(prompt)
+        if stop_at and len(sent) == stop_at:
+            raise ServerStopped
+        return Resp({"message": {"content": json.dumps({"n": int(prompt.split()[-1])})}, "done_reason": "stop",
+                     "prompt_eval_count": 12, "eval_count": 4})
+
+    monkeypatch.setattr(ollama, "_post", post)
+    monkeypatch.setattr(ollama.OllamaProvider, "capabilities", lambda self, m: [])
+    monkeypatch.setattr(ollama.OllamaProvider, "placement", lambda self, m: {})
+    monkeypatch.setattr(ollama.OllamaProvider, "ensure_only", lambda self, m: None)
+    return sent
+
+
+def _dead_pid() -> int:
+    import subprocess
+    import sys
+
+    p = subprocess.Popen([sys.executable, "-c", "pass"])
+    p.wait()
+    return p.pid
+
+
+def test_a_restarted_job_resumes_at_its_next_call(jobdb, monkeypatch):
+    from app import checkpoints
+    from app.models import CallCheckpoint, Job, JobLease
+    from app.services import jobs
+
+    def probe(db, job):  # a job of three model calls, like an extraction's
+        got = [ollama.provider.chat_json(model="m", system="s", prompt=f"call {i}", schema={"type": "object"},
+                                         task="extract")[0]["n"] for i in (1, 2, 3)]
+        job.message = f"read {got}"
+
+    monkeypatch.setitem(jobs.HANDLERS, "probe", probe)
+    with jobdb() as db:
+        db.add(Job(kind="probe", lane="gpu", claim_id="CLM-A3", priority=1, status="queued"))
+        db.commit()
+        first = jobs.Runner()
+        sent = _ollama_http(monkeypatch, stop_at=3)
+        job = first._next(db, "gpu")
+        with pytest.raises(ServerStopped):  # the server goes away during the third call
+            first._run(db, job, "gpu")
+        db.expire_all()
+        assert db.get(Job, job.id).status == "running" and checkpoints.count(db, job.id) == 2
+        assert db.get(JobLease, job.id).owner == first.instance
+        db.get(JobLease, job.id).pid = _dead_pid()  # ... and its process is gone
+        db.commit()
+
+        second = jobs.Runner()  # the restarted server
+        assert second.recover(db) == [job.id]
+        job = db.get(Job, job.id)
+        assert job.status == "queued" and job.attempts == 1 and db.get(JobLease, job.id) is None
+        assert job.message == "Re-queued: the server stopped during attempt 1 of 3; it resumes after its 2 finished model call(s)"
+
+        sent = _ollama_http(monkeypatch)
+        job = second._next(db, "gpu")
+        second._run(db, job, "gpu")
+        job = db.get(Job, job.id)
+        assert sent == ["call 3"]  # calls 1 and 2 came from their checkpoints
+        assert job.status == "done" and job.message == "read [1, 2, 3]" and job.attempts == 2
+        assert db.query(CallCheckpoint).count() == 0 and db.query(JobLease).count() == 0  # both go with the job
+
+        # a call outside a job (an eval, a script) is never checkpointed
+        sent = _ollama_http(monkeypatch)
+        ollama.provider.chat_json(model="m", system="s", prompt="call 9", schema={"type": "object"}, task="extract")
+        assert sent == ["call 9"] and db.query(CallCheckpoint).count() == 0
+
+
+def test_recovery_takes_only_jobs_no_live_server_holds(jobdb, monkeypatch):
+    import os
+    from datetime import timedelta
+
+    from app.db import now
+    from app.models import Job, JobLease
+    from app.services import jobs
+
+    me = jobs.Runner()
+    other = {"pid": os.getpid(), "pid_started": jobs._started(os.getpid())}  # another server, alive
+    failed: list[int] = []
+    monkeypatch.setitem(jobs.HANDLERS, "probe:failed", lambda db, job: failed.append(job.id))
+    with jobdb() as db:
+        def running(attempts=1, **lease) -> int:
+            j = Job(kind="probe", lane="gpu", claim_id="CLM-A3", status="running", attempts=attempts)
+            db.add(j)
+            db.flush()
+            if lease:
+                db.add(JobLease(job_id=j.id, **{"claimed_at": now(), "heartbeat_at": now(), **lease}))
+            db.commit()
+            return j.id
+
+        live = running(owner="other-server", **other)
+        stale = running(owner="other-server", **other, heartbeat_at=now() - timedelta(seconds=jobs.STALE_S + 5))
+        dead = running(owner="old-me", pid=_dead_pid(), pid_started=None)
+        unleased = running()
+        spent = running(attempts=jobs.MAX_ATTEMPTS, owner="old-me", pid=_dead_pid(), pid_started=None)
+        assert sorted(me.recover(db)) == sorted([stale, dead, unleased, spent])
+        st = {j.id: (j.status, j.message) for j in db.query(Job)}
+        assert st[live] == ("running", None)  # another live server is working on it
+        assert st[dead] == ("queued", "Re-queued: the server stopped during attempt 1 of 3")
+        assert st[spent] == ("failed", "Failed: the server stopped during each of its 3 attempts") and failed == [spent]
+        assert st[stale][0] == st[unleased][0] == "queued"
+        assert [x.job_id for x in db.query(JobLease)] == [live]
+
+        # a job that waited for the GPU while the server stopped never ran: it goes back as it was, attempts and all
+        db.add(Job(kind="probe", lane="gpu", claim_id="CLM-A3", model="m", priority=0, status="queued"))
+        db.commit()
+        monkeypatch.setattr(me, "_gpu_room", lambda db, job: False)
+        job = me._next(db, "gpu")
+        assert job.attempts == 1 and db.get(JobLease, job.id).owner == me.instance
+        me._run(db, job, "gpu")
+        job = db.get(Job, job.id)
+        assert (job.status, job.attempts) == ("queued", 0) and db.get(JobLease, job.id) is None
+        assert job.message == "Queued: the server stopped while this job waited for the GPU"
