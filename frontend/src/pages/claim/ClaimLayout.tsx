@@ -181,9 +181,12 @@ function InsightsDrawer({
         </span>
       }
       subtitle={
-        cards.length
-          ? `${cards.length} group${cards.length === 1 ? "" : "s"}${raw > cards.length ? ` from ${raw} open items` : ""}, ranked by severity and money at stake`
-          : "Nothing open right now"
+        // wraps on a phone instead of the drawer's usual one-line ellipsis: the ranking basis is part of the message
+        <span className="whitespace-normal">
+          {cards.length
+            ? `${cards.length} group${cards.length === 1 ? "" : "s"}${raw > cards.length ? ` from ${raw} open items` : ""}, ranked by severity and money at stake`
+            : "Nothing open right now"}
+        </span>
       }
     >
       <div className="space-y-5 p-5">
