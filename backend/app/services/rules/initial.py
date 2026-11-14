@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import re
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Claim, Document, Job
+from app.models import Claim, Decision, Document, Job
 from app.services import facts
+from app.services.docs import pages_of
+from app.vision import fnol as vfnol
 from app.vision import grounding as g
 
 LOSS_TYPES = {"water", "fire", "wind", "hail", "theft", "other"}
@@ -34,17 +37,94 @@ def _refs(*fs) -> list:
     return [r for f in fs if f for r in (f.get("refs") or [])]
 
 
+# ---------------------------------------------------------------- likely FNOL (vision/fnol.py)
+# A first notice found inside a document of these types is proposed for the whole document; inside a policy, estimate,
+# invoice or report it is not (typing the whole file FNOL would lose what it is).
+WHOLE_DOC_TYPES = {None, "correspondence", "other"}
+NOT_FNOL = "not_fnol"  # Decision.decision when a person turned a proposal down (subject "fnol_candidate:<doc id>")
+_CANDIDATES: dict[str, tuple[tuple, dict | None]] = {}  # claim -> (its documents' state, proposal): rules run often
+
+
+def _text_of(db: Session, d: Document) -> SimpleNamespace:
+    """The document's pages as the FNOL scorer reads them (line ids and text only)."""
+    return SimpleNamespace(pages=[SimpleNamespace(number=p.number, lines=[SimpleNamespace(id=l.get("id"), text=l.get("text") or "")
+                                                                          for l in (p.lines or [])])
+                                  for p in pages_of(db, d)])
+
+
+def turned_down(db: Session, claim_id: str) -> set[str]:
+    return {x.subject.split(":", 1)[1] for x in db.scalars(select(Decision).where(
+        Decision.claim_id == claim_id, Decision.stage_key == "initial_review", Decision.decision == NOT_FNOL,
+        Decision.superseded.is_(False), Decision.subject.like("fnol_candidate:%")))}
+
+
+def fnol_candidate(db: Session, claim: Claim) -> dict | None:
+    """When no active document of the claim is typed FNOL: the document whose pages read most like a first notice of
+    loss (a rules result, never a model's), for a person to confirm on Initial Review. None when nothing scores LIKELY,
+    or when a person turned every candidate down."""
+    docs = [d for d in db.scalars(select(Document).where(Document.claim_id == claim.id).order_by(Document.uploaded_at))
+            if d.active and d.kind != "image" and d.effective_type not in ("photo", "sov")]
+    if any(d.effective_type == "fnol" for d in docs):
+        return None
+    no = turned_down(db, claim.id)
+    state = tuple((d.id, d.status, d.effective_type, d.page_count) for d in docs) + tuple(sorted(no))
+    hit = _CANDIDATES.get(claim.id)
+    if hit and hit[0] == state:
+        return hit[1]
+    best = None
+    for order, d in enumerate(docs):
+        if d.id in no:
+            continue
+        first = d.page_from or 1
+        for a, b, s in vfnol.candidates(_text_of(db, d), email=d.kind == "email"):
+            inside = a != first
+            if inside and d.effective_type not in WHOLE_DOC_TYPES:
+                continue
+            rank = (round(s.score, 2), not inside, s.opens, -order)
+            if best is None or rank > best[0]:
+                best = (rank, d, a, b, s)
+    out = None
+    if best:
+        _, d, a, b, s = best
+        by_page: dict[int, list[str]] = {}
+        for lid in s.lines:
+            m = re.match(r"p(\d+):", str(lid or ""))
+            if m:
+                by_page.setdefault(int(m.group(1)), []).append(lid)
+        refs = [{"document_id": d.id, "page": n, "lines": ids} for n, ids in sorted(by_page.items()) if a <= n <= b] \
+            or [{"document_id": d.id, "page": a}]
+        out = {"document_id": d.id, "filename": d.filename, "doc_type": d.effective_type, "pages": [a, b],
+               "score": round(s.score, 2), "level": s.level, "title": s.title, "fields": s.fields, "reporting": s.reporting,
+               "reason": s.reason(), "version": vfnol.VERSION, "refs": refs}
+    _CANDIDATES[claim.id] = (state, out)
+    return out
+
+
+def _pages_text(p: list[int]) -> str:
+    return f"page {p[0]}" if p[0] == p[1] else f"pages {p[0]}–{p[1]}"
+
+
 def validations(db: Session, claim: Claim) -> list[dict]:
     fn, pol = facts.fields(db, claim.id, "fnol"), facts.fields(db, claim.id, "policy")
     V = lambda d, k: (d.get(k) or {}).get("value")  # noqa: E731
     out: list[dict] = []
 
-    def add(code, title, outcome, *, blocking=False, detail="", refs=None, compare=None):
+    def add(code, title, outcome, *, blocking=False, detail="", refs=None, compare=None, candidate=None):
         out.append({"code": code, "title": title, "outcome": outcome, "blocking": blocking and outcome == "fail",
-                    "detail": detail, "refs": refs or [], "compare": compare or []})
+                    "detail": detail, "refs": refs or [], "compare": compare or [], "candidate": candidate})
 
     if not fn:
-        add("fnol_received", "FNOL received and extracted", "fail", blocking=True, detail="No processed FNOL document yet.")
+        reading = [d for d in facts.docs_of(db, claim.id, "fnol")]
+        cand = None if reading else fnol_candidate(db, claim)
+        if reading:
+            detail = "The FNOL document is still being read."
+        elif cand:
+            detail = (f"No document is typed FNOL. Likely FNOL: {cand['filename']}, {_pages_text(cand['pages'])}, because "
+                      f"of {cand['reason']}. A person confirms it on Initial Review.")
+        else:
+            detail = "No processed FNOL document yet."
+        add("fnol_received", "FNOL received and extracted", "fail", blocking=True, detail=detail,
+            refs=cand["refs"] if cand else None, candidate=cand)
         return out
     pn = V(fn, "policy_number")
     if not pn:
@@ -159,8 +239,11 @@ def run(db: Session, claim_id: str, sink) -> None:
     sev = {"fail": "high", "warning": "medium"}
     for v in validations(db, claim):
         if v["outcome"] in ("fail", "warning"):
+            data = {"outcome": v["outcome"], "compare": v["compare"]}
+            if v.get("candidate"):  # ICR.fnol_received points at the likely FNOL
+                data["candidate"] = {k: x for k, x in v["candidate"].items() if k != "refs"}
             sink.add("initial_review", f"ICR.{v['code']}", v["title"], severity="blocker" if v["blocking"] else sev[v["outcome"]],
-                     category="validation", detail=v["detail"], refs=v["refs"], data={"outcome": v["outcome"], "compare": v["compare"]})
+                     category="validation", detail=v["detail"], refs=v["refs"], data=data)
             if v["code"] == "loss_in_term":
                 sink.add("coverage", "COV.loss_outside_term", "Loss date outside policy term", severity="high",
                          category="coverage", detail=v["detail"], refs=v["refs"])

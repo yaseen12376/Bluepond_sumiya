@@ -1,22 +1,31 @@
-"""Document classification (classify-v2): a local model reads the opening lines of pages 1-3 plus keyword counts across
+"""Document classification (classify-v3): a local model reads the opening lines of pages 1-3 plus keyword counts across
 the whole document, and a keyword prior from the text acts as a cheap second signal. Agreement -> high confidence;
 disagreement -> needs review.
 
 v2 (7 Nov 2026): the model call is text-only (MODEL_TEXT) unless page 1 is a scan, has no text or looks like a photo;
 the prior also comes from the share of pages whose wording belongs to one type (a 40-page policy whose first page is a
-cover letter is still a policy); a long document with no prior is capped at 0.75 confidence, and a long document
-classified "other" always goes to review."""
+cover letter is still a policy), and a long document classified "other" always goes to review.
+
+v3 (14 Nov 2026): the FNOL scorer (vision/fnol.py) runs first, on the first pages or an email's own body. A STRONG
+score is the type even when the model answers otherwise (the disagreement goes to review); a LIKELY score is the
+keyword prior, ahead of the "Dear"/"Re:" correspondence rule; a "date of loss" on every page no longer makes an FNOL
+prior on its own. The prompt describes each class (schemas.DOC_DESCRIPTIONS). A long document with no keyword prior
+is no longer capped at 0.75 across the board: its confidence follows how many of its pages carry the wording of the
+type the model chose."""
 from __future__ import annotations
 
 import re
 
 from app.config import settings
+from app.vision import fnol
 from app.vision.document import DocContent, image_for_model
 from app.vision.grounding import MODEL_CONF
 from app.vision.providers.ollama import provider
-from app.vision.schemas import CLASSIFY_SCHEMA, DOC_LABELS, DOC_TYPES
+from app.vision.schemas import CLASSIFY_SCHEMA, DOC_DESCRIPTIONS, DOC_TYPES
 
-PROMPT_VERSION = "classify-v2"
+PROMPT_VERSION = "classify-v3"
+SUPPORT = 0.3  # a long document whose model type has its wording on >= 30% of the pages keeps the model's confidence
+OVERRULED_CONF = 0.75  # the FNOL wording overruled the model: below the review bar
 RULES = [  # (pattern on the first lines of page 1, class) - first match wins
     (r"first notice of loss|\bfnol\b|notice of loss|property loss notice", "fnol"),
     (r"\binvoice\b", "invoice"),
@@ -100,20 +109,36 @@ def _opening(doc: DocContent, per_page: int = 25, max_chars: int = 3200) -> str:
     return "\n".join(out)
 
 
+def fnol_prior(prior: str | None, fn: fnol.Score) -> str | None:
+    """The keyword prior with the FNOL scorer folded in: a strong first-notice score wins over every other prior, a
+    likely one over no prior and over the "Dear"/"Re:" correspondence rule (an email or letter that reports the loss),
+    and an FNOL prior that only came from loss-notice words spread over the pages ("date of loss" on every page of an
+    invoice) is dropped when the scorer finds no first notice."""
+    if fn.level == "strong":
+        return "fnol"
+    if fn.level == "likely" and prior in (None, "correspondence"):
+        return "fnol"
+    if prior == "fnol" and fn.level is None:
+        return None
+    return prior
+
+
 def classify(doc: DocContent, model: str | None = None, *, text_model: str | None = None,
-             vision_model: str | None = None) -> dict:
+             vision_model: str | None = None, email: bool = False) -> dict:
     """`model` forces one model for the call (eval, CLI); otherwise text-only calls use MODEL_TEXT and image calls
-    the vision-capable MODEL_FAST."""
+    the vision-capable MODEL_FAST. `email`: the document is an email's reading copy (its whole body is scored for a
+    first notice; its attachments are documents of their own)."""
     p1 = doc.pages[0]
     counts = family_counts(doc)
-    prior = keyword_prior(doc, counts)
+    fn = fnol.score(doc, email=email)
+    prior = fnol_prior(keyword_prior(doc, counts), fn)
     use_image = needs_image(doc)
     if doc.kind == "image" and len(p1.lines) < 6:
         prior = prior or "photo"
     n = len(doc.pages)
     text = _opening(doc) if any(p.lines for p in doc.pages[:3]) else "(no text found on the first pages)"
     hits = ", ".join(f"{k} {v}/{n}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1]) if v) or "none"
-    classes = "\n".join(f"- {k}: {v}" for k, v in DOC_LABELS.items())
+    classes = "\n".join(f"- {k}: {v}" for k, v in DOC_DESCRIPTIONS.items())
     prompt = (f"Classes:\n{classes}\n\nThe document has {n} page(s). "
               + ("The first page image is attached. " if use_image else "")
               + f"Opening lines of the first pages (may be empty for photographs):\n{text}\n\n"
@@ -129,14 +154,22 @@ def classify(doc: DocContent, model: str | None = None, *, text_model: str | Non
                                    task="classify", num_predict=200)
     dt = out.get("doc_type") if out.get("doc_type") in DOC_TYPES else "other"
     conf = MODEL_CONF.get(out.get("confidence"), 0.6)
-    if prior and prior == dt:
+    overruled = None
+    if fn.level == "strong" and dt != "fnol":
+        overruled, dt = dt, "fnol"  # the pages name a first notice; the model's answer is kept for the reviewer
+        conf = OVERRULED_CONF
+    elif prior and prior == dt:
         conf = max(conf, 0.95)
     elif prior and prior != dt:
         conf = min(conf, 0.6)
-    elif n > LONG:
-        conf = min(conf, 0.75)  # a long document with no keyword support: a person confirms the type
+    elif n > LONG and counts.get(dt, 0) < SUPPORT * n:
+        conf = min(conf, 0.7)  # a long document whose pages hardly carry the chosen type's wording: a person confirms
     review = conf < 0.8 or (dt == "other" and n > LONG) or meta.get("salvaged") is not None
     meta["prompt_version"] = PROMPT_VERSION
+    reason = out.get("reason", "")
+    if overruled:
+        reason = f"The pages read as a first notice of loss ({fn.reason()}); the model answered {overruled}."
     return {"doc_type": dt, "confidence": round(conf, 3), "model_confidence": out.get("confidence"), "keyword_prior": prior,
             "family_counts": {k: v for k, v in counts.items() if v}, "image": use_image,
-            "title": out.get("title", ""), "reason": out.get("reason", ""), "review": review, "meta": meta}
+            "title": out.get("title", ""), "reason": reason, "review": review, "meta": meta,
+            "fnol": fn.view() if (fn.level or fn.title) else None, "overruled": overruled}

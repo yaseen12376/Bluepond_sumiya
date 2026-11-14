@@ -353,6 +353,180 @@ def ground_truth() -> dict:
             "expected": {"leakage": {k: s(v) for k, v in C.leakage().items()}, "settlement": {k: s(v) for k, v in C.settlement().items()}}}
 
 
+# ---------------------------------------------------------------- FNOL fixtures (vision/fnol.py, classify-v3)
+# A separate set with its own answer key (out/FNOL/fnol_fixtures.json), so the 12-document eval above is unchanged:
+# the four forms a first notice of loss takes in real claim files, and four documents that only look like one.
+# Everything here is made up: names, numbers, addresses and companies.
+FNOL_OUT = Path(__file__).parent / "out" / "FNOL"
+FX = {"insured": "Harbor Point Bakery LLC", "policy": "CPP-2041187", "claim": "NM-26-004471",
+      "address": "4410 W Irving Park Rd, Chicago, IL 60641", "carrier": "Northline Mutual Insurance",
+      "loss_date": "04/12/2026", "reported": "04/13/2026", "contact": "Dana Ortiz", "phone": "(312) 555-0187",
+      "cause": "Frozen sprinkler branch line burst above the kitchen",
+      "description": "Water came through the kitchen ceiling and spread to the front of house. Ceiling tiles, "
+                     "drywall and the vinyl floor are wet; the walk-in cooler was moved."}
+
+
+def _grid(rows, widths):
+    t = Table([[Paragraph(str(c), P) for c in r] for r in rows], colWidths=widths)
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.6, colors.HexColor("#666666")), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                           ("FONTSIZE", (0, 0), (-1, -1), 8.5)]))
+    return t
+
+
+def fx_loss_notice_form(path: Path) -> None:
+    """A property loss notice form: capitals, boxes, ticked kind of loss."""
+    s = [Paragraph("PROPERTY LOSS NOTICE", H1), Paragraph(f"DATE (MM/DD/YYYY): {FX['reported']}", SMALL), Spacer(1, 6),
+         _grid([["AGENCY", "Lakeshore Brokers, 200 N LaSalle St, Chicago, IL 60601"],
+                ["CARRIER", FX["carrier"]], ["POLICY NUMBER", FX["policy"]],
+                ["NAME OF INSURED", FX["insured"]], ["MAILING ADDRESS", FX["address"]]], (1.9 * inch, 4.9 * inch)),
+         Spacer(1, 6), Paragraph("LOSS", H2),
+         _grid([["DATE OF LOSS AND TIME", f"{FX['loss_date']} 06:40 AM"], ["LOCATION OF LOSS", FX["address"]],
+                ["KIND OF LOSS", "[ ] FIRE  [X] WATER  [ ] WIND  [ ] HAIL  [ ] THEFT  [ ] OTHER"],
+                ["DESCRIPTION OF LOSS & DAMAGE", FX["description"]],
+                ["POLICE OR FIRE DEPARTMENT CONTACTED", "Chicago Fire Department, report 26-118842"],
+                ["ESTIMATED AMOUNT OF LOSS", "$48,000.00 (insured's estimate)"]], (1.9 * inch, 4.9 * inch)),
+         Spacer(1, 6), Paragraph("CONTACT", H2),
+         _grid([["CONTACT NAME", f"{FX['contact']}, property manager"], ["PHONE", FX["phone"]],
+                ["REPORTED BY", "Marcus Lee, Lakeshore Brokers"], ["REPORTED TO", f"{FX['carrier']} claims, by email"]],
+               (1.9 * inch, 4.9 * inch))]
+    build(path, s, "Property loss notice")
+
+
+def fx_carrier_report(path: Path, title: str = "Claims intake") -> None:
+    """A carrier's first notice report (2 pages): the intake screen printed."""
+    s = [Paragraph(f"{FX['carrier']} - Claims Intake", SMALL), Paragraph("FIRST NOTICE OF LOSS REPORT", H1),
+         kv_table([("Claim number", FX["claim"]), ("Date reported", FX["reported"]), ("Reported by", f"{FX['contact']} (property manager)"),
+                   ("Policy number", FX["policy"]), ("Insured", FX["insured"]), ("Loss date", FX["loss_date"]),
+                   ("Loss time", "6:40 AM"), ("Cause of loss", FX["cause"]), ("Loss location", FX["address"]),
+                   ("Loss description", FX["description"]), ("Insured contact", f"{FX['contact']}, {FX['phone']}")]),
+         PageBreak(), Paragraph("Intake notes", H2),
+         Paragraph("Caller confirmed the water is shut off and a mitigation company is on site. The insured asks for an "
+                   "adjuster visit this week. No injuries reported.", P),
+         Paragraph("Assignment: a field adjuster is assigned within one business day.", P)]
+    build(path, s, title)
+
+
+def fx_email(path: Path) -> None:
+    """An email from the broker reporting the loss (no attachments)."""
+    from email.message import EmailMessage
+    from email.utils import format_datetime
+    from datetime import datetime, timezone
+
+    m = EmailMessage()
+    m["From"] = "Marcus Lee <mlee@lakeshore-brokers.example>"
+    m["To"] = "Northline Claims <newclaims@northline.example>"
+    m["Subject"] = "New claim - water loss at 4410 W Irving Park Rd"
+    m["Date"] = format_datetime(datetime(2026, 4, 13, 8, 5, tzinfo=timezone.utc))
+    m.set_content(f"Hello Claims Team,\n\nWe would like to report a new claim on behalf of our insured, {FX['insured']} "
+                  f"(policy {FX['policy']}).\n\nDate of loss: April 12, 2026, about 6:40 AM\nLoss location: {FX['address']}\n"
+                  f"Cause of loss: {FX['cause'].lower()}\nWhat happened: {FX['description']}\n"
+                  f"On site: {FX['contact']}, {FX['phone']}\n\nPlease open a claim and send us the claim number.\n\n"
+                  "Thank you,\nMarcus Lee\nLakeshore Brokers\n")
+    path.write_bytes(bytes(m))
+
+
+def fx_letter(path: Path, sender: str, subject: str, opening: str, body: list[str]) -> None:
+    s = [Paragraph(f"<b>{sender}</b>", P), Paragraph("100 W Monroe St, Chicago, IL 60603", SMALL), Spacer(1, 10),
+         Paragraph("April 20, 2026", P), Spacer(1, 8), Paragraph(f"<b>{subject}</b>", P), Spacer(1, 8), Paragraph(opening, P)]
+    s += [Paragraph(b, P) for b in body] + [Spacer(1, 10), Paragraph("Sincerely,", P), Paragraph("Jordan Pike", P)]
+    build(path, s, subject[:60])
+
+
+def fx_estimate(path: Path) -> None:
+    rows = [["Code", "Description", "Qty", "Unit", "Unit price", "Total"],
+            ["W1", "Water extraction - kitchen", "620", "SF", "$1.10", "$682.00"],
+            ["W2", "Air mover (per 24 hr)", "18", "EA", "$32.00", "$576.00"],
+            ["C1", "Remove and replace ceiling tile", "640", "SF", "$4.85", "$3,104.00"],
+            ["F1", "Vinyl plank flooring", "520", "SF", "$7.25", "$3,770.00"]]
+    s = [Paragraph("Ridgeline Restoration Inc.", SMALL), Paragraph("ESTIMATE", H1),
+         kv_table([("Estimate number", "RR-26-0412"), ("Insured", FX["insured"]), ("Claim", FX["claim"])]), Spacer(1, 6),
+         _grid(rows, (0.5 * inch, 2.9 * inch, 0.6 * inch, 0.5 * inch, 1.0 * inch, 1.2 * inch)), PageBreak(),
+         Paragraph("Estimate totals", H2), kv_table([("RCV", "$8,132.00"), ("Depreciation", "$0.00"), ("ACV", "$8,132.00")])]
+    build(path, s, "Estimate RR-26-0412")
+
+
+def fx_invoice(path: Path) -> None:
+    s = [Paragraph("Rapid Dry Services", SMALL), Paragraph("INVOICE", H1),
+         kv_table([("Invoice number", "RD-55180"), ("Bill to", FX["insured"]), ("Invoice date", "04/16/2026")]), Spacer(1, 6),
+         _grid([["Description", "Qty", "Unit price", "Total"], ["Emergency water extraction", "1", "$1,450.00", "$1,450.00"],
+                ["Dehumidifier rental (3 days)", "3", "$125.00", "$375.00"]], (3.4 * inch, 0.6 * inch, 1.2 * inch, 1.2 * inch)),
+         PageBreak(), Paragraph("Payment terms", H2), Paragraph("Amount due: $1,825.00 within 30 days.", P)]
+    build(path, s, "Invoice RD-55180")
+
+
+def fx_adjuster_status(path: Path) -> None:
+    """A field adjuster's status report whose page 2 has a section about the first notice: not a first notice."""
+    s = [Paragraph("FIELD ADJUSTER STATUS REPORT", H1),
+         kv_table([("Claim number", FX["claim"]), ("Insured", FX["insured"]), ("Date of loss", FX["loss_date"]),
+                   ("Date reported", FX["reported"]), ("Cause of loss", FX["cause"]), ("Loss location", FX["address"])]),
+         Paragraph("Inspection completed on 04/15/2026 with the property manager.", P), PageBreak(),
+         Paragraph("First Notice of Loss", H2),
+         Paragraph("The broker emailed the carrier the morning after the loss, and the claim was set up the same day. The "
+                   "account given at intake matches what was seen on site.", P),
+         Paragraph("Scope observed", H2), Paragraph("Kitchen ceiling, front-of-house flooring and the walk-in cooler pad.", P),
+         PageBreak(), Paragraph("Recommendations", H2), Paragraph("Reserve at $52,000 pending the contractor's estimate.", P)]
+    build(path, s, "Field adjuster status report")
+
+
+def fx_policy_page(path: Path) -> None:
+    """A policy's loss conditions with claim reporting instructions: not a first notice."""
+    s = [Paragraph("COMMERCIAL PROPERTY POLICY", H1), Paragraph("E. LOSS CONDITIONS", H2),
+         Paragraph("3. Duties In The Event Of Loss Or Damage. You must see that the following are done: (1) Notify the "
+                   "police if a law may have been broken. (2) Give us prompt notice of the loss or damage, including a "
+                   "description of the property involved. (3) As soon as possible, give us a description of how, when and "
+                   "where the loss or damage occurred.", P),
+         Paragraph("HOW TO REPORT A CLAIM", H2),
+         Paragraph("To report a claim, call 1-800-555-0142 or email newclaims@northline.example. Have your policy "
+                   "number, the date of loss, the loss location and a description of the damage ready.", P)]
+    build(path, s, "Commercial property policy - loss conditions")
+
+
+def fnol_fixtures(out: Path = FNOL_OUT) -> dict:
+    out.mkdir(parents=True, exist_ok=True)
+    fx_loss_notice_form(out / "fnol_loss_notice_form.pdf")
+    fx_carrier_report(out / "fnol_carrier_report.pdf")
+    fx_email(out / "fnol_email.eml")
+    parts = out / "_parts"
+    parts.mkdir(exist_ok=True)
+    fx_letter(parts / "a.pdf", "Lakeshore Brokers", f"Re: {FX['insured']} - claim documents",
+              "Dear Claims Team,", ["Enclosed please find the intake report, the contractor's estimate and the invoice for "
+                                    "the emergency services, for your file."])
+    fx_carrier_report(parts / "b.pdf")
+    fx_estimate(parts / "c.pdf")
+    fx_invoice(parts / "d.pdf")
+    packet = fitz.open()
+    for name in ("a", "b", "c", "d"):
+        with fitz.open(parts / f"{name}.pdf") as part:
+            packet.insert_pdf(part)
+    packet.save(out / "packet_with_fnol.pdf")
+    packet.close()
+    for f in parts.iterdir():
+        f.unlink()
+    parts.rmdir()
+    fx_letter(out / "neg_cover_letter.pdf", "Ridgeline Restoration Inc.",
+              f"Re: Claim {FX['claim']} - Date of Loss {FX['loss_date']} - Repair estimate", "Dear Ms. Ortiz,",
+              [f"Enclosed is our estimate for the water damage repairs at {FX['address']}. The date of loss was April 12, "
+               "2026, and our crew has been on site since April 13.", "Please call us with any questions about the scope."])
+    fx_letter(out / "neg_acknowledgement.pdf", FX["carrier"],
+              f"Re: Acknowledgement of your notice of loss - Claim {FX['claim']}", f"Dear {FX['insured']},",
+              [f"We have received your notice of loss for the water damage on April 12, 2026. Date of loss: {FX['loss_date']}. "
+               f"Loss location: {FX['address']}.", "An adjuster will contact you within one business day."])
+    fx_adjuster_status(out / "neg_adjuster_status.pdf")
+    fx_policy_page(out / "neg_policy_reporting.pdf")
+    key = {"version": "fnol-fixtures-1", "fixtures": [
+        {"file": "fnol_loss_notice_form.pdf", "fnol": True, "doc_type": "fnol", "form": "loss notice form"},
+        {"file": "fnol_carrier_report.pdf", "fnol": True, "doc_type": "fnol", "form": "carrier FNOL report"},
+        {"file": "fnol_email.eml", "fnol": True, "doc_type": "fnol", "form": "email reporting the loss"},
+        {"file": "packet_with_fnol.pdf", "fnol": True, "doc_type": "packet", "form": "FNOL pages in a bigger PDF",
+         "fnol_pages": [2, 3]},
+        {"file": "neg_cover_letter.pdf", "fnol": False, "doc_type": "correspondence"},
+        {"file": "neg_acknowledgement.pdf", "fnol": False, "doc_type": "correspondence"},
+        {"file": "neg_adjuster_status.pdf", "fnol": False, "doc_type": "adjuster_report"},
+        {"file": "neg_policy_reporting.pdf", "fnol": False, "doc_type": "policy"}]}
+    (out / "fnol_fixtures.json").write_text(json.dumps(key, indent=2), encoding="utf-8")
+    return key
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     fnol(OUT / "fnol.pdf")
@@ -370,6 +544,8 @@ def main() -> None:
     (OUT / "ground_truth.json").write_text(json.dumps(ground_truth(), indent=2), encoding="utf-8")
     for f in sorted(OUT.iterdir()):
         print(f"{f.name:45s} {f.stat().st_size / 1024:8.1f} KB")
+    fnol_fixtures()
+    print(f"FNOL fixtures: {len(list(FNOL_OUT.iterdir())) - 1} files in {FNOL_OUT.name}/ (answer key fnol_fixtures.json)")
 
 
 if __name__ == "__main__":

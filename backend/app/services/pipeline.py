@@ -170,7 +170,7 @@ def enqueue_classify(db: Session, doc: Document, content: DocContent | None = No
                    payload={"setup": "vision" if img else "text"}, priority=CLASSIFY_PRIORITY, message="Waiting to classify")
 
 
-CLS_KEYS = ("doc_type", "title", "reason", "keyword_prior", "model_confidence", "family_counts", "image")
+CLS_KEYS = ("doc_type", "title", "reason", "keyword_prior", "model_confidence", "family_counts", "image", "fnol", "overruled")
 
 
 def _cls_output(doc: Document, r: dict, extra: dict | None = None) -> AIOutput:
@@ -192,11 +192,21 @@ def _plan_split(content: DocContent) -> dict | None:
 
     def settle(ps: list[vseg.Part]) -> None:
         for part in ps:
+            wording = part.doc_type if part.how == "family" else None
             if part.result is None:
                 part.result = classify(DocContent(content.kind, content.pages[idx[part.start]: idx[part.end] + 1]))
                 plan["calls"] += 1
             t = part.result["doc_type"]
-            part.doc_type, part.confidence = ("other" if t == "photo" else t), float(part.result["confidence"])
+            t = "other" if t == "photo" else t
+            if wording and wording != t and pp[idx[part.start]].title_type == wording:
+                # the part's pages carry its type's wording and its first page opens with that type's title: the page
+                # wording keeps the label, and the model's other reading sends the part to review
+                part.result = {**part.result, "doc_type": wording, "overruled": t, "review": True,
+                               "confidence": min(float(part.result["confidence"]), 0.6),
+                               "reason": f"The part opens with a {wording} title and its pages carry {wording} wording; "
+                                         f"the model answered {t}."}
+                t = wording
+            part.doc_type, part.confidence = t, float(part.result["confidence"])
 
     for _ in range(3):
         settle(parts)
@@ -249,8 +259,9 @@ def classify_job(db: Session, job: Job) -> None:
     # a person's type correction ("treat as one document") is never overruled by a new split
     can_split = (settings.segment and doc.kind == "pdf" and not doc.parent_id and not doc.doc_type_corrected
                  and len(content.pages) >= vseg.MIN_PAGES)
+    email = doc.kind == "email"
     db.commit()
-    r = classify(content)
+    r = classify(content, email=email)  # an email is scored on its own body, never on what it has attached
     plan = _plan_split(content) if can_split else None
     doc = db.get(Document, job.document_id)
     if _gone(doc):

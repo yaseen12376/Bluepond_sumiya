@@ -8,6 +8,23 @@ DOC_LABELS = {"fnol": "FNOL (first notice of loss)", "policy": "Insurance policy
               "estimate": "Repair estimate", "invoice": "Invoice", "photo": "Damage photograph",
               "engineering_report": "Engineering report", "correspondence": "Correspondence / payment record",
               "other": "Other document"}
+# What each class means, for the classifier's prompt (classify-v3). DOC_LABELS stay the short names the app shows.
+DOC_DESCRIPTIONS = {
+    "fnol": "FNOL (first notice of loss): the first report of the loss to the insurer - a property loss notice form "
+            "(such as ACORD 1), a carrier's or TPA's first-notice / new-claim report, or an email or letter that reports "
+            "a new loss",
+    "policy": "Insurance policy: declarations, coverage forms, endorsements and schedules of the policy",
+    "adjuster_report": "Adjuster report: an adjuster's field inspection, status or final report (damage inventory, "
+                       "reserves, cause and scope notes), with its photo log",
+    "estimate": "Repair estimate: a contractor's or estimator's priced scope of repairs, with line items, RCV/ACV and "
+                "depreciation",
+    "invoice": "Invoice: a vendor's or contractor's bill for work done or goods supplied, with an amount due",
+    "photo": "Damage photograph: a photo of the property or of the damage (not a photo of a document)",
+    "engineering_report": "Engineering report: an engineer's or expert's report on cause, structure or building systems",
+    "correspondence": "Correspondence / payment record: letters and emails that do not report the loss for the first "
+                      "time (acknowledgements, requests, status updates), payment advices and remittances",
+    "other": "Other document: anything not listed above",
+}
 # Types found by rules, not offered to the classifier model (its prompt and classes stay as measured): a statement of
 # values is recognised in a spreadsheet by its columns. A person can still set these types on any document.
 RULE_TYPES = {"sov": "Statement of values (SOV)"}
