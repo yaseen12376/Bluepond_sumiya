@@ -6,8 +6,6 @@ import {
   CircleCheck,
   CircleX,
   CloudUpload,
-  FileImage,
-  FileText,
   Inbox,
   Layers,
   LoaderCircle,
@@ -21,14 +19,14 @@ import {
 import { api } from "../api";
 import type { DocT } from "../types";
 import { fileSize } from "../format";
-import { Dropzone } from "../components/Dropzone";
+import { Dropzone, uploadKind, type UploadKind } from "../components/Dropzone";
+import { KindIcon } from "../components/intake";
 import { vars } from "../components/motion";
 import { ActionBar, Button, Card, cx, ErrorBox, Field, Modal, PageHeader, Pill, Tabs, toast } from "../components/ui";
 
 const LOSS_TYPES = ["Water Damage", "Fire", "Wind / Hail", "Theft / Vandalism", "Mold", "Other"];
 const PROPERTY_TYPES = ["Commercial", "Residential", "Mixed use", "Industrial"];
-const MAX_BYTES = 60 * 1024 * 1024;
-const OK_TYPE = /^(application\/pdf|image\/(jpeg|png|tiff|webp|heic|heif))$/;
+const KIND_LABEL: Record<UploadKind, string> = { pdf: "PDF", image: "Photo", email: "Email", docx: "Word", sheet: "Spreadsheet" };
 
 type Form = {
   id: string;
@@ -104,17 +102,17 @@ const PIPELINE = [
 ];
 
 function StagedFile({ file, state, onRemove }: { file: File; state?: StepState; onRemove?: () => void }) {
-  const img = file.type.startsWith("image/");
-  const Icon = img ? FileImage : FileText;
+  const kind = uploadKind(file) ?? "pdf";
+  const img = kind === "image";
   return (
     <li className="anim-pop flex items-center gap-3 rounded-lg bg-white px-3 py-2 ring-1 ring-slate-200">
       <span className={cx("grid size-8 shrink-0 place-items-center rounded-md", img ? "bg-violet-50 text-violet-600" : "bg-brand-50 text-brand-600")}>
-        <Icon className="size-4" />
+        <KindIcon kind={kind} className="size-4" />
       </span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium text-slate-800">{file.name}</div>
         <div className="text-xs text-slate-500">
-          {img ? "Photo" : "PDF"} · {fileSize(file.size)}
+          {KIND_LABEL[kind]} · {fileSize(file.size)}
         </div>
       </div>
       {state === "doing" ? (
@@ -168,11 +166,10 @@ export default function Intake() {
     if (errors[k]) setErrors((e) => ({ ...e, [k]: undefined }));
   };
   const addFiles = (incoming: File[]) => {
-    const bad = incoming.filter((f) => !OK_TYPE.test(f.type) || f.size > MAX_BYTES);
-    if (bad.length) toast(`Skipped ${bad.map((f) => f.name).join(", ")}: PDF or image files up to 60 MB only`, "error");
+    // the Dropzone has already left out, with the reason, any file intake cannot read
     setFiles((cur) => {
       const seen = new Set(cur.map((f) => `${f.name}:${f.size}`));
-      return [...cur, ...incoming.filter((f) => OK_TYPE.test(f.type) && f.size <= MAX_BYTES && !seen.has(`${f.name}:${f.size}`))];
+      return [...cur, ...incoming.filter((f) => !seen.has(`${f.name}:${f.size}`))];
     });
   };
 
@@ -434,7 +431,7 @@ export default function Intake() {
           </p>
           <pre className="overflow-x-auto rounded-xl bg-navy-950 p-4 font-mono text-xs leading-relaxed text-slate-200">
             {`POST /api/claims                  { "policy_number": "PN-456721", "insured_name": "…", "loss_date": "2026-03-05" }
-POST /api/claims/{id}/documents   multipart form, field "files" (PDF or images, 60 MB each); each file is queued for the local read
+POST /api/claims/{id}/documents   multipart form, field "files" (PDF, image, .eml, .docx, .xlsx or .csv, 60 MB each); each file is queued for the local read
 POST /api/claims/{id}/submit      moves the claim into intake processing (needs at least one document)`}
           </pre>
         </Planned>

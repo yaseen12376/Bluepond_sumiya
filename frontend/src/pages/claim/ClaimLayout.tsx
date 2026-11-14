@@ -138,7 +138,7 @@ function UploadModal({ open, onClose, claimId }: { open: boolean; onClose: () =>
         </div>
       )}
       <p className="mt-3 text-xs text-slate-500">
-        PDF or images up to 60 MB each. A file identical to one already on the claim is recorded, but not read twice.
+        A file identical to one already on the claim is recorded, but not read twice.
       </p>
     </Modal>
   );
