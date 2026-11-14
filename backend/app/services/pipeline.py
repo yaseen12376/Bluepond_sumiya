@@ -17,7 +17,7 @@ from app.services.docs import children, pages_of, pdf_path
 from app.services.jobs import CLASSIFY_PRIORITY, HANDLERS, enqueue, handler, priority_for
 from app.vision import document as vdoc
 from app.vision import figures as vfig
-from app.vision import imagecheck
+from app.vision import imagecheck, ocr_reread
 from app.vision import profile as vprofile
 from app.vision.document import DocContent, Line
 from app.vision.document import Page as VPage
@@ -81,6 +81,7 @@ def ingest(db: Session, job: Job) -> None:
         pdf = copy
     else:
         content = vdoc.load_pdf(src) if doc.kind == "pdf" else vdoc.load_image(src, ocr=True)
+    reread = ocr_reread.reread_doc(content)  # a second OCR look at unsure digits; originals kept in the meta
     db.query(Page).filter(Page.document_id == doc.id).delete()
     for p in content.pages:
         fp, rel = storage.derived_path(doc.id, f"p{p.number}.{'jpg' if doc.kind == 'image' else 'png'}")
@@ -97,6 +98,8 @@ def ingest(db: Session, job: Job) -> None:
         doc.meta = {"exif": meta, "quality": qual, "phash": ph, "signals": _image_signals(db, doc, claim, meta, qual, ph)}
     job.message = f"{doc.page_count} page(s) via {'OCR' if doc.ocr_used else 'text layer'}"
     after = {"pages": doc.page_count, "ocr": doc.ocr_used, "image_pages_ocr": image_ocr}
+    if reread:
+        after["ocr_reread"] = reread
     figs = intake.file_figures(db, doc, pdf, content) if pdf is not None else None
     if figs and (figs["photos"] or figs["documents"]):
         doc.meta = {**(doc.meta or {}), "figures": figs}

@@ -17,7 +17,7 @@ from difflib import SequenceMatcher
 
 from app import gpu_lock
 from app.config import settings
-from app.vision import document
+from app.vision import document, ocr_reread
 from app.vision import grounding as g
 from app.vision.providers.ollama import compact
 from app.vision.tasks.classify import classify
@@ -118,6 +118,8 @@ def _run(a) -> None:
     gt = json.loads((gt_dir / "ground_truth.json").read_text(encoding="utf-8"))
     docs = [d for d in gt["documents"] if not a.docs or d["file"] in a.docs.split(",")]
     loaded = {d["file"]: document.load(gt_dir / d["file"]) for d in docs}
+    for c in loaded.values():
+        ocr_reread.reread_doc(c)  # as ingest does
     report = {"model": tm if tm == vm else f"{tm} + {vm}", "text_model": tm, "vision_model": vm, "images": a.images,
               "temperature": settings.temperature, "gpu_layers": {k: v[0] for k, v in settings.gpu_layers.items()},
               "sparse": settings.extract_sparse, "refine": not a.no_refine,

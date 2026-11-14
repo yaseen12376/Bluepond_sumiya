@@ -17,6 +17,11 @@ API:
   reread_words(doc, page, words=None, dpi=300) -> [dict]   old and new reading per word, `accept` True/False
   apply(page, results) -> int                                accepted readings written, originals kept
   reread_page(doc, page, apply_changes=False) -> [dict]
+  reread_doc(doc) -> int                                     ingest's pass: every scanned page of a PDF, applied
+
+Measured on the degraded scans (seed/out/HARD, 26 files, 14 Nov 2026): 140 unsure digit words, 3 better readings (one
+table cell fixed), 0 answer-key values newly found, 1.9 s in all. Cheap enough to run at ingest; the gain is small
+because RapidOCR already reads 95% of the key's amounts, dates and ids on those scans.
 """
 from __future__ import annotations
 
@@ -73,18 +78,28 @@ def unsure_words(page: Page, threshold: float = THRESHOLD) -> list[Word]:
     return out
 
 
-def _render(doc: DocContent, page: Page, bbox: list[float], dpi: int) -> np.ndarray:
-    """The box as a 3-channel uint8 array: from the PDF at `dpi`, else from the page image."""
-    if doc.path and str(doc.path).lower().endswith(".pdf"):
+def _is_pdf(doc: DocContent) -> bool:
+    return bool(doc.path and str(doc.path).lower().endswith(".pdf"))
+
+
+def _render(doc: DocContent, page: Page, bbox: list[float], dpi: int, pdf=None) -> np.ndarray:
+    """The box as a 3-channel uint8 array: from the PDF at `dpi` (`pdf`: the file already open), else from the page
+    image."""
+    if _is_pdf(doc):
         import fitz
 
-        with fitz.open(doc.path) as pdf:
+        own = pdf is None
+        pdf = fitz.open(doc.path) if own else pdf
+        try:
             pg = pdf[page.number - 1]
             r = pg.rect
             clip = fitz.Rect(r.x0 + bbox[0] * r.width, r.y0 + bbox[1] * r.height, r.x0 + bbox[2] * r.width,
                              r.y0 + bbox[3] * r.height)
             pix = pg.get_pixmap(dpi=dpi, clip=clip, colorspace=fitz.csGRAY)
             arr = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width)
+        finally:
+            if own:
+                pdf.close()
     else:
         img = Image.open(io.BytesIO(page.image)).convert("L")
         W, H = img.size
@@ -101,6 +116,8 @@ def _shape_ok(old: str, new: str) -> bool:
     length within two characters."""
     if not re.search(r"\d", new):
         return False
+    if len(re.findall(r"[A-Za-z]", new)) > len(re.findall(r"[A-Za-z]", old)):
+        return False  # a digit never becomes a letter ("85" read again as "B5" on the HARD fax set, 14 Nov)
     a, b = _groups(old), _groups(new)
     return abs(len(a) - len(b)) <= 1 and abs(len(old.strip()) - len(new.strip())) <= 2
 
@@ -109,7 +126,13 @@ def reread_words(doc: DocContent, page: Page, words: list[Word] | None = None, d
     words = unsure_words(page) if words is None else words
     if not words:
         return []
-    crops = [_render(doc, page, w.bbox, dpi) for w in words]
+    if _is_pdf(doc):
+        import fitz
+
+        with fitz.open(doc.path) as pdf:
+            crops = [_render(doc, page, w.bbox, dpi, pdf) for w in words]
+    else:
+        crops = [_render(doc, page, w.bbox, dpi) for w in words]
     eng = document._ocr_engine()
     with document._ocr_lock:
         res = eng.recognize_txt(crops)
@@ -165,3 +188,16 @@ def reread_page(doc: DocContent, page: Page, apply_changes: bool = False) -> lis
     if apply_changes and res:
         apply(page, res)
     return res
+
+
+def reread_doc(doc: DocContent) -> int:
+    """Ingest's pass (services/pipeline.py, and the evals that load documents as ingest does): every page of a PDF
+    with scored OCR words, accepted readings applied. A photo is skipped: it was already read at its full size."""
+    if doc.kind != "pdf":
+        return 0
+    n = 0
+    for p in doc.pages:
+        if (p.meta or {}).get("words"):
+            res = reread_words(doc, p)
+            n += apply(p, res) if res else 0
+    return n

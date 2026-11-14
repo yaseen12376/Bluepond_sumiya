@@ -14,7 +14,7 @@ import time
 from app.config import settings
 from app.eval.__main__ import GT_DIR, gpu_summary, match_rows, table_stats
 from app.services import segments
-from app.vision import document
+from app.vision import document, ocr_reread
 from app.vision import grounding as g
 from app.vision.document import DocContent
 from app.vision.providers.ollama import compact
@@ -64,6 +64,7 @@ def main(a) -> None:
     for f in files:
         t0 = time.time()
         content = document.load_pdf(LONG / f["file"])
+        ocr_reread.reread_doc(content)  # as ingest does
         t_read = round(time.time() - t0, 1)
         t1 = time.time()
         whole = classify(content)

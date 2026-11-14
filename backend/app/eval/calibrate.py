@@ -107,7 +107,10 @@ def load_doc(fx: dict):
     path = SETS[fx["set"]] / fx["file"]
     whole = _DOCS.get(str(path))
     if whole is None:
+        from app.vision import ocr_reread
+
         whole = document.load(path)
+        ocr_reread.reread_doc(whole)  # as ingest does
         _DOCS[str(path)] = whole
     if not fx.get("pages"):
         return whole
