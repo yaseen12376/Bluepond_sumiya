@@ -1287,6 +1287,8 @@ export interface InsightSummaryT {
     text: string;
     source: "ai" | "template";
     pending: boolean;
+    /** The Bottom line job's state while the model's answer is on its way ("queued" behind the claim's other GPU work). */
+    job?: "queued" | "running" | null;
     facts_hash: string;
     output_id?: string;
     model?: string | null;

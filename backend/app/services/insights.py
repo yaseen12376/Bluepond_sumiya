@@ -5,8 +5,10 @@ family's review note ("potential leakage is not a saving until a reviewer confir
 
 A "Bottom line" of 2-3 sentences sits above the cards. The fast local model writes it from the cards' facts only, in a
 low-priority GPU job; the answer is stored in ai_outputs (output_type "summary") and reused while the facts are the same
-(keyed by their hash). An answer with a number the facts do not hold, a word the product rules forbid or the wrong
-length is kept for audit but never shown: the template stands, as it does until the model has answered.
+(keyed by their hash). An answer with a number or a date the facts do not hold (digits, spelled-out numbers and dates
+in any common format are all checked), a word the product rules forbid or the wrong length is kept for audit but never
+shown: the template stands, as it does until the model has answered. The review notes are listed once under the
+cards, so neither the template nor the model repeats them.
 
 Money is Decimal and summed here, never in the browser."""
 from __future__ import annotations
@@ -167,10 +169,14 @@ def _finding_card(fam: str, items: list[Finding]) -> dict:
     sev = lead.severity
     head_key = fam.split(".", 1)[1] if fam.startswith("ICR.") else None
     amount = sum((f.amount for f in items if f.amount is not None), D0) if summed(fam) else None
+    # FIN.out_of_scope is one finding per invoice (rules/financial.py): the card counts the charges inside them
+    charges = sum(int((f.data or {}).get("lines") or 1) for f in items) if fam == "FIN.out_of_scope" else n
     if head_key and head_key in ICR:
         headline = ICR[head_key]
         if head_key == "fnol_received" and (lead.data or {}).get("candidate"):
             headline = "No document typed FNOL; a likely FNOL was found"
+    elif charges > 1 and fam == "FIN.out_of_scope":
+        headline = f"{charges} invoice charges not in the estimate" + (f", on {n} invoices" if n > 1 else "")
     elif n > 1 and fam in MANY:
         headline = _n(MANY[fam], n)
     elif n == 1 and len(lead.title.split()) > HEADLINE_WORDS and fam in ONE:
@@ -198,7 +204,7 @@ def _finding_card(fam: str, items: list[Finding]) -> dict:
     elif fam == "DOC.missing" and n == 1 and (lead.detail or "").startswith("Request"):
         next_step = lead.detail
     return {"id": f"{lead.stage_key}:{fam}", "kind": "finding", "stage": lead.stage_key, "code": fam, "severity": sev,
-            "count": n, "amount": fmt(amount) if amount else None, "amount_label": amount_label(fam) if amount else None,
+            "count": charges, "amount": fmt(amount) if amount else None, "amount_label": amount_label(fam) if amount else None,
             "headline": headline, "evidence": evidence,
             "next_step": next_step, "page": None, "refs": _refs(f.source_refs for f in items),
             "finding_ids": [f.id for f in items], "origin": lead.origin, "note": note_of(fam)}
@@ -293,7 +299,7 @@ def build(db: Session, claim: Claim) -> dict:
 
 
 def raw_count(db: Session, claim_id: str, open_findings: int) -> int:
-    """What the flat list showed before grouping (insights before 18B): every open finding plus every moderate or severe
+    """What the flat list showed before grouping (before insights-v1): every open finding plus every moderate or severe
     observation of a photo analysis still in force."""
     outs = db.scalars(select(AIOutput).where(AIOutput.claim_id == claim_id, AIOutput.output_type == "image_observation",
                                              AIOutput.review_status != "superseded"))
@@ -343,8 +349,8 @@ def template(f: dict) -> str:
         s.append(f"No blockers or high-severity items; {n} group{'s' if n > 1 else ''} {'is' if n == 1 else 'are'} open for review.")
     money = [x for x in (f["estimate_flags_total"] and f"{f['estimate_flags_total']} on the estimate",
                          f["invoice_flags_total"] and f"{f['invoice_flags_total']} on invoices") if x]
-    if money:
-        s.append(f"Flags put {' and '.join(money)} up for review; none of it is a saving until a reviewer confirms it.")
+    if money:  # "up for review": the leakage note itself is listed once under the cards
+        s.append(f"Flags put {' and '.join(money)} up for review.")
     s.append(f"Next: {_lc(top[0]['next_step'])}")
     return " ".join(s)
 
@@ -352,14 +358,32 @@ def template(f: dict) -> str:
 SYSTEM = ("You write the Bottom line at the top of a property claim reviewer's insights panel: 2 or 3 short sentences "
           "in plain English, from the facts given and nothing else. Lead with what blocks the claim or most needs review, "
           "then the money flagged, then the next step. Write every number with digits, exactly as the facts write it, "
-          "and amounts in the facts' $ format. Add no facts, causes, coverage opinions or blame; never suggest fraud; "
-          "never call flagged money a saving.")
+          "and amounts in the facts' $ format. Add no facts, dates, causes, coverage opinions or blame; never suggest "
+          "fraud; never call flagged money a saving. The panel lists its review notes separately: do not repeat them.")
 SCHEMA = {"type": "object", "properties": {"bottom_line": {"type": "string"}}, "required": ["bottom_line"]}
+SENTENCES = (2, 3)
 _NUM = re.compile(r"(?<![\w.])\$?\d[\d,]*(?:\.\d+)?")
 _BANNED = re.compile(r"\b(?:fraud\w*|misconduct|dishonest\w*|caused by|not covered|(?:is|are) covered|unsafe)\b", re.I)
 _SAVING = re.compile(r"\bsav(?:e|es|ed|ing|ings)\b", re.I)
 _SAVING_OK = re.compile(r"\b(?:not|never|no|none)\b[^.]{0,60}\bsav(?:e|es|ed|ing|ings)\b"
                         r"|\bsav(?:e|es|ed|ing|ings)\b[^.]{0,60}\buntil\b", re.I)
+# numbers written as words: each must be a number the facts hold ("one of", "no one" are not counts); a magnitude word
+# ("12.5 thousand", "a dozen") cannot be checked against the facts at all
+_WORD_NUM = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+                                        "fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())}
+_WORD_NUM.update({"thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+                  "single": 1, "both": 2, "twice": 2})
+_WORDS = re.compile(r"\b(" + "|".join(sorted(_WORD_NUM, key=len, reverse=True)) + r")\b", re.I)
+_NOT_A_COUNT = re.compile(r"\b(?:no|any|every|each|some)\s+one\b|\bone\s+(?:of|another|by one)\b", re.I)
+_MAGNITUDE = re.compile(r"\b(?:hundreds?|thousands?|millions?|billions?|dozens?)\b|\d(?:\.\d+)?\s*[km]\b", re.I)
+MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1)}
+_MON = (r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?"
+        r"|nov(?:ember)?|dec(?:ember)?)\b\.?")
+_DATE_ISO = re.compile(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b")
+_DATE_NUM = re.compile(r"\b(\d{1,2})[/.](\d{1,2})[/.](\d{2}|\d{4})\b")
+_DATE_MDY = re.compile(_MON + r"\s+(\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s+(\d{4}))?", re.I)
+_DATE_DMY = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MON + r"(?:,?\s+(\d{4}))?", re.I)
+_DATE_MY = re.compile(_MON + r",?\s+(\d{4})\b", re.I)
 
 
 def numbers(text: str) -> set[Decimal]:
@@ -372,15 +396,60 @@ def numbers(text: str) -> set[Decimal]:
     return out
 
 
+def word_numbers(text: str) -> set[int]:
+    t = _NOT_A_COUNT.sub(" ", text or "")
+    return {_WORD_NUM[m.lower()] for m in _WORDS.findall(t)}
+
+
+def _year(y: str | None) -> int | None:
+    return None if not y else int(y) + (2000 if len(y) == 2 else 0)
+
+
+def dates(text: str) -> set[tuple]:
+    """(year or None, month, day or None) for each date written in the text: ISO, 3/5/2026 (read both ways round),
+    March 5[, 2026], 5 March[ 2026] and March 2026."""
+    t, out = text or "", set()
+    for y, m, d in _DATE_ISO.findall(t):
+        out.add((int(y), int(m), int(d)))
+    for a, b, y in _DATE_NUM.findall(t):
+        out.add(("either", _year(y), int(a), int(b)))
+    for mon, d, y in _DATE_MDY.findall(t):
+        out.add((_year(y), MONTHS[mon[:3].lower()], int(d)))
+    for d, mon, y in _DATE_DMY.findall(t):
+        out.add((_year(y), MONTHS[mon[:3].lower()], int(d)))
+    for mon, y in _DATE_MY.findall(t):
+        out.add((_year(y), MONTHS[mon[:3].lower()], None))
+    return out
+
+
+def _same_day(a: tuple, b: tuple) -> bool:
+    return all(x is None or y is None or x == y for x, y in zip(a, b))
+
+
+def _date_known(d: tuple, known: set[tuple]) -> bool:
+    readings = [(d[1], d[2], d[3]), (d[1], d[3], d[2])] if d[0] == "either" else [d]
+    flat = [k for x in known for k in ([(x[1], x[2], x[3]), (x[1], x[3], x[2])] if x[0] == "either" else [x])]
+    return any(_same_day(r, k) for r in readings for k in flat)
+
+
 def check(text: str, f: dict) -> dict:
-    """Every number must be one the facts hold; no forbidden claim; 1-3 sentences."""
+    """Every number (digits or words) and every date must be one the facts hold; no forbidden claim; 2-3 sentences."""
+    facts_text = json.dumps(f, ensure_ascii=False)
     sentences = [x for x in re.split(r"(?<=[.!?])\s+", (text or "").strip()) if x]
-    unknown = sorted(str(x) for x in numbers(text) - numbers(json.dumps(f)))
+    known = numbers(facts_text)
+    unknown = sorted(str(x) for x in numbers(text) - known)
+    unknown += sorted(f"{w}" for w in word_numbers(text) if Decimal(w) not in known)
+    unknown += [m.group(0) for m in _MAGNITUDE.finditer(text or "")]
+    facts_dates = dates(facts_text)
+    unknown_dates = sorted(str(d) for d in dates(text) if not _date_known(d, facts_dates))
     banned = sorted({m.lower() for m in _BANNED.findall(text or "")})
     if _SAVING.search(text or "") and not _SAVING_OK.search(text or ""):
         banned.append("saving")
-    ok = bool(text) and 1 <= len(sentences) <= 3 and 20 <= len(text) <= 600 and not unknown and not banned
-    return {"ok": ok, "sentences": len(sentences), "unknown_numbers": unknown, "banned": banned}
+    lo, hi = SENTENCES
+    ok = (bool(text) and lo <= len(sentences) <= hi and 20 <= len(text) <= 600 and not unknown and not unknown_dates
+          and not banned)
+    return {"ok": ok, "sentences": len(sentences), "unknown_numbers": unknown, "unknown_dates": unknown_dates,
+            "banned": banned}
 
 
 def write(f: dict) -> tuple[str, dict]:
@@ -398,21 +467,24 @@ def _cached(db: Session, claim_id: str, h: str) -> AIOutput | None:
                                              AIOutput.key == f"{KIND}:{h}").order_by(AIOutput.created_at.desc())).first()
 
 
-def _request(db: Session, claim_id: str, h: str) -> bool:
-    """Queue the model's Bottom line for these facts, once. True while one is on its way."""
+def _request(db: Session, claim_id: str, h: str) -> str | None:
+    """Queue the model's Bottom line for these facts, once. The job's state ("queued" or "running") while one is on its
+    way, else None."""
     js = db.scalars(select(Job).where(Job.claim_id == claim_id, Job.kind == KIND).order_by(Job.id.desc()).limit(20)).all()
-    if any(j.status in ("queued", "running") for j in js):
-        return True
+    live = next((j for j in js if j.status in ("queued", "running")), None)
+    if live is not None:
+        return live.status
     if any((j.payload or {}).get("facts_hash") == h for j in js):
-        return False  # asked for these facts already (the model was down, or nothing new): the template stands
+        return None  # asked for these facts already (the model was down, or nothing new): the template stands
     jobs.enqueue(db, KIND, claim_id, model=settings.model_fast, payload={"facts_hash": h, "setup": "text"},
                  priority=PRIORITY, message="Waiting to write the insights summary")
-    return True
+    return "queued"
 
 
 def bottom_line(db: Session, claim: Claim, b: dict, *, request: bool = True) -> dict:
+    """`job`: "queued" (behind the claim's other GPU work) or "running" while the model's answer is on its way."""
     h = b["facts_hash"]
-    out = {"text": template(b["facts"]), "source": "template", "pending": False, "facts_hash": h}
+    out = {"text": template(b["facts"]), "source": "template", "pending": False, "job": None, "facts_hash": h}
     if not b["cards"]:
         return out
     o = _cached(db, claim.id, h)
@@ -421,7 +493,8 @@ def bottom_line(db: Session, claim: Claim, b: dict, *, request: bool = True) -> 
             return {**out, "text": o.content["text"], "source": "ai", "output_id": o.id,
                     "model": (o.model_metadata or {}).get("model"), "template": out["text"]}
         return out  # the model's answer failed the checks: kept for audit, the template stands
-    return {**out, "pending": request and _request(db, claim.id, h)}
+    state = _request(db, claim.id, h) if request else None
+    return {**out, "pending": state is not None, "job": state}
 
 
 jobs.LANES.setdefault(KIND, "gpu")

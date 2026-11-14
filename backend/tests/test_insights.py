@@ -53,7 +53,8 @@ def test_cards_group_rank_and_total_the_demo_claim(client):  # noqa: F811
 def test_bottom_line_template_then_model_then_cache(client, monkeypatch):  # noqa: F811
     build_claim(client, "CLM-INS2")
     s = client.get("/api/claims/CLM-INS2/insights/summary").json()["bottom_line"]
-    assert s["source"] == "template" and s["pending"] and 1 <= s["text"].count(".") and "saving until" in s["text"]
+    assert s["source"] == "template" and s["pending"] and s["job"] == "queued" and 1 <= s["text"].count(".")
+    assert "up for review" in s["text"] and "saving" not in s["text"]  # the leakage note is listed once, under the cards
     with SessionLocal() as db:
         jobs = db.scalars(select(Job).where(Job.claim_id == "CLM-INS2", Job.kind == ins.KIND)).all()
         assert len(jobs) == 1 and jobs[0].lane == "gpu" and jobs[0].priority == ins.PRIORITY
@@ -87,15 +88,35 @@ def test_the_numbers_check_and_forbidden_claims_keep_the_template():
          "invoice_flags_total": "$12,500.00", "unverified_payments_total": None,
          "top": [{"severity": "high", "stage": "Invoices & Financials", "headline": "INV-1002 may duplicate INV-1001",
                   "items": 1, "amount": "$2,000.00", "next_step": "Review each flagged invoice charge."}]}
-    assert ins.check("Invoices put $12,500.00 up for review; INV-1002 may duplicate INV-1001.", f)["ok"]
-    bad = ins.check("Invoices put $13,000.00 up for review.", f)
+    nxt = " Start with INV-1002, which may duplicate INV-1001."
+    assert ins.check("Invoices put $12,500.00 up for review." + nxt, f)["ok"]
+    bad = ins.check("Invoices put $13,000.00 up for review." + nxt, f)
     assert not bad["ok"] and bad["unknown_numbers"] == ["13000.00"]
-    assert not ins.check("This looks like fraud by the contractor; 3 groups are open.", f)["ok"]
-    assert not ins.check("The claim saved $12,500.00 so far.", f)["ok"]
-    assert ins.check("None of the $12,500.00 is a saving until a reviewer confirms it.", f)["ok"]
+    assert not ins.check("This looks like fraud by the contractor; 3 groups are open." + nxt, f)["ok"]
+    assert not ins.check("The claim saved $12,500.00 so far." + nxt, f)["ok"]
+    assert ins.check("None of the $12,500.00 is a saving until a reviewer confirms it." + nxt, f)["ok"]
+    # 2-3 sentences
+    assert not ins.check("Invoices put $12,500.00 up for review.", f)["ok"]
     assert not ins.check("One. Two. Three. Four sentences is too many for 3 groups.", f)["ok"]
+    # numbers written as words are checked like digits; a magnitude word cannot be checked at all
+    assert ins.check("Three groups are open for review." + nxt, f)["ok"]
+    four = ins.check("Four groups are open for review." + nxt, f)
+    assert not four["ok"] and four["unknown_numbers"] == ["4"]
+    assert ins.check("No one has reviewed the $12,500.00 yet." + nxt, f)["ok"]  # "no one" is not a count
+    assert not ins.check("About $12.5k is up for review." + nxt, f)["ok"]
+    assert not ins.check("Thousands of dollars are up for review." + nxt, f)["ok"]
+    # every date must be one the facts hold, in whatever format it is written
+    late = ins.check("The loss on March 5, 2026 needs a look." + nxt, f)
+    assert not late["ok"] and late["unknown_dates"]
+    dated = {**f, "top": f["top"] + [{**f["top"][0], "headline": "Loss date 2026-03-05 is before the policy term"}]}
+    for s in ("The loss on March 5, 2026 needs a look.", "The loss on 5 March needs a look.",
+              "The loss on 03/05/2026 needs a look.", "The loss on 2026-03-05 needs a look."):
+        assert ins.check(s + nxt, dated)["ok"], s
+    assert not ins.check("The loss on April 5, 2026 needs a look." + nxt, dated)["ok"]
+    assert ins.dates("Omar 5 left; the stock was summary 3 lines") == set()  # month names only as whole words
     t = ins.template(f)
     assert ins.check(t, f)["ok"] and t.startswith("No blockers; 1 high-severity group leads the review")
+    assert "saving" not in t and t.count(".") >= 2
 
 
 def test_a_failed_check_is_kept_for_audit_but_never_shown(client, monkeypatch):  # noqa: F811

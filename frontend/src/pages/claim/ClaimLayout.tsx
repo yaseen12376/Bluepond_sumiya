@@ -91,7 +91,8 @@ function BottomLine({ summary }: { summary?: InsightSummaryT }) {
               </>
             ) : b.pending ? (
               <>
-                <span className="live-dot text-violet-500" /> The local model is writing it
+                <span className="live-dot text-violet-500" />
+                {b.job === "running" ? "The local model is writing it" : "Queued for the local model"}
               </>
             ) : (
               "From the cards below"
@@ -128,7 +129,7 @@ function InsightCard({ c, i, claimId, onClose }: { c: InsightCardT; i: number; c
         </div>
         {c.amount && (
           <div className="shrink-0 text-right">
-            <div className="num text-sm font-semibold text-ink">{money(c.amount)}</div>
+            <div className="num text-sm font-semibold text-ink">{money(c.amount, true)}</div>
             <div className="text-[10.5px] text-slate-500">{c.amount_label}</div>
           </div>
         )}
