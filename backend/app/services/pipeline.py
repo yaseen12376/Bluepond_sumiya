@@ -333,6 +333,7 @@ def extract_job(db: Session, job: Job) -> None:
     doc = db.get(Document, job.document_id)
     if _gone(doc):
         return
+    cal = _confidence(db, doc, content, dt, r)
     _supersede(db, doc.id, ("extraction", "line_item"))
     stage = STAGE_FOR_TYPE.get(dt, "intake")
     meta = _meta({"model": r["model"], "models": r["models"], "prompt_version": r["prompt_version"], "latency_s": r["latency_s"],
@@ -346,10 +347,20 @@ def extract_job(db: Session, job: Job) -> None:
                     "model_lines": f["model_lines"], "model_confidence": f["model_confidence"]}
         if f.get("raw_value") is not None:
             content_["raw_value"] = f["raw_value"]  # the model's own text, kept next to the canonical value
+        extra = cal.get(name) or {}
+        c = extra.get("calibrated")
+        if extra.get("reread"):
+            content_["reread"] = extra["reread"]  # a signal only: the extracted value stays as read
+        confidence, review = f["confidence"], f["review"]
+        if c is not None:  # Verified = calibrated p over the threshold whose held-out precision is >= 0.99
+            content_["calibrated"] = c
+            content_["heuristic_confidence"] = f["confidence"]
+            confidence = c["p"]
+            review = _review(f, c)
         db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key=stage, document_id=doc.id, output_type="extraction",
                         key=name, content=content_,
                         source_refs=[{"document_id": doc.id, **ref} for ref in f["check"].get("refs") or []],
-                        confidence=f["confidence"], model_metadata=meta, needs_review=bool(f["value"]) and f["review"]))
+                        confidence=confidence, model_metadata=meta, needs_review=bool(f["value"]) and review))
     for tname, rows in r["tables"].items():
         for row in rows:
             db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key=stage, document_id=doc.id,
@@ -361,14 +372,83 @@ def extract_job(db: Session, job: Job) -> None:
                             source_refs=[{"document_id": doc.id, **ref} for ref in row["refs"]],
                             confidence=row["confidence"], model_metadata=meta, needs_review=row["review"]))
     s = r["summary"]
+    scored = {n: v["calibrated"] for n, v in cal.items() if v.get("calibrated")}
+    if scored:  # the calibrated count replaces the grounding count in the summary
+        s = {**s, "verified": sum(1 for c in scored.values() if c["verified"]), "grounded": s["verified"],
+             "calibrated": len(scored),
+             "needs_review": sum(1 for n, f in r["fields"].items()
+                                 if f["value"] and (_review(f, scored[n]) if n in scored else f["review"]))}
+    rereads = [v["reread"] for v in cal.values() if v.get("reread")]
+    if rereads:
+        s = {**s, "reread": len(rereads), "reread_disagree": sum(1 for x in rereads if x.get("status") == "disagree")}
     doc.status = "needs_review" if (s["needs_review"] or s["rows_needing_review"]) else "processed"
-    job.payload = {**(job.payload or {}), "calls": [compact(m) for m in r["calls"]], "pages": doc.page_count}
+    job.payload = {**(job.payload or {}), "pages": doc.page_count,
+                   "calls": [compact(m) for m in r["calls"]] + [x["meta"] for x in rereads if x.get("meta")]}
     job.message = f"{s['found']}/{s['fields']} fields found, {s['verified']} verified" + (f", {s['rows']} table rows" if s["rows"] else "")
     audit.record(db, "document.extracted", claim_id=doc.claim_id, entity="document", entity_id=doc.id, after=s, actor=r["model"])
     enqueue(db, "crosscheck", doc.claim_id, message="Waiting for rule checks")
     if settings.second_opinion and CRITICAL.get(dt):
         enqueue(db, "second_opinion", doc.claim_id, doc.id, model=settings.model_second, priority=7,
                 message="Waiting for second opinion")
+
+
+def _review(f: dict, c: dict) -> bool:
+    """A calibrated field goes to a person below the threshold, and always when a rule found a conflict."""
+    return not c["verified"] or f["check"]["status"] == "conflict"
+
+
+def _peers(db: Session, doc: Document) -> dict:
+    """The values the claim's other documents give for the fields printed in several of them (claim and policy
+    number, date of loss, insured, address): the confidence engine's cross-document signal."""
+    from app.vision import confidence as cf
+
+    out: dict = {}
+    q = select(AIOutput).where(AIOutput.claim_id == doc.claim_id, AIOutput.output_type == "extraction",
+                               AIOutput.document_id != doc.id, AIOutput.review_status != "superseded",
+                               AIOutput.key.in_(sorted(cf._XDOC)))
+    for o in db.scalars(q):
+        c = o.content or {}
+        if c.get("value") in (None, ""):
+            continue
+        out.setdefault(o.key, []).append((c["value"], (c.get("check") or {}).get("status") == "verified", o.document_id))
+    return out
+
+
+def _confidence(db: Session, doc: Document, content: DocContent, dt: str, r: dict) -> dict:
+    """Per field: the calibrated confidence (vision/confidence.py; None until app/vision/confidence_v1.json is fitted)
+    and, for the values its signals dispute, a closer re-read of the cited region (vision/reread.py, at most
+    reread.MAX_PER_DOC short calls). {field: {"calibrated": {...}, "reread": {...}}}. Never fails the extraction."""
+    from app.vision import confidence as cf
+    from app.vision import reread as rr
+
+    fields = r.get("fields") or {}
+    if not fields:
+        return {}
+    out: dict = {}
+    try:
+        model = cf.load_weights()
+        ctx = cf.context(content, dt, fields, peers=_peers(db, doc), rows_result=r.get("rows_result"))
+        sigs = {n: cf.field_signals(n, f, content, dt, ctx) for n, f in fields.items()
+                if f.get("value") not in (None, "") and n not in cf.NARRATIVE}
+        if settings.reread:
+            for n in rr.plan(sigs):
+                try:
+                    res = rr.reread_field(content, dt, n, fields[n], sigs[n])
+                except Exception as e:  # noqa: BLE001  (a failed re-read leaves the field as it was)
+                    res = {"version": rr.VERSION, "status": "failed", "value": None,
+                           "error": f"{type(e).__name__}: {e}"[:200]}
+                out.setdefault(n, {})["reread"] = res
+                if res.get("value") not in (None, ""):
+                    ctx.reread[n] = res
+                    sigs[n] = cf.field_signals(n, fields[n], content, dt, ctx)
+        if model is not None:
+            for n, sig in sigs.items():
+                out.setdefault(n, {})["calibrated"] = cf.score(sig, model)
+    except Exception as e:  # noqa: BLE001  (the extraction stands; its grounding check decides review)
+        import logging
+
+        logging.getLogger(__name__).warning("confidence for %s failed: %s: %s", doc.id, type(e).__name__, e)
+    return out
 
 
 @handler("second_opinion")

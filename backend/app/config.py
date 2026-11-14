@@ -105,6 +105,8 @@ class Settings:
     docx_renderer = os.environ.get("DOCX_RENDERER", "word").strip().lower()  # word | python
     ocr_engine = os.environ.get("OCR_ENGINE", "rapidocr")
     second_opinion = os.environ.get("SECOND_OPINION", "off").lower() in ("on", "1", "true")
+    # a closer look (300 DPI crop, MODEL_REREAD) at extracted values the confidence signals dispute (vision/reread.py)
+    reread = _on("REREAD", "on")
     run_jobs = os.environ.get("RUN_JOBS", "on").lower() in ("on", "1", "true")
     ruleset = "RS-DEMO-1"
     data_dir = BASE / "data"

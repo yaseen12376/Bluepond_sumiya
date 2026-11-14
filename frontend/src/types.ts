@@ -173,6 +173,11 @@ export interface FieldT {
   needs_review: boolean;
   review_status: string;
   second_opinion?: { model: string; value: string | null; agree: boolean } | null;
+  /** Calibrated confidence (confidence-v1): p that the value is right; verified above the threshold whose held-out
+   * precision is >= 0.99; `failed` names the signals that kept it below. */
+  calibrated?: { p: number; verified: boolean; threshold: number; failed: string[]; version: string } | null;
+  /** A closer re-read of the cited region at 300 DPI (a signal only; the value stays as extracted). */
+  reread?: { value: string | null; raw: string | null; status: "agree" | "disagree" | "unreadable"; agrees_with: string | null; model: string } | null;
   model: string | null;
   history: { from: string | null; to: string | null; reason: string | null; by: string; at: string }[];
 }

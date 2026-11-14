@@ -227,11 +227,12 @@ def table_plan(doc: DocContent, doc_type: str) -> dict:
     table's columns), pages done, line ids not to send (checked rows and the headers of done pages), and for the
     model's table pages their column-aligned text, expected rows and header line."""
     plan: dict = {"rows": None, "done": set(), "skip": frozenset(), "table_pages": None, "aligned": {}, "expected": {},
-                  "headers": {}, "method": None, "summary": None}
+                  "headers": {}, "method": None, "summary": None, "result": None}
     if doc_type not in TABLES or doc_type not in tablerows.KINDS:
         return plan
     cols = [c for c, _ in TABLES[doc_type][2]]
     rr = tablerows.read(doc, doc_type)
+    plan["result"] = rr  # the confidence engine's rows signal reads the same result (no second pass)
     if rr.rows:
         lmap = doc.line_map()
         done = set(rr.pages_done)
@@ -468,7 +469,7 @@ def extract(doc: DocContent, doc_type: str, model: str | None = None, images: st
     res.update({"doc_type": doc_type, "model": tm if tm == vm or not any(m.get("images") for m in metas) else f"{tm} + {vm}",
                 "models": sorted({m["model"] for m in metas if m.get("model")}), "prompt_version": PROMPT_VERSION,
                 "calls": metas, "latency_s": round(sum(m.get("latency_s") or 0 for m in metas), 1), "ocr_used": doc.ocr_used,
-                "pages_read": pages, "table_method": method, "rows_read": plan["summary"]})
+                "pages_read": pages, "table_method": method, "rows_read": plan["summary"], "rows_result": plan["result"]})
     res["summary"] = _stats(res)
     return res
 
