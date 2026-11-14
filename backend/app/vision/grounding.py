@@ -29,12 +29,13 @@ MONEY_HINTS = ("amount", "total", "limit", "deductible", "rcv", "acv", "deprecia
 DEDUCTIONS = {"depreciation", "deductible", "amount", "prior_payments", "amount_paid"}
 
 
-MONEY_NAMES = {"building_value", "contents_value", "bi_value", "other_value", "tiv"}  # statement-of-values columns
+MONEY_NAMES = {"building_value", "contents_value", "bi_value", "other_value", "tiv",  # statement-of-values columns
+               "op", "remove", "replace"}  # estimate columns: O&P, and Xactimate's remove / replace prices
 
 
 def kind_of(name: str) -> str:
     n = name.lower()
-    if n in ("qty", "quantity"):
+    if n in ("qty", "quantity", "hours", "dep_pct"):
         return "number"
     if n in MONEY_NAMES:
         return "money"

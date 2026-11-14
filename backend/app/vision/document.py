@@ -58,6 +58,7 @@ class Page:
 class DocContent:
     kind: str  # "pdf" | "image"
     pages: list[Page]
+    path: Path | None = None  # the PDF the pages were read from, when known (vision/rows.py's find_tables candidate)
 
     @property
     def lines(self) -> list[Line]:
@@ -66,12 +67,22 @@ class DocContent:
     def line_map(self) -> dict[str, Line]:
         return {l.id: l for l in self.lines}
 
-    def text(self, pages: list[int] | None = None, max_chars: int | None = None) -> str:
+    def text(self, pages: list[int] | None = None, max_chars: int | None = None, skip: set[str] | None = None,
+             aligned: dict[int, list[str]] | None = None) -> str:
+        """`[id] text` per line. `skip`: line ids left out (table rows already read by rules). `aligned`: per page,
+        lines to send instead of the page's own (column-aligned table text from vision/rows.py)."""
         out, n = [], 0
         for p in self.pages:
             if pages and p.number not in pages:
                 continue
+            if aligned and p.number in aligned:
+                for s in aligned[p.number]:
+                    n += len(s) + 1
+                    out.append(s)
+                continue
             for l in p.lines:
+                if skip and l.id in skip:
+                    continue
                 s = f"[{l.id}] {l.text}"
                 n += len(s) + 1
                 if max_chars and n > max_chars:
@@ -150,9 +161,41 @@ def group_rows(items, w: float, h: float, page: int, start: int = 1) -> list[Lin
         x0, y0 = min(i[0] for i in its), min(i[1] for i in its)
         x1, y1 = max(i[2] for i in its), max(i[3] for i in its)
         scores = [i[5] for i in its if i[5] is not None]
-        lines.append(Line(f"p{page}:L{n}", page, "".join(parts), (x0 / w, y0 / h, x1 / w, y1 / h),
-                          round(sum(scores) / len(scores), 3) if scores else None))
+        ln = Line(f"p{page}:L{n}", page, "".join(parts), (x0 / w, y0 / h, x1 / w, y1 / h),
+                  round(sum(scores) / len(scores), 3) if scores else None)
+        # the row's words with their x-range and OCR score, kept off the dataclass (line dicts go to the UI): ingest
+        # stores them in the page meta (`words_meta`) for vision/rows.py and the OCR re-read
+        ln._words = [(round(i[0] / w, 4), round(i[2] / w, 4), i[4].strip(), None if i[5] is None else round(float(i[5]), 3))
+                     for i in its]
+        lines.append(ln)
     return lines
+
+
+_NUMERIC = re.compile(r"\d[\d,]*\.\d{2}\b|\b\d+(?:\.\d+)?\s?%|\(\d[\d,]*(?:\.\d+)?\)")
+_HEADER = re.compile(r"(?i)\b(description|qty|quantity|unit|price|rate|amount|total|rcv|acv|tax|deprec\w*|o\s?&\s?p|"
+                     r"remove|replace|hours|hrs)\b")
+
+
+def tableish(lines: list[Line]) -> bool:
+    """A page whose word positions are worth keeping: three or more rows carrying two or more amounts, or a table
+    header (three column words) above at least one such row."""
+    amounts = sum(1 for l in lines if len(_NUMERIC.findall(l.text)) >= 2)
+    if amounts >= 3:
+        return True
+    return amounts >= 1 and any(len({m.lower() for m in _HEADER.findall(l.text)}) >= 3 for l in lines)
+
+
+def words_meta(lines: list[Line]) -> list[list]:
+    """[[line index, x0, x1, text, OCR score | None], ...] for the page meta (x normalised 0-1 of the page)."""
+    return [[li, x0, x1, t, c] for li, l in enumerate(lines) for x0, x1, t, c in (getattr(l, "_words", None) or ())]
+
+
+def keep_words(lines: list[Line], meta: dict, source: str) -> None:
+    """Word positions of table-like and OCR pages go into the page meta (`words`, version `words_v`)."""
+    if lines and (source == "ocr" or tableish(lines)):
+        w = words_meta(lines)
+        if w:
+            meta["words"], meta["words_v"] = w, 1
 
 
 # ---------------------------------------------------------------- loaders
@@ -242,6 +285,7 @@ def load_pdf(path: Path, ocr: bool = True, force_ocr: bool = False) -> DocConten
                 lines = group_rows([(w[0], w[1], w[2], w[3], w[4], None) for w in words], W, H, i)
             if ocr and meta.get("image_cover"):
                 lines, source = _figures(pg, png, words, i, lines, source, meta)
+            keep_words(lines, meta, source)
             pages.append(Page(i, pix.width, pix.height, png, source, lines, meta=meta))
         elif ocr:
             from app.vision import profile as prof
@@ -255,10 +299,11 @@ def load_pdf(path: Path, ocr: bool = True, force_ocr: bool = False) -> DocConten
             lines = group_rows(ocr_items(img), hi.width, hi.height, i)
             if cover:
                 lines, _ = _figures(pg, png, words, i, lines, "ocr", meta)
+            keep_words(lines, meta, "ocr")
             pages.append(Page(i, pix.width, pix.height, png, "ocr", lines, meta=meta))
         else:
             pages.append(Page(i, pix.width, pix.height, png, "none", []))
-    return DocContent("pdf", pages)
+    return DocContent("pdf", pages, path=Path(path))
 
 
 def open_image(path_or_bytes) -> Image.Image:
@@ -273,7 +318,9 @@ def load_image(path: Path, ocr: bool = False, max_side: int = 1600) -> DocConten
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=90)
     lines = group_rows(ocr_items(img), img.width, img.height, 1) if ocr else []
-    return DocContent("image", [Page(1, img.width, img.height, buf.getvalue(), "ocr" if ocr else "none", lines)])
+    meta: dict = {}
+    keep_words(lines, meta, "ocr")
+    return DocContent("image", [Page(1, img.width, img.height, buf.getvalue(), "ocr" if ocr else "none", lines, meta=meta)])
 
 
 def load(path: Path, **kw) -> DocContent:

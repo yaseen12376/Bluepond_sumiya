@@ -58,7 +58,7 @@ def test_chat_json_fixed_options_and_salvage(monkeypatch):
                       "done_reason": "length", "eval_count": 300, "eval_duration": 6e9, "prompt_eval_count": 900})
 
     p = OllamaProvider("http://ollama.test")
-    monkeypatch.setattr(ollama.httpx, "post", fake_post)
+    monkeypatch.setattr(ollama, "_post", fake_post)
     monkeypatch.setattr(p, "ensure_only", lambda m: None)
     monkeypatch.setattr(p, "_fits", lambda m, need: (True, 4000))
     data, meta = p.chat_json(model="m", system="s", prompt="x", schema={"type": "object"}, task="extract", num_predict=321)
@@ -105,8 +105,8 @@ def test_layers_are_chosen_after_the_previous_model_is_unloaded(monkeypatch):
     # the card: 2720 MiB used while "other" (1701 MiB of weights, the rest buffers) is loaded, 8 MiB once it is gone
     monkeypatch.setattr(ollama, "_nvidia_smi", lambda: {"used_mb": 2720 if state["loaded"] else 8, "total_mb": 4096,
                                                          "util_pct": 0})
-    monkeypatch.setattr(ollama.httpx, "get", fake_get)
-    monkeypatch.setattr(ollama.httpx, "post", fake_post)
+    monkeypatch.setattr(ollama, "_get", fake_get)
+    monkeypatch.setattr(ollama, "_post", fake_post)
     monkeypatch.setattr(ollama.time, "sleep", lambda s: None)
     monkeypatch.setattr(settings, "gpu_layers", {"vl": [(37, 3900), (33, 2700)]})
     p = OllamaProvider("http://ollama.test")
@@ -139,8 +139,8 @@ def test_a_model_left_loaded_by_another_process_gets_its_planned_layers(monkeypa
     used = {"vl": 3900, "small": 2900}  # nvidia-smi with the model loaded: weights plus buffers /api/ps does not report
     monkeypatch.setattr(ollama, "_nvidia_smi", lambda: {"used_mb": sum(used[m["name"]] for m in state["loaded"]) or 8,
                                                          "total_mb": 4096, "util_pct": 0})
-    monkeypatch.setattr(ollama.httpx, "get", fake_get)
-    monkeypatch.setattr(ollama.httpx, "post", fake_post)
+    monkeypatch.setattr(ollama, "_get", fake_get)
+    monkeypatch.setattr(ollama, "_post", fake_post)
     monkeypatch.setattr(ollama.time, "sleep", lambda s: None)
     monkeypatch.setattr(settings, "gpu_layers", {"vl": [(37, 3900), (33, 2700)], "small": [(32, 2800)]})
     p = OllamaProvider("http://ollama.test")

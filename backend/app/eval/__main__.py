@@ -19,7 +19,7 @@ from app.vision.tasks.classify import classify
 from app.vision.tasks.extract import extract
 
 GT_DIR = settings.data_dir.parent / "seed" / "out" / "CLM-78452"
-TEXT_COLS = {"description", "unit", "component", "location", "severity", "title", "measured", "damage_type"}
+TEXT_COLS = {"description", "unit", "component", "location", "severity", "title", "measured", "damage_type", "room"}
 
 
 def match_rows(pred: list[dict], gt: list[dict]) -> dict:
