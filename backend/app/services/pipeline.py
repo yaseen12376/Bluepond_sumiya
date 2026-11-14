@@ -382,7 +382,7 @@ def extract_job(db: Session, job: Job) -> None:
     if rereads:
         s = {**s, "reread": len(rereads), "reread_disagree": sum(1 for x in rereads if x.get("status") == "disagree")}
     doc.status = "needs_review" if (s["needs_review"] or s["rows_needing_review"]) else "processed"
-    job.payload = {**(job.payload or {}), "pages": doc.page_count,
+    job.payload = {**(job.payload or {}), "pages": doc.page_count, "rows_read": r.get("rows_read"),
                    "calls": [compact(m) for m in r["calls"]] + [x["meta"] for x in rereads if x.get("meta")]}
     job.message = f"{s['found']}/{s['fields']} fields found, {s['verified']} verified" + (f", {s['rows']} table rows" if s["rows"] else "")
     audit.record(db, "document.extracted", claim_id=doc.claim_id, entity="document", entity_id=doc.id, after=s, actor=r["model"])
