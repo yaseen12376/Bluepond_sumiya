@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session
 from app.api.claims import finding_view
 from app.api.common import get_claim, j
 from app.db import get_db, now
-from app.models import OPEN_FINDING, AIOutput, Correction, Decision, Document, Finding, User
+from app.models import AIOutput, Correction, Decision, Document, Finding, User
 from app.services import audit, facts, workflow
+from app.services import insights as insights_svc
 from app.services.auth import STAGE_PERM, can, current_user
 from app.services.jobs import enqueue
 from app.services.rules import initial as initial_rules
@@ -270,22 +271,22 @@ def stage_view(claim_id: str, key: str, db: Session = Depends(get_db), user: Use
 
 @router.get("/claims/{claim_id}/insights")
 def insights(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """Contextual, cited insights (WRK-05): open findings + photo observations, each linked to evidence and stage."""
-    get_claim(db, claim_id)
-    out = []
-    for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status.in_(OPEN_FINDING)).order_by(Finding.created_at)):
-        out.append({"kind": "finding", "stage": f.stage_key, "severity": f.severity, "title": f.title, "detail": f.detail,
-                    "refs": f.source_refs or [], "origin": f.origin, "id": f.id})
-    for o in db.scalars(select(AIOutput).where(AIOutput.claim_id == claim_id, AIOutput.output_type == "image_observation",
-                                               AIOutput.review_status != "superseded")):
-        for i, ob in enumerate(o.content.get("observations", [])):
-            if ob.get("severity") in ("moderate", "severe"):
-                out.append({"kind": "photo", "stage": "adjuster", "severity": "info",
-                            "title": f"{ob['damage_type'].replace('_', ' ').capitalize()} on {ob['component'].replace('_', ' ')} "
-                                     f"({ob['severity']})", "detail": ob.get("description"),
-                            "refs": [{"document_id": o.document_id, "page": 1, "bbox": ob.get("bbox")}], "origin": "ai",
-                            "id": f"{o.id}:{i}"})
-    return out
+    """Contextual, cited insights (WRK-05; services/insights.py): one ranked card per stage and rule family, with its
+    count, the money at stake (Decimal, summed on the server), a short headline, one evidence line, one next step and
+    its sources. `top` marks the cards shown before "N more"; the badge counts cards."""
+    return insights_svc.build(db, get_claim(db, claim_id))["cards"]
+
+
+@router.get("/claims/{claim_id}/insights/summary")
+def insights_summary(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The Bottom line over the cards (the fast model's, once written and checked; a template until then) and the
+    review notes, each listed once."""
+    c = get_claim(db, claim_id)
+    b = insights_svc.build(db, c)
+    bl = insights_svc.bottom_line(db, c, b)
+    db.commit()  # a Bottom line asked of the model is a queued job
+    return {"bottom_line": bl, "notes": b["notes"], "shown": b["shown"], "total_groups": b["total_groups"],
+            "raw": b["raw"], "version": b["version"]}
 
 
 @router.get("/claims/{claim_id}/review-queue")

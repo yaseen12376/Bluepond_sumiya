@@ -1,16 +1,16 @@
 import { Suspense, useState, type ReactNode } from "react";
 import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ChevronRight, CloudUpload, FileSearch, Lock, Send, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, CloudUpload, FileSearch, Info, Lock, Send, Sparkles } from "lucide-react";
 import { api, ApiError } from "../../api";
 import { useAuth } from "../../auth";
 import { useDocs, useRefreshClaim, useUpload } from "../../hooks";
-import type { ClaimDetail, InsightT } from "../../types";
+import type { ClaimDetail, InsightCardT, InsightSummaryT } from "../../types";
 import { date, money, STAGE_ROUTES } from "../../format";
 import { EvidenceProvider, SourceButton } from "../../components/Evidence";
-import { JobsBanner, useJobs } from "../../components/jobs";
+import { JOB_LABEL, JobsBanner, useJobs } from "../../components/jobs";
 import { StageTracker } from "../../components/StageTracker";
-import { LossType, STAGE_LABEL, STAGE_ORDER } from "../../components/ClaimTable";
+import { LossType, STAGE_LABEL } from "../../components/ClaimTable";
 import { Dropzone } from "../../components/Dropzone";
 import { OriginChip } from "../../components/review";
 import { vars } from "../../components/motion";
@@ -66,8 +66,109 @@ function ClaimSkeleton() {
   );
 }
 
-function InsightsDrawer({ open, onClose, claimId, items }: { open: boolean; onClose: () => void; claimId: string; items: InsightT[] }) {
-  const groups = STAGE_ORDER.map((s) => ({ stage: s, items: items.filter((i) => i.stage === s) })).filter((g) => g.items.length);
+// the Bottom line is written by a job of its own (services/insights.py); the jobs banner names it
+JOB_LABEL.bottom_line ??= "Writing the insights summary";
+
+/** The 2-3 sentence summary over the cards: the local model's once it passes the numbers check, a template until then. */
+function BottomLine({ summary }: { summary?: InsightSummaryT }) {
+  if (!summary) return <Skeleton className="h-24 rounded-2xl" />;
+  const b = summary.bottom_line;
+  return (
+    <section
+      aria-label="Bottom line"
+      className="reveal rounded-2xl p-px shadow-sm"
+      style={{ background: "linear-gradient(135deg, rgb(139 92 246 / 0.45), rgb(37 99 235 / 0.3) 55%, rgb(14 165 233 / 0.35))" }}
+    >
+      <div className="rounded-[15px] bg-gradient-to-br from-white to-violet-50/60 px-4 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <h4 className="flex items-center gap-1.5 font-display text-sm font-semibold text-ink">
+            <Sparkles className="size-4 text-violet-600" /> Bottom line
+          </h4>
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
+            {b.source === "ai" ? (
+              <>
+                <OriginChip origin="ai" /> {b.model ?? "Local model"}, from the cards below
+              </>
+            ) : b.pending ? (
+              <>
+                <span className="live-dot text-violet-500" /> The local model is writing it
+              </>
+            ) : (
+              "From the cards below"
+            )}
+          </span>
+        </div>
+        <p className="mt-2 text-[13.5px] leading-relaxed text-slate-700" aria-live="polite">
+          {b.text}
+        </p>
+      </div>
+    </section>
+  );
+}
+
+function InsightCard({ c, i, claimId, onClose }: { c: InsightCardT; i: number; claimId: string; onClose: () => void }) {
+  const to =
+    c.page === "photos"
+      ? `/claims/${claimId}/photos${c.refs[0] ? `?photo=${c.refs[0].document_id}` : ""}`
+      : `/claims/${claimId}/${STAGE_ROUTES[c.stage] ?? ""}`;
+  return (
+    <li
+      className="reveal group relative overflow-hidden rounded-xl bg-white p-3.5 pl-[18px] ring-1 ring-slate-200 transition-[box-shadow,transform] duration-200 hover:-translate-y-px hover:shadow-md hover:ring-slate-300"
+      style={vars({ "--i": i })}
+    >
+      <span aria-hidden className="anim-grow-y absolute inset-y-0 left-0 w-1" style={{ background: TONE_HEX[STATUS_TONE[c.severity] ?? "slate"] }} />
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-slate-500">
+            <Pill status={c.severity} />
+            <span>{STAGE_LABEL[c.stage] ?? c.stage}</span>
+            {c.count > 1 && <span className="tabular">· {c.count} items</span>}
+          </div>
+          <h5 className="mt-1.5 text-sm leading-snug font-semibold text-ink">{c.headline}</h5>
+        </div>
+        {c.amount && (
+          <div className="shrink-0 text-right">
+            <div className="num text-sm font-semibold text-ink">{money(c.amount)}</div>
+            <div className="text-[10.5px] text-slate-500">{c.amount_label}</div>
+          </div>
+        )}
+      </div>
+      <p className="mt-1.5 text-xs leading-relaxed break-words text-slate-600">{c.evidence}</p>
+      <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-slate-700">
+        <ArrowRight className="mt-px size-3.5 shrink-0 text-brand-600 transition-transform duration-200 group-hover:translate-x-0.5" />
+        {c.next_step}
+      </p>
+      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+        <SourceButton refs={c.refs} title={c.headline} />
+        <Link to={to} onClick={onClose} className="link text-xs">
+          {c.page === "photos" ? "Open photos" : "Open stage"}
+        </Link>
+        <span className="ml-auto">
+          <OriginChip origin={c.origin} />
+        </span>
+      </div>
+    </li>
+  );
+}
+
+function InsightsDrawer({
+  open,
+  onClose,
+  claimId,
+  cards,
+  summary,
+}: {
+  open: boolean;
+  onClose: () => void;
+  claimId: string;
+  cards: InsightCardT[];
+  summary?: InsightSummaryT;
+}) {
+  const [all, setAll] = useState(false);
+  const top = cards.filter((c) => c.top);
+  const more = cards.length - top.length;
+  const shown = all ? cards : top;
+  const raw = summary?.raw ?? 0;
   return (
     <Drawer
       open={open}
@@ -78,50 +179,47 @@ function InsightsDrawer({ open, onClose, claimId, items }: { open: boolean; onCl
           <Sparkles className="size-4 text-violet-600" /> AI Insights
         </span>
       }
-      subtitle={`${items.length} open item${items.length === 1 ? "" : "s"}, each linked to its source`}
+      subtitle={
+        cards.length
+          ? `${cards.length} group${cards.length === 1 ? "" : "s"}${raw > cards.length ? ` from ${raw} open items` : ""}, ranked by severity and money at stake`
+          : "Nothing open right now"
+      }
     >
-      <div className="space-y-6 p-5">
+      <div className="space-y-5 p-5">
+        {cards.length > 0 && <BottomLine summary={summary} />}
         <Notice tone="info">Insights are prompts for review. Rules check, people decide. Nothing here changes the claim on its own.</Notice>
-        {!groups.length && (
+        {!cards.length && (
           <Empty icon={<Sparkles className="size-6" />} title="Nothing open">
             No open findings or notable photo observations on this claim right now.
           </Empty>
         )}
-        {groups.map((g) => (
-          <section key={g.stage}>
-            <div className="mb-2 flex items-center justify-between gap-2">
-              <h4 className="font-display text-sm font-semibold text-ink">{STAGE_LABEL[g.stage] ?? g.stage}</h4>
-              <Link to={`/claims/${claimId}/${STAGE_ROUTES[g.stage] ?? ""}`} onClick={onClose} className="link text-xs">
-                Open stage
-              </Link>
-            </div>
-            <ul className="space-y-2">
-              {g.items.map((it, i) => (
-                <li
-                  key={it.id}
-                  className="reveal relative overflow-hidden rounded-xl bg-white p-3 pl-4 ring-1 ring-slate-200"
-                  style={vars({ "--i": i })}
-                >
-                  <span aria-hidden className="absolute inset-y-0 left-0 w-1" style={{ background: TONE_HEX[STATUS_TONE[it.severity] ?? "slate"] }} />
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="text-sm font-medium text-slate-800">{it.title}</div>
-                    <OriginChip origin={it.origin} />
-                  </div>
-                  {it.detail && <p className="mt-1 text-xs leading-relaxed text-slate-600">{it.detail}</p>}
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <Pill status={it.severity} />
-                    <SourceButton refs={it.refs} title={it.title} />
-                    {it.kind === "photo" && it.refs[0] && (
-                      <Link to={`/claims/${claimId}/photos?photo=${it.refs[0].document_id}`} onClick={onClose} className="link text-xs">
-                        Open photo
-                      </Link>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ))}
+        {cards.length > 0 && (
+          <ol className="space-y-2.5" aria-label="Insights, most important first">
+            {shown.map((c, i) => (
+              <InsightCard key={c.id} c={c} i={i} claimId={claimId} onClose={onClose} />
+            ))}
+          </ol>
+        )}
+        {more > 0 && (
+          <button
+            type="button"
+            onClick={() => setAll((v) => !v)}
+            aria-expanded={all}
+            className="press flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 py-2 text-xs font-medium text-slate-600 hover:border-slate-400 hover:bg-slate-50 hover:text-slate-800"
+          >
+            {all ? "Show the top ones only" : `${more} more`}
+            <ChevronDown className={cx("size-3.5 transition-transform duration-200", all && "rotate-180")} />
+          </button>
+        )}
+        {!!summary?.notes.length && cards.length > 0 && (
+          <ul className="space-y-1.5 border-t border-slate-100 pt-4 text-[11.5px] leading-relaxed text-slate-500">
+            {summary.notes.map((n) => (
+              <li key={n} className="flex items-start gap-1.5">
+                <Info className="mt-0.5 size-3.5 shrink-0 text-slate-400" /> {n}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </Drawer>
   );
@@ -160,10 +258,17 @@ export default function ClaimLayout() {
   const docs = useDocs(id);
   const insights = useQuery({
     queryKey: ["claim", id, "insights"],
-    queryFn: () => api.get<InsightT[]>(`/api/claims/${id}/insights`),
+    queryFn: () => api.get<InsightCardT[]>(`/api/claims/${id}/insights`),
     enabled: !!claim.data,
   });
   const [showInsights, setShowInsights] = useState(false);
+  // asked for only while the drawer is open: asking queues the local model's Bottom line once per set of facts
+  const summary = useQuery({
+    queryKey: ["claim", id, "insights", "summary"],
+    queryFn: () => api.get<InsightSummaryT>(`/api/claims/${id}/insights/summary`),
+    enabled: showInsights && !!claim.data,
+    refetchInterval: (q) => (q.state.data?.bottom_line.pending ? 4000 : false),
+  });
   const [showUpload, setShowUpload] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
@@ -311,7 +416,13 @@ export default function ClaimLayout() {
         </div>
       </div>
 
-      <InsightsDrawer open={showInsights} onClose={() => setShowInsights(false)} claimId={c.id} items={insights.data ?? []} />
+      <InsightsDrawer
+        open={showInsights}
+        onClose={() => setShowInsights(false)}
+        claimId={c.id}
+        cards={insights.data ?? []}
+        summary={summary.data}
+      />
       <UploadModal open={showUpload} onClose={() => setShowUpload(false)} claimId={c.id} />
     </EvidenceProvider>
   );

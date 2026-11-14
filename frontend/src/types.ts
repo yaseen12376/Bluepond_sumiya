@@ -1258,3 +1258,43 @@ export interface InitialReviewT {
 export interface ValidationT {
   candidate?: FnolCandidateT | null;
 }
+
+/** One grouped AI insight (services/insights.py): a stage and rule family, ranked; the badge counts these cards.
+ * `amount` is the Decimal sum the server made; the browser only formats it. */
+export interface InsightCardT {
+  id: string;
+  kind: "finding" | "photo";
+  stage: string;
+  code: string;
+  severity: string;
+  count: number;
+  amount: string | null;
+  amount_label: string | null;
+  headline: string;
+  evidence: string;
+  next_step: string;
+  page: string | null;
+  refs: Ref[];
+  finding_ids: string[];
+  origin: string;
+  note: string | null;
+  top: boolean;
+}
+
+/** The Bottom line over the insight cards (the fast local model's once checked; a template until then). */
+export interface InsightSummaryT {
+  bottom_line: {
+    text: string;
+    source: "ai" | "template";
+    pending: boolean;
+    facts_hash: string;
+    output_id?: string;
+    model?: string | null;
+    template?: string;
+  };
+  notes: string[];
+  shown: number;
+  total_groups: number;
+  raw: number;
+  version: string;
+}
