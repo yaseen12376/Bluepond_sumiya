@@ -242,6 +242,35 @@ def test_corrections_become_examples_without_text():
     assert ex[0].y == 0 and ex[0].x["kv_disagree"] == 1.0 and ex[0].x["ocr"] == 0.0 and ex[0].group == "CLM-1"
 
 
+def test_free_text_that_starts_with_its_key_is_labelled_right():
+    # the adjuster report prints more than the answer key: a reviewer would accept it
+    assert cf.label_right("Pipe burst (confirmed) - failed copper supply line fitting", "Pipe burst", "text")
+    assert not cf.label_right("Pipe", "Pipe burst", "text") and not cf.label_right("Burst pipe", "Pipe burst", "text")
+    assert not cf.label_right("Fire (kitchen)", "Fi", "text")  # a key this short proves nothing
+    assert cf.label_right("156218.00", "156218.00", "money") and not cf.label_right("156278.00", "156218.00", "money")
+
+
+def test_counterfactuals_are_the_wrong_values_a_reader_gives():
+    d = doc(page(1, ["ESTIMATE", "Replacement cost value (RCV) | $171,488.00", "Actual cash value (ACV) | $156,218.00",
+                     "Less depreciation | ($15,270.00)"]))
+    f = _field("156218.00", ["p1:L3"], kind="money")
+    got = {c["counterfactual"]: c for c in cf.counterfactuals("acv", f, "156218.00", d)}
+    other, mis = got["other_value"], got["misread"]
+    # the nearest other amount on the page, cited where it is printed: grounding alone verifies it
+    assert other["value"] == "171488.00" and other["model_lines"] == ["p1:L2"] and other["check"]["status"] == "verified"
+    # one middle digit misread (1 -> 7): grounding does not find it on the cited line
+    assert mis["value"] == "156278.00" and mis["check"]["status"] not in ("verified", "relocated")
+    assert cf.counterfactuals("cause_of_loss", _field("Pipe burst", ["p1:L1"], kind="text"), "Pipe burst", d) == []
+    # in the calibration examples, both are wrong values of their own set, held out with the document's family
+    rec = {"key": "short:estimate.pdf", "doc_type": "estimate", "family": "estimate", "set": "short",
+           "fields": {"acv": f}, "gt": {"acv": "156218.00"}}
+    ex = cf.examples_from_records([(rec, d)])
+    assert [(e.y, e.set) for e in ex] == [(1, "short"), (0, "counterfactual"), (0, "counterfactual")]
+    assert {e.key for e in ex[1:]} == {"short:estimate.pdf#other_value", "short:estimate.pdf#misread"}
+    assert all(e.group == "estimate" for e in ex)
+    assert len(cf.examples_from_records([(rec, d)], counterfactual=False)) == 1
+
+
 # ---------------------------------------------------------------- targeted re-read
 def _pdf(tmp_path, rows: list[str]):
     pdf = fitz.open()

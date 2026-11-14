@@ -22,6 +22,14 @@ The evidence (signals), each a number per field:
 The model is a logistic regression in numpy with sign constraints (agreement can only raise the score, disagreement
 only lower it), fitted on standardised signals with an L2 penalty; app/eval/calibrate.py fits it with leave-one-
 family-out cross-validation and picks the threshold. A field below the threshold names the signals that failed.
+
+Counterfactual wrong values (14 Nov). On the synthetic answer keys the extraction is almost never wrong (the first
+276 values held 4 "errors", all one adjuster-report cause of loss that prints more than its key), so a fit on real
+outcomes alone has nothing to learn from. For every money, date, id and phone value the fit also sees the wrong
+answers a reader typically gives, each with the check grounding gives it: another value of the same kind printed on
+the cited page, nearest first (the model picked the wrong printed text: grounding still verifies it), and the value
+with one digit misread (grounding does not find it on the cited line). The threshold must keep precision >= 0.99 on
+held-out families with these in, a harsher test than the real error rate; coverage is reported on real values.
 Reviewer corrections can be added to the fit later: `x` (the signal numbers stored with each scored field) and
 whether the value was right; no document text is needed.
 
@@ -39,7 +47,7 @@ import json
 import math
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dfield
 from datetime import date
 from decimal import Decimal
@@ -536,6 +544,68 @@ def peers_from(docs: list[tuple[str, dict]]) -> dict[str, dict]:
     return out
 
 
+# ---------------------------------------------------------------- counterfactual wrong values
+MISREAD = {"0": "8", "1": "7", "2": "7", "3": "8", "4": "9", "5": "6", "6": "5", "7": "1", "8": "3", "9": "4"}
+_MONEY_TXT = re.compile(r"\d{1,3}(?:,\d{3})+\.\d{2}\b|\b\d+\.\d{2}\b")
+_ID_TXT = re.compile(r"\b[A-Z]{1,6}(?:-[A-Z0-9]{1,8})*-?\d{3,}[A-Z0-9-]*\b")
+_PHONE_TXT = re.compile(r"\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}\b")
+CF_KINDS = ("money", "date", "id", "phone")
+
+
+def _values_in(text: str, kind: str) -> list[str]:
+    if kind == "money":
+        return [str(g.to_decimal(m.group(0))) for m in _MONEY_TXT.finditer(text) if g.to_decimal(m.group(0)) is not None]
+    if kind == "date":
+        return [d.isoformat() for d in g.dates_in(text)]
+    if kind == "id":
+        return [m.group(0) for m in _ID_TXT.finditer(text)]
+    if kind == "phone":
+        return [m.group(0) for m in _PHONE_TXT.finditer(text)]
+    return []
+
+
+def counterfactuals(name: str, f: dict, truth, doc: DocContent, ordered: list[Line] | None = None) -> list[dict]:
+    """Wrong answers a reader could have given for this field, as extracted fields with the check grounding gives
+    them: (1) the nearest other value of the same kind printed on the cited page, cited where it is printed;
+    (2) the value with one digit misread (a middle digit, 3->8, 5->6 ...), cited where the value was."""
+    kind = f.get("kind") or g.kind_of(name)
+    if kind not in CF_KINDS or f.get("value") in (None, ""):
+        return []
+    lmap = doc.line_map()
+    chk = f.get("check") or {}
+    cited = [i for i in (chk.get("lines") or f.get("model_lines") or []) if i in lmap]
+    if not cited:
+        return []
+    ordered = ordered if ordered is not None else doc.lines
+    page = lmap[cited[0]].page
+    pos = {ln.id: i for i, ln in enumerate(ordered)}
+    c0 = pos.get(cited[0], 0)
+    out: list[dict] = []
+    best = None
+    for ln in ordered:
+        if ln.page != page:
+            continue
+        for v in _values_in(ln.text, kind):
+            if g.same_value(v, truth, kind) or g.same_value(v, f["value"], kind):
+                continue
+            d = abs(pos[ln.id] - c0)
+            if best is None or d < best[0]:
+                best = (d, v, ln.id)
+    if best is not None:
+        _, v, lid = best
+        out.append({"value": v, "kind": kind, "check": g.verify(v, kind, [lid], lmap, ordered),
+                    "model_lines": [lid], "model_confidence": f.get("model_confidence"), "counterfactual": "other_value"})
+    sv = str(f["value"])
+    digits = [i for i, ch in enumerate(sv) if ch.isdigit()]
+    if digits:
+        i = digits[len(digits) // 2]
+        v2 = sv[:i] + MISREAD[sv[i]] + sv[i + 1:]
+        if not g.same_value(v2, truth, kind):
+            out.append({"value": v2, "kind": kind, "check": g.verify(v2, kind, cited, lmap, ordered),
+                        "model_lines": cited, "model_confidence": f.get("model_confidence"), "counterfactual": "misread"})
+    return out
+
+
 # ---------------------------------------------------------------- examples
 @dataclass
 class Example:
@@ -550,8 +620,21 @@ class Example:
     sig: dict = dfield(default_factory=dict)
 
 
-def examples_from_records(docs: list[tuple[dict, DocContent]]) -> list[Example]:
-    """Calibration records (app/eval/calibrate.py) with their loaded documents -> labelled examples."""
+def label_right(value, truth, kind: str) -> bool:
+    """Calibration label: would a reviewer accept the value? As the eval's same_value, except free text that contains
+    its key: the adjuster report prints "Pipe burst (confirmed) - failed copper supply line fitting in utility room"
+    where the key says "Pipe burst". The eval's own metric is unchanged; only the labels the fit learns from are."""
+    if g.same_value(value, truth, kind):
+        return True
+    if kind == "text":
+        a, b = g.norm(str(value or "")), g.norm(str(truth or ""))
+        return len(b) >= 4 and a.startswith(b)
+    return False
+
+
+def examples_from_records(docs: list[tuple[dict, DocContent]], counterfactual: bool = True) -> list[Example]:
+    """Calibration records (app/eval/calibrate.py) with their loaded documents -> labelled examples, with the
+    counterfactual wrong values of every right money, date, id and phone value (set "counterfactual")."""
     by_claim: dict[str, list] = {}
     for d, _ in docs:
         by_claim.setdefault(str(d.get("claim") or d["key"]), []).append((d["key"], d["fields"]))
@@ -561,14 +644,25 @@ def examples_from_records(docs: list[tuple[dict, DocContent]]) -> list[Example]:
     out = []
     for d, doc in docs:
         ctx = context(doc, d["doc_type"], d["fields"], peers=peers.get(d["key"]), reread=d.get("reread"))
+        ordered = doc.lines
         for name, f in d["fields"].items():
             if name not in d["gt"] or f.get("value") in (None, "") or name in NARRATIVE:
                 continue
             sig = field_signals(name, f, doc, d["doc_type"], ctx)
-            y = int(g.same_value(f["value"], d["gt"][name], g.kind_of(name)))
+            y = int(label_right(f["value"], d["gt"][name], g.kind_of(name)))
             out.append(Example(x=features(sig), y=y, group=d.get("family") or d["key"], field=name, kind=sig["kind"],
                                status=sig["status"], key=d["key"], set=d.get("set", ""),
                                sig={k: v for k, v in sig.items() if not isinstance(v, (list, dict))}))
+            if not counterfactual or not y:
+                continue
+            for cf in counterfactuals(name, f, d["gt"][name], doc, ordered):
+                # the checks between fields see the wrong value; no re-read was made for it
+                cctx = replace(ctx, checks=_field_checks(d["doc_type"], {**d["fields"], name: cf}),
+                               reread={k: v for k, v in ctx.reread.items() if k != name})
+                cs = field_signals(name, cf, doc, d["doc_type"], cctx)
+                out.append(Example(x=features(cs), y=0, group=d.get("family") or d["key"], field=name, kind=cs["kind"],
+                                   status=cs["status"], key=f"{d['key']}#{cf['counterfactual']}", set="counterfactual",
+                                   sig={k: v for k, v in cs.items() if not isinstance(v, (list, dict))}))
     return out
 
 
@@ -742,10 +836,11 @@ def calibrate(examples: list[Example], target: float = 0.99, l2: float = 1.0) ->
         m = np.array([e.set == s for e in examples])
         by_set[s] = {"values": int(m.sum()), "errors": int((y[m] == 0).sum()),
                      "today": _sel_stats(today[m], y[m]), "calibrated": _sel_stats(sel[m], y[m])}
+    real = np.array([e.set != "counterfactual" for e in examples])
     model = Model(names=NAMES, w=w, b=b, threshold=t)
     errors = []
     for i, e in enumerate(examples):
-        if e.y == 0:
+        if e.y == 0 and real[i]:
             errors.append({"key": e.key, "field": e.field, "status": e.status, "p_heldout": round(float(oof[i]), 4),
                            "verified_now": bool(sel[i]), "value": e.sig.get("value"),
                            "failed": [r["text"] for r in explain(e.sig, model, e.x)]})
@@ -758,7 +853,15 @@ def calibrate(examples: list[Example], target: float = 0.99, l2: float = 1.0) ->
         "held_out": {**_sel_stats(sel, y), "ece": ece(oof, y), "brier": round(float(np.mean((oof - y) ** 2)), 5),
                      "auc": auc(oof, y), "log_loss": round(float(-np.mean(y * np.log(np.clip(oof, 1e-9, 1)) +
                                                                        (1 - y) * np.log(np.clip(1 - oof, 1e-9, 1)))), 5)},
+        "held_out_real": {**_sel_stats(sel[real], y[real]), "ece": ece(oof[real], y[real]) if real.any() else None},
+        "counterfactual": {**_sel_stats(sel[~real], y[~real]),
+                           "today_verified": int((today & ~real).sum()),
+                           "by_kind": {k: {"n": int(m.sum()), "verified": int((sel & m).sum()),
+                                           "today_verified": int((today & m).sum())}
+                                       for k in ("other_value", "misread")
+                                       for m in [np.array([e.key.endswith("#" + k) for e in examples])]}},
         "today": _sel_stats(today, y),
+        "today_real": _sel_stats(today[real], y[real]),
         "same_coverage_as_today": _sel_stats(top, y),
         "in_sample": {"ece": ece(full, y), "auc": auc(full, y)},
         "by_set": by_set, "error_list": errors,
@@ -769,10 +872,17 @@ def calibrate(examples: list[Example], target: float = 0.99, l2: float = 1.0) ->
 
 def describe(r: dict) -> str:
     h, t, s = r["held_out"], r["today"], r["same_coverage_as_today"]
+    hr, cf, tr = r.get("held_out_real") or {}, r.get("counterfactual") or {}, r.get("today_real") or {}
     lines = [f"calibration {r['version']}: {r['examples']} values ({r['errors']} wrong) in {r['groups']} families, "
              f"target precision {r['target']}, l2 {r['l2']}",
              f"  threshold {r['threshold']:.4f}: held-out precision {h['precision']} (Wilson low {h['wilson_low']}), "
              f"coverage {h['coverage']} ({h['verified']} verified), errors caught {h['errors_caught']}/{h['errors']}",
+             f"  real values only: {hr.get('verified')} of {round(hr['verified'] / hr['coverage']) if hr.get('coverage') else '?'} "
+             f"verified (coverage {hr.get('coverage')}), precision {hr.get('precision')} (Wilson low {hr.get('wilson_low')}), "
+             f"ECE {hr.get('ece')}; today's rule there: precision {tr.get('precision')}, coverage {tr.get('coverage')}",
+             f"  counterfactual wrong values: {cf.get('errors')} | verified by the calibrated threshold {cf.get('verified')}, "
+             f"by today's grounding rule {cf.get('today_verified')} | " + ", ".join(
+                 f"{k} {v['verified']}/{v['n']} (today {v['today_verified']})" for k, v in (cf.get("by_kind") or {}).items()),
              f"  held-out ECE {h['ece']}, Brier {h['brier']}, AUC {h['auc']}, log loss {h['log_loss']}",
              f"  today's verified: precision {t['precision']} (Wilson low {t['wilson_low']}), coverage {t['coverage']}, "
              f"errors caught {t['errors_caught']}/{t['errors']}",
