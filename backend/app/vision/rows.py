@@ -17,8 +17,10 @@ re-type hundreds of rows (CLM-90009: about 1,800 rows in its estimates and invoi
   (RCV, less depreciation, net claim), not rows; of several grand-total lines the first that adds up is kept.
 - A second candidate is PyMuPDF's find_tables (ruling lines first, then text alignment), for pages the words do not
   reconcile; the candidate with more rows that check out wins, page by page.
-- Every row cites its line ids. Pages whose rows do not all check out are left to the model (`pages_open`), which
-  then gets those pages as column-aligned text with the header repeated (`aligned_lines`).
+- Every row cites its line ids. Pages whose rows do not all check out, or that still hold a line shaped like a row (two
+  or more amounts, not a total) that no reading took, are left to the model (`pages_open`, `strays`): a page is never
+  "done" with rows silently missing. The model then gets those pages as column-aligned text with the header repeated
+  (`aligned_lines`), without the rows already checked.
 """
 from __future__ import annotations
 
@@ -133,11 +135,13 @@ class Result:
     models: dict[int, Model] = field(default_factory=dict)
     method: dict[int, str] = field(default_factory=dict)  # page -> "words" | "find_tables"
     found: dict[int, int] = field(default_factory=dict)  # page -> rows seen by rules, checked or not (sizes model calls)
+    strays: dict[int, list[str]] = field(default_factory=dict)  # page -> lines shaped like rows that no reading took
 
     def summary(self) -> dict:
         ok = sum(1 for r in self.rows if not r["review"])
         return {"version": VERSION, "rows": len(self.rows), "rows_ok": ok, "pages_done": sorted(self.pages_done),
-                "pages_open": sorted(self.pages_open), "subtotals": len(self.subtotals),
+                "pages_open": sorted(self.pages_open), "unread_lines": sum(len(v) for v in self.strays.values()),
+                "subtotals": len(self.subtotals),
                 "subtotals_ok": sum(1 for s in self.subtotals if s.get("ok")),
                 "grand_total_ok": self.totals.get("ok"), "methods": sorted(set(self.method.values()))}
 
@@ -463,6 +467,7 @@ def read_page(p: VPage, m: Model, start: int, toks: list[list[Tok]], room: str |
     rows: list[_Row] = []
     subs: list[dict] = []
     grands: list[dict] = []
+    strays: list[str] = []
     prev_kind, prev_line = "header", (p.lines[start - 1] if start > 0 else None)
     for i in range(start, len(p.lines)):
         ln = p.lines[i]
@@ -511,12 +516,31 @@ def read_page(p: VPage, m: Model, start: int, toks: list[list[Tok]], room: str |
                     room = name
                     prev_kind, prev_line = "section", ln
                     continue
+        if _row_shaped(ln, is_total) and not grands:
+            strays.append(ln.id)  # shaped like a row, read as none: the page is not done (find_tables, then the model)
         prev_kind, prev_line = "other", ln
-    return {"rows": rows, "subs": subs, "grands": grands, "room": room}
+    return {"rows": rows, "subs": subs, "grands": grands, "room": room, "strays": strays}
+
+
+AMOUNT = re.compile(r"\d[\d,]*\.\d{2}\b")
+MEASURE = re.compile(r"\d[\d,]*\.\d{2}\s*(?:SF|LF|SY|SQ|CF|CY)\b", re.I)
+
+
+def _row_shaped(ln: Line, is_total: bool = False) -> bool:
+    """A line that prints two or more amounts and is not a total: it should be a row of the table. A room's
+    measurements (Xactimate: "352.00 SF Walls | 120.00 SF Ceiling", every amount followed by its unit) are not."""
+    t = ln.text
+    n = len(AMOUNT.findall(t))
+    return not is_total and not TOTAL_RX.search(t) and n >= 2 and len(MEASURE.findall(t)) < n
 
 
 def _score(rows: list[_Row]) -> int:
     return sum(1 for r in rows if r.arith.get("ok"))
+
+
+def _rank(r: dict) -> tuple[int, int]:
+    """How well one reading of a page did: rows that check out, then fewer lines left unread."""
+    return _score(r["rows"]), -len(r.get("strays") or ())
 
 
 # ---------------------------------------------------------------- columns from the data
@@ -621,8 +645,10 @@ def read(doc: DocContent, doc_type: str | None = None, *, find_tables: bool = Tr
     by_page: dict[int, list[dict]] = {}
     for r in res.rows:
         by_page.setdefault(r["page"], []).append(r)
-    for pg, rs in by_page.items():
-        (res.pages_done if all(not r["review"] for r in rs) else res.pages_open).add(pg)
+    for pg in set(by_page) | set(res.strays):
+        rs = by_page.get(pg, [])
+        # done: every row read checks out and no line shaped like a row was left unread
+        (res.pages_done if all(not r["review"] for r in rs) and not res.strays.get(pg) else res.pages_open).add(pg)
     res.row_lines = {x for r in res.rows if not r["review"] for x in r["lines"]}
     return res
 
@@ -646,26 +672,39 @@ def _read_pages(doc: DocContent, res: Result, pdf: _Pdf, all_rows: list[_Row], g
             if m_ is None:
                 continue
             r = read_page(p, m_, start, toks, room, how)
-            if best is None or _score(r["rows"]) > _score(best["rows"]):
+            if best is None or _rank(r) > _rank(best):
                 best, used = r, m_
         if not best["rows"] and not found:
             model = None  # the table ended on an earlier page
             continue
         method = "words"
-        # the second candidate, for a page whose words leave rows unchecked (or find a header but no rows)
-        if pdf.path is not None and (_score(best["rows"]) < len(best["rows"]) or (found and not best["rows"])):
+        # the second candidate, for a page whose words leave rows unchecked or lines unread (or find a header but no
+        # rows)
+        if pdf.path is not None and (_score(best["rows"]) < len(best["rows"]) or best["strays"]
+                                     or (found and not best["rows"])):
             alt = _find_tables(pdf, p, room)
-            if alt is not None and _score(alt["rows"]) > _score(best["rows"]):
-                # the printed subtotals and totals are the same lines whichever candidate read the rows
-                alt["subs"], alt["grands"], alt["room"] = best["subs"], best["grands"], best["room"]
-                best, method = alt, "find_tables"
+            if alt is not None:
+                alt["strays"] = _ft_strays(p, start, alt["rows"], best["grands"])
+                if _rank(alt) > _rank(best):
+                    # the printed subtotals and totals are the same lines whichever candidate read the rows
+                    alt["subs"], alt["grands"], alt["room"] = best["subs"], best["grands"], best["room"]
+                    best, method = alt, "find_tables"
         room = best["room"]
         res.models[p.number] = used
         res.method[p.number] = method
         res.found[p.number] = len(best["rows"])
+        if best["strays"]:
+            res.strays[p.number] = list(best["strays"])
         all_rows += best["rows"]
         res.subtotals += best["subs"]
         grands += best["grands"]
+
+
+def _ft_strays(p: VPage, start: int, rows: list[_Row], grands: list[dict]) -> list[str]:
+    """Lines under the header shaped like rows that the table finder's rows do not cite (above the grand total)."""
+    cited = {x for r in rows for x in r.lines}
+    stop = min((_ln(gr["line"]) for gr in grands if gr["page"] == p.number), default=1 << 30)
+    return [ln.id for ln in p.lines[start:] if ln.id not in cited and _ln(ln.id) < stop and _row_shaped(ln)]
 
 
 def _sum(rows: list[_Row], col: str) -> Decimal | None:

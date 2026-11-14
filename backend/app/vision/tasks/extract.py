@@ -247,7 +247,7 @@ def table_plan(doc: DocContent, doc_type: str) -> dict:
             if m is not None:
                 aligned[n] = tablerows.aligned_lines(by_no[n], m, skip=skip)
                 headers[n] = tablerows.header_line(m)
-            expected[n] = sum(1 for r in rr.rows if r["page"] == n and r["review"])
+            expected[n] = sum(1 for r in rr.rows if r["page"] == n and r["review"]) + len(rr.strays.get(n, ()))
         plan.update(rows=[_keep_cols(r, cols) for r in rr.rows], done=done, skip=skip, table_pages=tpages, aligned=aligned,
                     expected=expected, headers=headers, method="rows+model" if tpages else "rows", summary=rr.summary())
         return plan

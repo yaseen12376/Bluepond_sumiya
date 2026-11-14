@@ -149,14 +149,18 @@ def table_rows_on(p: VPage) -> int:
 
 CLAUSE_START = re.compile(r"^\s*(?:[A-Z]\.\d+(?:\.[a-z\d]+)*\b|\d{1,2}\.\s|[A-Z]{1,4}-\d{1,4}\b|"
                           r"(?:SECTION|ENDORSEMENT|EXCLUSION|CONDITION)S?\b)")
+SENTENCE_END = re.compile(r"[.;:]\s*$")
 
 
 def clause_rows_on(p: VPage, skip: frozenset[str] = frozenset()) -> int:
     """Clause rows a policy page can give: paragraphs that open with a reference (B.1.g, 2., WD-01, SECTION,
     ENDORSEMENT) and mention a clause keyword, plus schedule lines (` | ` columns) that mention one. Sizes the answer
     of a clause-table call: on 14 Nov the 3-page synthetic policy was budgeted for its 6 schedule lines (1,765 tokens),
-    while its 15 or so clauses and 11 fields needed about 1,800, so the answer was cut off and read again in halves."""
-    n, para = 0, []
+    while its 15 or so clauses and 11 fields needed about 1,800, so the answer was cut off and read again in halves.
+    Prose outside such a paragraph counts too, one row per sentence-ended paragraph that mentions a keyword: the model
+    lists those as clauses as well (the long set's 28-page policy, 14 Nov: 4 form pages with no reference got a
+    1,485-token answer for their 17 or so keyword paragraphs, and it was cut off)."""
+    n, para, led = 0, [], False
 
     def close() -> int:
         return int(bool(para) and bool(CLAUSE.search(" ".join(para))))
@@ -166,12 +170,15 @@ def clause_rows_on(p: VPage, skip: frozenset[str] = frozenset()) -> int:
             continue
         if " | " in l.text:
             n += close() + int(bool(CLAUSE.search(l.text)))
-            para = []
+            para, led = [], False
         elif CLAUSE_START.match(l.text):
             n += close()
-            para = [l.text]
-        elif para:
+            para, led = [l.text], True
+        else:
             para.append(l.text)
+            if not led and SENTENCE_END.search(l.text):
+                n += close()
+                para = []
     return n + close()
 
 
@@ -264,7 +271,11 @@ def plan_calls(doc: DocContent, doc_type: str, pages: list[int], *, fields: list
     al = {n: v for n, v in (aligned or {}).items() if n in by_no and table_on(by_no[n])}
 
     def rows_on(p: VPage) -> int:
-        return max(expected.get(p.number, 0), table_rows_on(p)) if table_on(p) else 0
+        """Rows the model is asked for on this page: what the rules left there (rows that do not check out, lines
+        they could not read), else every row-like line."""
+        if not table_on(p):
+            return 0
+        return expected[p.number] if expected.get(p.number) else table_rows_on(p)
 
     text_groups: list[list[VPage]] = []
     image_groups: list[list[VPage]] = []

@@ -9,4 +9,5 @@ os.environ["RUN_JOBS"] = "off"
 os.environ["GPU_LOCK"] = "off"  # tests never take or wait on the machine-wide GPU lock (test_gpu_lock turns it on)
 os.environ["GPU_GUARD"] = "off"  # tests never read the card or close an app (test_gpu_guard turns it on, with fakes)
 os.environ["GPU_AUTOCLOSE"] = ""  # and nothing is ever on the close-automatically list unless a test sets it
+os.environ["OLLAMA_URL"] = "http://127.0.0.1:9"  # never the real Ollama: a call that slips past its fake fails at once, not on the shared GPU
 os.environ["DEMO_PASSWORD"] = "test-pass"
