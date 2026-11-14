@@ -9,6 +9,8 @@ Fewer false flags (B4, 14 Nov 2026):
 - duplicates are looked for within a room: the rows' `room` cell when the table has one, otherwise the sections the
   page text shows (estimating software prints the table header again for each room; a short all-capitals heading row
   between rows also starts a section). With neither, every line is compared with every other, as before;
+- two lines that each name a building part the other does not ("paint walls", "paint ceiling") are different work,
+  not a duplicate. On a real 320-row estimate this was 60 of the 105 flags left within sections;
 - a line is out of scope only when no damage item matches it by id, description or words, and then not by meaning
   either (rules/semantic.py: bge-m3 on the CPU, when it can run without disturbing the GPU model).
 """
@@ -48,6 +50,11 @@ EDGE_TOP, EDGE_BOTTOM = 4, 3  # page headers and footers sit in these lines of a
 TOPN = 8  # a table header this far down a page opens a new room; nearer the top it carries on the page before
 SECTION_MIN_MEDIAN = 3  # median rows per section: a finer split is noise, and the lines are compared as before
 SAME = {"room": "in the same room", "section": "in the same section of the estimate"}
+# building parts a line can name: two lines that each name one the other does not are different work
+PART = re.compile(r"\b(wall|ceiling|floor|door|window|trim|baseboard|casing|cabinet|countertop|counter|vanit(?:y|ies)|"
+                  r"toilet|tub|shower|sink|roof|shingle|gutter|downspout|fascia|soffit|siding|insulation|carpet|pad|tile|"
+                  r"stair|rail|closet|shel(?:f|ves|ving)|outlet|switch|fixture|light|fan|vent|duct|pipe|heater|furnace|"
+                  r"drywall|plaster|panel|molding|crown|jamb|frame|sill|hinge|knob|lock|blind|mirror)(?:s|es|ing)?\b", re.I)
 MATCHED_BY = {"code": "the damage id it cites", "description": "its description", "words": "shared words",
               "meaning": "meaning"}
 
@@ -71,6 +78,17 @@ def action(text: str | None) -> str | None:
 
 def overlap(a: set[str], b: set[str]) -> float:
     return len(a & b) / min(len(a), len(b)) if a and b else 0.0
+
+
+def parts(text: str | None) -> set[str]:
+    """The building parts a line names, one form each ("walls" and "wall", "shelving" and "shelf")."""
+    return {re.sub(r"^vanit\w*", "vanity", re.sub(r"^shel\w*", "shelf", m.lower())) for m in PART.findall(text or "")}
+
+
+def other_parts(a: str | None, b: str | None) -> bool:
+    """Each line names a building part the other does not: walls and ceiling are different work."""
+    pa, pb = parts(a), parts(b)
+    return bool(pa - pb) and bool(pb - pa)
 
 
 def to_line(r: dict) -> dict:
@@ -332,8 +350,8 @@ def flags(v: dict, inventory: list[dict], cov_decisions: dict[str, dict], where:
                     "rcv_impact": money(rcv_impact), "acv_impact": money(acv_share(l, rcv_impact)),
                     "refs": l["refs"] + refs, **(extra or {})})
 
-    # duplicates within the version (EST-05): near-identical work, same kind of action, in the same room or section
-    # when the estimate shows them (a line without one is compared with every line, as before B4)
+    # duplicates within the version (EST-05): near-identical work, same kind of action, on the same building parts, in
+    # the same room or section when the estimate shows them (a line without one is compared with every line, as before B4)
     for j, b in enumerate(lines):
         gb = groups.get(b["row"])
         for a in lines[:j]:
@@ -341,7 +359,8 @@ def flags(v: dict, inventory: list[dict], cov_decisions: dict[str, dict], where:
             if ga is not None and gb is not None and ga != gb:
                 continue
             wa, wb = words(a["description"]), words(b["description"])
-            if len(wa & wb) >= 2 and overlap(wa, wb) >= 0.6 and action(a["description"]) == action(b["description"]):
+            if (len(wa & wb) >= 2 and overlap(wa, wb) >= 0.6 and action(a["description"]) == action(b["description"])
+                    and not other_parts(a["description"], b["description"])):
                 same = SAME.get(basis) if ga is not None and gb is not None else None
                 flag("duplicate", b, f"{b['code'] or 'Line'} may repeat {a['code'] or 'an earlier line'}",
                      "Near-duplicate description with the same kind of work" + (f", {same}" if same else ""),

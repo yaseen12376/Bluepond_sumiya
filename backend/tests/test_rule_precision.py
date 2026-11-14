@@ -49,6 +49,18 @@ def test_duplicates_are_looked_for_within_a_room():
     assert d[0][2].endswith("in the same room") and d[1][2] == "Near-duplicate description with the same kind of work"
 
 
+def test_lines_on_different_building_parts_are_not_duplicates():
+    lines = [_l(1, "1", "Seal and paint walls - two coats", room="Kitchen"),
+             _l(2, "2", "Seal and paint ceiling - two coats", room="Kitchen"),  # same work on another part
+             _l(3, "3", "Seal and paint walls - two coats", room="Kitchen"),  # the walls again
+             _l(4, "4", "Paint walls and ceiling - two coats", room="Kitchen"),  # covers the walls of line 1 as well
+             _l(5, "5", "Remove shelving - closet", room="Kitchen"), _l(6, "6", "Remove shelves - closet", room="Kitchen")]
+    groups, basis = est.grouping(None, {"lines": lines})
+    assert [(a, b) for a, b, _ in _dups(lines, groups=groups, basis=basis)] == [("3", "1"), ("4", "1"), ("6", "5")]
+    assert est.parts("Walls, ceilings and vanities") == {"wall", "ceiling", "vanity"}
+    assert not est.parts("Dumpster / debris removal") and not est.parts("Debris removal - haul-off (lump sum)")
+
+
 def test_without_rooms_or_sections_every_line_is_compared_as_before():
     v2 = [_l(n, x.code, x.description, x.unit, str(x.qty), str(x.unit_price)) for n, x in enumerate(CD.ESTIMATES["v2"]["lines"], 1)]
     assert est.grouping(None, {"lines": v2}) == ({}, None)
