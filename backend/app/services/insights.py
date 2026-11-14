@@ -33,7 +33,10 @@ TOP_MAX, TOP_MIN = 8, 5  # cards shown before "N more"; past TOP_MIN, low and in
 HEADLINE_WORDS = 12
 EVIDENCE_CHARS = 170
 KIND = "bottom_line"  # the job that asks the model for the Bottom line
-PRIORITY = 8  # after every extraction and photo job (jobs.TYPE_PRIORITY tops out at 7)
+# Ahead of photo analysis (6) by more than jobs.AFFINITY, so a long run of photo jobs (158 on a real claim, about an
+# hour) does not keep the drawer on the template; behind classification and the FNOL. It is queued only while someone
+# has the drawer open, one job at a time per claim, and reads the facts when it runs, so it is a few seconds of GPU.
+PRIORITY = 3
 D0 = Decimal("0")
 RANK = {"blocker": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 STAGE_RANK = {k: i for i, (k, _) in enumerate(STAGES)}
@@ -482,7 +485,8 @@ def _request(db: Session, claim_id: str, h: str) -> str | None:
 
 
 def bottom_line(db: Session, claim: Claim, b: dict, *, request: bool = True) -> dict:
-    """`job`: "queued" (behind the claim's other GPU work) or "running" while the model's answer is on its way."""
+    """`job`: "queued" (behind the GPU job running now and any more urgent one) or "running" while the model's answer
+    is on its way."""
     h = b["facts_hash"]
     out = {"text": template(b["facts"]), "source": "template", "pending": False, "job": None, "facts_hash": h}
     if not b["cards"]:
