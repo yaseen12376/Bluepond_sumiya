@@ -310,3 +310,85 @@ class Runner:
 
 
 runner = Runner()
+
+
+# ---------------------------------------------------------------- time left (A5)
+PER_PAGE = {"ingest", "extract", "photo"}  # measured per page; the other steps per job
+NEXT_STEPS = {"ingest": ("classify", "extract"), "classify": ("extract",)}  # what a document still goes through
+ETA_SAMPLE = 400
+_pdf_pages: dict[str, int] = {}
+
+
+def _pages(doc) -> int:
+    """A document's pages: known after ingest; before it, a PDF's own page count (cached)."""
+    if doc is None:
+        return 1
+    if doc.page_count:
+        return max(1, int(doc.page_count))
+    if doc.id in _pdf_pages:
+        return _pdf_pages[doc.id]
+    n = 1
+    if doc.kind == "pdf":
+        try:
+            import fitz
+
+            from app.services import storage
+
+            with fitz.open(storage.abs_path(doc.storage_path)) as pdf:
+                n = max(1, len(pdf))
+        except Exception:  # noqa: BLE001  (an estimate only)
+            n = 1
+    _pdf_pages[doc.id] = n
+    return n
+
+
+def rates(db: Session, sample: int = ETA_SAMPLE) -> dict[str, float]:
+    """Seconds per page (ingest, extract, photo) or per job (the rest), measured on the last finished jobs of every
+    claim."""
+    from app.models import Document
+
+    rows = db.execute(select(Job.kind, Job.started_at, Job.finished_at, Document.page_count)
+                      .join(Document, Document.id == Job.document_id, isouter=True)
+                      .where(Job.status == "done", Job.started_at.is_not(None), Job.finished_at.is_not(None))
+                      .order_by(Job.id.desc()).limit(sample)).all()
+    secs: dict[str, float] = {}
+    units: dict[str, int] = {}
+    for kind, a, b, pc in rows:
+        d = (b - a).total_seconds()
+        if d < 0:
+            continue
+        secs[kind] = secs.get(kind, 0.0) + d
+        units[kind] = units.get(kind, 0) + (max(1, pc or 1) if kind in PER_PAGE else 1)
+    return {k: secs[k] / units[k] for k in secs if units[k]}
+
+
+def eta(db: Session, claim_id: str) -> dict:
+    """About how long the claim's unfinished steps take: each queued or running step, and the steps its document
+    still goes through after it (ingest -> classify -> extract, or photo for an image), at the measured rate of that
+    kind of step (`rates`). A running step counts the time it has already run. `unknown`: steps with no rate yet."""
+    from app.models import Document
+
+    active = db.scalars(select(Job).where(Job.claim_id == claim_id, Job.status.in_(("queued", "running")))).all()
+    if not active:
+        return {"seconds": 0, "steps": 0, "unknown": 0, "rates": {}}
+    rate = rates(db)
+    docs = {d.id: d for d in db.scalars(select(Document).where(Document.claim_id == claim_id))}
+    queued_kinds = {(x.document_id, x.kind) for x in active}
+    total, unknown, t = 0.0, 0, now()
+    for jb in active:
+        doc = docs.get(jb.document_id) if jb.document_id else None
+        pages = _pages(doc)
+        kinds = [jb.kind] + [k for k in NEXT_STEPS.get(jb.kind, ()) if (jb.document_id, k) not in queued_kinds]
+        if doc is not None and doc.kind == "image":
+            kinds = ["photo" if k == "extract" else k for k in kinds]
+        for i, k in enumerate(kinds):
+            r = rate.get(k)
+            if r is None:
+                unknown += 1
+                continue
+            sec = r * (pages if k in PER_PAGE else 1)
+            if i == 0 and jb.status == "running" and jb.started_at:
+                sec = max(0.0, sec - (t - jb.started_at).total_seconds())
+            total += sec
+    return {"seconds": round(total), "steps": len(active), "unknown": unknown,
+            "rates": {k: round(v, 2) for k, v in sorted(rate.items())}}

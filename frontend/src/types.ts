@@ -418,6 +418,18 @@ export interface GpuModelT {
   vram_mb: number;
   on_gpu: number | null;
   forced_layers: boolean;
+  /** Layers of the latest load on the GPU, as Ollama's log prints them ("offloaded 32/34 layers to GPU"). */
+  layers?: { gpu: number; total: number } | null;
+  /** The GPU_LAYERS step planned for this model (null: Ollama places it). */
+  planned_layers?: number | null;
+}
+
+/** About how long a claim's queued and running steps take (services/jobs.eta, measured seconds per page). */
+export interface EtaT {
+  seconds: number;
+  steps: number;
+  unknown: number;
+  rates: Record<string, number>;
 }
 
 export interface GpuT {

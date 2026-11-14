@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import re
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 import httpx
 
@@ -21,6 +24,21 @@ from app.config import settings
 
 GPU_LOCK = threading.Lock()  # one call at a time in this process; app/gpu_lock.py coordinates across processes
 _UNSET = object()  # no placement known for a model (`_placed`), unlike None: loaded at Ollama's own placement
+# Ollama's server log: "loading model via llama-server" model=<weights>, then "offloaded 32/34 layers to GPU"
+_LOADING = re.compile(rb'loading model via llama-server" model=(\S+)')
+_OFFLOAD = re.compile(rb"offloaded (\d+)/(\d+) layers to GPU")
+LOG_TAIL = 4 << 20
+
+
+def ollama_log() -> Path | None:
+    """Ollama's server log: OLLAMA_LOG, else where Ollama writes it on Windows (%LOCALAPPDATA%/Ollama) or elsewhere
+    (~/.ollama/logs)."""
+    env = os.environ.get("OLLAMA_LOG", "").strip()
+    cands = [Path(env)] if env else []
+    if os.environ.get("LOCALAPPDATA"):
+        cands.append(Path(os.environ["LOCALAPPDATA"]) / "Ollama" / "server.log")
+    cands.append(Path.home() / ".ollama" / "logs" / "server.log")
+    return next((c for c in cands if c.is_file()), None)
 
 
 class ProviderError(RuntimeError):
@@ -182,6 +200,10 @@ class OllamaProvider:
         self._caps: dict[str, list[str]] = {}
         self.fallback: dict | None = None  # the last time forced GPU layers did not fit and Ollama placed the model itself
         self._placed: dict[str, int | None] = {}  # model -> GPU layers it was last loaded with (None: Ollama's own)
+        self._blobs: dict[str, str | None] = {}  # model -> weights file name (layers())
+        self._log_pos, self._log_load = 0, None  # Ollama log: bytes scanned, weights of the load being read
+        self._log_layers: dict[str, dict] = {}  # weights file -> {"gpu", "total"} of its latest load
+        self._log_lock = threading.Lock()
 
     def health(self) -> dict:
         try:
@@ -214,14 +236,16 @@ class OllamaProvider:
 
     def gpu_status(self) -> dict:
         """What is loaded and how much of it sits in VRAM. `degraded` means layers that should be on the GPU run on the
-        CPU (several times slower), usually because another app holds GPU memory."""
+        CPU (several times slower), usually because another app holds GPU memory. `layers`: {"gpu", "total"} of the
+        model's latest load, as Ollama's server log prints it (None when the log is not readable)."""
         models = []
         for m in self._loaded():
             size, vram = m.get("size") or 0, m.get("size_vram") or 0
             forced = m.get("name") in settings.gpu_layers
             models.append({"name": m.get("name"), "size_mb": round(size / 2**20), "vram_mb": round(vram / 2**20),
                            "on_gpu": round(vram / size, 3) if size else None, "forced_layers": forced,
-                           "expires_at": m.get("expires_at")})
+                           "expires_at": m.get("expires_at"), "layers": self.layers(m.get("name") or ""),
+                           "planned_layers": (settings.gpu_layers.get(m.get("name") or "") or [(None, 0)])[0][0]})
         recent_fallback = bool(self.fallback and time.time() - self.fallback["at"] < 1800)
         degraded = recent_fallback or any(not m["forced_layers"] and (m["on_gpu"] or 0) < 0.9 for m in models)
         hint = None
@@ -249,6 +273,62 @@ class OllamaProvider:
                 vram = m.get("size_vram") or 0
                 return {"gpu_share": round(vram / m["size"], 3), "vram_mb": round(vram / 2**20)}
         return {}
+
+    def _blob(self, model: str) -> str | None:
+        """The model's weights file name (sha256-...), from the FROM line /api/show gives; cached."""
+        if model not in self._blobs:
+            name = None
+            try:
+                r = _post(f"{self.url}/api/show", json={"model": model}, timeout=10)
+                if r.status_code == 200:
+                    mf = re.search(r"^FROM\s+(.+)$", r.json().get("modelfile") or "", re.M)
+                    if mf:
+                        name = re.split(r"[\\/]", mf.group(1).strip())[-1]
+            except (httpx.HTTPError, ValueError):
+                return None  # not cached: Ollama may be starting
+            self._blobs[model] = name if name and name.startswith("sha256") else None
+        return self._blobs[model]
+
+    def layers(self, model: str) -> dict | None:
+        """{"gpu": 32, "total": 34}: how many of the model's layers its latest load put on the GPU, as Ollama's server
+        log prints it ("offloaded 32/34 layers to GPU", after "loading model ... model=<weights>"). The total is not
+        block_count + 1 for every model (qwen3.5:4b has 32 blocks and loads as 34 layers), so it is read, not guessed.
+        The log is scanned incrementally: only what was written since the last look (at most its last 4 MB)."""
+        blob = self._blob(model) if model else None
+        if not blob:
+            return None
+        self._scan_log()
+        return self._log_layers.get(blob)
+
+    def _scan_log(self) -> None:
+        log = ollama_log()
+        if log is None:
+            return
+        with self._log_lock:
+            try:
+                size = log.stat().st_size
+                if size < self._log_pos:  # a new log (Ollama restarted): start over
+                    self._log_pos, self._log_load = 0, None
+                if size == self._log_pos:
+                    return
+                start = max(self._log_pos, size - LOG_TAIL)
+                with open(log, "rb") as fh:
+                    fh.seek(start)
+                    chunk = fh.read(size - start)
+            except OSError:
+                return
+            cut = chunk.rfind(b"\n")
+            if cut < 0:
+                return
+            chunk = chunk[:cut + 1]  # whole lines only; the rest is read next time
+            events = sorted([(m.start(), "load", m.group(1)) for m in _LOADING.finditer(chunk)]
+                            + [(m.start(), "off", m) for m in _OFFLOAD.finditer(chunk)], key=lambda e: e[0])
+            for _, what, val in events:
+                if what == "load":
+                    self._log_load = re.split(rb"[\\/]", val)[-1].decode(errors="replace")
+                elif self._log_load:
+                    self._log_layers[self._log_load] = {"gpu": int(val.group(1)), "total": int(val.group(2))}
+            self._log_pos = start + len(chunk)
 
     def _resident(self, model: str) -> bool:
         return any(m.get("name") == model for m in self._loaded())
