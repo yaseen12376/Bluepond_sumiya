@@ -298,7 +298,8 @@ def test_reread_field_reads_the_cited_region_at_300_dpi(tmp_path):
 
 # ---------------------------------------------------------------- OCR re-read of unsure digits
 def test_ocr_reread_cuts_unsure_digits_and_keeps_the_originals(tmp_path, monkeypatch):
-    path = _pdf(tmp_path, ["Invoice total | $9,420.00"])
+    # a second line, so the page has the words a text layer needs (document.MIN_TEXT_WORDS) and keeps its lines
+    path = _pdf(tmp_path, ["Invoice total | $9,420.00", "Lakeview Restoration LLC, 2210 Quarry Road, Aurora IL"])
     d = document.load_pdf(path, ocr=False)
     p = d.pages[0]
     ln = p.lines[0]

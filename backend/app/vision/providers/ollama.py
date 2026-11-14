@@ -41,7 +41,7 @@ def call_stats(j: dict, wall_s: float) -> dict:
 # the per-call numbers worth keeping on a job or an eval entry (the options dict and model names stay in the AI output meta)
 CALL_KEYS = ("pages", "images", "prompt_tokens", "output_tokens", "latency_s", "load_s", "prompt_eval_s", "gen_s", "tok_s",
              "done_reason", "num_ctx", "num_predict", "task", "model", "error", "salvaged", "split", "fields_asked",
-             "num_gpu", "gpu_share", "vram_mb", "cached")
+             "num_gpu", "gpu_share", "vram_mb", "cached", "checkpoint")
 
 
 def compact(meta: dict) -> dict:
