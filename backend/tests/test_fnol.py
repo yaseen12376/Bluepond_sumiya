@@ -1,7 +1,8 @@
-"""FNOL detection (vision/fnol.py, classify-v3): the four forms a first notice takes in real claim files are found, the
-documents that only look like one are not, a strong score overrules the model with the disagreement sent to review,
-the splitter cuts a notice out of a bigger PDF, and a claim with no FNOL gets a "Likely FNOL" a person confirms (a
-correction with an audit event; the machine's type is kept) or turns down."""
+"""FNOL detection (vision/fnol.py, classify-v3 and v4): the four forms a first notice takes in real claim files are
+found, the documents that only look like one are not (a short letter is typed by its letterhead, not by what it
+encloses), a strong score overrules the model with the disagreement sent to review, the splitter cuts a notice out of
+a bigger PDF, and a claim with no FNOL gets a "Likely FNOL" a person confirms (a correction with an audit event; the
+machine's type is kept) or turns down."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -93,6 +94,32 @@ def test_look_alikes_keep_their_type_and_get_no_fnol_prior(fixtures, monkeypatch
         monkeypatch.setattr(ollama.OllamaProvider, "chat_json", _fake(f["doc_type"]))
         r = C.classify(content)
         assert r["doc_type"] == f["doc_type"] and r["keyword_prior"] != "fnol" and r["overruled"] is None, name
+
+
+def _doc(*texts: str, pages: int = 1) -> SimpleNamespace:
+    d = _lines(*texts)
+    d.pages += [SimpleNamespace(number=n, lines=[]) for n in range(2, pages + 1)]
+    return d
+
+
+def test_a_short_letter_is_typed_by_its_letterhead_not_by_what_it_encloses(fixtures, monkeypatch):
+    _, cover = fixtures["neg_cover_letter.pdf"]  # "Re: Claim ... - Repair estimate", "Dear Ms. Ortiz", "Enclosed is our estimate"
+    assert C.title_prior(cover) == "correspondence" and C.keyword_prior(cover) == "correspondence"
+    letter = ("Ridgeline Restoration Inc.", "April 20, 2026", "Re: Claim NM-1 - Repair estimate", "Dear Ms. Ortiz,",
+              "Enclosed is our estimate for the repairs.", "Sincerely,")
+    assert C.title_prior(_doc(*letter)) == C.title_prior(_doc(*letter, pages=2)) == "correspondence"
+    # a longer file that opens with a letter is judged as before
+    assert C.title_prior(_doc(*letter, pages=3)) == "estimate"
+    # the letterhead above the salutation still names a type: an engineer's letter report
+    assert C.title_prior(_doc("Lakeview Structural Engineering LLC", "Re: Roof inspection at 12 Elm St", "Dear Mr. Lee,",
+                              "We inspected the roof on May 2.")) == "engineering_report"
+    # a first notice of loss is looked for in all the opening lines, subject line included
+    assert C.title_prior(_doc("Re: Notice of loss - 4410 W Irving Park Rd", "Dear claims team,",
+                              "We report water damage found this morning.")) == "fnol"
+    # a model that still calls the letter an estimate disagrees with the prior: a person decides
+    monkeypatch.setattr(ollama.OllamaProvider, "chat_json", _fake("estimate"))
+    r = C.classify(cover)
+    assert r["doc_type"] == "estimate" and r["review"] and r["confidence"] <= 0.6
 
 
 def test_the_splitter_cuts_the_notice_out_of_a_bigger_pdf(fixtures, monkeypatch):

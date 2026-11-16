@@ -1,4 +1,4 @@
-"""Document classification (classify-v3): a local model reads the opening lines of pages 1-3 plus keyword counts across
+"""Document classification (classify-v4): a local model reads the opening lines of pages 1-3 plus keyword counts across
 the whole document, and a keyword prior from the text acts as a cheap second signal. Agreement -> high confidence;
 disagreement -> needs review.
 
@@ -12,6 +12,12 @@ keyword prior, ahead of the "Dear"/"Re:" correspondence rule; a "date of loss" o
 prior on its own. The prompt describes each class (schemas.DOC_DESCRIPTIONS). A long document with no keyword prior
 is no longer capped at 0.75 across the board: its confidence follows how many of its pages carry the wording of the
 type the model chose.
+
+v4 (16 Nov 2026): a cover letter is correspondence, not the document it encloses. A letter of at most LETTER_PAGES
+pages (a "Dear ..." line among the opening lines) gets its title prior from its letterhead only: its "Re:" line and its
+body name what it encloses ("Re: ... repair estimate" typed a contractor's cover letter as an estimate at 0.95). The
+class descriptions say so too, for the model. Of the 27 synthetic PDFs only that letter's prior changed. qwen3.5:4b
+still answers estimate for it, so the disagreement goes to review at 0.6 instead of passing at 0.95.
 
 Photo check (photo-check-v1, 14 Nov 2026): an uploaded image first gets the test a picture found in a PDF gets
 (vision/figures.py): 25 or more confident OCR words, or 5 or more on an image that looks like paper, make it a
@@ -30,7 +36,7 @@ from app.vision.grounding import MODEL_CONF
 from app.vision.providers.ollama import provider
 from app.vision.schemas import CLASSIFY_SCHEMA, DOC_DESCRIPTIONS, DOC_TYPES
 
-PROMPT_VERSION = "classify-v3"
+PROMPT_VERSION = "classify-v4"
 SUPPORT = 0.3  # a long document whose model type has its wording on >= 30% of the pages keeps the model's confidence
 OVERRULED_CONF = 0.75  # the FNOL wording overruled the model: below the review bar
 RULES = [  # (pattern on the first lines of page 1, class) - first match wins
@@ -57,15 +63,28 @@ FAMILY_RX = {k: re.compile(v, re.I) for k, v in FAMILIES.items()}
 SHARE_PRIOR = 0.6  # one type's wording on >= 60% of the pages is a prior on its own
 LONG = 5  # pages
 HEAD_LINES = 15
+LETTER_PAGES = 2  # a letter this short is the document itself; a longer file that opens with one is judged by its pages
+SALUTATION_RX = re.compile(r"^\s*dear\b", re.I)
+SUBJECT_RX = re.compile(r"^\s*(re|subject|regarding)\s*:", re.I)
 SYSTEM = "You sort documents received for a property insurance claim. Answer with the single best class."
 
 
 def title_prior(doc: DocContent) -> str | None:
-    head = " ".join(l.text for l in doc.pages[0].lines[:HEAD_LINES]).lower() if doc.pages else ""
+    """The first title rule that matches the opening lines of page 1. A short letter (a "Dear ..." line among them, at
+    most LETTER_PAGES pages) is correspondence unless its letterhead, above the salutation, names a type: what its
+    subject line or body names ("Re: ... repair estimate", "Enclosed is our estimate") is the document it encloses or
+    answers, not this one. A first notice of loss is looked for in all the opening lines, as before."""
+    if not doc.pages:
+        return None
+    lines = [l.text for l in doc.pages[0].lines[:HEAD_LINES]]
+    head = " ".join(lines).lower()
+    sal = next((i for i, t in enumerate(lines) if SALUTATION_RX.match(t)), None)
+    letter = sal is not None and len(doc.pages) <= LETTER_PAGES
+    top = " ".join(t for t in lines[:sal] if not SUBJECT_RX.match(t)).lower() if letter else head
     for pat, cls in RULES:
-        if re.search(pat, head):
+        if re.search(pat, head if cls == "fnol" else top):
             return cls
-    return None
+    return "correspondence" if letter else None
 
 
 def family_counts(doc: DocContent) -> dict[str, int]:
