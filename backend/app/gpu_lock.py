@@ -5,6 +5,12 @@ with the main app. Timings and GPU-placement checks only mean something when one
 
 - Measurements (app.eval, scripts/replay_claim.py, scripts/fit_probe.py) take the lock with `hold(owner)`. It waits
   until no other live process holds the lock and the MAIN app is not working through jobs.
+- The MAIN app is working through jobs (`main_busy`) when its database has queued or running jobs, it answers on
+  :8000, and it is moving them: its /api/health names a running job or a busy lane, or one of its jobs started or
+  finished in the last MOVING_S (the gap between two jobs). A queue the app leaves alone is paused and holds nothing
+  back (19 Nov: CLM-90008's 9 queued extract jobs and a 'running' row left from 14 Nov kept every measurement
+  waiting while the app sat idle). When its health answer can't be read, or says nothing of running jobs, its
+  queued and running rows count, as before.
 - A worktree server calls `wait_turn()` before each model call (providers/ollama.py). While another process holds
   the lock, the call waits. The holder's own process, a child it started (GPU_LOCK_TOKEN), and servers in the
   checkout the holder names in `allow_checkout` (a replay against its own worktree's server) go straight on.
@@ -26,6 +32,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -36,6 +43,8 @@ MAIN = ROOT.parents[2] if ROOT.parent.name == "worktrees" else ROOT
 IS_MAIN = MAIN == ROOT
 MAIN_DB = MAIN / "backend" / "data" / "app.db"
 MAIN_HEALTH = "http://127.0.0.1:8000/api/health"
+HEALTH_TIMEOUT_S = 15.0  # the main app's health answer takes about 5 s (it asks Ollama and reads the card)
+MOVING_S = 180.0  # a job started or finished this recently: the main app is between two jobs, not paused
 POLL_S = 2.0
 
 
@@ -118,43 +127,86 @@ def read() -> dict | None:
     return {"owner": "a lock file that could not be read", "pid": None, "started": None, "token": None}
 
 
-def main_alive(timeout: float = 5.0) -> bool:
-    """Whether the main claims app answers on :8000. A slow answer counts as alive, and so does an error page (the app
-    may be busy or failing); a refused connection does not, and neither does another program on the port. The claims
-    app's /api/health always answers JSON with "jobs": a 404, or a page without it, is someone else's server (14 Nov:
-    another project's mock server on :8000 kept every measurement waiting behind the main database's paused queue)."""
+def main_health(timeout: float = HEALTH_TIMEOUT_S) -> tuple[bool, dict | None]:
+    """(alive, health): whether the main claims app answers on :8000, and its /api/health JSON when it could be read.
+    A slow answer counts as alive, and so does an error page (the app may be busy or failing); a refused connection
+    does not, and neither does another program on the port. The claims app's /api/health always answers JSON with
+    "jobs": a 404, or a page without it, is someone else's server (14 Nov: another project's mock server on :8000
+    kept every measurement waiting behind the main database's paused queue)."""
     try:
         with urllib.request.urlopen(MAIN_HEALTH, timeout=timeout) as r:
             raw = r.read(1 << 16)
     except urllib.error.HTTPError as e:
-        return e.code != 404
+        return e.code != 404, None
     except urllib.error.URLError as e:
-        return isinstance(e.reason, TimeoutError)
+        return isinstance(e.reason, TimeoutError), None
     except TimeoutError:
-        return True
+        return True, None
     except OSError:
-        return False
+        return False, None
     try:
         body = json.loads(raw)
     except ValueError:
-        return False
-    return isinstance(body, dict) and "jobs" in body
+        return False, None
+    if isinstance(body, dict) and "jobs" in body:
+        return True, body
+    return False, None
 
 
-def main_busy() -> int:
-    """Jobs the MAIN app is working through: queued or running rows in its database, read strictly read-only. They
-    count only while the app answers on :8000, because a stopped app's queue is paused, not using the GPU."""
+def main_alive(timeout: float = HEALTH_TIMEOUT_S) -> bool:
+    return main_health(timeout)[0]
+
+
+def _working(health: dict | None) -> bool | None:
+    """From the main app's health answer: True while it runs a job (jobs.running > 0, or a lane that is not null),
+    False when both say it is idle, None when the answer says nothing of running jobs."""
+    jobs = (health or {}).get("jobs")
+    running = jobs.get("running") if isinstance(jobs, dict) else None
+    if isinstance(running, bool) or not isinstance(running, (int, float)):
+        return None
+    lanes = jobs.get("lanes")
+    return running > 0 or (isinstance(lanes, dict) and any(v is not None for v in lanes.values()))
+
+
+def _main_queue() -> tuple[int, bool]:
+    """(queued or running jobs, whether one of the main database's jobs started or finished in the last MOVING_S),
+    read strictly read-only. Job times are stored in UTC (app/db.now)."""
     if not MAIN_DB.exists():
-        return 0
+        return 0, False
     try:
         con = sqlite3.connect(f"file:{MAIN_DB.as_posix()}?mode=ro", uri=True, timeout=5)
         try:
             n = con.execute("SELECT COUNT(*) FROM jobs WHERE status IN ('queued','running')").fetchone()[0]
+            if not n:
+                return 0, False
+            since = (datetime.now(timezone.utc) - timedelta(seconds=MOVING_S)).replace(tzinfo=None).isoformat(" ")
+            try:
+                moved = con.execute("SELECT 1 FROM jobs WHERE started_at >= ? OR finished_at >= ? LIMIT 1",
+                                    (since, since)).fetchone() is not None
+            except sqlite3.Error:  # no job times to read: take the queue as moving
+                moved = True
         finally:
             con.close()
     except sqlite3.Error:
+        return 0, False
+    return n, moved
+
+
+def main_busy() -> int:
+    """Jobs the MAIN app is working through: its queued or running rows, while it answers on :8000 and moves them (its
+    health names a running job or a busy lane, or a job started or finished in the last MOVING_S). A stopped app's
+    queue, and one the running app leaves alone, are paused and not using the GPU. A health answer that can't be read,
+    or says nothing of running jobs, leaves the rows counting."""
+    n, moved = _main_queue()
+    if not n:
         return 0
-    return n if n and main_alive() else 0
+    alive, health = main_health()
+    if not alive:
+        return 0
+    working = _working(health)
+    if working is None:
+        return n
+    return n if working or moved else 0
 
 
 def _mine(cur: dict) -> bool:

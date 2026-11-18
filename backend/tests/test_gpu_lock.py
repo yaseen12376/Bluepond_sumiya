@@ -130,18 +130,53 @@ def test_the_lock_can_be_turned_off(tmp_path, monkeypatch):
         assert info is None and not (tmp_path / "gpu.lock").exists()
 
 
-def test_main_queue_counts_only_while_the_main_app_answers(tmp_path, monkeypatch):
+def _main_db(tmp_path, rows) -> object:
+    """A main database with a jobs table: rows of (status, started_at, finished_at), times as app/db.now stores them."""
     db = tmp_path / "app.db"
     con = sqlite3.connect(db)
-    con.execute("CREATE TABLE jobs (status TEXT)")
-    con.executemany("INSERT INTO jobs VALUES (?)", [("running",), ("queued",), ("done",)])
+    con.execute("CREATE TABLE jobs (id INTEGER PRIMARY KEY, status TEXT, started_at DATETIME, finished_at DATETIME)")
+    con.executemany("INSERT INTO jobs (status, started_at, finished_at) VALUES (?, ?, ?)", rows)
     con.commit()
     con.close()
+    return db
+
+
+def _ago(seconds: float) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) - timedelta(seconds=seconds)).replace(tzinfo=None).isoformat(" ")
+
+
+def test_main_queue_counts_only_while_the_main_app_answers(tmp_path, monkeypatch):
+    db = _main_db(tmp_path, [("running", _ago(30), None), ("queued", None, None), ("done", _ago(400), _ago(300))])
     monkeypatch.setattr(gl, "MAIN_DB", db)
-    monkeypatch.setattr(gl, "main_alive", lambda: False)
+    monkeypatch.setattr(gl, "main_health", lambda timeout=None: (False, None))
     assert gl.main_busy() == 0  # :8000 is down, so its queue is paused
-    monkeypatch.setattr(gl, "main_alive", lambda: True)
-    assert gl.main_busy() == 2
+    monkeypatch.setattr(gl, "main_health", lambda timeout=None: (True, None))
+    assert gl.main_busy() == 2  # alive, but its health can't be read: the rows count, as before
+
+
+def test_a_paused_main_queue_does_not_hold_measurements(tmp_path, monkeypatch):
+    """19 Nov: the main app answered on :8000 with nothing running while its database held CLM-90008's paused queue
+    (9 queued extract jobs, a 'running' row left from 14 Nov). That queue is not using the GPU."""
+    rows = [("queued", None, None)] * 9 + [("running", "2026-11-14 05:40:09.215726", None),
+                                           ("done", "2026-11-14 03:30:00", "2026-11-14 05:40:00")]
+    monkeypatch.setattr(gl, "MAIN_DB", _main_db(tmp_path, rows))
+    health = {"jobs": {"running": 0, "lanes": {"cpu": None, "gpu": None}, "last_model": None}}
+    monkeypatch.setattr(gl, "main_health", lambda timeout=None: (True, health))
+    assert gl.main_busy() == 0  # idle by its own account, and nothing started or finished for days
+    health["jobs"].update(running=1, lanes={"cpu": None, "gpu": "extract DOC-1"})
+    assert gl.main_busy() == 10  # working
+    health["jobs"].update(running=0, lanes={"cpu": "ingest DOC-2", "gpu": None})
+    assert gl.main_busy() == 10  # a lane that is not null
+    health["jobs"] = {"lanes": {"cpu": None, "gpu": None}}
+    assert gl.main_busy() == 10  # says nothing of running jobs: the rows count
+    health["jobs"] = {"running": 0, "lanes": {"cpu": None, "gpu": None}}
+    (tmp_path / "moving").mkdir()
+    monkeypatch.setattr(gl, "MAIN_DB", _main_db(tmp_path / "moving", rows[:9] + [("done", _ago(200), _ago(60))]))
+    assert gl.main_busy() == 9  # between two jobs: one finished a minute ago
+    monkeypatch.setattr(gl, "main_health", lambda timeout=None: (False, None))
+    assert gl.main_busy() == 0  # not answering at all
 
 
 def test_only_the_claims_app_on_8000_counts_as_the_main_app(monkeypatch):
@@ -164,6 +199,7 @@ def test_only_the_claims_app_on_8000_counts_as_the_main_app(monkeypatch):
         monkeypatch.setattr(gl, "MAIN_HEALTH", f"http://127.0.0.1:{srv.server_address[1]}/api/health")
         answer.update(code=200, body=json.dumps({"ok": True, "jobs": {"running": 1}}).encode())
         assert gl.main_alive()
+        assert gl.main_health() == (True, {"ok": True, "jobs": {"running": 1}})
         answer.update(code=500, body=b"Internal Server Error")
         assert gl.main_alive()  # the app itself, failing: still the user's app
         answer.update(code=404, body=b'{"detail":"Not Found"}')
