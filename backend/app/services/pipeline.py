@@ -419,36 +419,18 @@ def _confidence(db: Session, doc: Document, content: DocContent, dt: str, r: dic
     and, for the values its signals dispute, a closer re-read of the cited region (vision/reread.py, at most
     reread.MAX_PER_DOC short calls). {field: {"calibrated": {...}, "reread": {...}}}. Never fails the extraction."""
     from app.vision import confidence as cf
-    from app.vision import reread as rr
 
     fields = r.get("fields") or {}
     if not fields:
         return {}
-    out: dict = {}
-    try:
-        model = cf.load_weights()
-        ctx = cf.context(content, dt, fields, peers=_peers(db, doc), rows_result=r.get("rows_result"))
-        sigs = {n: cf.field_signals(n, f, content, dt, ctx) for n, f in fields.items()
-                if f.get("value") not in (None, "") and n not in cf.NARRATIVE}
-        if settings.reread:
-            for n in rr.plan(sigs):
-                try:
-                    res = rr.reread_field(content, dt, n, fields[n], sigs[n])
-                except Exception as e:  # noqa: BLE001  (a failed re-read leaves the field as it was)
-                    res = {"version": rr.VERSION, "status": "failed", "value": None,
-                           "error": f"{type(e).__name__}: {e}"[:200]}
-                out.setdefault(n, {})["reread"] = res
-                if res.get("value") not in (None, ""):
-                    ctx.reread[n] = res
-                    sigs[n] = cf.field_signals(n, fields[n], content, dt, ctx)
-        if model is not None:
-            for n, sig in sigs.items():
-                out.setdefault(n, {})["calibrated"] = cf.score(sig, model)
+    try:  # vision/confidence.assess: the same re-read and verdict app.eval measures
+        return cf.assess(content, dt, fields, peers=_peers(db, doc), rows_result=r.get("rows_result"),
+                         reread=settings.reread)
     except Exception as e:  # noqa: BLE001  (the extraction stands; its grounding check decides review)
         import logging
 
         logging.getLogger(__name__).warning("confidence for %s failed: %s: %s", doc.id, type(e).__name__, e)
-    return out
+    return {}
 
 
 @handler("second_opinion")

@@ -39,6 +39,8 @@ API:
   features(sig) -> dict                                                its numbers, FEATURES order
   score(sig, model=None) -> {"p", "verified", "threshold", "failed", "x", "version"} | None (no weights file)
   annotate(result, doc, doc_type, peers=None, reread=None) -> result   adds field["calibrated"]; values untouched
+  assess(doc, doc_type, fields, peers=None, rows_result=None, reread=True) -> {field: {"calibrated", "reread"}}
+                                       the extract job's re-read of disputed values and verdict (app.eval measures it)
   calibrate(examples, target=0.99, l2=1.0) -> report;  save_weights(report);  load_weights()
   load_weights() is None without a weights file, and with one fitted under other signals or another verdict rule
   (mismatch: the versions and VETO saved with the weights): its threshold would not mean what it meant in the fit.
@@ -592,6 +594,37 @@ def annotate(result: dict, doc: DocContent, doc_type: str, *, peers: dict | None
             continue
         f["calibrated"] = score(field_signals(name, f, doc, doc_type, ctx), model)
     return result
+
+
+def assess(doc: DocContent, doc_type: str, fields: dict, *, peers: dict | None = None, rows_result=None,
+           reread: bool = True, model: Model | None = None) -> dict:
+    """What the extract job stores next to each extracted value (services/pipeline.py), and what app.eval measures:
+    for the values the signals dispute, a closer re-read of the cited region (vision/reread.py, at most
+    reread.MAX_PER_DOC short model calls; a failed call is recorded, never raised), then the calibrated verdict with
+    the re-read as a signal (None without weights). {field: {"calibrated": {...}, "reread": {...}}}; values untouched."""
+    from app.vision import reread as rr
+
+    if not fields:
+        return {}
+    model = model or load_weights()
+    ctx = context(doc, doc_type, fields, peers=peers, rows_result=rows_result)
+    sigs = {n: field_signals(n, f, doc, doc_type, ctx) for n, f in fields.items()
+            if f.get("value") not in (None, "") and n not in NARRATIVE}
+    out: dict = {}
+    if reread:
+        for n in rr.plan(sigs):
+            try:
+                res = rr.reread_field(doc, doc_type, n, fields[n], sigs[n])
+            except Exception as e:  # noqa: BLE001  (a failed re-read leaves the field as it was)
+                res = {"version": rr.VERSION, "status": "failed", "value": None, "error": f"{type(e).__name__}: {e}"[:200]}
+            out.setdefault(n, {})["reread"] = res
+            if res.get("value") not in (None, ""):
+                ctx.reread[n] = res
+                sigs[n] = field_signals(n, fields[n], doc, doc_type, ctx)
+    if model is not None:
+        for n, sig in sigs.items():
+            out.setdefault(n, {})["calibrated"] = score(sig, model)
+    return out
 
 
 def peers_from(docs: list[tuple[str, dict]]) -> dict[str, dict]:
