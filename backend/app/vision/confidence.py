@@ -40,10 +40,13 @@ API:
   score(sig, model=None) -> {"p", "verified", "threshold", "failed", "x", "version"} | None (no weights file)
   annotate(result, doc, doc_type, peers=None, reread=None) -> result   adds field["calibrated"]; values untouched
   calibrate(examples, target=0.99, l2=1.0) -> report;  save_weights(report);  load_weights()
+  load_weights() is None without a weights file, and with one fitted under other signals or another verdict rule
+  (mismatch: the versions and VETO saved with the weights): its threshold would not mean what it meant in the fit.
 """
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import time
@@ -61,6 +64,8 @@ from app.vision import kv as kvmod
 from app.vision import labels as lab
 from app.vision.document import DocContent, Line
 
+log = logging.getLogger(__name__)
+
 VERSION = "confidence-v1"
 SIGNALS_VERSION = "signals-v1"
 WEIGHTS = Path(__file__).with_name("confidence_v1.json")
@@ -72,7 +77,7 @@ FEATURES: list[tuple[str, int, str]] = [
     ("ground_verified", +1, "Not found on the line the model cited"),
     ("ground_relocated", +1, "Found on another line than the one the model cited"),
     ("ground_match", +1, "The printed text matches only in part"),
-    ("kv_agree", +1, "The value printed after its label was not read"),
+    ("kv_agree", +1, "No printed label confirms it"),
     ("kv_disagree", -1, "The value printed after its label reads “{kv_raw}”"),
     ("rows_agree", +1, "The table's printed total was not read"),
     ("check_ok", +1, "No arithmetic or date check confirms it"),
@@ -460,46 +465,87 @@ class Model:
         return {n: float(self.w[i]) * float(x.get(n, 0.0)) for i, n in enumerate(self.names)}
 
 
+def mismatch(data: dict) -> str | None:
+    """Why a weights file does not fit this code, or None. Its threshold was picked for one set of signals and under
+    one verdict rule (VETO): applied under others it means something else. 14 Nov: weights fitted minutes before the
+    veto kept the threshold the vetoed wrong values had forced up (0.942 instead of 0.840), and a right, grounded
+    carrier name went to review."""
+    want = {"version": VERSION, "signals_version": SIGNALS_VERSION, "kv_version": kvmod.VERSION,
+            "labels_version": lab.VERSION, "veto": list(VETO)}
+    for k, v in want.items():
+        if data.get(k) != v:
+            return f"fitted with {k} {data.get(k)!r}, this code has {v!r}"
+    unknown = sorted(set(data.get("features") or []) - set(NAMES))
+    return f"fitted on unknown signals {unknown}" if unknown else None
+
+
 @lru_cache(maxsize=4)
 def _load(path: str, mtime: float) -> Model | None:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
+    why = mismatch(data)
+    if why:  # the grounding check decides review, as without a weights file, until the model is fitted again
+        log.warning("confidence weights %s not used: %s (refit: python -m app.eval.calibrate fit --write)", path, why)
+        return None
     names = data["features"]
     return Model(names=names, w=np.array([data["weights"][n] for n in names], dtype=float), b=float(data["bias"]),
                  threshold=float(data["threshold"]), version=data.get("version", VERSION), meta=data)
 
 
 def load_weights(path: Path | None = None) -> Model | None:
+    """The fitted model, or None without a weights file or with one fitted under other signals or another verdict
+    rule (`mismatch`)."""
     p = Path(path or WEIGHTS)
     if not p.exists():
         return None
     return _load(str(p), p.stat().st_mtime)
 
 
-def explain(sig: dict, model: Model, x: dict[str, float] | None = None, top: int = 3) -> list[dict]:
-    """The signals that pull the score down most: present doubts (negative weight) and missing support (a positive
-    signal that is absent, like grounding), largest first."""
-    x = x or features(sig)
+def supports(sig: dict) -> list[str]:
+    """The confirmations this field can have besides grounding: the value after its printed label (when the second
+    reader has labels for it and does not already disagree), the claim's other documents, a table's printed total."""
+    name = str(sig.get("field") or "")
     out = []
+    if lab.labels_for(name) and sig.get("kv") != "disagree":
+        out.append("kv_agree")
+    if name in _XDOC:
+        out.append("xdoc_agree")
+    if any(name in cols for cols in ROWS_COL.values()):
+        out.append("rows_agree")
+    return out
+
+
+def explain(sig: dict, model: Model, x: dict[str, float] | None = None, top: int = 3) -> list[dict]:
+    """The signals that pull the score down: present doubts (negative weight) and a failed grounding check, largest
+    first; then the confirmations the field lacks (`supports`), largest first. Without the second group a value that
+    is short of the threshold only for want of a second confirmation (a carrier printed in a letterhead, with no label
+    to read it from) went to review with no reason given."""
+    x = x or features(sig)
+    out, missing = [], []
+    info = {k: v for k, v in sig.items() if isinstance(v, (str, int, float)) and v is not None}
+    can = set(supports(sig))
     for i, n in enumerate(model.names):
         w = float(model.w[i])
         if abs(w) < 1e-6:
             continue
         xv = float(x.get(n, 0.0))
+        into = out
         if w < 0 and xv > 0:
             c = w * xv
         elif w > 0 and n in ("ground_verified",) and xv == 0 and sig.get("status") not in ("relocated",):
-            c = -w  # missing support, shown only for the grounding check people know
+            c = -w  # grounding failed: the check people know
+        elif w > 0 and n in can and xv == 0:
+            c, into = -w, missing
         else:
             continue
-        info = {k: v for k, v in sig.items() if isinstance(v, (str, int, float)) and v is not None}
         try:
             text = TEXTS.get(n, n).format(**{**{"kv_raw": "", "check_note": "", "kind": sig.get("kind"), "xdoc_peer": "",
                                                   "ocr_min": "", "model_confidence": "", "reread_value": ""}, **info})
         except (KeyError, ValueError, IndexError):
             text = TEXTS.get(n, n)
-        out.append({"signal": n, "text": text, "effect": round(c, 3)})
+        into.append({"signal": n, "text": text, "effect": round(c, 3)})
     out.sort(key=lambda r: r["effect"])
-    return out[:top]
+    missing.sort(key=lambda r: r["effect"])
+    return (out + missing)[:top]
 
 
 # Rules validate (PRD §6): a value its own checks reject is never Verified, whatever its score: a sum it breaks
@@ -526,7 +572,8 @@ def score(sig: dict, model: Model | None = None) -> dict | None:
     if not ok:
         why = explain(sig, model, x, top=len(model.names))
         why = [r for r in why if r["signal"] in veto] + [r for r in why if r["signal"] not in veto]
-        failed = [r["text"] for r in why[:max(3, len(veto))]]
+        failed = [r["text"] for r in why[:max(3, len(veto))]] or [
+            f"Only its cited line supports it (score {p:.2f}, Verified from {model.threshold:.2f})"]
     return {"p": round(p, 4), "verified": bool(ok), "threshold": round(model.threshold, 4), "version": model.version,
             "failed": failed, "veto": veto, "x": {k: round(v, 4) for k, v in x.items() if v}}
 
@@ -921,6 +968,7 @@ def save_weights(report: dict, path: Path | None = None) -> Path:
     keep = {k: report[k] for k in ("version", "signals_version", "kv_version", "labels_version", "fitted", "target", "l2",
                                    "examples", "errors", "groups", "features", "weights", "bias", "threshold")}
     keep["signs"] = {n: s for n, s, _ in FEATURES}
+    keep["veto"] = list(VETO)  # the verdict rule the threshold was picked under (load_weights checks it)
     keep["held_out"] = {k: report["held_out"][k] for k in ("precision", "coverage", "wilson_low", "ece", "brier", "auc")}
     keep["today"] = {k: report["today"][k] for k in ("precision", "coverage", "wilson_low")}
     keep["page_quality_refs"] = {"sharpness": [SHARP_REF, SHARP_FLOOR], "contrast": [CONTRAST_REF, CONTRAST_FLOOR]}

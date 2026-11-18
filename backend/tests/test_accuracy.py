@@ -4,6 +4,7 @@ or generated fixture is needed (the PDFs some tests draw are made here)."""
 from __future__ import annotations
 
 import io
+import json
 from types import SimpleNamespace
 
 import fitz
@@ -246,6 +247,38 @@ def test_a_value_its_rules_reject_is_never_verified():
     assert "is not the ACV" in out["failed"][0]  # the broken rule is the first reason shown
     ok = cf.score({**sig, "check_bad": 0.0}, model)
     assert ok["verified"] and ok["veto"] == [] and ok["failed"] == []
+
+
+def test_a_value_short_of_the_threshold_says_why():
+    """A carrier printed in a letterhead has no label for the second reader: grounding is its only support. Below the
+    threshold the review names the missing confirmation instead of showing no reason."""
+    w = np.array([{"ground_verified": 1.22, "ground_match": 1.49, "kv_agree": 1.99, "xdoc_agree": 2.38}.get(n, 0.0)
+                  for n in cf.NAMES])
+    model = cf.Model(names=cf.NAMES, w=w, b=-0.48, threshold=0.942)
+    sig = {"field": "carrier", "status": "verified", "kind": "text", "kv": "missing", **{n: 0.0 for n in cf.NAMES},
+           "ground_verified": 1.0, "ground_match": 1.0, "kind_text": 1.0}
+    out = cf.score(sig, model)
+    assert 0.9 < out["p"] < 0.942 and not out["verified"] and out["failed"] == ["No printed label confirms it"]
+    pn = cf.score({**sig, "field": "policy_number", "kind": "id", "kind_text": 0.0}, model)
+    assert pn["failed"] == ["No other document of the claim confirms it", "No printed label confirms it"]  # largest first
+    bare = cf.score({**sig, "field": "a_field_without_labels"}, model)
+    assert bare["failed"] == ["Only its cited line supports it (score 0.90, Verified from 0.94)"]
+    assert cf.score({**sig, "kv": "agree", "kv_agree": 1.0}, model)["failed"] == []  # Verified: nothing to say
+
+
+def test_weights_fitted_under_another_rule_are_not_used(tmp_path):
+    """The threshold is picked under one verdict rule (the veto) for one set of signals; a weights file from another
+    rule or other signals is ignored (the grounding check decides review, as without weights) until it is refitted."""
+    path = cf.save_weights(cf.calibrate(_examples(), target=0.99, l2=1.0), tmp_path / "ok.json")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["veto"] == list(cf.VETO) and cf.load_weights(path) is not None
+    for name, change in [("pre_veto", {"veto": None}), ("other_rule", {"veto": ["check_bad"]}),
+                         ("other_labels", {"labels_version": "labels-v0"}), ("other_kv", {"kv_version": "kv-v0"}),
+                         ("unknown", {"features": data["features"] + ["gut_feeling"],
+                                      "weights": {**data["weights"], "gut_feeling": 1.0}})]:
+        p = tmp_path / f"{name}.json"
+        p.write_text(json.dumps({k: v for k, v in {**data, **change}.items() if v is not None}), encoding="utf-8")
+        assert cf.mismatch(json.loads(p.read_text(encoding="utf-8"))) and cf.load_weights(p) is None, name
 
 
 def test_corrections_become_examples_without_text():
