@@ -1,0 +1,105 @@
+{
+  "version": "confidence-v1",
+  "signals_version": "signals-v1",
+  "kv_version": "kv-v1",
+  "labels_version": "labels-v1",
+  "fitted": "2026-11-19 00:47:22",
+  "target": 0.99,
+  "l2": 1.0,
+  "examples": 927,
+  "errors": 532,
+  "groups": 12,
+  "features": [
+    "ground_verified",
+    "ground_relocated",
+    "ground_match",
+    "kv_agree",
+    "kv_disagree",
+    "rows_agree",
+    "check_ok",
+    "check_bad",
+    "format_bad",
+    "xdoc_agree",
+    "xdoc_disagree",
+    "ocr",
+    "ocr_doubt",
+    "blur",
+    "low_contrast",
+    "model_doubt",
+    "kind_text",
+    "reread_agree",
+    "reread_disagree"
+  ],
+  "weights": {
+    "ground_verified": 1.22029,
+    "ground_relocated": 2.68043,
+    "ground_match": 1.49352,
+    "kv_agree": 1.99069,
+    "kv_disagree": -5.72923,
+    "rows_agree": 2.26489,
+    "check_ok": 0.14558,
+    "check_bad": -2.12261,
+    "format_bad": -1.8943,
+    "xdoc_agree": 2.38464,
+    "xdoc_disagree": -3.12148,
+    "ocr": -0.22263,
+    "ocr_doubt": -6.57676,
+    "blur": -1.06028,
+    "low_contrast": 0.0,
+    "model_doubt": 0.0,
+    "kind_text": 0.0,
+    "reread_agree": 4.81137,
+    "reread_disagree": 0.0
+  },
+  "bias": -0.48159,
+  "threshold": 0.839993,
+  "signs": {
+    "ground_verified": 1,
+    "ground_relocated": 1,
+    "ground_match": 1,
+    "kv_agree": 1,
+    "kv_disagree": -1,
+    "rows_agree": 1,
+    "check_ok": 1,
+    "check_bad": -1,
+    "format_bad": -1,
+    "xdoc_agree": 1,
+    "xdoc_disagree": -1,
+    "ocr": -1,
+    "ocr_doubt": -1,
+    "blur": -1,
+    "low_contrast": -1,
+    "model_doubt": -1,
+    "kind_text": -1,
+    "reread_agree": 1,
+    "reread_disagree": -1
+  },
+  "veto": [
+    "check_bad",
+    "format_bad",
+    "xdoc_disagree"
+  ],
+  "held_out": {
+    "precision": 0.992,
+    "coverage": 0.4035,
+    "wilson_low": 0.9767,
+    "ece": 0.0098,
+    "brier": 0.02037,
+    "auc": 0.991
+  },
+  "today": {
+    "precision": 0.6115,
+    "coverage": 0.6775,
+    "wilson_low": 0.5728
+  },
+  "page_quality_refs": {
+    "sharpness": [
+      7000.0,
+      50.0
+    ],
+    "contrast": [
+      0.45,
+      0.1
+    ]
+  }
+}
