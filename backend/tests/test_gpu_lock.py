@@ -142,3 +142,36 @@ def test_main_queue_counts_only_while_the_main_app_answers(tmp_path, monkeypatch
     assert gl.main_busy() == 0  # :8000 is down, so its queue is paused
     monkeypatch.setattr(gl, "main_alive", lambda: True)
     assert gl.main_busy() == 2
+
+
+def test_only_the_claims_app_on_8000_counts_as_the_main_app(monkeypatch):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    answer = {"code": 200, "body": b""}
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            self.send_response(answer["code"])
+            self.end_headers()
+            self.wfile.write(answer["body"])
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(gl, "MAIN_HEALTH", f"http://127.0.0.1:{srv.server_address[1]}/api/health")
+        answer.update(code=200, body=json.dumps({"ok": True, "jobs": {"running": 1}}).encode())
+        assert gl.main_alive()
+        answer.update(code=500, body=b"Internal Server Error")
+        assert gl.main_alive()  # the app itself, failing: still the user's app
+        answer.update(code=404, body=b'{"detail":"Not Found"}')
+        assert not gl.main_alive()  # another program on the port (a different project's mock server)
+        answer.update(code=200, body=b"<html>hello</html>")
+        assert not gl.main_alive()
+        answer.update(code=200, body=b'{"status": "ok"}')
+        assert not gl.main_alive()
+    finally:
+        srv.shutdown()
+        srv.server_close()

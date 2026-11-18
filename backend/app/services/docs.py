@@ -38,6 +38,23 @@ def page_of(db: Session, doc: Document, number: int) -> Page | None:
     return db.scalars(select(Page).where(Page.document_id == owner.id, Page.number == number)).first()
 
 
+def pdf_path(db: Session, doc: Document):
+    """The PDF a document's pages were read from: its own file, a segment's parent, or the reading copy of an email,
+    sheet or Word file. None for an image, or when the file is gone. Used by the row reader's second candidate
+    (vision/rows.py, PyMuPDF find_tables), which reads the PDF itself."""
+    from app.services import storage
+    from app.services.intake import COPY_KINDS
+
+    owner = file_doc(db, doc)
+    rel = owner.storage_path if owner.kind == "pdf" else (
+        (owner.meta or {}).get("copy") if owner.kind in COPY_KINDS else None)
+    try:
+        p = storage.abs_path(rel) if rel else None
+    except ValueError:
+        return None
+    return p if p is not None and p.is_file() else None
+
+
 def first_page(doc: Document) -> int:
     return doc.page_from if doc.is_segment else 1
 

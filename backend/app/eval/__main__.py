@@ -1,7 +1,12 @@
 """Extraction / classification eval against the synthetic ground truth (PRD 2.3 quality measure).
 
   python -m app.eval --model qwen3.5:9b [--docs fnol.pdf,policy.pdf] [--images auto] [--no-classify]
-Classification runs first for all docs (fast model), then extraction, so each model loads once."""
+  python -m app.eval --set tables     (python -m seed.generate_docs --set tables: Xactimate-style estimates in both
+                                       column layouts, a multi-page invoice ledger and a scanned estimate)
+Classification runs first for all docs (fast model), then extraction, so each model loads once. The summary also says
+where each call ran (`gpu`: forced layers and the model's share in VRAM, from the per-call metadata) and how table rows
+were read (`rows_rules` / `rows_model`, and `table_calls_digital`: calls that asked the model for rows of a document
+with a text layer)."""
 from __future__ import annotations
 
 import argparse
@@ -12,14 +17,15 @@ from difflib import SequenceMatcher
 
 from app import gpu_lock
 from app.config import settings
-from app.vision import document
+from app.vision import document, ocr_reread
 from app.vision import grounding as g
 from app.vision.providers.ollama import compact
 from app.vision.tasks.classify import classify
 from app.vision.tasks.extract import extract
 
 GT_DIR = settings.data_dir.parent / "seed" / "out" / "CLM-78452"
-TEXT_COLS = {"description", "unit", "component", "location", "severity", "title", "measured", "damage_type"}
+TABLES_DIR = settings.data_dir.parent / "seed" / "out" / "TABLES"
+TEXT_COLS = {"description", "unit", "component", "location", "severity", "title", "measured", "damage_type", "room"}
 
 
 def match_rows(pred: list[dict], gt: list[dict]) -> dict:
@@ -66,13 +72,39 @@ def main(argv=None) -> None:
     ap.add_argument("--no-classify", action="store_true")
     ap.add_argument("--no-refine", action="store_true")
     ap.add_argument("--tag")
-    ap.add_argument("--set", default="short", choices=["short", "long"], help="long: the long-document set (seed/generate_long)")
+    ap.add_argument("--set", default="short", choices=["short", "long", "tables"],
+                    help="long: the long-document set (seed/generate_long); tables: the table set (generate_docs --set tables)")
     ap.add_argument("--e2e", action="store_true", help="long set: classify -> split -> route -> extract, as the pipeline does")
     a = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     # one measurement at a time on the shared GPU (waits for other sessions and for the main app's queue)
     with gpu_lock.hold(f"eval {a.set} set" + (f" ({a.tag})" if a.tag else "")):
         return _run(a)
+
+
+def gpu_summary(calls: list[dict]) -> dict:
+    """Where the eval's model calls ran, from their metadata: forced GPU layers (`num_gpu`; None = Ollama's own
+    placement) against each model's planned GPU_LAYERS step, and the model's share in VRAM (size_vram / size)."""
+    live = [m for m in calls if not m.get("cached")]
+    below = []
+    for m in live:
+        plan = (settings.gpu_layers.get(m.get("model") or "") or [(None, 0)])[0][0]
+        if plan is not None and (m.get("num_gpu") is None or m["num_gpu"] < plan):
+            below.append({k: m.get(k) for k in ("model", "pages", "num_gpu", "gpu_share", "latency_s")})
+    shares = [m["gpu_share"] for m in live if m.get("gpu_share") is not None]
+    layers = [m["num_gpu"] for m in live if m.get("num_gpu") is not None]
+    return {"calls": len(live), "at_planned_layers": len(live) - len(below), "below_planned": below[:20],
+            "min_layers": min(layers) if layers else None, "min_gpu_share": min(shares) if shares else None,
+            "max_gpu_share": max(shares) if shares else None}
+
+
+def table_stats(ex: dict) -> dict:
+    """How the document's table rows were read: by rules (vision/rows.py or the older text-layer parser) or by the
+    model, and how many model calls asked for rows."""
+    rows = [r for t in ex["tables"].values() for r in t]
+    return {"rows_rules": sum(1 for r in rows if r.get("method") in ("rows", "layout")),
+            "rows_model": sum(1 for r in rows if r.get("method") == "model"),
+            "table_calls": sum(1 for m in ex["calls"] if m.get("table")), "table_method": ex.get("table_method")}
 
 
 def _run(a) -> None:
@@ -82,9 +114,12 @@ def _run(a) -> None:
         return long_main(a)
     tm = a.text_model or a.model or settings.model_text
     vm = a.vision_model or a.model or settings.model_vision
-    gt = json.loads((GT_DIR / "ground_truth.json").read_text(encoding="utf-8"))
+    gt_dir = TABLES_DIR if a.set == "tables" else GT_DIR
+    gt = json.loads((gt_dir / "ground_truth.json").read_text(encoding="utf-8"))
     docs = [d for d in gt["documents"] if not a.docs or d["file"] in a.docs.split(",")]
-    loaded = {d["file"]: document.load(GT_DIR / d["file"]) for d in docs}
+    loaded = {d["file"]: document.load(gt_dir / d["file"]) for d in docs}
+    for c in loaded.values():
+        ocr_reread.reread_doc(c)  # as ingest does
     report = {"model": tm if tm == vm else f"{tm} + {vm}", "text_model": tm, "vision_model": vm, "images": a.images,
               "temperature": settings.temperature, "gpu_layers": {k: v[0] for k, v in settings.gpu_layers.items()},
               "sparse": settings.extract_sparse, "refine": not a.no_refine,
@@ -118,8 +153,8 @@ def _run(a) -> None:
                  "s_per_page": round(ex["latency_s"] / max(npages, 1), 1),
                  "tokens_in": sum(m.get("prompt_tokens") or 0 for m in ex["calls"]),
                  "tokens_out": sum(m.get("output_tokens") or 0 for m in ex["calls"]),
-                 "calls": [compact(m) for m in ex["calls"]],
-                 "classify_call": compact(c["meta"]) if c else None,
+                 "calls": [{**compact(m), "table": bool(m.get("table"))} for m in ex["calls"]],
+                 "classify_call": compact(c["meta"]) if c else None, **table_stats(ex), "rows_read": ex.get("rows_read"),
                  "field_detail": fr}
         report["docs"].append(entry)
         t = "; ".join(f"{k}: rows {v['matched']}/{v['gt_rows']} (pred {v['pred_rows']}) cells {v['cells_ok']}/{v['cells']}"
@@ -147,11 +182,17 @@ def _run(a) -> None:
         "calls": sum(len(e["calls"]) for e in docs_r),
         "tokens_in": sum(e["tokens_in"] for e in docs_r), "tokens_out": sum(e["tokens_out"] for e in docs_r),
         "cut_off_calls": sum(1 for e in docs_r for m in e["calls"] if m.get("done_reason") == "length"),
-        "classify_seconds": round(sum(c["meta"].get("latency_s") or 0 for c in cls.values()), 1) if cls else None}
+        "classify_seconds": round(sum(c["meta"].get("latency_s") or 0 for c in cls.values()), 1) if cls else None,
+        "rows_rules": sum(e["rows_rules"] for e in docs_r), "rows_model": sum(e["rows_model"] for e in docs_r),
+        "table_calls": sum(e["table_calls"] for e in docs_r),
+        # line-item tables (estimates, invoices) of documents with a text layer: the rules read those rows
+        "table_calls_digital": sum(e["table_calls"] for e in docs_r if e["doc_type"] in ("estimate", "invoice")
+                                   and not e["scanned"] and "_photo" not in e["file"]),
+        "gpu": gpu_summary([m for e in docs_r for m in e["calls"]] + [c["meta"] for c in cls.values()])}
     report["summary"]["s_per_page"] = round(report["summary"]["extract_seconds"] / max(report["summary"]["pages"], 1), 1)
     out = settings.data_dir / "eval"
     out.mkdir(parents=True, exist_ok=True)
-    tag = a.tag or tm.replace(":", "_").replace("/", "_") + f"_{a.images}"
+    tag = a.tag or tm.replace(":", "_").replace("/", "_") + f"_{a.images}" + ("_tables" if a.set == "tables" else "")
     (out / f"{tag}.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
     print("SUMMARY", json.dumps(report["summary"]), flush=True)
 

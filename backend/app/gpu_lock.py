@@ -119,18 +119,26 @@ def read() -> dict | None:
 
 
 def main_alive(timeout: float = 5.0) -> bool:
-    """Whether the main app answers on :8000. A slow answer counts as alive; a refused connection does not."""
+    """Whether the main claims app answers on :8000. A slow answer counts as alive, and so does an error page (the app
+    may be busy or failing); a refused connection does not, and neither does another program on the port. The claims
+    app's /api/health always answers JSON with "jobs": a 404, or a page without it, is someone else's server (14 Nov:
+    another project's mock server on :8000 kept every measurement waiting behind the main database's paused queue)."""
     try:
-        with urllib.request.urlopen(MAIN_HEALTH, timeout=timeout):
-            return True
-    except urllib.error.HTTPError:
-        return True
+        with urllib.request.urlopen(MAIN_HEALTH, timeout=timeout) as r:
+            raw = r.read(1 << 16)
+    except urllib.error.HTTPError as e:
+        return e.code != 404
     except urllib.error.URLError as e:
         return isinstance(e.reason, TimeoutError)
     except TimeoutError:
         return True
     except OSError:
         return False
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(body, dict) and "jobs" in body
 
 
 def main_busy() -> int:

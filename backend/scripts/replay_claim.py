@@ -1,9 +1,17 @@
 """Replay a claim's files through THIS worktree's server, as a new claim, and time it. Counts only.
 
     python -I scripts/replay_claim.py --claim CLM-90008 [--as CLM-90008R] [--api http://127.0.0.1:8010] [--user hannah]
+        [--source-db <app.db>] [--source-storage <storage dir>] [--replay-db <the replay server's app.db>]
 
 - Reads the source claim's document list from the MAIN database strictly read-only (sqlite `mode=ro`) and the files
-  from the main storage folder read-only. Writes nothing there.
+  from the main storage folder read-only. Writes nothing there. --source-db / --source-storage read a backup instead
+  (CLM-90009 lives only in data/backup-pre-claim-removal-20261111-224809 since 11 Nov), also read-only.
+- Uploads only the files people uploaded (no parent): email attachments and the parts of a split packet are made
+  again by the pipeline, as they were the first time.
+- With --replay-db (the replay server's own database, opened read-only after the run), it adds counts: rows read by
+  rules vs the model, cut-off calls, GPU layers per call, tables that match their printed grand total, the second
+  field reader's agreement, verified / partial / review counts, and whether the claim's documents agree on the claim
+  number, policy number and date of loss. The source run's recorded job times are read from the source database.
 - Uploads the files, in their original order, to this worktree's server on 127.0.0.1 only (never :8000), submits the
   claim and waits until every job has finished. The new claim gets a neutral name: no claim details are copied.
 - Uses the worktree's own backend/.env DEMO_PASSWORD to sign in (never the main .env).
@@ -41,6 +49,10 @@ def _arg(flag: str, default: str | None = None) -> str | None:
 
 
 def _password() -> str:
+    import os
+
+    if os.environ.get("DEMO_PASSWORD"):  # a replay server seeded with its own test password
+        return os.environ["DEMO_PASSWORD"]
     for line in (BACKEND / ".env").read_text(encoding="utf-8").splitlines():
         if line.strip().startswith("DEMO_PASSWORD="):
             return line.split("=", 1)[1].strip()
@@ -83,10 +95,121 @@ def main() -> int:
         return _replay(src, dst, user, api)
 
 
+def _ro(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(f"file:{Path(path).as_posix()}?mode=ro", uri=True, timeout=10)
+
+
+def _secs(a: str | None, b: str | None) -> float | None:
+    from datetime import datetime
+
+    if not a or not b:
+        return None
+    return (datetime.fromisoformat(b.replace("Z", "")) - datetime.fromisoformat(a.replace("Z", ""))).total_seconds()
+
+
+def recorded(db: Path, claim: str) -> dict:
+    """The source run as its database recorded it: jobs per kind (count, seconds, status), documents and pages."""
+    con = _ro(db)
+    jobs: dict[str, dict] = {}
+    for kind, st, a, b in con.execute("SELECT kind, status, started_at, finished_at FROM jobs WHERE claim_id=?", (claim,)):
+        d = jobs.setdefault(kind, {"jobs": 0, "seconds": 0.0, "status": {}})
+        d["jobs"] += 1
+        d["status"][st] = d["status"].get(st, 0) + 1
+        d["seconds"] += _secs(a, b) or 0.0
+    for d in jobs.values():
+        d["seconds"] = round(d["seconds"], 1)
+    first, last = con.execute("SELECT MIN(created_at), MAX(finished_at) FROM jobs WHERE claim_id=?", (claim,)).fetchone()
+    docs = con.execute("SELECT COUNT(*), SUM(page_count) FROM documents WHERE claim_id=? AND parent_id IS NULL AND "
+                       "status!='duplicate'", (claim,)).fetchone()
+    parts = con.execute("SELECT COUNT(*) FROM documents WHERE claim_id=? AND parent_id IS NOT NULL", (claim,)).fetchone()[0]
+    con.close()
+    return {"jobs": jobs, "first_job_to_last_finish_s": round(_secs(first, last) or 0), "files": docs[0], "pages": docs[1],
+            "child_documents": parts}
+
+
+def _norm(v) -> str:
+    import re
+
+    return re.sub(r"[^0-9a-z]", "", str(v or "").lower())
+
+
+def counts(db: Path, claim: str) -> dict:
+    """Counts only, from the replay server's database (read-only, after the run)."""
+    con = _ro(db)
+    out: dict = {}
+    out["documents"] = dict(con.execute("SELECT kind, COUNT(*) FROM documents WHERE claim_id=? GROUP BY kind", (claim,)).fetchall())
+    out["pages"] = con.execute("SELECT SUM(page_count) FROM documents WHERE claim_id=? AND parent_id IS NULL", (claim,)).fetchone()[0]
+    calls, cut, ck, layers, shares, rows_read = 0, 0, 0, {}, [], []
+    for kind, payload in con.execute("SELECT kind, payload FROM jobs WHERE claim_id=?", (claim,)):
+        pl = (json.loads(payload) if payload else None) or {}
+        for c in pl.get("calls") or []:
+            calls += 1
+            cut += c.get("salvaged") is not None
+            ck += bool(c.get("checkpoint"))
+            if c.get("num_gpu") is not None:
+                key = f"{c.get('model')}={c['num_gpu']}"
+                layers[key] = layers.get(key, 0) + 1
+            if c.get("gpu_share") is not None:
+                shares.append(c["gpu_share"])
+        if kind == "extract" and pl.get("rows_read"):
+            rows_read.append(pl["rows_read"])
+    out["calls"] = {"total": calls, "cut_off": cut, "from_checkpoint": ck, "layers": layers,
+                    "min_gpu_share": min(shares) if shares else None}
+    out["tables"] = {"read_by_rules": len(rows_read),
+                     "grand_total_matches": sum(1 for r in rows_read if r.get("grand_total_ok") is True),
+                     "grand_total_differs": sum(1 for r in rows_read if r.get("grand_total_ok") is False),
+                     "no_grand_total": sum(1 for r in rows_read if r.get("grand_total_ok") is None),
+                     "rows_rules_ok": sum(r.get("rows_ok") or 0 for r in rows_read),
+                     "unread_lines": sum(r.get("unread_lines") or 0 for r in rows_read)}
+    meth: dict[str, int] = {}
+    for (content,) in con.execute("SELECT content FROM ai_outputs WHERE claim_id=? AND output_type='line_item' AND "
+                                  "review_status!='superseded'", (claim,)):
+        m = (json.loads(content) or {}).get("method") or "model"
+        meth[m] = meth.get(m, 0) + 1
+    out["rows_by_method"] = meth
+    status: dict[str, int] = {}
+    cal = {"scored": 0, "verified": 0}
+    review = kv_agree = kv_disagree = 0
+    reread: dict[str, int] = {}
+    xdoc: dict[str, list[str]] = {"claim_number": [], "policy_number": [], "date_of_loss": []}
+    for key, content, needs in con.execute("SELECT key, content, needs_review FROM ai_outputs WHERE claim_id=? AND "
+                                           "output_type='extraction' AND review_status!='superseded'", (claim,)):
+        c = json.loads(content) or {}
+        if c.get("value") in (None, ""):
+            continue
+        st = (c.get("check") or {}).get("status") or "none"
+        status[st] = status.get(st, 0) + 1
+        review += bool(needs)
+        k = c.get("calibrated") or {}
+        if k:
+            cal["scored"] += 1
+            cal["verified"] += bool(k.get("verified"))
+            x = k.get("x") or {}
+            kv_agree += bool(x.get("kv_agree"))
+            kv_disagree += bool(x.get("kv_disagree"))
+        if c.get("reread"):
+            r = c["reread"].get("status") or "none"
+            reread[r] = reread.get(r, 0) + 1
+        if key in xdoc:
+            xdoc[key].append(_norm(c["value"]))
+    out["fields"] = {"with_value": sum(status.values()), "grounding": status, "needs_review": review,
+                     "calibrated": cal, "second_reader": {"agree": kv_agree, "disagree": kv_disagree}, "reread": reread}
+    agree = {}
+    for key, vals in xdoc.items():
+        vals = [v for v in vals if v]
+        top = max((vals.count(v) for v in set(vals)), default=0)
+        agree[key] = {"documents": len(vals), "distinct": len(set(vals)), "agree_with_most_common": top}
+    out["cross_document"] = agree
+    con.close()
+    return out
+
+
 def _replay(src: str, dst: str, user: str, api: Api) -> int:
-    con = sqlite3.connect(f"file:{gpu_free.DEFAULT_DB.as_posix()}?mode=ro", uri=True, timeout=10)
+    src_db = Path(_arg("--source-db") or gpu_free.DEFAULT_DB)
+    src_storage = Path(_arg("--source-storage") or MAIN_BACKEND / "storage")
+    con = _ro(src_db)
     docs = con.execute("SELECT filename, storage_path, mime FROM documents WHERE claim_id=? AND status!='duplicate' "
-                       "ORDER BY uploaded_at", (src,)).fetchall()
+                       "AND parent_id IS NULL ORDER BY uploaded_at", (src,)).fetchall()
     con.close()
     if not docs:
         raise SystemExit("no documents found for that claim")
@@ -99,7 +222,7 @@ def _replay(src: str, dst: str, user: str, api: Api) -> int:
     t0 = time.time()
     total_bytes = 0
     for i, (name, rel, mime) in enumerate(docs, 1):
-        data = (MAIN_BACKEND / "storage" / rel).read_bytes()
+        data = (src_storage / rel).read_bytes()
         total_bytes += len(data)
         st, _ = api.upload(dst, f"file_{i:02d}{Path(name).suffix.lower()}", data, mime or "application/pdf")
         if st != 200:
@@ -133,7 +256,9 @@ def _replay(src: str, dst: str, user: str, api: Api) -> int:
             secs[j["kind"]] = round(secs.get(j["kind"], 0) + d, 1)
     out = {"source_claim": src, "replay_claim": dst, "files": len(docs), "wall_seconds": wall, "job_seconds": secs,
            "jobs": len(jobs or []), "failed": sum(j["status"] == "failed" for j in jobs or []), "main_busy_polls": busy_seen,
-           "finished": time.strftime("%Y-%m-%d %H:%M")}
+           "finished": time.strftime("%Y-%m-%d %H:%M"), "recorded": recorded(src_db, src)}
+    if _arg("--replay-db"):
+        out["counts"] = counts(Path(_arg("--replay-db")), dst)
     (BACKEND / "data" / "eval").mkdir(parents=True, exist_ok=True)
     (BACKEND / "data" / "eval" / f"replay_{dst}.json").write_text(json.dumps(out, indent=2), encoding="utf-8")
     print("REPLAY", json.dumps(out), flush=True)

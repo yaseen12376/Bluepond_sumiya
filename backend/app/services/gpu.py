@@ -172,8 +172,10 @@ def process_vram(used_mb: int | None = None) -> dict[int, int] | None:
 
 
 def ollama_ps() -> list[dict]:
+    from app.vision.providers.ollama import _get  # the provider's kept-alive connection
+
     try:
-        return httpx.get(f"{settings.ollama_url}/api/ps", timeout=5).json().get("models", []) or []
+        return _get(f"{settings.ollama_url}/api/ps", timeout=5).json().get("models", []) or []
     except (httpx.HTTPError, ValueError):
         return []
 

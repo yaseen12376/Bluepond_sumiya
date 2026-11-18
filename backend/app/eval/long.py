@@ -12,9 +12,9 @@ import json
 import time
 
 from app.config import settings
-from app.eval.__main__ import GT_DIR, match_rows
+from app.eval.__main__ import GT_DIR, gpu_summary, match_rows, table_stats
 from app.services import segments
-from app.vision import document
+from app.vision import document, ocr_reread
 from app.vision import grounding as g
 from app.vision.document import DocContent
 from app.vision.providers.ollama import compact
@@ -35,7 +35,8 @@ def _sets(content: DocContent, a: int, b: int) -> list[frozenset]:
 
 
 def _sub(content: DocContent, a: int, b: int) -> DocContent:
-    return DocContent(content.kind, [p for p in content.pages if a <= p.number <= b])
+    """One part of a file, as a segment is read: its pages keep their numbers, and the PDF they come from."""
+    return DocContent(content.kind, [p for p in content.pages if a <= p.number <= b], path=content.path)
 
 
 def _score_fields(ex: dict, truth: dict) -> dict:
@@ -63,6 +64,7 @@ def main(a) -> None:
     for f in files:
         t0 = time.time()
         content = document.load_pdf(LONG / f["file"])
+        ocr_reread.reread_doc(content)  # as ingest does
         t_read = round(time.time() - t0, 1)
         t1 = time.time()
         whole = classify(content)
@@ -109,7 +111,7 @@ def main(a) -> None:
                 ex = extract(_sub(content, *p["pages"]), p["doc_type"], refine=not a.no_refine)
                 sc = _score_fields(ex, short[e["source"]])
                 sc.update({"part": p["pages"], "source": e["source"], "latency_s": ex["latency_s"], "wall_s": round(time.time() - t2, 1),
-                           "calls": [compact(m) for m in ex["calls"]]})
+                           "calls": [{**compact(m), "table": bool(m.get("table"))} for m in ex["calls"]], **table_stats(ex)})
                 entry["extract"].append(sc)
                 t = "; ".join(f"{k}: rows {v['matched']}/{v['gt_rows']} cells {v['cells_ok']}/{v['cells']}" for k, v in sc["tables"].items())
                 print(f"extract  {f['file']:22s} pp.{p['pages'][0]}-{p['pages'][1]} {e['source']:36s} fields {sc['fields_ok']}/{sc['fields']} "
@@ -134,7 +136,12 @@ def main(a) -> None:
                   "field_accuracy": round(sum(x["fields_ok"] for x in exs) / max(sum(x["fields"] for x in exs), 1), 4),
                   "verified_precision": round(sum(x["verified_correct"] for x in exs) / max(sum(x["verified"] for x in exs), 1), 4),
                   "cell_accuracy": round(sum(t["cells_ok"] for x in exs for t in x["tables"].values()) / max(cells, 1), 4),
-                  "extract_seconds": round(sum(x["latency_s"] for x in exs), 1)})
+                  "extract_seconds": round(sum(x["latency_s"] for x in exs), 1),
+                  "extract_calls": sum(len(x["calls"]) for x in exs),
+                  "cut_off_calls": sum(1 for x in exs for m in x["calls"] if m.get("done_reason") == "length"),
+                  "rows_rules": sum(x["rows_rules"] for x in exs), "rows_model": sum(x["rows_model"] for x in exs),
+                  "table_calls": sum(x["table_calls"] for x in exs),
+                  "gpu": gpu_summary([m for x in exs for m in x["calls"]])})
     report["summary"] = s
     out = settings.data_dir / "eval"
     out.mkdir(parents=True, exist_ok=True)

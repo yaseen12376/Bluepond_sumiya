@@ -61,19 +61,57 @@ const CHIP: Record<Tone, string> = {
 };
 const DOT: Record<Tone, string> = { off: "", wait: "text-amber-500", slow: "text-amber-500", busy: "text-brand-500", ready: "text-emerald-500" };
 
-function chipOf(h: HealthT): { tone: Tone; label: string } {
+/** The loaded model's GPU layers: the model of the job that ran last, else the first loaded model with a count. */
+export function layersOf(h: HealthT): { model: string; gpu: number; total: number; planned: number | null } | null {
+  const models = (h.gpu?.models ?? []).filter((m) => m.layers);
+  const m = models.find((x) => x.name === h.jobs?.last_model) ?? models[0];
+  return m?.layers ? { model: m.name, ...m.layers, planned: m.planned_layers ?? null } : null;
+}
+
+function chipOf(h: HealthT): { tone: Tone; label: string; title?: string } {
   const running = h.jobs?.running ?? 0;
   const g = h.guard;
   if (!h.ollama?.ok) return { tone: "off", label: "Local AI offline" };
   if (g?.state === "waiting") return { tone: "wait", label: "Waiting for GPU memory" };
+  const l = layersOf(h);
+  const planned = l?.planned ?? null;
+  const short = !!l && planned != null && l.gpu < planned;
+  const jobs = `${running} job${running === 1 ? "" : "s"} running`;
+  if (l) {
+    const title = `${l.model}: ${l.gpu} of its ${l.total} layers on the GPU${planned != null ? ` (planned ${planned})` : ""}${running ? `, ${jobs}` : ""}`;
+    if (running && (g?.override || short)) return { tone: "slow", label: `GPU · ${l.gpu}/${l.total} layers · slower`, title };
+    return { tone: running ? "busy" : "ready", label: `GPU · ${l.gpu}/${l.total} layers`, title };
+  }
   if (running && g?.override) return { tone: "slow", label: "AI working · slower" };
   if (running) return { tone: "busy", label: `AI working · ${running} job${running === 1 ? "" : "s"}` };
   return { tone: "ready", label: "Local AI ready" };
 }
 
+/** One toast per app the GPU guard closed on its own (seen once; closes from before this page loaded stay quiet). */
+function useAutoCloseToasts(h: HealthT | undefined) {
+  const seen = useRef<Set<number> | null>(null);
+  const closed = h?.guard?.closed;
+  useEffect(() => {
+    if (!closed) return;
+    if (seen.current === null) {
+      seen.current = new Set(closed.map((c) => c.id));
+      return;
+    }
+    for (const c of closed) {
+      if (seen.current.has(c.id)) continue;
+      seen.current.add(c.id);
+      if (!c.auto) continue;
+      const name = c.name ?? "An app";
+      if (c.how === "failed") toast(`${name} held GPU memory and did not close; the jobs keep waiting`, "error");
+      else toast(`${name} was closed to free ${c.mb != null ? mb(c.mb) : "GPU memory"} for the local AI`, "info");
+    }
+  }, [closed]);
+}
+
 /** Header chip with the local AI's status. A click opens the GPU panel: memory, the apps holding it, and the guard. */
 export function GpuChip() {
   const h = useHealth();
+  useAutoCloseToasts(h.data);
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -100,7 +138,7 @@ export function GpuChip() {
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        title={h.data.ollama?.ok ? undefined : `Local AI offline: ${h.data.ollama?.error ?? "Ollama not reachable"}`}
+        title={h.data.ollama?.ok ? c.title : `Local AI offline: ${h.data.ollama?.error ?? "Ollama not reachable"}`}
         className={cx(
           "press inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full pr-2 pl-3 text-xs font-medium ring-1 ring-inset transition-[background-color,box-shadow]",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500",

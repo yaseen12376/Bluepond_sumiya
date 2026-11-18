@@ -75,7 +75,7 @@ def main(argv=None) -> None:
                 ex = extract(doc, dt or "other", a.model, a.images)
                 if a.second:
                     second_opinion(doc, dt or "other", ex)
-                result["extraction"] = ex
+                result["extraction"] = {k: v for k, v in ex.items() if k != "rows_result"}
                 by_page: dict[int, list] = {}
                 for name, f in ex["fields"].items():
                     for ref in f["check"].get("refs") or []:

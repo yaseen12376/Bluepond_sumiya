@@ -173,6 +173,11 @@ export interface FieldT {
   needs_review: boolean;
   review_status: string;
   second_opinion?: { model: string; value: string | null; agree: boolean } | null;
+  /** Calibrated confidence (confidence-v1): p that the value is right; verified above the threshold whose held-out
+   * precision is >= 0.99; `failed` names the signals that kept it below. */
+  calibrated?: { p: number; verified: boolean; threshold: number; failed: string[]; version: string } | null;
+  /** A closer re-read of the cited region at 300 DPI (a signal only; the value stays as extracted). */
+  reread?: { value: string | null; raw: string | null; status: "agree" | "disagree" | "unreadable"; agrees_with: string | null; model: string } | null;
   model: string | null;
   history: { from: string | null; to: string | null; reason: string | null; by: string; at: string }[];
 }
@@ -413,6 +418,18 @@ export interface GpuModelT {
   vram_mb: number;
   on_gpu: number | null;
   forced_layers: boolean;
+  /** Layers of the latest load on the GPU, as Ollama's log prints them ("offloaded 32/34 layers to GPU"). */
+  layers?: { gpu: number; total: number } | null;
+  /** The GPU_LAYERS step planned for this model (null: Ollama places it). */
+  planned_layers?: number | null;
+}
+
+/** About how long a claim's queued and running steps take (services/jobs.eta, measured seconds per page). */
+export interface EtaT {
+  seconds: number;
+  steps: number;
+  unknown: number;
+  rates: Record<string, number>;
 }
 
 export interface GpuT {

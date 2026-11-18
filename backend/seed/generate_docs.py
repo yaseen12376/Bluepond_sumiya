@@ -548,5 +548,365 @@ def main() -> None:
     print(f"FNOL fixtures: {len(list(FNOL_OUT.iterdir())) - 1} files in {FNOL_OUT.name}/ (answer key fnol_fixtures.json)")
 
 
+
+# ================================================================ tables set (14 Nov 2026)
+# Line-item tables shaped like the real files that took hours (CLM-90009): Xactimate-style estimates in both column
+# layouts (RCV / ACV with depreciation, and remove / replace), a multi-page invoice ledger with dates and sections,
+# and a scan of the first estimate. Every name and amount is made up. `python -m seed.generate_docs --set tables`
+# writes backend/seed/out/TABLES/*.pdf and ground_truth.json (`python -m app.eval --set tables` scores them).
+TABLES_OUT = Path(__file__).parent / "out" / "TABLES"
+CENT = Decimal("0.01")
+
+
+def _q(x) -> Decimal:
+    return Decimal(x).quantize(CENT)
+
+
+def _m(x: Decimal) -> str:
+    return f"{x:,.2f}"
+
+
+def _wrap(text: str, font: str, size: float, width: float) -> list[str]:
+    out, cur = [], ""
+    for w in text.split():
+        t = f"{cur} {w}".strip()
+        if pdfmetrics.stringWidth(t, font, size) <= width or not cur:
+            cur = t
+        else:
+            out.append(cur)
+            cur = w
+    return out + ([cur] if cur else [])
+
+
+class _Sheet:
+    """A canvas that writes rows top to bottom and starts a new page (header repeated) when it runs out of room."""
+
+    def __init__(self, path: Path, title: str, footer: str, header):
+        from reportlab.pdfgen import canvas
+
+        self.c = canvas.Canvas(str(path), pagesize=letter)
+        self.c.setTitle(title)
+        self.footer, self.header, self.page, self.y = footer, header, 1, letter[1] - 40
+        self.on_new_page = None
+
+    def _foot(self) -> None:
+        self.c.setFont("Helvetica", 7)
+        self.c.drawString(36, 28, self.footer)
+        self.c.drawRightString(letter[0] - 36, 28, f"Page: {self.page}")
+
+    def need(self, h: float) -> None:
+        if self.y - h < 50:
+            self._foot()
+            self.c.showPage()
+            self.page += 1
+            self.y = letter[1] - 40
+            self.header(self)
+            if self.on_new_page:
+                self.on_new_page(self)
+
+    def text(self, x: float, s: str, font: str = "Helvetica", size: float = 7.5, right: bool = False) -> None:
+        self.c.setFont(font, size)
+        (self.c.drawRightString if right else self.c.drawString)(x, self.y, s)
+
+    def down(self, h: float) -> None:
+        self.y -= h
+
+    def close(self) -> None:
+        self._foot()
+        self.c.save()
+
+
+IN = '"'  # the inch mark in descriptions
+XACT_ROOMS = [
+    ("Kitchen", "Height: 8'    352.00 SF Walls    120.00 SF Ceiling    472.00 SF Walls & Ceiling    120.00 SF Floor", [
+        (f"Remove Drywall - 1/2{IN} - hung, taped, floated, ready for paint, wet and below flood cut line", "96.00", "SF", "0.52", 0, 0, 25, "", False),
+        (f"Drywall - 1/2{IN} - hung, taped, floated, ready for paint", "96.00", "SF", "2.31", 1, 4, 25, "Avg.", False),
+        ("Seal/prime then paint the walls (2 coats)", "352.00", "SF", "1.08", 1, 4, 15, "Avg.", False),
+        (f"Baseboard - 3 1/4{IN} MDF", "44.00", "LF", "3.97", 1, 8, 25, "Avg.", False),
+        ("Paint baseboard - two coats", "44.00", "LF", "1.42", 1, 8, 15, "Avg.", False),
+        ("Base cabinetry - lower (base) units, detach & reset including plumbing reconnection", "12.00", "LF", "61.25", 0, 0, 1, "", False),
+        ("Vinyl floor covering (sheet goods)", "120.00", "SF", "4.66", 1, 6, 20, "Avg.", True),
+    ]),
+    ("Laundry Room", "Height: 8'    224.00 SF Walls    48.00 SF Ceiling    272.00 SF Walls & Ceiling    48.00 SF Floor", [
+        (f"Remove Drywall - 1/2{IN} - hung, taped, floated, ready for paint", "64.00", "SF", "0.52", 0, 0, 25, "", False),
+        (f"Drywall - 1/2{IN} - hung, taped, floated, ready for paint", "64.00", "SF", "2.31", 1, 4, 25, "Avg.", False),
+        ("Seal/prime then paint the walls (2 coats)", "224.00", "SF", "1.08", 1, 4, 15, "Avg.", False),
+        ("Washing machine - remove & reset", "1.00", "EA", "48.36", 0, 0, 1, "", False),
+        ("Dryer - remove & reset", "1.00", "EA", "39.72", 0, 0, 1, "", False),
+    ]),
+    ("Hallway", "Height: 8'    288.00 SF Walls    54.00 SF Ceiling    342.00 SF Walls & Ceiling    54.00 SF Floor", [
+        ("Remove Carpet pad", "54.00", "SF", "0.29", 0, 0, 10, "", False),
+        ("Carpet pad - 8 lb. rebond", "54.00", "SF", "0.78", 1, 3, 10, "Avg.", False),
+        ("Carpet - mid grade, including tack strip, seaming and stretching to the adjoining rooms", "60.00", "SF", "3.61", 1, 3, 10, "Avg.", False),
+        ("Seal/prime then paint the walls (2 coats)", "288.00", "SF", "1.08", 1, 4, 15, "Avg.", False),
+        (f"Baseboard - 3 1/4{IN} MDF", "36.00", "LF", "3.97", 1, 8, 25, "Avg.", False),
+    ]),
+    ("Bedroom 2", "Height: 8'    384.00 SF Walls    144.00 SF Ceiling    528.00 SF Walls & Ceiling    144.00 SF Floor", [
+        ("Remove Carpet", "144.00", "SF", "0.37", 0, 0, 10, "", False),
+        ("Remove Carpet pad", "144.00", "SF", "0.29", 0, 0, 10, "", False),
+        ("Carpet pad - 8 lb. rebond", "144.00", "SF", "0.78", 1, 3, 10, "Avg.", False),
+        ("Carpet - mid grade, including tack strip, seaming and stretching", "158.00", "SF", "3.61", 1, 3, 10, "Avg.", False),
+        ("Seal the walls w/anti-microbial coating (1 coat)", "384.00", "SF", "0.41", 1, 0, 1, "", False),
+        ("Seal/prime then paint the walls (2 coats)", "384.00", "SF", "1.08", 1, 4, 15, "Avg.", False),
+        ("Closet shelf and rod - detach & reset", "6.00", "LF", "9.85", 0, 0, 1, "", False),
+        ("Final cleaning - construction - Residential", "144.00", "SF", "0.27", 0, 0, 1, "", False),
+    ]),
+    ("Main Level Bath", "Height: 8'    192.00 SF Walls    40.00 SF Ceiling    232.00 SF Walls & Ceiling    40.00 SF Floor", [
+        ("Vanity - detach & reset", "1.00", "EA", "142.88", 0, 0, 1, "", False),
+        ("Toilet - detach & reset", "1.00", "EA", "196.40", 0, 0, 1, "", False),
+        ("Tile floor covering - ceramic, including mortar bed preparation and grout sealing", "40.00", "SF", "11.72", 1, 9, 30, "Avg.", True),
+        ("Seal/prime then paint the walls (2 coats)", "192.00", "SF", "1.08", 1, 4, 15, "Avg.", False),
+    ]),
+]
+TAX_RATE, OP_RATE = Decimal("0.0725"), Decimal("0.20")
+
+
+def _xact_lines(fmt: str) -> list[dict]:
+    """The line items with their arithmetic: RCV = qty x price + tax + O&P (price = remove + replace in "rr")."""
+    out, n = [], 0
+    for room, _dims, items in XACT_ROOMS:
+        for desc, qty, unit, price, material, age, life, cond, nonrec in items:
+            n += 1
+            q, p = Decimal(qty), Decimal(price)
+            low = desc.lower()
+            remove = replace = None
+            if fmt == "rr":
+                if low.startswith("remove"):
+                    remove, replace = p, Decimal("0.00")
+                elif "detach & reset" in low or "remove & reset" in low:
+                    remove = _q(p * Decimal("0.35"))
+                    replace = p - remove
+                else:
+                    remove, replace = Decimal("0.00"), p
+            base = _q(q * p)
+            tax = _q(base * TAX_RATE) if material else Decimal("0.00")
+            op = _q((base + tax) * OP_RATE)
+            rcv = base + tax + op
+            pct = min(80, int(round(Decimal(age) / Decimal(life) * 100))) if life > 1 and age else 0
+            dep = _q(rcv * pct / 100)
+            row = {"n": n, "room": room, "description": desc, "qty": qty, "unit": unit, "unit_price": f"{p:.2f}", "tax": tax,
+                   "op": op, "total": rcv, "age_life": f"{age}/{life} yrs", "cond": cond, "dep_pct": pct, "depreciation": dep,
+                   "acv": rcv - dep, "nonrec": nonrec, "remove": remove, "replace": replace}
+            out.append(row)
+    return out
+
+
+def xact_estimate(path: Path, fmt: str) -> dict:
+    """fmt "rcv": DESCRIPTION QUANTITY UNIT PRICE TAX O&P RCV AGE/LIFE COND. DEP % DEPREC. ACV (rooms, room totals,
+    line item totals). fmt "rr": DESCRIPTION QTY REMOVE REPLACE TAX O&P TOTAL. Quantity and unit print together."""
+    lines = _xact_lines(fmt)
+    est_id = "NGS-WTR-0714" if fmt == "rcv" else "NGS-WTR-0714-RR"
+    if fmt == "rcv":
+        cols = [("QUANTITY", 262), ("UNIT PRICE", 300), ("TAX", 330), ("O&P", 364), ("RCV", 406), ("AGE/LIFE", 444),
+                ("COND.", 452), ("DEP %", 500), ("DEPREC.", 540), ("ACV", 576)]
+        desc_w = 158
+    else:
+        cols = [("QTY", 330), ("REMOVE", 380), ("REPLACE", 430), ("TAX", 470), ("O&P", 515), ("TOTAL", 576)]
+        desc_w = 220
+    tx = dict(cols)
+
+    def header(s: _Sheet) -> None:
+        s.text(36, "Harborline Restoration Group", "Helvetica-Bold", 8)
+        s.text(576, est_id, "Helvetica", 7, right=True)
+        s.down(16)
+        s.text(50, "DESCRIPTION", "Helvetica-Bold", 7)
+        for name, x in cols:
+            s.text(x, name, "Helvetica-Bold", 7, right=name != "COND.")
+        s.down(4)
+        s.c.setLineWidth(0.4)
+        s.c.line(36, s.y, 576, s.y)
+        s.down(10)
+
+    s = _Sheet(path, f"Estimate {est_id}", f"{est_id}    07/02/2026", header)
+    s.text(36, "Harborline Restoration Group", "Helvetica-Bold", 13)
+    s.down(14)
+    s.text(36, "2210 Quarry Road, Aurora, IL 60504    (630) 555-0148    License 104-022817", "Helvetica", 7.5)
+    s.down(20)
+    for k, v in [("Insured:", "Northgate Storage Partners LLC"), ("Property:", "77 Foundry Lane, Aurora, IL 60505"),
+                 ("Claim Number:", "CLM-61377"), ("Policy Number:", "HP-5508-221"), ("Date of Loss:", "06/14/2026"),
+                 ("Estimate:", est_id), ("Price List:", "ILCH8X_JUN26"), ("Date Est. Completed:", "07/02/2026")]:
+        s.text(36, k, "Helvetica-Bold", 8)
+        s.text(140, v, "Helvetica", 8)
+        s.down(11)
+    s.down(10)
+    header(s)
+    room_now = {"name": None}
+
+    def cont(sh: _Sheet) -> None:
+        if room_now["name"]:
+            sh.text(36, f"CONTINUED - {room_now['name']}", "Helvetica-Bold", 8)
+            sh.down(12)
+
+    s.on_new_page = cont
+
+    def totals_line(label: str, t: dict) -> None:
+        s.text(50, label, "Helvetica-Bold", 7.5)
+        s.text(tx["TAX"], _m(t["tax"]), "Helvetica-Bold", right=True)
+        s.text(tx["O&P"], _m(t["op"]), "Helvetica-Bold", right=True)
+        if fmt == "rcv":
+            s.text(tx["RCV"], _m(t["total"]), "Helvetica-Bold", right=True)
+            s.text(tx["DEPREC."], f"({_m(t['depreciation'])})", "Helvetica-Bold", right=True)
+            s.text(tx["ACV"], _m(t["acv"]), "Helvetica-Bold", right=True)
+        else:
+            s.text(tx["TOTAL"], _m(t["total"]), "Helvetica-Bold", right=True)
+
+    for room, dims, _items in XACT_ROOMS:
+        rows = [r for r in lines if r["room"] == room]
+        room_now["name"] = None
+        s.need(40)
+        s.down(4)
+        s.text(36, room, "Helvetica-Bold", 9)
+        room_now["name"] = room
+        s.down(10)
+        s.text(50, dims, "Helvetica", 6.5)
+        s.down(12)
+        for r in rows:
+            wrapped = _wrap(r["description"], "Helvetica", 7.5, desc_w)
+            s.need(10 * len(wrapped) + 2)
+            s.text(36, f"{r['n']}.")
+            s.text(50, wrapped[0])
+            if fmt == "rcv":
+                dep = f"<{_m(r['depreciation'])}>" if r["nonrec"] else f"({_m(r['depreciation'])})"
+                vals = [f"{r['qty']} {r['unit']}", r["unit_price"], _m(r["tax"]), _m(r["op"]), _m(r["total"]), r["age_life"],
+                        r["cond"] or None, f"{r['dep_pct']}%", dep, _m(r["acv"])]
+            else:
+                vals = [f"{r['qty']} {r['unit']}", _m(r["remove"]), _m(r["replace"]), _m(r["tax"]), _m(r["op"]), _m(r["total"])]
+            for (name, x), v in zip(cols, vals):
+                if v is not None:
+                    s.text(x, v, right=name != "COND.")
+            for extra in wrapped[1:]:
+                s.down(9.5)
+                s.text(50, extra)
+            s.down(11)
+        s.need(14)
+        s.c.setLineWidth(0.3)
+        s.c.line(300, s.y + 8, 576, s.y + 8)
+        totals_line(f"Totals: {room}", {k: sum((r[k] for r in rows), Decimal(0)) for k in ("tax", "op", "total", "depreciation", "acv")})
+        s.down(16)
+    room_now["name"] = None
+    g_ = {k: sum((r[k] for r in lines), Decimal(0)) for k in ("tax", "op", "total", "depreciation", "acv")}
+    s.need(110)
+    totals_line(f"Line Item Totals: {est_id}", g_)
+    s.down(26)
+    s.text(36, "Summary for Dwelling", "Helvetica-Bold", 9)
+    s.down(13)
+    deductible = Decimal("2500.00")
+    summary = [("Line Item Total", g_["total"] - g_["op"]), ("Overhead & Profit", g_["op"]), ("Replacement Cost Value", g_["total"])]
+    if fmt == "rcv":
+        summary += [("Less Depreciation", -g_["depreciation"]), ("Actual Cash Value", g_["acv"]), ("Less Deductible", -deductible),
+                    ("Net Claim", g_["acv"] - deductible)]
+    for k, v in summary:
+        s.text(50, k, "Helvetica", 8)
+        s.text(400, f"({_m(-v)})" if v < 0 else f"${_m(v)}", "Helvetica", 8, right=True)
+        s.down(11)
+    s.close()
+    fields = {"estimate_id": est_id, "estimate_date": "2026-07-02", "vendor": "Harborline Restoration Group",
+              "rcv": str(g_["total"]), "overhead_profit": str(g_["op"])}
+    if fmt == "rcv":
+        fields.update(depreciation=str(g_["depreciation"]), acv=str(g_["acv"]))
+    keys = (["room", "description", "qty", "unit", "unit_price", "tax", "op", "total", "dep_pct", "depreciation", "acv"]
+            if fmt == "rcv" else ["room", "description", "qty", "unit", "unit_price", "tax", "op", "total"])
+    items = [{k: (r[k] if isinstance(r[k], str) else str(r[k])) for k in keys} for r in lines]
+    return {"doc_type": "estimate", "fields": fields, "line_items": items}
+
+
+LEDGER = [
+    ("EMERGENCY SERVICES", [("07/15/26", "ES100", "Emergency service call - after hours", "EA", "1", "325.00"),
+                            ("07/15/26", "ES110", "Water extraction from carpeted floor", "SF", "1,240", "0.96"),
+                            ("07/15/26", "ES120", "Water extraction from hard surface floor", "SF", "410", "0.62"),
+                            ("07/15/26", "ES130", "Content manipulation - per hour", "HR", "6", "48.50")]),
+    ("EQUIPMENT", [(f"07/{d}/26", code, desc, "DAY", qty, price) for d in (15, 16, 17, 18, 19)
+                   for code, desc, qty, price in (("EQ201", "Air mover (per 24 hour period) - no monitoring", "14", "31.00"),
+                                                  ("EQ210", "Dehumidifier (per 24 hour period) - XLarge - No monitoring", "3", "112.50"),
+                                                  ("EQ220", "Air scrubber (per 24 hour period) - Large", "1", "88.00"))]),
+    ("LABOR", [("07/16/26", "LB300", "Water mitigation technician - regular hours", "HR", "16", "62.00"),
+               ("07/17/26", "LB300", "Water mitigation technician - regular hours", "HR", "12", "62.00"),
+               ("07/18/26", "LB310", "Water mitigation supervisor - regular hours", "HR", "4", "78.00"),
+               ("07/19/26", "LB300", "Water mitigation technician - after hours, weekend rate", "HR", "6", "93.00")]),
+    ("CONSUMABLES", [("07/16/26", "CN400", "Apply anti-microbial agent to the surface area", "SF", "1,650", "0.28"),
+                     ("07/16/26", "CN410", "Containment barrier/airlock/decon. chamber", "SF", "180", "1.14"),
+                     ("07/17/26", "CN420", "Bag/box disposal of saturated materials, per bag", "EA", "22", "7.40"),
+                     ("07/19/26", "CN430", "Peel & seal zipper (heavy duty)", "EA", "2", "16.85")]),
+    ("MONITORING", [(f"07/{d}/26", "MN500", "Moisture monitoring and documentation - daily visit", "EA", "1", "95.00")
+                    for d in (16, 17, 18, 19)]),
+]
+
+
+def ledger_invoice(path: Path) -> dict:
+    """A mitigation company's invoice ledger: DATE ITEM DESCRIPTION UNIT QUANTITY PRICE TOTAL, sections with their own
+    totals, over several pages with the header repeated, then subtotal, tax and invoice total."""
+    cols = [("DATE", 36, False), ("ITEM", 82, False), ("DESCRIPTION", 122, False), ("UNIT", 352, False),
+            ("QUANTITY", 420, True), ("PRICE", 486, True), ("TOTAL", 576, True)]
+
+    def header(s: _Sheet) -> None:
+        s.text(36, "Riverbend Mitigation Services, Inc.", "Helvetica-Bold", 8)
+        s.text(576, "Invoice RMS-26-04417", "Helvetica", 7, right=True)
+        s.down(16)
+        for name, x, right in cols:
+            s.text(x, name, "Helvetica-Bold", 7, right=right)
+        s.down(4)
+        s.c.setLineWidth(0.4)
+        s.c.line(36, s.y, 576, s.y)
+        s.down(10)
+
+    s = _Sheet(path, "Invoice RMS-26-04417", "Riverbend Mitigation Services, Inc.    RMS-26-04417", header)
+    s.text(36, "Riverbend Mitigation Services, Inc.", "Helvetica-Bold", 13)
+    s.down(14)
+    s.text(36, "940 Mill Race Drive, Joliet, IL 60431    (815) 555-0193", "Helvetica", 7.5)
+    s.down(18)
+    s.text(36, "INVOICE", "Helvetica-Bold", 11)
+    s.down(14)
+    for k, v in [("Invoice Number:", "RMS-26-04417"), ("Invoice Date:", "07/22/2026"), ("Bill To:", "Northgate Storage Partners LLC"),
+                 ("Claim Number:", "CLM-61377"), ("Job Address:", "77 Foundry Lane, Aurora, IL 60505"), ("Terms:", "Net 30")]:
+        s.text(36, k, "Helvetica-Bold", 8)
+        s.text(130, v, "Helvetica", 8)
+        s.down(11)
+    s.down(8)
+    header(s)
+    items, sub = [], Decimal(0)
+    for section, rows in LEDGER:
+        s.need(30)
+        s.down(3)
+        s.text(122, section, "Helvetica-Bold", 8)
+        s.down(12)
+        sec_total = Decimal(0)
+        for day, code, desc, unit, qty, price in rows:
+            total = _q(Decimal(qty.replace(",", "")) * Decimal(price))
+            s.need(11)
+            for (name, x, right), v in zip(cols, (day, code, desc, unit, qty, price, _m(total))):
+                s.text(x, v, right=right)
+            s.down(11)
+            sec_total += total
+            items.append({"room": section, "description": desc, "qty": qty.replace(",", ""), "unit": unit, "unit_price": price,
+                          "total": str(total)})
+        s.need(14)
+        s.text(122, f"Total {section}", "Helvetica-Bold", 7.5)
+        s.text(576, _m(sec_total), "Helvetica-Bold", right=True)
+        s.down(16)
+        sub += sec_total
+    s.need(50)
+    for k, v in [("Subtotal", sub), ("Sales Tax (exempt)", Decimal("0.00")), ("Invoice Total", sub)]:
+        s.text(420, k, "Helvetica-Bold", 8)
+        s.text(576, f"${_m(v)}", "Helvetica-Bold", 8, right=True)
+        s.down(12)
+    s.close()
+    return {"doc_type": "invoice", "fields": {"invoice_number": "RMS-26-04417", "vendor": "Riverbend Mitigation Services, Inc.",
+                                              "invoice_date": "2026-07-22", "total": str(sub)}, "line_items": items}
+
+
+def tables_main() -> None:
+    TABLES_OUT.mkdir(parents=True, exist_ok=True)
+    docs = [{"file": "xact_rcv_estimate.pdf", **xact_estimate(TABLES_OUT / "xact_rcv_estimate.pdf", "rcv")},
+            {"file": "xact_rr_estimate.pdf", **xact_estimate(TABLES_OUT / "xact_rr_estimate.pdf", "rr")},
+            {"file": "ledger_invoice.pdf", **ledger_invoice(TABLES_OUT / "ledger_invoice.pdf")}]
+    scanned_copy(TABLES_OUT / "xact_rcv_estimate.pdf", TABLES_OUT / "xact_rcv_estimate_scanned.pdf", seed=23, angle=0.4)
+    docs.append({**docs[0], "file": "xact_rcv_estimate_scanned.pdf", "scanned": True})
+    (TABLES_OUT / "ground_truth.json").write_text(json.dumps({"claim_id": "TABLES", "documents": docs}, indent=2), encoding="utf-8")
+    for f in sorted(TABLES_OUT.iterdir()):
+        print(f"{f.name:45s} {f.stat().st_size / 1024:8.1f} KB")
+
+
 if __name__ == "__main__":
-    main()
+    import sys
+
+    tables_main() if "--set" in sys.argv and sys.argv[sys.argv.index("--set") + 1] == "tables" else main()

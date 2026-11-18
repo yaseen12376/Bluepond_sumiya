@@ -221,10 +221,40 @@ export function FieldTable({
                       Model wrote <span className="font-mono text-[11px] text-slate-600">{f.raw_value}</span>
                     </div>
                   )}
-                  {st && !OK_CHECKS.has(st) && (
-                    <div className="mt-0.5 flex items-center gap-1 text-xs text-amber-700">
-                      <TriangleAlert className="size-3 shrink-0" />
-                      {CHECK_TEXT[st] ?? titleCase(st)}
+                  {f.calibrated && !f.calibrated.verified && f.calibrated.failed.length > 0 && f.review_status === "unreviewed" ? (
+                    <ul className="mt-0.5 space-y-0.5 text-xs text-amber-700" aria-label="Why this needs a look">
+                      {f.calibrated.failed.map((why) => (
+                        <li key={why} className="flex items-start gap-1">
+                          <TriangleAlert className="mt-px size-3 shrink-0" />
+                          <span>{why}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    st &&
+                    !OK_CHECKS.has(st) &&
+                    !f.calibrated?.verified && (
+                      <div className="mt-0.5 flex items-center gap-1 text-xs text-amber-700">
+                        <TriangleAlert className="size-3 shrink-0" />
+                        {CHECK_TEXT[st] ?? titleCase(st)}
+                      </div>
+                    )
+                  )}
+                  {f.reread && f.reread.status !== "unreadable" && (
+                    <div
+                      title={`The cited region read again at 300 DPI by ${f.reread.model}; the value above stays as extracted`}
+                      className={cx(
+                        "mt-1 mr-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium",
+                        f.reread.status === "agree" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800",
+                      )}
+                    >
+                      {f.reread.status === "agree" ? (
+                        <>
+                          <Check className="size-3" /> Closer look agrees
+                        </>
+                      ) : (
+                        <>Closer look read: {f.reread.raw || f.reread.value}</>
+                      )}
                     </div>
                   )}
                   {f.second_opinion && (
@@ -246,7 +276,7 @@ export function FieldTable({
                   )}
                 </td>
                 <td>
-                  <Confidence value={f.confidence} status={st} />
+                  <Confidence value={f.confidence} status={st} verified={f.calibrated ? f.calibrated.verified : undefined} />
                 </td>
                 <td>
                   <SourceButton refs={f.refs} documentId={f.document_id} title={label} value={shown || null} />

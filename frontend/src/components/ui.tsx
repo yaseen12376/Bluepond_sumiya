@@ -660,25 +660,37 @@ export const CHECK_TEXT: Record<string, string> = {
 /** Check results that need no warning: found as printed, narrative with its lines shown, or added up by rules. */
 export const OK_CHECKS = new Set(["verified", "cited", "computed"]);
 
-export function Confidence({ value, status }: { value: number | null | undefined; status?: string }) {
+/** `verified`: the calibrated verdict (confidence-v1) when the field has one; it replaces the grounding status for the
+ * shield and the colour, since a calibrated p under the threshold can still be high. */
+export function Confidence({ value, status, verified }: { value: number | null | undefined; status?: string; verified?: boolean }) {
   if (value === null || value === undefined) return <span className="text-xs text-slate-400">n/a</span>;
   const pct = Math.round(value * 100);
+  const calibrated = verified !== undefined;
   const [chip, bar] =
-    value >= 0.9
+    (calibrated ? verified : value >= 0.9)
       ? ["bg-emerald-50 text-emerald-700 ring-emerald-600/15", "bg-emerald-500"]
       : value >= 0.75
         ? ["bg-amber-50 text-amber-800 ring-amber-600/20", "bg-amber-500"]
         : ["bg-red-50 text-red-700 ring-red-600/15", "bg-red-500"];
+  // a calibrated 99.6% under the threshold must not read as "100%"
+  const shown = calibrated && value >= 0.99 && value < 1 ? (Math.floor(value * 1000) / 10).toFixed(1) : String(pct);
+  const title = calibrated
+    ? verified
+      ? `Verified: calibrated confidence ${shown}%, above the threshold set for 99% precision on held-out answer keys`
+      : `Calibrated confidence ${shown}%: below the verified threshold, so a person looks`
+    : status
+      ? `${titleCase(status)}: ${CHECK_TEXT[status] ?? ""}`
+      : `Confidence ${pct}%`;
   return (
     <span
-      title={status ? `${titleCase(status)}: ${CHECK_TEXT[status] ?? ""}` : `Confidence ${pct}%`}
+      title={title}
       className={cx("inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-semibold ring-1 ring-inset tabular", chip)}
     >
       <span className="h-1 w-6 overflow-hidden rounded-full bg-white/80">
         <span className={cx("block h-full rounded-full", bar)} style={{ width: `${pct}%` }} />
       </span>
-      {pct}%
-      {status === "verified" && <ShieldCheck className="size-3" />}
+      {shown}%
+      {(calibrated ? verified : status === "verified") && <ShieldCheck className="size-3" />}
     </span>
   );
 }
