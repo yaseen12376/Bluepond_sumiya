@@ -966,3 +966,90 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
 - **Branches:**
   - The three files are identical on `vercl_demo`, which the :8000 server runs, so the fix applies there unchanged.
   - :8000 serves `backend/static`, so it shows the fix only after `npm run build` in that checkout. A browser reload is enough; no server restart is needed.
+
+**24. 14–19 Nov: the real claim faster and more accurate on the 4 GB card (Session A)** (worktree `a-finish`, branch `claude/a-finish`, which continues `claude/gpu-speed-accuracy-00b7d3` at `1923e44`; both fork from `main` at `8708e7e`. Not merged, not pushed.)
+
+- **Why:** the real claim CLM-90009 (about 1,300 pages with its child documents) took about 24 h on its first run, 12,350 s of it extraction over 26 jobs, on the RTX 3050 Ti 4 GB.
+- **Where the branch's work came from:**
+  - `dcf9026`: Session A's uncommitted work of 14 Nov 12:39, copied unchanged. Stash entry `04b59e68a2f645bdc94402015ebbbfd81110e97a` holds the same content; it can be dropped once this branch is kept.
+  - `4ff7778` (A3) and `d9044b5` (A4): the uncommitted work of 14 Nov 19:07 in the side worktrees `a-finish` and `a-accuracy`, copied unchanged. (The `a-finish` worktree and branch were reused on 19 Nov for this finish.)
+  - The other commits up to `1923e44` (14 Nov, branch `claude/gpu-speed-accuracy-00b7d3`) finish and test that work.
+  - `5ba58de` to `1cc7b2c`, and this entry (19 Nov, this branch): the five items left open on 14 Nov (`test_flow` failing once the weights were in place, the refit under the veto, the evals, the gates, this entry), plus a second GPU lock fix.
+- **A1, provider speed** (`dcf9026`): Ollama on `127.0.0.1` with pooled HTTP (no `localhost` IPv6 detour), per-call GPU placement in the call metadata (`num_gpu`, `gpu_share`), embeddings on the CPU so they never take VRAM from the 4b model.
+- **A2, table rows by rules** (`5fb831e`, `84d8d37`, `vision/rows.py`):
+  - Pages whose rows reconcile with their printed totals skip the model, and their row lines are not sent again for fields. Pages that do not reconcile go to the model as column-aligned text under the table's header.
+  - A row-shaped line the rules did not read keeps its page open for the model; no page is done with rows unread.
+  - A cut-off table continues after its last complete row; a policy's clause-table answer is sized by its clause paragraphs.
+- **A3, crash safety** (`4ff7778`, `897e044`, `app/checkpoints.py`): every model answer is checkpointed; a job that dies is re-queued and replays its answered calls from the checkpoint table (marked `checkpoint` in the call metadata) instead of asking the GPU again. Jobs carry an owner lease, so a restarted server takes over only jobs no live server holds.
+- **A4, accuracy:**
+  - **Second field reader** (`bdba1d9`, `vision/labels.py`, `vision/kv.py`): each field is read a second way by rules, from its printed label and the value beside or below it. It agrees, disagrees or finds nothing; it never replaces the model's value.
+  - **Second OCR look at unsure digits** (`54a8918`, `vision/ocr_reread.py`): at ingest, a digit word with an OCR score under 0.9 is cut out again at 300 DPI and read by the recogniser alone. A better reading of the same shape replaces it in the line text; the original stays in `meta["words_reread"]`. A reading with more letters than the original is refused.
+  - **Targeted re-read** (`6e27bf4`, `vision/reread.py`): values the signals dispute (at most 6 per document) are read again from their cited region at 300 DPI by `qwen3.5:4b`. The answer is stored next to the value with its `source_refs` and call metadata and becomes a signal. It never replaces the value.
+  - **Calibrated confidence** (`6e27bf4`, `cddce7e`, `1923e44`, `076493c`, `8fb9c84`; `vision/confidence.py`, `app/eval/calibrate.py`, weights `app/vision/confidence_v1.json`): a sign-constrained logistic model over the signals (grounding, the second reader, table totals, checks, the claim's other documents, OCR scores, page quality, the re-read). Fitted with leave-one-family-out cross-validation; "Verified" is the lowest threshold whose held-out precision is at least 0.99.
+    - The synthetic keys give almost no wrong values, so the fit also sees two counterfactual wrong answers for every right money, date, id and phone value: the nearest other printed value of the same kind (grounding still verifies it) and a one-digit misread (it does not).
+    - Free text counts as right when it starts with its key (the adjuster report's "Pipe burst (confirmed) - …" for "Pipe burst"); the eval's own metric is unchanged.
+    - **The veto** (`1923e44`): a value that fails its own sum or format check, or that a verified value in another document of the claim contradicts, is never Verified, whatever its score; the threshold is picked under the same rule.
+    - **The fit** (`8fb9c84`, 19 Nov, on the 14 Nov records: 66 synthetic documents, 402 real values and 525 counterfactual ones; `data/eval/calib_calib_fit.json`):
+
+      | Held out | Veto (committed) | 14 Nov fit, before the veto | Grounding rule |
+      |---|---|---|---|
+      | Threshold | **0.840** | 0.942 | — |
+      | Real values Verified | **372 of 402** | 344 of 402 | 390 of 402 |
+      | Coverage | 0.9254 | 0.8557 | **0.9701** |
+      | Precision (Wilson low) | **0.9973** (0.9849) | 0.9913 (0.9747) | 0.9846 (0.9668) |
+      | Wrong real values caught | **6 of 7** | 4 of 7 | 1 of 7 |
+      | Made-up wrong values Verified | 2 of 525 | **0 of 525** | 238 of 525 |
+      | ECE, all / real values | 0.0098 / 0.0379 | 0.0098 / 0.0379 | — |
+
+      By set (held out): short 0.987 coverage at precision 1.0, long 0.9932 at 1.0, tables 1.0 at 1.0, HARD 0.8205 at 0.9922. The one wrong real value still Verified is the phone copy of the ledger invoice's invoice number (p 0.970).
+    - **Weights must match the code** (`076493c`): the file records the veto and the signal, second-reader and label versions it was fitted under. `load_weights` ignores a file that does not match, with a logged warning, and the grounding check decides review until it is refitted.
+      - Found because `tests/test_pipeline.py::test_flow` failed with weights fitted three minutes before the veto: their threshold, 0.942, was the one the vetoed wrong values had forced up. The test's clean FNOL prints its carrier in the letterhead, with no label for the second reader, so grounding was its only support (p 0.903). It went to review, and the review gave no reason. With the weights refitted under the veto it is Verified; the test is unchanged.
+    - **Every value under the threshold says why** (`076493c`): the present doubts first, then the confirmations it lacks (its printed label, the claim's other documents, a table total), else "Only its cited line supports it (score …, Verified from …)".
+    - Each field stores `calibrated` (p, verified, threshold, failed signals, veto, the signal numbers for later refits); `AIOutput.confidence` becomes p, `needs_review` follows the calibrated verdict, and a rule conflict always goes to a person. `vision/confidence.assess` holds the re-read and the verdict; the extract job and `app.eval` both call it (`1cc7b2c`).
+  - **PaddleOCR-VL-1.6 trial (45-minute timebox): dropped.**
+    - **Setup:** the official `PaddlePaddle/PaddleOCR-VL-1.6` weights (1.92 GB safetensors; no code files downloaded), loaded with transformers 5.17's own `paddleocr_vl` classes (`AutoModelForImageTextToText`, `AutoProcessor`, `trust_remote_code=False`, offline), bf16 with SDPA attention. Ollama was unloaded first and the machine-wide GPU lock held. The prompt "Table Recognition:" ran on whole pages (150 DPI, the processor's 1,003,520-pixel cap) of the HARD set's 18 table documents, hardest first.
+    - **Result:** it loaded in 5.1 s with 1,738 MB of VRAM. The first page never finished. That page was the phone copy of invoice INV-C-2210: 1 page, 18 rows; the current path reads that whole document in 84 s, with 53 of 90 cells right. The GPU ran at 99–100% for 33 minutes while its memory grew from 2.5 GB past 3.8 GB, and then CUDA ran out of memory. No page completed.
+    - **Not settled within the timebox:** whether the answer never reached its end token or the decoding itself was this slow.
+    - **The current path on the same 18 documents** (from the calibration run): 1,721 of 2,262 cells right (0.7608), 2,106 s of extraction. The degraded scans are where table reading is weakest. The fax and phone copies of the Xactimate estimates and the ledger invoice read 0.67–0.78 of their cells, and the INV-C-2210 phone copy reads 0.59.
+- **A5, UI** (`5f67bff`):
+  - The header chip reads "GPU · 32/34 layers" while a model is loaded (from Ollama's server log: `offloaded 32/34 layers to GPU` after the load line, matched by the weights file). Under the planned step while jobs run it adds "· slower"; waiting jobs still read "Waiting for GPU memory".
+  - Every app the GPU guard closes on its own raises one toast.
+  - The jobs banner shows "about N min left" (`GET /api/claims/{id}/eta`: each queued or running step and the steps its document still goes through, at the seconds per page of the last 400 finished jobs).
+  - The review table names the failed signals as the reasons a value needs a look, with a "Closer look agrees / read: …" chip.
+  - Design sources (section 10): Carbon motion, Emil Kowalski's animation tips.
+- **GPU lock** (`app/gpu_lock.py`):
+  - `5dc7e3e`: only the claims app's own `/api/health` answer counts as the main app on :8000 (another project's mock server answered there on 14 Nov).
+  - `5ba58de`: the main app counts as busy only while it moves its queue: its `/api/health` names a running job or a lane that is not null, or one of its jobs started or finished in the last 3 minutes. On 19 Nov the app on :8000 sat idle over CLM-90008's paused queue (9 queued extract jobs and a 'running' row from 14 Nov), and every eval waited forever. A health answer that can't be read, or says nothing of running jobs, keeps the old row count. Test: `test_a_paused_main_queue_does_not_hold_measurements`.
+- **Gates** (19 Nov, Ollama 0.40.16, each eval under the GPU lock; before = `main`'s code on 14 Nov):
+
+  | Gate (plan) | Before | After | Met |
+  |---|---|---|---|
+  | 12-doc fields ≥ 0.987 | 0.987 | 0.987 | yes |
+  | 12-doc cells ≥ 0.9955 | 0.9955 | 0.9955 | yes |
+  | 12-doc classification 1.0 | 1.0 | 1.0 | yes |
+  | 12-doc extraction ≤ 274 s | 341.6 s | **193.1 s** | yes |
+  | 12-doc Verified precision ≥ 0.99 at the calibrated threshold | 0.987 (grounding rule) | 0.987 by the eval's metric, **1.0** by the calibration's label, coverage 1.0 (in-sample); held out **0.9973** at coverage 0.9254 | by the label and held out; not by the eval's metric (one free-text value, see follow-ups) |
+  | Long set 27/27 parts | 27/27 (26 exact) | 27/27 (26 exact) | yes |
+  | Long set fields ≥ 0.9795 | 0.9795 | 0.9795 | yes |
+  | Long set cells ≥ 0.99 (0.9664 in the plan) | 0.9935 | 0.9935 | yes |
+  | Table fixtures: cells ≥ 0.99, no model calls for rows on digital pages | no table set on `main` | 1.0; 118 rows by rules, 0 by the model, 0 table calls | yes |
+  | Every eval call at ≥ 32/34 layers | not recorded | 61 of 61 (12-doc 26, tables 8, long 27) | yes |
+  | Epic closed and audited, other apps only with a click | — | not run on 19 Nov (unit tests with fakes only) | not checked |
+
+  Not gated, same runs: 12-doc classification 134.0 s → **49.7 s**, cut-off calls 1 → **0**, seconds per page 20.1 → **11.4**, tokens in 21,531 → **14,977**; long-set extraction 969.4 s → **457.7 s**, cut-off calls **0**, rows by rules 141 vs the model 96; table set extraction 66.6 s for 7 pages. Before = `main`'s code on 14 Nov (12-doc `data/eval/A_before_v16.json`; long set from Session B's run that day). After = `data/eval/A_after_short.json`, `A_after_tables.json`, `A_after_long.json`, at `1cc7b2c`.
+  Tests (19 Nov, at `1cc7b2c`): 151 passed, 2 skipped; `ruff check --select F,E9` clean on `app tests scripts seed`; `tsc --noEmit` clean. The trial merge with Session B (`claude/ab-trial`): 182 passed, 2 skipped, ruff clean, UI build clean.
+
+- **CLM-90009 replay:** not run on this branch; it runs on the trial merge of Sessions A and B (`claude/ab-trial`), where the photos and FNOL work joins this. The replay script's changes are here (`7494d3b`: read a backup read-only, upload only people's files, the counts; `40672a7`: the replay server's test password from `DEMO_PASSWORD`).
+- **How to refit the confidence model** (from `backend/`):
+  - `python -m app.eval.calibrate collect --sets short,tables,long,hard --tag calib --fresh` (GPU, about 2 h)
+  - `python -m app.eval.calibrate reread --tag calib` (GPU)
+  - `python -m app.eval.calibrate fit --tag calib --write` (CPU, about 3 min; writes `app/vision/confidence_v1.json`)
+  - Refit whenever `VETO`, the signals or the second reader's labels change: until then the app ignores the old file.
+- **Settings:** `REREAD=off` turns the targeted re-reads off. Without a matching `confidence_v1.json`, the grounding check decides review as before, and only the re-read runs.
+- **Not done here:** the graph was not refreshed.
+- **Follow-ups:**
+  - **Values printed without a label** (a carrier in a letterhead, a vendor at the head of an invoice or estimate) have grounding as their only support, p 0.903 on a clean page against the 0.840 threshold. A refit that raises the threshold past it sends them back to review, and `test_flow` will fail again. On scans they are already under it: 9 of the 24 right values the held-out fit sends to review are vendors on scanned or photographed copies, and a tenth sits at the threshold. A letterhead reading in the second reader would confirm them; text values first need counterfactuals of their own, so that its false agreements can be measured.
+  - **The 12-document precision gate** turns on one free-text value: by the eval's metric the adjuster report's cause of loss ("Pipe burst (confirmed) - failed copper supply line fitting in utility room", key "Pipe burst") is wrong, which also holds fields at 0.987. Either the answer key takes the printed text, or the gate counts it as the calibration does.
+  - **Degraded scans** stay the weak spot: 0.7608 of cells on the HARD set's 18 table copies (calibration run), and held-out coverage 0.8205 there. `app.eval` has no HARD set; `calibrate collect --sets hard` reads it.
+  - **The `calibrated` block of `app.eval` is in-sample** (the weights saw these documents). A held-out check on fresh extractions needs new fixtures.
+  - **The main database** still holds CLM-90008's 9 queued extract jobs and a 'running' row from 14 Nov 05:40 UTC; the app on :8000 leaves them alone. Resuming or clearing them is the user's call.
