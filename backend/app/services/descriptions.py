@@ -702,6 +702,8 @@ def _results_for(m: Mention, results: list[dict]) -> list[dict]:
         s = r.get("source") or {}
         if s.get("document_id") != m.document_id or s.get("page") != m.page:
             continue
+        if (m.kind == "damage_item" or s.get("kind") == "damage_item") and s.get("output_id") != m.output_id:
+            continue  # an inventory row's claims are that row's alone: its refs often carry no line ids
         if m.lines and s.get("lines") and not set(m.lines) & set(s.get("lines")):
             continue
         if r.get("component") and m.component and r["component"] != m.component:
@@ -717,11 +719,22 @@ def _label(m: Mention) -> dict:
             "side": m.side}
 
 
+def damage_words(damage: tuple[str, ...]) -> list[str]:
+    """What a statement's damage word says, for people: the first reading of its word family ("stains" are staining,
+    though a photo check also accepts soot staining for them), and "water damage" for the whole water family. The
+    comparisons keep every type of the family (Mention.damage)."""
+    if not damage:
+        return []
+    if tuple(damage) == pc.WATER:
+        return ["water damage"]
+    return [pc.DAMAGE_LABEL.get(damage[0], damage[0])]
+
+
 def statement_view(m: Mention, names: dict[str, str], results: list[dict]) -> dict:
     return {"document_id": m.document_id, "document": names.get(m.document_id or "", m.document_id),
             "doc_type": m.doc_type, "doc_type_label": DOC_LABELS.get(m.doc_type or "", m.doc_type), "kind": m.kind,
             "says": m.text, "label": m.label, "present": m.present,
-            "damage": [pc.DAMAGE_LABEL.get(d, d) for d in m.damage],
+            "damage": damage_words(m.damage),
             "extent": _ext_text(m.extent) if m.extent else None,
             "severity": pc.SEVERITY_TEXT.get(m.severity) if m.severity is not None else None,
             "quantity": f"{_num(m.quantity[0])} {m.quantity[1]}" if m.quantity else None, "action": m.action,

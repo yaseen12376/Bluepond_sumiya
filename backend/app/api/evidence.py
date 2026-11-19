@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.common import get_claim, j
+from app.config import settings
 from app.db import get_db
 from app.models import AIOutput, Document, Job, User
 from app.services import audit
@@ -97,7 +98,12 @@ def photo_evidence(claim_id: str, db: Session = Depends(get_db), user: User = De
                                p["filename"]))
     return j({"photos": photos, "totals": totals, "refs": {"unlinked": ix.stats["refs_unlinked"],
                                                            "ambiguous": ix.stats["refs_ambiguous"]},
-              "texts": ix.stats["texts"], "version": ev.VERSION})
+              "texts": ix.stats["texts"], "version": ev.VERSION,
+              "mode": "v4" if settings.photo_check == "v4" else "v3"})
+
+
+OFF = ("Claim-by-claim photo checks are not switched on (PHOTO_CHECK is v3): a photo job would only repeat its "
+       "photo-v3 analysis.")
 
 
 def _queue(db: Session, d: Document, user: User, why: str, priority: int) -> Job:
@@ -112,6 +118,8 @@ def _queue(db: Session, d: Document, user: User, why: str, priority: int) -> Job
 @router.post("/documents/{document_id}/photo-check")
 def check_photo(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """A full check for a photo someone opened (the quick tag, or new text since its check)."""
+    if settings.photo_check != "v4":
+        raise HTTPException(409, OFF)
     d = db.get(Document, document_id)
     if d is None or d.kind != "image":
         raise HTTPException(404, "Photo not found")
@@ -133,6 +141,8 @@ def damage_descriptions(claim_id: str, db: Session = Depends(get_db), user: User
 @router.post("/claims/{claim_id}/photo-check-all")
 def check_all(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Check in full every photo that so far has only its quick tag (or an older photo-v3 analysis)."""
+    if settings.photo_check != "v4":
+        raise HTTPException(409, OFF)
     get_claim(db, claim_id)
     n = 0
     for g in ev.index(db, claim_id).groups:

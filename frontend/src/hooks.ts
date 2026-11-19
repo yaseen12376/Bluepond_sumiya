@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
-import type { DocT, FindingT, PhotoT } from "./types";
+import type { DescriptionsT, DocT, FindingT, PhotoEvidenceViewT, PhotoT } from "./types";
 import { errText, toast } from "./components/ui";
 
 export function useDocs(claimId: string) {
@@ -108,5 +108,22 @@ export function useDecision(claimId: string) {
       toast(v.decision === "clear" ? "Decision withdrawn. The earlier one stays in the audit trail." : "Decision recorded in the audit trail");
     },
     onError: (e) => toast(errText(e), "error"),
+  });
+}
+
+/** Each photo with the texts that describe it and the verdict on each claim (photo-v4). Polls while a check runs. */
+export function usePhotoEvidence(claimId: string) {
+  return useQuery({
+    queryKey: ["claim", claimId, "photo-evidence"],
+    queryFn: () => api.get<PhotoEvidenceViewT>(`/api/claims/${claimId}/photo-evidence`),
+    refetchInterval: (q) => (q.state.data?.photos.some((p) => p.job) ? 4000 : false),
+  });
+}
+
+/** What each document says about each area and part, compared by rules (desc-v1). */
+export function useDescriptions(claimId: string) {
+  return useQuery({
+    queryKey: ["claim", claimId, "descriptions"],
+    queryFn: () => api.get<DescriptionsT>(`/api/claims/${claimId}/descriptions`),
   });
 }

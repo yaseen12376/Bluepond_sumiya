@@ -966,3 +966,98 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
 - **Branches:**
   - The three files are identical on `vercl_demo`, which the :8000 server runs, so the fix applies there unchanged.
   - :8000 serves `backend/static`, so it shows the fix only after `npm run build` in that checkout. A browser reload is enough; no server restart is needed.
+
+**24. 19 Nov: photos as evidence, damage descriptions, public unit prices, and the runner's RAM** (worktree `evidence-c`, branch `claude/evidence-c`, started from `main` at `f983eab`; plan `temporal-gathering-peach`, picked up from another account's session when it hit its limit).
+
+- **Commits on the branch** (none merged, none pushed):
+  - `177ae6b`: photos on scanned sheets (3a), claim-by-claim photo checks, photo-v4 (3b, 3c), damage descriptions across documents (3d).
+  - `ad05cfd`: backfill for files read before photos were looked for (3f; `scripts/backfill_photos.py`).
+  - `72c910d`: public unit prices (step 4).
+  - `the commit after `72c910d`, which also adds this entry`: the evidence screens (3e) and the fixes found while checking them.
+- **Runner RAM (step 1a):** Ollama's runner kept up to 8 GB of old prompts in RAM. The user environment now has `LLAMA_ARG_CACHE_RAM=1024` and `LLAMA_ARG_CTX_CHECKPOINTS=8`, set once with one Ollama restart. Same 4B model, same calls:
+
+  | Measure | 8 GB cache (before) | 1 GB cache (after) |
+  |---|---|---|
+  | Runner memory, private peak | 11,553 MB | **6,721 MB** |
+  | Runner memory in RAM, peak | 6,809 MB | **3,022 MB** |
+  | Free RAM, lowest | 415 MB | **5,666 MB** |
+  | Page file, peak | 2,378 MB | **1,559 MB** |
+  | Seconds per call, first → last | 18.0 → 19.4 | **17.7 → 17.7** |
+  | Output tokens/s, first → last | 41.7 → 36.0 | **42.3 → 42.4** |
+
+- **LFM3 1.7B for the text calls (step 2): rejected.** Short set, the same 17 pages, Ollama at 127.0.0.1:
+
+  | Measure | qwen3.5 (baseline) | LFM3 1.7B |
+  |---|---|---|
+  | Field accuracy | **0.987** | 0.935 |
+  | Cell accuracy | **0.9955** | 0.9865 |
+  | Verified precision | **0.987** | 0.923 |
+  | Cut-off calls | **0** | 2 |
+  | Seconds per page | 18.8 | **13.6** |
+
+  - It is faster but less accurate; for example, it copied a whole paragraph into cause_of_loss.
+  - It was removed with `ollama rm lfm3:1.7b-q4_K_M`.
+  - UI builds ran during part of this baseline. The earlier run with the same settings (`C_short_L34`) took 16.6 s per page.
+- **llama-server A/B (step 1): not finished when this entry was written.**
+  - The batch (`scripts/batch_evidence_gpu.sh`, log `data/probe/batch4.log`) was running `D_llamacpp_nospec` from 12:37, then `D_llamacpp_spec`. Results land in `data/eval/D_llamacpp_*.json`.
+  - Adopt it only if it is at least 20% faster than 16.6 s per page, at the same accuracy, and only with the user's OK.
+  - The full test suite ran during `D_llamacpp_nospec`, so re-run that eval if its result is near the threshold.
+- **Photo-v4 gate (3c), not passed, so `PHOTO_CHECK` stays `v3`** (151 claims about 8 openly licensed photos, `qwen3-vl:4b-instruct`):
+
+  | Gate | Needed | photo-v4 |
+  |---|---|---|
+  | False claims accepted | ≤10% | **6.0%** (passes) |
+  | True claims confirmed | ≥90% | 56.7% (31% "can't tell") |
+  | Seconds per photo | ≤10 | 29.1 (20.2 of them the blind description) |
+
+  - On the 12 true and 3 false captions, photo-v3 still does better: 11/12 true confirmed and 3/3 false flagged, against photo-v4's 8/12 and 1/3. Neither accepted a false caption.
+  - **What `v3` means for the new screens:**
+    - `GET /api/claims/{id}/photo-evidence` now returns `mode`.
+    - The viewer offers "Check against its texts" only when `mode` is `v4`. Under `v3` it says that claim-by-claim checks are not switched on yet.
+    - `POST /api/documents/{id}/photo-check` and `/claims/{id}/photo-check-all` answer 409 under `v3`, since they would only repeat photo-v3.
+    - The texts that cite each photo, its copies and the Descriptions page still work under `v3`; they are rules only.
+- **The evidence screens (3e):**
+  - **Photo viewer, "Text says · Photo shows":**
+    - Each claim shows its quote and source button, what the photo shows, and a verdict chip.
+    - Hovering or focusing a claim lights its box on the photo: the rest dims, and the box gets a dashed outline.
+    - Copies in other documents are listed with an Open link.
+  - **Descriptions tab** (`pages/claim/Descriptions.tsx`):
+    - One card per area and part, with the columns Document · Says · Extent · Severity · Quantity · Photo · Result.
+    - A sentence the rules split per damage word is one row. Cells in a difference are marked amber.
+    - Photo verdicts are labelled by what they are about (Part, Damage, Extent, Severity, Count), doubtful ones first.
+    - The differences are listed under the table, with identical ones merged.
+    - Below 640 px each row is a stacked block.
+  - **Evidence drawer:** a photo reference shows the cited region cropped and enlarged, with its box and a mini-map, above the whole photo.
+  - **Shared `Tabs`:** a strip wider than its box scrolls the active tab into view. With four claim tabs, Descriptions was half off-screen at 375 px.
+  - **Not given a count:** the Descriptions tab. The rules take 1.85 s on CLM-90008 (0.09 s on the demo), too slow for every claim page.
+- **Fixed while checking:**
+  - **Damage words in Descriptions:** a statement showed every damage type its word can mean for a photo check, so "water staining" also read "soot". It now shows the word's first reading, and "water damage" for the whole water family (`descriptions.damage_words`). The comparisons still use every type.
+  - **Inventory rows and photo claims:** an inventory row picked up the photo claims of every row on its page that named the same part, because its refs carry no line ids. On the demo it had 17 instead of its own 5. A row now takes only claims whose source is that row (`_results_for`).
+- **How the screens were checked:**
+  - **The sandbox:** a copy of the app's database with only the synthetic claims (the demo claim and the six portfolio records) and their files. A scan of every text column for any other claim id found none.
+  - **Its photos:** in the copy only, the demo's six uploaded photos were numbered after the photo log in the demo adjuster report (P-01 to P-08), so its captions and inventory rows describe them.
+  - **Its checks:** a stand-in model (no GPU) gave the photo-v4 checks: 6 photos, 84 claims.
+  - **How it was served:** the worktree's code with jobs off, through a temporary `.claude/launch.json` entry in the main checkout, which was removed afterwards. Scripts: `uisandbox_prep.py` and `uisandbox_serve.py` in the session scratchpad.
+  - **Results:**
+    - At 1440 and 375 px no page scrolls sideways.
+    - A fresh tab logged no console message across Descriptions, Photos and Estimate.
+    - The global reduced-motion rule (index.css) covers every new animation and transition: they are plain CSS.
+    - The pane cannot emulate reduced motion, so this was checked in the built stylesheet.
+  - **Not seen on screen:** the "Also printed in" list, since the demo has no photo printed in a PDF. The API test covers its data.
+- **Public unit prices (step 4):**
+  - The made-up demo list prices lines only on the demo claims (`DEMO_CLAIMS`, default CLM-78452).
+  - On any other claim, a line with no applicable public record reads "No public record" and is never flagged.
+  - There are 4 sources, 31 records and 5 items: air movers, dehumidifiers, air scrubbers, dumpsters and antimicrobial. Records cover IA, ME, MS and SC.
+  - The loss state is read from the claim, else the FNOL, else the adjuster report.
+  - **CLM-90008 (counts only):**
+    - 314 priced lines; 55 have context records only, 0 an applicable record, 259 none.
+    - 0 lines are checked against made-up prices. On `main` it was 28, or 54 with the day-rate reading.
+    - The one open price finding from made-up prices closes when its rules re-run.
+- **Gates:** 165 passed, 37 warnings. ruff is clean, and `npx tsc --noEmit` is clean. The code graph is **not** updated yet: run `.claude/graphify_code_update.py` from the worktree root (the command is in its docstring).
+- **Waiting on the user:**
+  - Merging A, then B, then this branch into `main`, each with an OK.
+  - Restarting :8000 on the merged code.
+  - `RUN_JOBS=on` at :8000.
+  - The backfill and checks on CLM-90008.
+  - Adopting llama-server.
+- **Follow-up, not changed here:** CLM-90008 has 270 open duplicate findings and 211 out-of-scope ones. On a 319-line Xactimate estimate these look like per-room repeats rather than real duplicates. The duplicate and scope rules need a look at room grouping.

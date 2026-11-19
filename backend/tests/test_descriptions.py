@@ -62,6 +62,28 @@ def test_context_carries_the_area_and_the_part_to_the_next_sentence_of_its_parag
     assert m.area is None and m.component is None  # a new paragraph: nothing carries over
 
 
+def test_a_statement_shows_the_first_reading_of_its_damage_word():
+    from app.vision import photo_claims as pc
+
+    assert ds.damage_words(("water_staining", "soot_smoke_staining")) == ["staining"]  # not "soot" for a water stain
+    assert ds.damage_words(("wet_saturated_material", "standing_water")) == ["wetness"]
+    assert ds.damage_words(pc.WATER) == ["water damage"]
+    assert ds.damage_words(()) == []
+
+
+def test_an_inventory_row_shows_only_its_own_photo_claims():
+    row = ds.Mention(kind="damage_item", document_id="D", doc_type="adjuster_report", text="DMG-02 Ceiling tiles", page=1,
+                     component="ceiling", output_id="R2", label="DMG-02")
+    sentence = ds.Mention(kind="report", document_id="D", doc_type="adjuster_report", text="The stockroom ceiling is stained.",
+                          page=1, lines=["p1:L9"], component="ceiling")
+    claim = {"photo": "P", "attribute": "severity", "asserted": "2", "component": "ceiling", "verdict": "supported"}
+    res = [{**claim, "id": "A", "source": {"kind": "damage_item", "document_id": "D", "page": 1, "output_id": "R2"}},
+           {**claim, "id": "B", "source": {"kind": "damage_item", "document_id": "D", "page": 1, "output_id": "R8"}},
+           {**claim, "id": "C", "source": {"kind": "report", "document_id": "D", "page": 1, "lines": ["p1:L9"]}}]
+    assert [r["output_id"] for r in ds._results_for(row, res)] == ["A"]  # not row R8's claims, not the sentence's
+    assert [r["output_id"] for r in ds._results_for(sentence, res)] == ["C"]
+
+
 def test_absence_conflicts_only_with_the_same_damage_and_drying_is_no_conflict():
     def diffs(*texts):
         ms = [m for i, t in enumerate(texts) for m in _ms(t, f"D{i}")]

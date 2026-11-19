@@ -1251,3 +1251,133 @@ export interface ReportsT {
   events: number;
   can_export: boolean;
 }
+
+/* ---------- photo evidence (photo-v4) and damage descriptions across documents (desc-v1) ---------- */
+
+export type PhotoVerdict = "supported" | "partly_supported" | "not_supported" | "cannot_tell";
+
+/** Where a text that describes a photo was read: its document, page and lines. */
+export interface TextSourceT {
+  kind?: string;
+  document_id?: string;
+  document_name?: string | null;
+  page?: number;
+  lines?: string[];
+  bbox?: number[];
+  output_id?: string;
+  label?: string;
+  text?: string;
+}
+
+/** One thing a text says about a photo, and what the photo shows (described blind, then asked neutral questions). */
+export interface PhotoClaimT {
+  output_id: string;
+  attribute: string | null;
+  asserted: string | number | null;
+  asserted_text: string;
+  component: string | null;
+  component_label: string | null;
+  quote: string | null;
+  source: TextSourceT;
+  verdict: PhotoVerdict | null;
+  observed: string | null;
+  why: string | null;
+  /** Normalized [x0, y0, x1, y1] on the photo, when the answer gave one. */
+  box: number[] | null;
+  needs_review: boolean;
+  review_status: string;
+  refs: Ref[];
+}
+
+/** Where a photo printed in a file sits: the file, page and box. */
+export interface PhotoPlaceT {
+  document_id: string | null;
+  filename: string | null;
+  page: number | null;
+  bbox: number[] | null;
+  k: number | null;
+  caption: string;
+}
+
+export interface PhotoEvidenceT {
+  document_id: string;
+  filename: string;
+  numbers: string[];
+  where: PhotoPlaceT | null;
+  copies: { document_id: string; filename: string; how: "same" | "crop"; where: PhotoPlaceT | null }[];
+  /** full: described and every claim checked; tag: a quick tag until opened; v3: an older caption check. */
+  check: "full" | "tag" | "v3" | null;
+  subject: string | null;
+  summary: string | null;
+  texts: TextSourceT[];
+  claims: PhotoClaimT[];
+  counts: Record<PhotoVerdict, number>;
+  /** The texts changed since the full check. */
+  stale: boolean;
+  job?: "queued" | "running" | null;
+}
+
+export interface PhotoEvidenceViewT {
+  /** Which photo check this server runs: "v4" checks each claim of a photo's texts; "v3" only its caption. */
+  mode: "v3" | "v4";
+  photos: PhotoEvidenceT[];
+  totals: { photos: number; distinct: number; checked: number; tagged: number; not_checked: number; claims: number } & Record<PhotoVerdict, number>;
+  refs: { unlinked: number; ambiguous: number };
+  texts: number;
+  version: string;
+}
+
+export interface DescStatementT {
+  document_id: string | null;
+  document: string | null;
+  doc_type: string | null;
+  doc_type_label: string | null;
+  kind: string;
+  says: string;
+  label: string | null;
+  present: boolean | null;
+  damage: string[];
+  extent: string | null;
+  severity: string | null;
+  quantity: string | null;
+  action: string | null;
+  photos: string[];
+  photo_results: { photo: string; output_id: string; attribute: string | null; says: string; verdict: PhotoVerdict | null; observed: string | null }[];
+  refs: Ref[];
+  where_area: string | null;
+  where_component: string | null;
+  where_side: string | null;
+}
+
+export interface DescDifferenceT {
+  kind: "extent" | "severity" | "quantity" | "presence" | "damage" | "action" | "photo";
+  /** Indexes into the card's statements (not for a photo row). */
+  a?: number;
+  b?: number;
+  a_says: string;
+  b_says: string;
+  steps?: number;
+  gap_pct?: number;
+  photo?: string;
+  output_id?: string;
+  verdict?: PhotoVerdict | null;
+}
+
+export interface DescCardT {
+  key: string;
+  title: string;
+  area: string | null;
+  component: string | null;
+  side: string | null;
+  photo: string | null;
+  documents: number;
+  statements: DescStatementT[];
+  differences: DescDifferenceT[];
+  result: "differs" | "consistent";
+}
+
+export interface DescriptionsT {
+  version: string;
+  cards: DescCardT[];
+  stats: { mentions: number; mentions_by_kind: Record<string, number>; cards: number; differing: number; differences: Record<string, number>; no_area: number; photos: number; seconds: number };
+}

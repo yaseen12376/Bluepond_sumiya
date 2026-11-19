@@ -180,7 +180,9 @@ def test_new_text_queues_a_recheck_that_reuses_the_description(claim, fake_model
         db.commit()
 
 
-def test_the_api_lists_photo_evidence_and_queues_checks(client, claim, fake_model):  # noqa: F811
+def test_the_api_lists_photo_evidence_and_queues_checks(client, claim, fake_model, monkeypatch):  # noqa: F811
+    from app.config import settings
+
     cid, ids = claim
     with SessionLocal() as db:
         if ev.latest(db, ids["f3"]) is None:
@@ -194,6 +196,12 @@ def test_the_api_lists_photo_evidence_and_queues_checks(client, claim, fake_mode
     assert ext["asserted_text"] == "all of it" and ext["verdict"] == "not_supported"
     assert ext["source"]["document_name"] == "adjuster.pdf"
     assert r["photos"][0]["document_id"] == ids["f3"]  # photos the text does not match come first
+    monkeypatch.setattr(settings, "photo_check", "v3")  # photo-v4 off: a check would only repeat photo-v3
+    assert client.get(f"/api/claims/{cid}/photo-evidence").json()["mode"] == "v3"
+    assert client.post(f"/api/documents/{ids['u4']}/photo-check").status_code == 409
+    assert client.post(f"/api/claims/{cid}/photo-check-all").status_code == 409
+    monkeypatch.setattr(settings, "photo_check", "v4")
+    assert client.get(f"/api/claims/{cid}/photo-evidence").json()["mode"] == "v4"
     q = client.post(f"/api/documents/{ids['u4']}/photo-check").json()
     with SessionLocal() as db:
         jb = db.get(Job, q["job_id"])

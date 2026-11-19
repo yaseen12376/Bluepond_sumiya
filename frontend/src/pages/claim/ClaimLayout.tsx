@@ -41,7 +41,7 @@ export function useClaim(): ClaimDetail {
   return useOutletContext<ClaimCtx>().claim;
 }
 
-type TabKey = "overview" | "documents" | "photos" | "stage";
+type TabKey = "overview" | "documents" | "photos" | "descriptions" | "stage";
 
 function Meta({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -190,9 +190,13 @@ export default function ClaimLayout() {
   const c = claim.data;
   const base = `/claims/${c.id}`;
   const rest = decodeURIComponent(loc.pathname).slice(base.length).replace(/^\/+|\/+$/g, "");
-  const tab: TabKey = !rest ? "overview" : rest.startsWith("documents") ? "documents" : rest.startsWith("photos") ? "photos" : "stage";
+  const tab: TabKey = !rest ? "overview" : rest.startsWith("documents") ? "documents" : rest.startsWith("photos")
+          ? "photos"
+          : rest.startsWith("descriptions")
+            ? "descriptions"
+            : "stage";
   const stageKey = tab === "stage" ? Object.keys(STAGE_ROUTES).find((k) => STAGE_ROUTES[k] === rest) : undefined;
-  const crumb = tab === "documents" ? "Documents" : tab === "photos" ? "Photos" : stageKey ? STAGE_LABEL[stageKey] : null;
+  const crumb = tab === "documents" ? "Documents" : tab === "photos" ? "Photos" : tab === "descriptions" ? "Descriptions" : stageKey ? STAGE_LABEL[stageKey] : null;
   const photoCount = (docs.data ?? []).filter((d) => d.doc_type === "photo").length;
   const openInsights = insights.data?.length ?? 0;
   const canUpload = can("document.upload") && !c.locked;
@@ -299,6 +303,7 @@ export default function ClaimLayout() {
             { key: "overview", label: "Overview" },
             { key: "documents", label: "Documents", count: docs.data?.length ?? c.documents },
             { key: "photos", label: "Photos", count: photoCount },
+            { key: "descriptions", label: "Descriptions" },
           ]}
         />
 
