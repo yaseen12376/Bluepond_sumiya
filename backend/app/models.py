@@ -298,3 +298,44 @@ class Approval(Base):
     decided_at: Mapped[datetime | None] = mapped_column(DateTime)
     amount: Mapped[Decimal | None] = mapped_column(Money)  # amount approved at this level
     authority_rule: Mapped[str | None] = mapped_column(String(240))  # routing / authority rule applied
+
+
+# ---------------------------------------------------------------- matching by meaning (B4, 14 Nov 2026)
+from sqlalchemy import LargeBinary  # noqa: E402  (appended with the table below)
+
+
+class Embedding(Base):
+    """A text's vector for matching by meaning (services/rules/semantic.py), one per (model, text). Only a hash of the
+    text is kept, never the text itself. The rule run fills it; the screens read it, so they give the rule run's answer
+    without calling a model."""
+    __tablename__ = "embeddings"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)  # sha1 of the model name and the cleaned text
+    model: Mapped[str] = mapped_column(String(60))
+    dim: Mapped[int] = mapped_column(Integer)
+    vector: Mapped[bytes] = mapped_column(LargeBinary)  # float32, unit length
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class CallCheckpoint(Base):
+    """A model answer a running job got, stored the moment it arrived (app/checkpoints.py), so a job cut short by a
+    server restart, or retried after an error, resumes at the call it had reached. Deleted when the job ends."""
+    __tablename__ = "call_checkpoints"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[int] = mapped_column(Integer, index=True)
+    key: Mapped[str] = mapped_column(String(64))  # sha256 of the request: model, prompts, schema, images, budget
+    task: Mapped[str | None] = mapped_column(String(30))
+    data: Mapped[dict | None] = mapped_column(JSON)
+    meta: Mapped[dict | None] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class JobLease(Base):
+    """The server process running a running job, with its heartbeat (services/jobs.py). A server re-queues only
+    running jobs that no live server holds: its own from before a restart, or a dead server's."""
+    __tablename__ = "job_leases"
+    job_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    owner: Mapped[str] = mapped_column(String(40))  # the job runner's instance id, one per server process
+    pid: Mapped[int | None] = mapped_column(Integer)
+    pid_started: Mapped[float | None] = mapped_column(Float)  # with the pid: a reused pid is not the same process
+    claimed_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+    heartbeat_at: Mapped[datetime] = mapped_column(DateTime, default=now)

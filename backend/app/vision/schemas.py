@@ -8,6 +8,25 @@ DOC_LABELS = {"fnol": "FNOL (first notice of loss)", "policy": "Insurance policy
               "estimate": "Repair estimate", "invoice": "Invoice", "photo": "Damage photograph",
               "engineering_report": "Engineering report", "correspondence": "Correspondence / payment record",
               "other": "Other document"}
+# What each class means, for the classifier's prompt (classify-v4). DOC_LABELS stay the short names the app shows.
+DOC_DESCRIPTIONS = {
+    "fnol": "FNOL (first notice of loss): the first report of the loss to the insurer - a property loss notice form "
+            "(such as ACORD 1), a carrier's or TPA's first-notice / new-claim report, or an email or letter that reports "
+            "a new loss",
+    "policy": "Insurance policy: declarations, coverage forms, endorsements and schedules of the policy",
+    "adjuster_report": "Adjuster report: an adjuster's field inspection, status or final report (damage inventory, "
+                       "reserves, cause and scope notes), with its photo log",
+    "estimate": "Repair estimate: a contractor's or estimator's priced scope of repairs, with line items, RCV/ACV and "
+                "depreciation (the estimate itself, not a letter that encloses or mentions one)",
+    "invoice": "Invoice: a vendor's or contractor's bill for work done or goods supplied, with an amount due (the bill "
+               "itself, not a letter about one)",
+    "photo": "Damage photograph: a photo of the property or of the damage (not a photo of a document)",
+    "engineering_report": "Engineering report: an engineer's or expert's report on cause, structure or building systems",
+    "correspondence": "Correspondence / payment record: letters and emails that do not report the loss for the first "
+                      "time (acknowledgements, requests, status updates, cover letters that enclose or mention an "
+                      "estimate, invoice or report), payment advices and remittances",
+    "other": "Other document: anything not listed above",
+}
 # Types found by rules, not offered to the classifier model (its prompt and classes stay as measured): a statement of
 # values is recognised in a spreadsheet by its columns. A person can still set these types on any document.
 RULE_TYPES = {"sov": "Statement of values (SOV)"}
@@ -103,12 +122,15 @@ FIELDS: dict[str, list[tuple[str, str]]] = {
 
 TABLES: dict[str, tuple[str, str, list[tuple[str, str]]]] = {
     "estimate": ("line_items", "every priced line item row of the estimate table, in order",
-                 [("code", "line code, e.g. A1"), ("description", "description"), ("qty", "quantity"), ("unit", "unit"),
-                  ("unit_price", "unit price"), ("total", "line total (RCV)"), ("dep_pct", "depreciation percent, if printed"),
+                 [("code", "line code, e.g. A1"), ("room", "room or section heading the row is listed under, if any"),
+                  ("description", "description"), ("qty", "quantity"), ("unit", "unit"),
+                  ("unit_price", "unit price"), ("tax", "sales tax of the line, if printed"),
+                  ("op", "overhead and profit (O&P) of the line, if printed"), ("total", "line total (RCV)"),
+                  ("dep_pct", "depreciation percent, if printed"),
                   ("depreciation", "line depreciation amount, if printed"), ("acv", "line actual cash value (ACV), if printed")]),
     "invoice": ("line_items", "every charge row of the invoice table, in order",
-                [("description", "description"), ("qty", "quantity"), ("unit", "unit"), ("unit_price", "unit price"),
-                 ("total", "line amount")]),
+                [("room", "section heading the row is listed under, if any"), ("description", "description"),
+                 ("qty", "quantity"), ("unit", "unit"), ("unit_price", "unit price"), ("total", "line amount")]),
     "adjuster_report": ("damage_items", "every row of the damage inventory table",
                         [("id", "damage id, e.g. DMG-01"), ("component", "damaged component"), ("location", "location / room"),
                          ("damage_type", "damage observed, as written"), ("severity", "severity as written"),

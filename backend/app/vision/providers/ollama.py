@@ -10,17 +10,35 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import re
 import subprocess
 import threading
 import time
+from pathlib import Path
 
 import httpx
 
-from app import gpu_lock
+from app import checkpoints, gpu_lock
 from app.config import settings
 
 GPU_LOCK = threading.Lock()  # one call at a time in this process; app/gpu_lock.py coordinates across processes
 _UNSET = object()  # no placement known for a model (`_placed`), unlike None: loaded at Ollama's own placement
+# Ollama's server log: "loading model via llama-server" model=<weights>, then "offloaded 32/34 layers to GPU"
+_LOADING = re.compile(rb'loading model via llama-server" model=(\S+)')
+_OFFLOAD = re.compile(rb"offloaded (\d+)/(\d+) layers to GPU")
+LOG_TAIL = 4 << 20
+
+
+def ollama_log() -> Path | None:
+    """Ollama's server log: OLLAMA_LOG, else where Ollama writes it on Windows (%LOCALAPPDATA%/Ollama) or elsewhere
+    (~/.ollama/logs)."""
+    env = os.environ.get("OLLAMA_LOG", "").strip()
+    cands = [Path(env)] if env else []
+    if os.environ.get("LOCALAPPDATA"):
+        cands.append(Path(os.environ["LOCALAPPDATA"]) / "Ollama" / "server.log")
+    cands.append(Path.home() / ".ollama" / "logs" / "server.log")
+    return next((c for c in cands if c.is_file()), None)
 
 
 class ProviderError(RuntimeError):
@@ -40,7 +58,8 @@ def call_stats(j: dict, wall_s: float) -> dict:
 
 # the per-call numbers worth keeping on a job or an eval entry (the options dict and model names stay in the AI output meta)
 CALL_KEYS = ("pages", "images", "prompt_tokens", "output_tokens", "latency_s", "load_s", "prompt_eval_s", "gen_s", "tok_s",
-             "done_reason", "num_ctx", "num_predict", "task", "model", "error", "salvaged", "split", "fields_asked")
+             "done_reason", "num_ctx", "num_predict", "task", "model", "error", "salvaged", "split", "fields_asked",
+             "num_gpu", "gpu_share", "vram_mb", "cached", "checkpoint")
 
 
 def compact(meta: dict) -> dict:
@@ -118,6 +137,29 @@ def salvage_json(text: str) -> tuple[dict, list[str]]:
     return data, partial
 
 
+# ---------------------------------------------------------------- HTTP
+_client: httpx.Client | None = None
+_client_lock = threading.Lock()
+
+
+def _http() -> httpx.Client:
+    """One keep-alive connection pool for every Ollama request. A fresh httpx.get() builds a client (and its SSL
+    context) per call: 0.26 s per request measured on 14 Nov 2026, against a few ms on a kept-alive connection."""
+    global _client
+    with _client_lock:
+        if _client is None:
+            _client = httpx.Client(timeout=60, limits=httpx.Limits(max_keepalive_connections=4, keepalive_expiry=60))
+        return _client
+
+
+def _get(url: str, **kw) -> httpx.Response:
+    return _http().get(url, **kw)
+
+
+def _post(url: str, **kw) -> httpx.Response:
+    return _http().post(url, **kw)
+
+
 # ---------------------------------------------------------------- GPU status
 _smi_cache: dict = {"at": 0.0, "value": None}
 
@@ -158,10 +200,14 @@ class OllamaProvider:
         self._caps: dict[str, list[str]] = {}
         self.fallback: dict | None = None  # the last time forced GPU layers did not fit and Ollama placed the model itself
         self._placed: dict[str, int | None] = {}  # model -> GPU layers it was last loaded with (None: Ollama's own)
+        self._blobs: dict[str, str | None] = {}  # model -> weights file name (layers())
+        self._log_pos, self._log_load = 0, None  # Ollama log: bytes scanned, weights of the load being read
+        self._log_layers: dict[str, dict] = {}  # weights file -> {"gpu", "total"} of its latest load
+        self._log_lock = threading.Lock()
 
     def health(self) -> dict:
         try:
-            r = httpx.get(f"{self.url}/api/tags", timeout=5)
+            r = _get(f"{self.url}/api/tags", timeout=5)
             r.raise_for_status()
             return {"ok": True, "models": [m["name"] for m in r.json().get("models", [])]}
         except Exception as e:  # noqa: BLE001
@@ -171,7 +217,7 @@ class OllamaProvider:
         """From /api/show, cached. Ollama answers 400 when `think` is sent to a model without the thinking capability."""
         if model not in self._caps:
             try:
-                r = httpx.post(f"{self.url}/api/show", json={"model": model}, timeout=30)
+                r = _post(f"{self.url}/api/show", json={"model": model}, timeout=30)
             except httpx.HTTPError:
                 return []
             if r.status_code != 200:
@@ -184,20 +230,22 @@ class OllamaProvider:
 
     def _loaded(self) -> list[dict]:
         try:
-            return httpx.get(f"{self.url}/api/ps", timeout=5).json().get("models", [])
+            return _get(f"{self.url}/api/ps", timeout=5).json().get("models", [])
         except (httpx.HTTPError, ValueError):
             return []
 
     def gpu_status(self) -> dict:
         """What is loaded and how much of it sits in VRAM. `degraded` means layers that should be on the GPU run on the
-        CPU (several times slower), usually because another app holds GPU memory."""
+        CPU (several times slower), usually because another app holds GPU memory. `layers`: {"gpu", "total"} of the
+        model's latest load, as Ollama's server log prints it (None when the log is not readable)."""
         models = []
         for m in self._loaded():
             size, vram = m.get("size") or 0, m.get("size_vram") or 0
             forced = m.get("name") in settings.gpu_layers
             models.append({"name": m.get("name"), "size_mb": round(size / 2**20), "vram_mb": round(vram / 2**20),
                            "on_gpu": round(vram / size, 3) if size else None, "forced_layers": forced,
-                           "expires_at": m.get("expires_at")})
+                           "expires_at": m.get("expires_at"), "layers": self.layers(m.get("name") or ""),
+                           "planned_layers": (settings.gpu_layers.get(m.get("name") or "") or [(None, 0)])[0][0]})
         recent_fallback = bool(self.fallback and time.time() - self.fallback["at"] < 1800)
         degraded = recent_fallback or any(not m["forced_layers"] and (m["on_gpu"] or 0) < 0.9 for m in models)
         hint = None
@@ -216,6 +264,72 @@ class OllamaProvider:
         free = card["total_mb"] - max(0, card["used_mb"] - ours)
         return free >= need_mb + 150, int(free)
 
+    def placement(self, model: str) -> dict:
+        """Where the model sat for the call just made: the share of it in VRAM (size_vram / size from /api/ps) and the
+        MB. qwen3.5:4b at its planned 32 layers reads 0.749 (2,660 of 3,553 MB); a model pushed partly onto the CPU by
+        other apps reads lower. Kept in every call's metadata, so a slow run can be told from a short card."""
+        for m in self._loaded():
+            if m.get("name") == model and m.get("size"):
+                vram = m.get("size_vram") or 0
+                return {"gpu_share": round(vram / m["size"], 3), "vram_mb": round(vram / 2**20)}
+        return {}
+
+    def _blob(self, model: str) -> str | None:
+        """The model's weights file name (sha256-...), from the FROM line /api/show gives; cached."""
+        if model not in self._blobs:
+            name = None
+            try:
+                r = _post(f"{self.url}/api/show", json={"model": model}, timeout=10)
+                if r.status_code == 200:
+                    mf = re.search(r"^FROM\s+(.+)$", r.json().get("modelfile") or "", re.M)
+                    if mf:
+                        name = re.split(r"[\\/]", mf.group(1).strip())[-1]
+            except (httpx.HTTPError, ValueError):
+                return None  # not cached: Ollama may be starting
+            self._blobs[model] = name if name and name.startswith("sha256") else None
+        return self._blobs[model]
+
+    def layers(self, model: str) -> dict | None:
+        """{"gpu": 32, "total": 34}: how many of the model's layers its latest load put on the GPU, as Ollama's server
+        log prints it ("offloaded 32/34 layers to GPU", after "loading model ... model=<weights>"). The total is not
+        block_count + 1 for every model (qwen3.5:4b has 32 blocks and loads as 34 layers), so it is read, not guessed.
+        The log is scanned incrementally: only what was written since the last look (at most its last 4 MB)."""
+        blob = self._blob(model) if model else None
+        if not blob:
+            return None
+        self._scan_log()
+        return self._log_layers.get(blob)
+
+    def _scan_log(self) -> None:
+        log = ollama_log()
+        if log is None:
+            return
+        with self._log_lock:
+            try:
+                size = log.stat().st_size
+                if size < self._log_pos:  # a new log (Ollama restarted): start over
+                    self._log_pos, self._log_load = 0, None
+                if size == self._log_pos:
+                    return
+                start = max(self._log_pos, size - LOG_TAIL)
+                with open(log, "rb") as fh:
+                    fh.seek(start)
+                    chunk = fh.read(size - start)
+            except OSError:
+                return
+            cut = chunk.rfind(b"\n")
+            if cut < 0:
+                return
+            chunk = chunk[:cut + 1]  # whole lines only; the rest is read next time
+            events = sorted([(m.start(), "load", m.group(1)) for m in _LOADING.finditer(chunk)]
+                            + [(m.start(), "off", m) for m in _OFFLOAD.finditer(chunk)], key=lambda e: e[0])
+            for _, what, val in events:
+                if what == "load":
+                    self._log_load = re.split(rb"[\\/]", val)[-1].decode(errors="replace")
+                elif self._log_load:
+                    self._log_layers[self._log_load] = {"gpu": int(val.group(1)), "total": int(val.group(2))}
+            self._log_pos = start + len(chunk)
+
     def _resident(self, model: str) -> bool:
         return any(m.get("name") == model for m in self._loaded())
 
@@ -224,9 +338,9 @@ class OllamaProvider:
         if not names:
             return
         for name in names:
-            httpx.post(f"{self.url}/api/generate", json={"model": name, "keep_alive": 0}, timeout=60)
+            _post(f"{self.url}/api/generate", json={"model": name, "keep_alive": 0}, timeout=60)
         for _ in range(40):  # wait until the VRAM is actually released
-            if not any(m["name"] in names for m in httpx.get(f"{self.url}/api/ps", timeout=5).json().get("models", [])):
+            if not any(m["name"] in names for m in _get(f"{self.url}/api/ps", timeout=5).json().get("models", [])):
                 break
             time.sleep(0.5)
         _settle_vram()
@@ -235,7 +349,7 @@ class OllamaProvider:
         """4 GB GPU: unload every other model so the requested one gets all of the VRAM. Returns once the memory is
         released, so the forced-layer check made next (options) sees the card as other apps leave it."""
         try:
-            loaded = [m["name"] for m in httpx.get(f"{self.url}/api/ps", timeout=5).json().get("models", [])]
+            loaded = [m["name"] for m in _get(f"{self.url}/api/ps", timeout=5).json().get("models", [])]
             self._unload([n for n in loaded if n != model])
         except httpx.HTTPError:
             return
@@ -290,7 +404,13 @@ class OllamaProvider:
                   task: str = "extract", num_predict: int | None = None, timeout: float = 1200) -> tuple[dict, dict]:
         """One structured call. Returns (data, meta). A cut-off (`done_reason == "length"`) or invalid JSON answer is
         salvaged: complete fields are kept and `meta["salvaged"]` lists the cut-off keys, so the caller can split the
-        request instead of repeating it. Raises ProviderError only when Ollama itself fails."""
+        request instead of repeating it. Raises ProviderError only when Ollama itself fails. Inside a job, the answer is
+        checkpointed (app/checkpoints.py): a restarted or retried job gets it back for the same request, at no GPU cost."""
+        ck = checkpoints.key(model=model, system=system, prompt=prompt, schema=schema, images=images, task=task,
+                             num_predict=num_predict) if checkpoints.current() is not None else None
+        hit = checkpoints.get(ck) if ck else None
+        if hit:
+            return hit[0], {**hit[1], "checkpoint": True}
         user: dict = {"role": "user", "content": prompt}
         if images:
             user["images"] = [base64.b64encode(b).decode() for b in images]
@@ -307,9 +427,10 @@ class OllamaProvider:
             if think:
                 body["think"] = False
             try:
-                r = httpx.post(f"{self.url}/api/chat", json=body, timeout=timeout)
+                r = _post(f"{self.url}/api/chat", json=body, timeout=timeout)
             except httpx.HTTPError as e:
                 raise ProviderError(f"Ollama unreachable at {self.url}: {e}") from e
+            placed = self.placement(model) if r.status_code == 200 else {}
         if r.status_code != 200:
             raise ProviderError(f"Ollama {r.status_code}: {r.text[:300]}")
         j = r.json()
@@ -317,7 +438,7 @@ class OllamaProvider:
         meta = {"provider": self.name, "model": model, "task": task, "think": body.get("think"),
                 "temperature": options["temperature"], "seed": settings.model_seed, **call_stats(j, time.time() - t0),
                 "images": len(images or []), "options": options, "num_predict": options.get("num_predict"),
-                "num_ctx": options["num_ctx"]}
+                "num_ctx": options["num_ctx"], "num_gpu": options.get("num_gpu"), **placed}
         try:
             data = json.loads(content)
             if not isinstance(data, dict):
@@ -327,13 +448,15 @@ class OllamaProvider:
             # which is not the same as answered empty; the list names keys whose value was cut off mid-way
             data, partial = salvage_json(content)
             meta["salvaged"] = partial
+        if ck:
+            checkpoints.put(ck, data, meta)
         return data, meta
 
     def embed(self, texts: list[str], model: str | None = None) -> list[list[float]]:
-        gpu_lock.wait_turn()
-        with GPU_LOCK:
-            self.ensure_only(model or settings.model_embed)
-            r = httpx.post(f"{self.url}/api/embed", json={"model": model or settings.model_embed, "input": texts, "keep_alive": "2m"}, timeout=300)
+        """Embeddings on the CPU (num_gpu 0): bge-m3 is small, and loading it on the 4 GB card would unload the
+        extraction model and cost a reload. It takes no GPU turn and unloads nothing."""
+        r = _post(f"{self.url}/api/embed", json={"model": model or settings.model_embed, "input": texts, "keep_alive": "2m",
+                                                  "options": {"num_gpu": 0}}, timeout=300)
         r.raise_for_status()
         return r.json()["embeddings"]
 

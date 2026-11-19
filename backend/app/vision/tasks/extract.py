@@ -3,8 +3,12 @@
 extract-v3 (7 Nov 2026):
 - pages are chosen and grouped by vision/route.py (text-layer pages together up to a character budget, scans at most
   two per call with their images, a table only from table-like or clause pages);
-- an estimate's or invoice's text-layer table is parsed first (vision/tables.py) and then left out of the model's
-  schema, so the model never re-types rows that are already exact;
+- an estimate's or invoice's table is read by rules first (vision/rows.py: columns from word positions, every row
+  checked by its arithmetic, room subtotals and the grand total). Pages whose rows all check out are not given to the
+  model for the table, and their row lines are not sent for fields; the model reads only the pages left over, as
+  column-aligned text under the table's header, at most route.MAX_TABLE_ROWS rows per call. Rows the rules checked
+  stay; the model's rows fill the rest (vision/tables.py, the older text-layer parser, is the fallback);
+- a cut-off table keeps its complete rows and is continued after the last line they cite (never re-read whole);
 - text-only calls go to MODEL_TEXT and image calls to MODEL_VISION, text first;
 - a cut-off answer keeps its complete fields and the rest is re-asked on smaller page groups (never resent unchanged);
 - two verified values that disagree are settled by the field's home page, otherwise the field is a `conflict` with its
@@ -14,12 +18,11 @@ extract-v3 (7 Nov 2026):
 from __future__ import annotations
 
 import re
-from decimal import Decimal
 
 from app.config import settings
-from app.money import q as money_q
 from app.vision import grounding as g
 from app.vision import route
+from app.vision import rows as tablerows
 from app.vision import tables as layout
 from app.vision.document import DocContent, image_for_model
 from app.vision.providers.ollama import provider
@@ -29,8 +32,11 @@ from app.vision.schemas import CRITICAL, FIELDS, TABLES, TYPE_LABELS, extraction
 PROMPT_VERSION = "extract-v3"
 MAX_GROUP_CHARS = route.MAX_GROUP_CHARS
 MAX_SPLITS = 3
+MAX_CONTINUE = 8  # follow-up calls for one cut-off table, each starting after the last complete row
+ALIGNED_NOTE = ("Table pages are printed with each word at its column position, under a header line that names the "
+                "columns. Rows already read are left out: list only the table rows shown here.")
 NARRATIVE = {"summary", "loss_description", "notes", "findings"}  # paraphrase allowed; cited, not string-verified
-TEXT_COLS = {"description", "unit", "component", "location", "severity", "photo_refs", "title", "summary", "ref"}
+TEXT_COLS = {"description", "unit", "room", "component", "location", "severity", "photo_refs", "title", "summary", "ref"}
 
 SYSTEM = """You extract data from insurance claim documents for a claims examiner.
 Rules:
@@ -93,7 +99,9 @@ def _call(doc: DocContent, doc_type: str, c: Call, text_model: str, vision_model
               else extraction_schema(doc_type, names, with_table=bool(table)))
     model = vision_model if imgs else text_model
     out, meta = provider.chat_json(model=model, system=SYSTEM, schema=schema, images=imgs or None, task="extract",
-                                   prompt=_prompt(doc_type, fields, table, doc.text(pages=c.pages), bool(imgs), use_sparse, c.note),
+                                   prompt=_prompt(doc_type, fields, table, doc.text(pages=c.pages, skip=c.skip or None,
+                                                                                    aligned=c.aligned or None),
+                                                  bool(imgs), use_sparse, c.note),
                                    num_predict=c.num_predict)
     if use_sparse and meta.get("salvaged") is None:
         out = _from_sparse(out, names, table[0] if table else None)
@@ -103,21 +111,29 @@ def _call(doc: DocContent, doc_type: str, c: Call, text_model: str, vision_model
 
 
 def _after_cutoff(doc: DocContent, doc_type: str, c: Call, out: dict, meta: dict) -> list[Call]:
-    """A cut-off answer keeps its complete fields; what is missing is asked again on smaller page groups."""
-    if c.split >= MAX_SPLITS:
-        return []
+    """A cut-off answer keeps its complete fields and rows. A cut table is continued after the last line its
+    complete rows cite; other missing fields are asked again on smaller page groups."""
     tname = TABLES[doc_type][0] if c.table and doc_type in TABLES else None
     missing = [f for f in c.fields if not isinstance(out.get(f), dict)]
     table_cut = bool(tname) and (tname in (meta.get("salvaged") or []) or tname not in out)
     if not missing and not table_cut:
         return []
+    if table_cut and c.extra.get("cont", 0) < MAX_CONTINUE:
+        nxt = _continue_table(doc, doc_type, c, out.get(tname) or [], missing)
+        if nxt is not None:
+            return [nxt]
+    if c.split >= MAX_SPLITS:
+        return []
     by_no = {p.number: p for p in doc.pages}
 
     def mk(pgs: list[int], fields: list[str], tbl: bool) -> Call:
         ps = [by_no[x] for x in pgs]
-        rows = sum(route.table_rows_on(p) for p in ps) if tbl else 0
+        rows = sum(route.expected_rows(p, doc_type, c.skip) for p in ps) if tbl else 0
+        al = {n: v for n, v in c.aligned.items() if n in pgs}
         return Call(pages=pgs, images=c.images, fields=fields, table=tbl, split=c.split + 1, note=c.note, extra=c.extra,
-                    num_predict=route._budget(len(fields), tbl, rows, len(ps) if c.images else 0, sum(route._chars(p) for p in ps)))
+                    skip=c.skip, aligned=al,
+                    num_predict=route._budget(len(fields), tbl, rows, len(ps) if c.images else 0,
+                                              sum(route._chars(p, c.skip, al) for p in ps)))
 
     if len(c.pages) > 1:
         if table_cut:
@@ -127,6 +143,46 @@ def _after_cutoff(doc: DocContent, doc_type: str, c: Call, out: dict, meta: dict
     if missing and (set(missing) != set(c.fields) or c.table):  # one page: a smaller request, never the same one
         return [mk(c.pages, missing, False)]
     return []
+
+
+def _line_id(s: str) -> str:
+    return s[1:s.index("]")] if s.startswith("[") and "]" in s else ""
+
+
+def _continue_table(doc: DocContent, doc_type: str, c: Call, done_rows: list, missing: list[str]) -> Call | None:
+    """The rest of a cut-off table: the same pages from the last line the complete rows cite, without the lines up to
+    it, under the table's header. None when no complete row cites a line (nothing to continue from)."""
+    order = {l.id: i for i, l in enumerate(doc.lines)}
+    cited = [str(x) for r in done_rows if isinstance(r, dict) for x in (r.get("lines") or []) if str(x) in order]
+    if not cited:
+        return None
+    last = max(cited, key=order.__getitem__)
+    lp = doc.line_map()[last].page
+    pages = [n for n in c.pages if n >= lp]
+    before = frozenset(l.id for l in doc.lines if l.page in pages and order[l.id] <= order[last])
+    if not any(l.id not in before and l.id not in c.skip for l in doc.lines if l.page in pages):
+        return None  # the cut came after the last line: nothing is left to read
+    skip = c.skip | before
+    headers = c.extra.get("headers") or {}
+    aligned = {}
+    for n in pages:
+        lines = c.aligned.get(n)
+        if lines is None:
+            continue
+        head = [x for x in lines if x.startswith("[header")][:1] or ([headers[n]] if n in headers else [])
+        aligned[n] = head + [x for x in lines if not x.startswith("[header") and _line_id(x) not in before]
+    by_no = {p.number: p for p in doc.pages}
+    ps = [by_no[n] for n in pages]
+    if doc_type == "policy":
+        left = sum(route.clause_rows_on(p, skip) for p in ps)
+    else:
+        left = sum(1 for l in doc.lines if l.page in pages and l.id not in skip and route.ROW_START.search(l.text))
+    note = f"The table rows up to line {last} were already read: list only the rows after it."
+    return Call(pages=pages, images=c.images, fields=missing, table=True, split=c.split + 1,
+                note=f"{c.note} {note}".strip() if c.note and note not in c.note else note,
+                extra={**c.extra, "cont": c.extra.get("cont", 0) + 1, "after": last}, skip=skip, aligned=aligned,
+                num_predict=route._budget(len(missing), True, left, len(ps) if c.images else 0,
+                                          sum(route._chars(p, skip, aligned) for p in ps)))
 
 
 def run_calls(doc: DocContent, doc_type: str, calls: list[Call], *, text_model: str, vision_model: str,
@@ -154,10 +210,68 @@ def run_calls(doc: DocContent, doc_type: str, calls: list[Call], *, text_model: 
 
 def run_model(doc: DocContent, doc_type: str, model: str, images: str = "auto",
               only_fields: list[str] | None = None) -> tuple[list[dict], list[dict]]:
-    """One model for every call (second opinion, CLI): routed pages, fields only (no table) when `only_fields` is set."""
-    pages = route.select_pages(doc, doc_type)
-    calls = route.plan_calls(doc, doc_type, pages, fields=only_fields, want_table=not only_fields, images=images)
+    """One model for every call (second opinion, CLI): routed pages, fields only (no table) when `only_fields` is set.
+    Rows the rules read are not sent again (their pages only when they print a field's label)."""
+    plan = table_plan(doc, doc_type)
+    pages = route.select_pages(doc, doc_type, done=plan["done"], skip=plan["skip"])
+    calls = plan_model_calls(doc, doc_type, pages, plan, images=images, fields=only_fields)
     return run_calls(doc, doc_type, calls, text_model=model, vision_model=model)
+
+
+def _keep_cols(row: dict, cols: list[str]) -> dict:
+    return {**row, "cells": {c: v for c, v in row["cells"].items() if c in cols}}
+
+
+def table_plan(doc: DocContent, doc_type: str) -> dict:
+    """What the rules read of the document's line-item table and what is left to the model: rows (cells kept to the
+    table's columns), pages done, line ids not to send (checked rows and the headers of done pages), and for the
+    model's table pages their column-aligned text, expected rows and header line."""
+    plan: dict = {"rows": None, "done": set(), "skip": frozenset(), "table_pages": None, "aligned": {}, "expected": {},
+                  "headers": {}, "method": None, "summary": None, "result": None}
+    if doc_type not in TABLES or doc_type not in tablerows.KINDS:
+        return plan
+    cols = [c for c, _ in TABLES[doc_type][2]]
+    rr = tablerows.read(doc, doc_type)
+    plan["result"] = rr  # the confidence engine's rows signal reads the same result (no second pass)
+    if rr.rows:
+        lmap = doc.line_map()
+        done = set(rr.pages_done)
+        heads = {x for m in rr.models.values() for x in m.header_lines if x in lmap and lmap[x].page in done}
+        skip = frozenset(rr.row_lines | heads)
+        unseen = {p.number for p in doc.pages
+                  if not rr.found.get(p.number) and p.number not in done and route.is_table_page(p)}
+        tpages = set(rr.pages_open) | unseen
+        by_no = {p.number: p for p in doc.pages}
+        aligned, expected, headers = {}, {}, {}
+        for n in sorted(tpages):
+            m = rr.models.get(n)
+            if m is not None:
+                aligned[n] = tablerows.aligned_lines(by_no[n], m, skip=skip)
+                headers[n] = tablerows.header_line(m)
+            expected[n] = sum(1 for r in rr.rows if r["page"] == n and r["review"]) + len(rr.strays.get(n, ()))
+        plan.update(rows=[_keep_cols(r, cols) for r in rr.rows], done=done, skip=skip, table_pages=tpages, aligned=aligned,
+                    expected=expected, headers=headers, method="rows+model" if tpages else "rows", summary=rr.summary())
+        return plan
+    old = layout.grounded_rows(doc, cols)
+    if old:
+        plan.update(rows=old, table_pages=set(), method="layout")
+    return plan
+
+
+def plan_model_calls(doc: DocContent, doc_type: str, pages: list[int], plan: dict, *, images: str = "auto",
+                     fields: list[str] | None = None) -> list[Call]:
+    """route.plan_calls with what the rules left over (table_plan)."""
+    want_table = not fields and plan["table_pages"] != set()
+    calls = route.plan_calls(doc, doc_type, pages, fields=fields, want_table=want_table, images=images,
+                             table_pages=plan["table_pages"], skip=plan["skip"], aligned=plan["aligned"] if want_table else None,
+                             expected=plan["expected"], headers=plan["headers"])
+    for c in calls:
+        hs = {n: plan["headers"][n] for n in c.pages if n in plan["headers"]}
+        if hs:
+            c.extra = {**c.extra, "headers": hs}
+        if c.aligned:
+            c.note = f"{c.note} {ALIGNED_NOTE}".strip()
+    return calls
 
 
 def _check_field(name: str, cand: dict, doc: DocContent, lmap, ordered) -> dict:
@@ -246,34 +360,45 @@ def ground(raws: list[dict], doc: DocContent, doc_type: str, only_fields: list[s
     tables = {}
     if doc_type in TABLES and not only_fields:
         tname, _, cols = TABLES[doc_type]
-        rows = []
-        if layout_rows is None and doc_type in layout.KINDS:  # a clean text-layer table beats a transcription of it
-            layout_rows = layout.grounded_rows(doc, [c for c, _ in cols])
-        if layout_rows:
-            rows = layout_rows
-        else:
-            for r in raws:
-                for row in r.get(tname) or []:
-                    if not isinstance(row, dict):
+        if layout_rows is None and doc_type in layout.KINDS:  # rows read by rules beat a transcription of them
+            layout_rows = table_plan(doc, doc_type)["rows"]
+        model_rows = []
+        for r in raws:
+            for row in r.get(tname) or []:
+                if not isinstance(row, dict):
+                    continue
+                cited = [str(x) for x in row.get("lines") or []]
+                cells, statuses = {}, []
+                for c, _ in cols:
+                    v = str(row.get(c) or "").strip()
+                    if c == "summary":
+                        cells[c] = {"value": v or None, "check": {"status": "cited"}}
                         continue
-                    cited = [str(x) for x in row.get("lines") or []]
-                    cells, statuses = {}, []
-                    for c, _ in cols:
-                        v = str(row.get(c) or "").strip()
-                        if c == "summary":
-                            cells[c] = {"value": v or None, "check": {"status": "cited"}}
-                            continue
-                        cells[c] = _cell(c, v, cited, lmap, ordered)
-                        if v:
-                            statuses.append(cells[c]["check"]["status"])
-                    ev = [lmap[i] for i in cited if i in lmap]
-                    arith = _arith(row)
-                    ok = all(s == "verified" for s in statuses) and arith.get("ok", True)
-                    rows.append({"row": len(rows) + 1, "lines": cited, "refs": g._union(ev), "cells": cells, "arith": arith,
-                                 "confidence": round(sum(s == "verified" for s in statuses) / max(len(statuses), 1), 3),
-                                 "review": not ok, "method": "model"})
-        tables[tname] = rows
+                    cells[c] = _cell(c, v, cited, lmap, ordered)
+                    if v:
+                        statuses.append(cells[c]["check"]["status"])
+                ev = [lmap[i] for i in cited if i in lmap]
+                arith = _arith(row)
+                ok = all(s == "verified" for s in statuses) and arith.get("ok", True)
+                model_rows.append({"row": len(model_rows) + 1, "lines": cited, "refs": g._union(ev), "cells": cells,
+                                   "arith": arith, "confidence": round(sum(s == "verified" for s in statuses) / max(len(statuses), 1), 3),
+                                   "review": not ok, "method": "model"})
+        tables[tname] = _merge_rows(layout_rows, model_rows, doc) if layout_rows else model_rows
     return {"fields": fields, "tables": tables}
+
+
+def _merge_rows(rule: list[dict], model: list[dict], doc: DocContent) -> list[dict]:
+    """Rows read by rules that check out stay. The model's rows fill the rest: one that cites a line of a checked rule
+    row re-read it and is dropped; a rule row that does not check out gives way to the model rows citing its lines.
+    In document order, numbered again."""
+    order = {l.id: i for i, l in enumerate(doc.lines)}
+    good = [r for r in rule if not r["review"]]
+    taken = {x for r in good for x in r["lines"]}
+    kept = [m for m in model if not set(m["lines"]) & taken]
+    used = {x for m in kept for x in m["lines"]}
+    weak = [r for r in rule if r["review"] and not set(r["lines"]) & used]
+    out = sorted(good + kept + weak, key=lambda r: min((order.get(x, 1 << 30) for x in r["lines"]), default=1 << 30))
+    return [{**r, "row": i} for i, r in enumerate(out, 1)]
 
 
 def _cross_checks(fields: dict) -> None:
@@ -292,21 +417,21 @@ def _cross_checks(fields: dict) -> None:
 
 
 def _arith(row: dict) -> dict:
-    q, p, t = (g.to_decimal(row.get(k)) for k in ("qty", "unit_price", "total"))
-    if q is None or p is None or t is None:
-        return {}
-    calc = money_q(q * p)
-    return {"calc": str(calc), "ok": abs(calc - t) <= max(Decimal("0.01"), abs(t) * Decimal("0.001"))}
+    """A model row's own arithmetic, as the rules check theirs: qty x price (+ tax + O&P) = total, RCV - depreciation
+    = ACV."""
+    vals = {k: str(v).strip() for k, v in row.items() if isinstance(v, (str, int, float)) and str(v).strip()}
+    out = tablerows.check(vals)
+    return {k: v for k, v in out.items() if k in ("calc", "acv_calc", "ok")}
 
 
-def refine_calls(doc: DocContent, doc_type: str, res: dict) -> list[Call]:
+def refine_calls(doc: DocContent, doc_type: str, res: dict, skip: frozenset[str] = frozenset()) -> list[Call]:
     """One more look for critical fields that are missing, unverified or only partly matched, on the pages that print
     their label (if no page prints the label, "missing" is the right answer and nothing is asked)."""
     weak = [n for n in CRITICAL.get(doc_type, [])
             if n in res["fields"] and res["fields"][n]["check"]["status"] in ("missing", "unverified", "partial")]
     by_pages: dict[tuple[int, ...], list[str]] = {}
     for n in weak:
-        lp = route.label_pages(doc, doc_type, n, top=2)
+        lp = route.label_pages(doc, doc_type, n, top=2, skip=skip)
         if lp:
             by_pages.setdefault(tuple(sorted(lp)), []).append(n)
     by_no = {p.number: p for p in doc.pages}
@@ -314,35 +439,37 @@ def refine_calls(doc: DocContent, doc_type: str, res: dict) -> list[Call]:
     for pgs, names in by_pages.items():
         ps = [by_no[x] for x in pgs]
         img = any(p.source in ("ocr", "none") for p in ps)
-        calls.append(Call(pages=list(pgs), images=img, fields=names, table=False, extra={"refine": True},
+        calls.append(Call(pages=list(pgs), images=img, fields=names, table=False, extra={"refine": True}, skip=skip,
                           note="These fields were not found or not confirmed in an earlier read. Read these lines carefully; "
                                "return \"\" if a field is really not printed.",
-                          num_predict=route._budget(len(names), False, 0, len(ps) if img else 0, sum(route._chars(p) for p in ps))))
+                          num_predict=route._budget(len(names), False, 0, len(ps) if img else 0,
+                                                    sum(route._chars(p, skip) for p in ps))))
     return calls
 
 
 def extract(doc: DocContent, doc_type: str, model: str | None = None, images: str = "auto", *, text_model: str | None = None,
             vision_model: str | None = None, progress=None, refine: bool = True) -> dict:
     tm, vm = _models(model, text_model, vision_model)
-    layout_rows = None
-    if doc_type in layout.KINDS and doc_type in TABLES:
-        layout_rows = layout.grounded_rows(doc, [c for c, _ in TABLES[doc_type][2]])
-    pages = route.select_pages(doc, doc_type)
-    calls = route.plan_calls(doc, doc_type, pages, want_table=not layout_rows, images=images)
+    plan = table_plan(doc, doc_type)
+    skip = plan["skip"]
+    pages = route.select_pages(doc, doc_type, done=plan["done"], skip=skip)
+    calls = plan_model_calls(doc, doc_type, pages, plan, images=images)
     raws, metas = run_calls(doc, doc_type, calls, text_model=tm, vision_model=vm, progress=progress)
-    home = route.home_pages(doc, doc_type)
-    res = ground(raws, doc, doc_type, home=home, layout_rows=layout_rows, pages=pages)
+    home = route.home_pages(doc, doc_type, skip)
+    rule_rows = plan["rows"] or []
+    res = ground(raws, doc, doc_type, home=home, layout_rows=rule_rows, pages=pages)
     if refine:
-        rc = refine_calls(doc, doc_type, res)
+        rc = refine_calls(doc, doc_type, res, skip)
         if rc:
             r2, m2 = run_calls(doc, doc_type, rc, text_model=tm, vision_model=vm, progress=progress)
             raws, metas = raws + r2, metas + m2
             pages = sorted(set(pages) | {p for c in rc for p in c.pages})
-            res = ground(raws, doc, doc_type, home=home, layout_rows=layout_rows, pages=pages)
+            res = ground(raws, doc, doc_type, home=home, layout_rows=rule_rows, pages=pages)
+    method = plan["method"] or ("model" if any(c.table for c in calls) else None)
     res.update({"doc_type": doc_type, "model": tm if tm == vm or not any(m.get("images") for m in metas) else f"{tm} + {vm}",
                 "models": sorted({m["model"] for m in metas if m.get("model")}), "prompt_version": PROMPT_VERSION,
                 "calls": metas, "latency_s": round(sum(m.get("latency_s") or 0 for m in metas), 1), "ocr_used": doc.ocr_used,
-                "pages_read": pages, "table_method": "layout" if layout_rows else ("model" if any(c.table for c in calls) else None)})
+                "pages_read": pages, "table_method": method, "rows_read": plan["summary"], "rows_result": plan["result"]})
     res["summary"] = _stats(res)
     return res
 

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent  # backend/
@@ -64,11 +65,19 @@ def _ctx(spec: str) -> dict[str, int]:
     return out
 
 
+def _ollama_url() -> str:
+    """OLLAMA_URL with "localhost" read as 127.0.0.1. On Windows "localhost" resolves to ::1 first and Ollama listens on
+    IPv4 only, so every request waited for the IPv6 attempt to fail: measured 14 Nov 2026, 2.41 s per /api/ps against
+    0.26 s, about 7 s per extraction call (three requests each)."""
+    url = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").strip().rstrip("/")
+    return re.sub(r"^(https?://)localhost(?=[:/]|$)", r"\g<1>127.0.0.1", url, flags=re.I)
+
+
 class Settings:
     app_name = "Property Claim Review & Settlement"
     app_secret = os.environ.get("APP_SECRET", "dev-secret-change-me")
     demo_password = os.environ.get("DEMO_PASSWORD", "demo")
-    ollama_url = os.environ.get("OLLAMA_URL", "http://localhost:11434").rstrip("/")
+    ollama_url = _ollama_url()
     model_extract = os.environ.get("MODEL_EXTRACT", "qwen3.5:9b")
     model_fast = os.environ.get("MODEL_FAST", "qwen3.5:4b")
     model_second = os.environ.get("MODEL_SECOND", "gemma4:12b")
@@ -96,6 +105,8 @@ class Settings:
     docx_renderer = os.environ.get("DOCX_RENDERER", "word").strip().lower()  # word | python
     ocr_engine = os.environ.get("OCR_ENGINE", "rapidocr")
     second_opinion = os.environ.get("SECOND_OPINION", "off").lower() in ("on", "1", "true")
+    # a closer look (300 DPI crop, MODEL_REREAD) at extracted values the confidence signals dispute (vision/reread.py)
+    reread = _on("REREAD", "on")
     run_jobs = os.environ.get("RUN_JOBS", "on").lower() in ("on", "1", "true")
     ruleset = "RS-DEMO-1"
     data_dir = BASE / "data"

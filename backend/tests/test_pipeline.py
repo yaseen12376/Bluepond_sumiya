@@ -117,3 +117,53 @@ def test_flow(client, monkeypatch):
 
     with engine.begin() as conn, pytest.raises(Exception):
         conn.execute(text("UPDATE audit_events SET action='tampered'"))
+
+
+def test_extract_job_scores_fields_and_rereads_a_disputed_value(client, monkeypatch):
+    """A4 wiring: every extracted value gets its calibrated confidence (Verified over the threshold, the review names
+    the signals that failed), and a value the signals dispute is read again from its region; the re-read is a signal
+    stored next to the value, never a replacement."""
+    import numpy as np
+
+    from app.vision import confidence as cf
+
+    calls: list[str] = []
+
+    def fake(self, *, model, system, prompt, schema, images=None, task="extract", **kw):
+        calls.append(task)
+        props = schema["properties"]
+        if "legible" in props:  # the targeted re-read: what the 300 DPI crop prints
+            return {"value": "(312) 555-0148", "label": "Phone", "legible": True}, {"model": model, "latency_s": 0.1}
+        if "doc_type" in props:
+            return {"doc_type": "fnol", "confidence": "high", "title": "Property loss notice", "reason": "FNOL title"}, {"model": model}
+        data, meta = fake_chat_json(self, model=model, system=system, prompt=prompt, schema=schema, images=images)
+        if "contact_phone" in data:  # the model misreads one digit; its cited line prints 0148
+            data["contact_phone"]["value"] = "(312) 555-0149"
+        return data, meta
+
+    w = np.zeros(len(cf.NAMES))
+    w[cf.NAMES.index("ground_verified")] = 8.0
+    w[cf.NAMES.index("kv_disagree")] = -6.0
+    w[cf.NAMES.index("reread_disagree")] = -6.0
+    model = cf.Model(names=list(cf.NAMES), w=w, b=-4.0, threshold=0.9)
+    monkeypatch.setattr(cf, "load_weights", lambda path=None: model)
+    monkeypatch.setattr(ollama.OllamaProvider, "chat_json", fake)
+    monkeypatch.setattr(ollama.OllamaProvider, "ensure_only", lambda self, m: None)
+    login(client, "hannah")
+    cid = client.post("/api/claims", json={"id": "CLM-T2", "insured_name": "Riverside Retail LLC"}).json()["id"]
+    pdf = FNOL.read_bytes() + b"\n% CLM-T2"  # not a duplicate of the other test's upload
+    assert client.post(f"/api/claims/{cid}/documents", files=[("files", ("fnol.pdf", pdf, "application/pdf"))]).status_code == 200
+    assert client.post(f"/api/claims/{cid}/submit").status_code == 200
+    with SessionLocal() as db:
+        drain(db)
+    fields = {f["name"]: f for f in client.get(f"/api/claims/{cid}/initial-review").json()["fields"]}
+    pn = fields["policy_number"]
+    assert pn["calibrated"]["verified"] is True and pn["confidence"] == pn["calibrated"]["p"] and not pn["needs_review"]
+    ph = fields["contact_phone"]
+    assert ph["value"] == "(312) 555-0149"  # the extracted value stays as read
+    assert ph["reread"]["status"] == "disagree" and ph["reread"]["value"] == "(312) 555-0148"
+    assert ph["reread"]["source_refs"][0]["page"] == 1 and ph["reread"]["source_refs"][0]["dpi"] == 300
+    assert ph["calibrated"]["verified"] is False and ph["needs_review"]
+    assert any("re-read" in why or "label reads" in why for why in ph["calibrated"]["failed"]), ph["calibrated"]["failed"]
+    assert calls.count("reread") >= 1
+

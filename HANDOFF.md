@@ -966,3 +966,181 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
 - **Branches:**
   - The three files are identical on `vercl_demo`, which the :8000 server runs, so the fix applies there unchanged.
   - :8000 serves `backend/static`, so it shows the fix only after `npm run build` in that checkout. A browser reload is enough; no server restart is needed.
+
+**18B. 11–16 Nov: photos in PDFs tied to the adjuster's photo references, a likely FNOL to confirm, grouped AI Insights with a Bottom line, and fewer false estimate and invoice flags** (Session B of the 11 Nov two-session plan; worktree `photos-fnol-insights-aa1afd`, branch `claude/photos-fnol-insights-aa1afd`, on top of `main` at `8708e7e`. Numbered 18B as its brief asked; in time it comes after 23. B3 was finished and B4 built by the other account on `claude/b-finish`, which this branch fast-forwarded to, then completed.)
+
+- **B1, photos inside PDFs** (finding them is entry 20's `vision/figures.py`; this adds the links):
+  - **Photo references:** an adjuster's "see photo 12" is matched to the caption of a photo cut from a PDF (`rules/adjuster.py`, `tests/test_photo_refs.py`).
+  - **Viewer:** a cut photo's Document panel says "From PDF p. N" with a link to the page it came from (`DocumentView.tsx`).
+  - **Uploaded photos skip the classifier** (`photo-check-v1`, `vision/tasks/classify.photo_check`): an image with fewer than 25 confident OCR words (conf ≥ 0.75) that does not look like paper with 5 or more words is typed photo by rule, as a cut photo is. It goes straight to photo analysis, with a classification output (`how: photo_check`) and an audit event. Photographed and scanned documents still go to the model.
+- **B2, FNOL detection** (`vision/fnol.py`, `rules/initial.fnol_candidate`):
+  - A rules scorer reads page wording (title, loss-notice fields, reporting lines) and finds where a first notice starts and ends, also inside packets and emails.
+  - **Classification (classify-v3)** runs the scorer first. A STRONG score is the type even when the model answers otherwise, and the disagreement goes to review. A LIKELY score is the keyword prior.
+  - **Likely FNOL:** when no document is typed FNOL, the best LIKELY candidate shows on Initial Review with its pages, reason and cue chips. **Confirm as FNOL** stores a type correction and an audit event; **Not the FNOL** stores a `not_fnol` decision. Nothing changes without a person.
+  - **Fixtures** (`seed.generate_docs` → `seed/out/FNOL`, `scripts/fnol_fixtures.py`): 4 forms an FNOL takes, 4 look-alikes. 4/4 found and 0/4 false, with the model and with the scorer alone.
+  - **Cover letters (classify-v4, `71f9248`, 16 Nov):** on :8011 the look-alike `neg_cover_letter.pdf` ("Re: Claim … – Repair estimate", "Dear Ms. Ortiz") was typed estimate at 0.95 with no review; its answer key says correspondence. `title_prior` tried `\bestimate\b` on the subject line before the "Dear"/"Re:" letter rule, and the model agreed.
+    - **The rule now:** a letter of at most 2 pages (a "Dear …" line among the opening lines) takes its title prior from the letterhead above the salutation, without a "Re:"/"Subject:" line. With no type named there, it is correspondence. A first notice is still looked for in all the opening lines, and a longer file that opens with a letter is judged as before. The class descriptions tell the model a cover letter is correspondence. Of the 27 synthetic PDFs, only that letter's prior changed.
+    - **Result:** qwen3.5:4b still answers estimate ("a formal letter from a contractor … labeled as a 'Repair estimate'"). So the letter is now typed estimate at 0.60, with review and the correspondence prior on record, both on :8011 (synthetic claim CLM-FNOL2, one item in the intake review queue, no estimate findings) and in the fixtures run. Typing it correspondence outright would need the letter rule to overrule the model, as a strong FNOL score does (see Open for the user).
+    - **Side effect, for the better:** in the long set, page 1 of `email_packet.pdf` (an email: "please find attached our mitigation invoice and the revised repair estimate") was typed invoice at 0.95, silently wrong. With the new class descriptions the model types it correspondence, which is right. It goes to review at 0.60, because its subject line still gives an invoice prior. The long set is now 27/27 parts exact (was 26).
+    - **Real claims (counts only):** CLM-90008 (24 documents read) and CLM-90009 (26) hold no short letter, so no prior moved. Each text document was classified with the v3 and with the v4 class descriptions on qwen3.5:4b (36 documents; 14 that need the page image were skipped). 34 got the same type. 2 moved from policy to other, one per claim, and both differ from the stored type under either wording. Agreement with the stored or corrected type (33/36) and the review count (21) did not change.
+    - **Fixtures check** (`7293967`): `scripts/fnol_fixtures.py` now fails a look-alike typed otherwise than its answer key with no review. The old check passed the cover letter because it only checked FNOL or not.
+- **B3, AI Insights** (`services/insights.py`; `GET /api/claims/{id}/insights` and `/insights/summary`):
+  - One card per stage and rule family, with the item count and the money at stake (Decimal, summed on the server). Ranked blocker > high > medium > info, then by amount. The drawer shows the top 5–8, then "N more".
+  - Each card: a headline of at most 12 words, one evidence line, one next step and source links. The badge counts cards. Notes such as "not a saving until a reviewer confirms it" are listed once, under the cards.
+  - **Bottom line:** 2–3 sentences by `qwen3.5:4b` (MODEL_FAST) from the cards' facts only, run as a `bottom_line` GPU job only while the drawer is open, one job at a time per claim. One answer per facts hash, stored in `ai_outputs` as a summary.
+    - **Priority 3** (`4d022b2`; it was 8): ahead of photo analysis by more than the GPU lane's affinity window of 2, behind classification and the FNOL. At 8 it waited behind every photo job, which on CLM-90009 would be about an hour. A numbers check (amounts, counts, dates, numbers written as words, magnitude words) and banned claims (fraud, savings) keep the templated text when the answer fails; the failed answer stays on record.
+- **B4, fewer false flags** (`rules/estimate.py`, `rules/financial.py`, `rules/semantic.py`):
+  - **EST.duplicate within a room:** the rows' room cell, else sections from the page text (a column header printed again mid-page, or an all-caps heading row; page furniture ignored). Two lines that each name a building part the other does not ("paint walls", "paint ceiling") are different work.
+  - **Scope matching tiers:** damage id, then description, then words, then meaning (bge-m3 on the CPU only, `num_gpu 0`, cosine ≥ 0.80, vectors cached in `embeddings`). The meaning tier is skipped when another process holds the GPU lock, Ollama is down, a copy of bge-m3 is on the GPU, more than 1 other model is loaded or RAM is short. A match by meaning only clears a scope flag; it never feeds the quantity or price checks.
+  - **FIN.out_of_scope:** one finding per invoice, its charges listed inside.
+  - **Fix:** the `embeddings` table is made on the rule run's own connection; a second connection waited on the run's open write until SQLite gave up ("database is locked").
+- **Real claim CLM-90009** (counts only; rules re-run on a copy of the main database, `backend/data/real/`, git-ignored):
+
+  | Rule | Before | After |
+  |---|---|---|
+  | Open findings | 1331 | **332** |
+  | FIN.out_of_scope | 801 | **1** (801 charges inside) |
+  | EST.duplicate | 272 | **73** (104 with sections alone) |
+  | EST.out_of_scope | 209 | 209 |
+  | FIN.price · FIN.quantity · FIN.payment_unverified | 31 · 5 · 2 | 31 · 5 · 2 |
+  | Every other rule | 1 each | 1 each |
+
+  - **Likely FNOL:** yes, pages 1–4 of a document typed otherwise (level likely, score 3.5). No document is typed FNOL.
+  - **Insights:** 8 cards shown of 14 groups (332 items).
+  - **Why meaning matched nothing:** the 212 estimate lines that no damage item (63 in the inventory) matches by words all score under 0.65 against every item. Of the 801 invoice charges not in the estimate, 25 score 0.75–0.80 and none 0.80 or more. The demo's planted out-of-scope lines score 0.548 (D4) and 0.615 (signage).
+  - **EST.out_of_scope stays at 209:** most of the estimate does not match the adjuster's 63 items in words or meaning.
+  - **Photos printed in its PDFs** (read with `vision/figures.py` from the main storage, read-only, no model calls, 809 s at idle CPU priority):
+    - 14 PDFs with 742 pages; 1 more PDF is not in storage.
+    - 478 photos on 229 pages, 464 of them captioned; 67 photographed documents.
+    - **Kept:** at FIGURES_MAX = 60 per file, 158 would be filed and 320 not. All 320 come from one report with 380 photos; the other files hold 34, 29, 29 and six with 1.
+    - **Analysed:** none in this run. The database copy predates figure filing, and the GPU was busy.
+- **Gates:**
+  - pytest 141 passed, 2 skipped; ruff F,E9 and tsc clean.
+  - 12-document eval: classification 1.0, fields 0.987, cells 0.9955 (unchanged); extraction 348 s against 360 s. Under classify-v4 (16 Nov) the scores and token counts are the same, but it took 383 s. The machine was busier: the long set's reading step, which makes no model calls, took 84 s against 27 s.
+  - Long set: 27/27 parts, 26 exact (unchanged); 27 exact under classify-v4. FNOL fixtures 4/4 with no false FNOL, with the model and with the scorer alone. Under classify-v4, every look-alike also keeps its answer key's type or goes to review.
+  - Planted leakage exact: $5,000 + $3,500 + $2,000 + $2,000.
+  - **Demo CLM-78452 on :8011:** seeded fresh and processed by the local models (qwen3.5:4b; qwen3-vl:4b-instruct for photos), then the reviewer decisions of `scripts/sandbox_demo_prep.py` (a copy that allows 8011). Live net **$122,960.00**, no issues.
+  - **UI** (previews on 127.0.0.1:5181 → :8011, synthetic claims only): the Likely FNOL card (Initial Review), the "From PDF p. 1" label (document viewer) and the AI Insights drawer, at 1440 and 375 px. No sideways scroll and no failed requests. At 375 px the drawer's subtitle was cut off; it now wraps (`7834954`). The motion follows section 10's Carbon motion guide and Emil Kowalski's animation tips: short ease-out entrances, severity bars that grow in, a live dot only while the Bottom line is being written.
+- **Running it:** the `wtb-api` (127.0.0.1:8011, this worktree's own `backend/data/app.db`) and `wtb-ui` (:5181, `vite --mode wtb`) launch entries. `.claude/launch.json` is skip-worktree here: never commit it.
+- **Open for the user:**
+  - **Photo analysis cap:** FIGURES_MAX = 60 per file means 158 photo jobs for CLM-90009 (about an hour of GPU). The alternative is 40 per claim, with the rest analysed on request.
+  - **Scope threshold:** 0.80 kept. At 0.75, 25 more invoice charges would clear on CLM-90009, but their precision cannot be checked without reading the lines.
+  - **Cover letters:** a short letter whose letterhead names no type now gives a correspondence prior, so the model's "estimate" goes to review at 0.60. Should that rule overrule the model, as a strong FNOL score does? The letter would then be typed correspondence and skip estimate extraction, with the model's answer kept for the reviewer.
+  - **Leftovers:** the `b-finish` worktree still holds 3 uncommitted edits, now committed here in finished form. `claude/a-finish` and `claude/a-accuracy` are Session A's.
+  - **Numbering:** this entry is numbered 18B, as its brief asked.
+
+**24. 14–19 Nov: the real claim faster and more accurate on the 4 GB card (Session A)** (worktree `a-finish`, branch `claude/a-finish`, which continues `claude/gpu-speed-accuracy-00b7d3` at `1923e44`; both fork from `main` at `8708e7e`. Not merged, not pushed.)
+
+- **Why:** the real claim CLM-90009 (about 1,300 pages with its child documents) took about 24 h on its first run, 12,350 s of it extraction over 26 jobs, on the RTX 3050 Ti 4 GB.
+- **Where the branch's work came from:**
+  - `dcf9026`: Session A's uncommitted work of 14 Nov 12:39, copied unchanged. Stash entry `04b59e68a2f645bdc94402015ebbbfd81110e97a` holds the same content; it can be dropped once this branch is kept.
+  - `4ff7778` (A3) and `d9044b5` (A4): the uncommitted work of 14 Nov 19:07 in the side worktrees `a-finish` and `a-accuracy`, copied unchanged. (The `a-finish` worktree and branch were reused on 19 Nov for this finish.)
+  - The other commits up to `1923e44` (14 Nov, branch `claude/gpu-speed-accuracy-00b7d3`) finish and test that work.
+  - `5ba58de` to `1cc7b2c`, and this entry (19 Nov, this branch): the five items left open on 14 Nov (`test_flow` failing once the weights were in place, the refit under the veto, the evals, the gates, this entry), plus a second GPU lock fix.
+- **A1, provider speed** (`dcf9026`): Ollama on `127.0.0.1` with pooled HTTP (no `localhost` IPv6 detour), per-call GPU placement in the call metadata (`num_gpu`, `gpu_share`), embeddings on the CPU so they never take VRAM from the 4b model.
+- **A2, table rows by rules** (`5fb831e`, `84d8d37`, `vision/rows.py`):
+  - Pages whose rows reconcile with their printed totals skip the model, and their row lines are not sent again for fields. Pages that do not reconcile go to the model as column-aligned text under the table's header.
+  - A row-shaped line the rules did not read keeps its page open for the model; no page is done with rows unread.
+  - A cut-off table continues after its last complete row; a policy's clause-table answer is sized by its clause paragraphs.
+- **A3, crash safety** (`4ff7778`, `897e044`, `app/checkpoints.py`): every model answer is checkpointed; a job that dies is re-queued and replays its answered calls from the checkpoint table (marked `checkpoint` in the call metadata) instead of asking the GPU again. Jobs carry an owner lease, so a restarted server takes over only jobs no live server holds.
+- **A4, accuracy:**
+  - **Second field reader** (`bdba1d9`, `vision/labels.py`, `vision/kv.py`): each field is read a second way by rules, from its printed label and the value beside or below it. It agrees, disagrees or finds nothing; it never replaces the model's value.
+  - **Second OCR look at unsure digits** (`54a8918`, `vision/ocr_reread.py`): at ingest, a digit word with an OCR score under 0.9 is cut out again at 300 DPI and read by the recogniser alone. A better reading of the same shape replaces it in the line text; the original stays in `meta["words_reread"]`. A reading with more letters than the original is refused.
+  - **Targeted re-read** (`6e27bf4`, `vision/reread.py`): values the signals dispute (at most 6 per document) are read again from their cited region at 300 DPI by `qwen3.5:4b`. The answer is stored next to the value with its `source_refs` and call metadata and becomes a signal. It never replaces the value.
+  - **Calibrated confidence** (`6e27bf4`, `cddce7e`, `1923e44`, `076493c`, `8fb9c84`; `vision/confidence.py`, `app/eval/calibrate.py`, weights `app/vision/confidence_v1.json`): a sign-constrained logistic model over the signals (grounding, the second reader, table totals, checks, the claim's other documents, OCR scores, page quality, the re-read). Fitted with leave-one-family-out cross-validation; "Verified" is the lowest threshold whose held-out precision is at least 0.99.
+    - The synthetic keys give almost no wrong values, so the fit also sees two counterfactual wrong answers for every right money, date, id and phone value: the nearest other printed value of the same kind (grounding still verifies it) and a one-digit misread (it does not).
+    - Free text counts as right when it starts with its key (the adjuster report's "Pipe burst (confirmed) - …" for "Pipe burst"); the eval's own metric is unchanged.
+    - **The veto** (`1923e44`): a value that fails its own sum or format check, or that a verified value in another document of the claim contradicts, is never Verified, whatever its score; the threshold is picked under the same rule.
+    - **The fit** (`8fb9c84`, 19 Nov, on the 14 Nov records: 66 synthetic documents, 402 real values and 525 counterfactual ones; `data/eval/calib_calib_fit.json`):
+
+      | Held out | Veto (committed) | 14 Nov fit, before the veto | Grounding rule |
+      |---|---|---|---|
+      | Threshold | **0.840** | 0.942 | — |
+      | Real values Verified | **372 of 402** | 344 of 402 | 390 of 402 |
+      | Coverage | 0.9254 | 0.8557 | **0.9701** |
+      | Precision (Wilson low) | **0.9973** (0.9849) | 0.9913 (0.9747) | 0.9846 (0.9668) |
+      | Wrong real values caught | **6 of 7** | 4 of 7 | 1 of 7 |
+      | Made-up wrong values Verified | 2 of 525 | **0 of 525** | 238 of 525 |
+      | ECE, all / real values | 0.0098 / 0.0379 | 0.0098 / 0.0379 | — |
+
+      By set (held out): short 0.987 coverage at precision 1.0, long 0.9932 at 1.0, tables 1.0 at 1.0, HARD 0.8205 at 0.9922. The one wrong real value still Verified is the phone copy of the ledger invoice's invoice number (p 0.970).
+    - **Weights must match the code** (`076493c`): the file records the veto and the signal, second-reader and label versions it was fitted under. `load_weights` ignores a file that does not match, with a logged warning, and the grounding check decides review until it is refitted.
+      - Found because `tests/test_pipeline.py::test_flow` failed with weights fitted three minutes before the veto: their threshold, 0.942, was the one the vetoed wrong values had forced up. The test's clean FNOL prints its carrier in the letterhead, with no label for the second reader, so grounding was its only support (p 0.903). It went to review, and the review gave no reason. With the weights refitted under the veto it is Verified; the test is unchanged.
+    - **Every value under the threshold says why** (`076493c`): the present doubts first, then the confirmations it lacks (its printed label, the claim's other documents, a table total), else "Only its cited line supports it (score …, Verified from …)".
+    - Each field stores `calibrated` (p, verified, threshold, failed signals, veto, the signal numbers for later refits); `AIOutput.confidence` becomes p, `needs_review` follows the calibrated verdict, and a rule conflict always goes to a person. `vision/confidence.assess` holds the re-read and the verdict; the extract job and `app.eval` both call it (`1cc7b2c`).
+  - **PaddleOCR-VL-1.6 trial (45-minute timebox): dropped.**
+    - **Setup:** the official `PaddlePaddle/PaddleOCR-VL-1.6` weights (1.92 GB safetensors; no code files downloaded), loaded with transformers 5.17's own `paddleocr_vl` classes (`AutoModelForImageTextToText`, `AutoProcessor`, `trust_remote_code=False`, offline), bf16 with SDPA attention. Ollama was unloaded first and the machine-wide GPU lock held. The prompt "Table Recognition:" ran on whole pages (150 DPI, the processor's 1,003,520-pixel cap) of the HARD set's 18 table documents, hardest first.
+    - **Result:** it loaded in 5.1 s with 1,738 MB of VRAM. The first page never finished. That page was the phone copy of invoice INV-C-2210: 1 page, 18 rows; the current path reads that whole document in 84 s, with 53 of 90 cells right. The GPU ran at 99–100% for 33 minutes while its memory grew from 2.5 GB past 3.8 GB, and then CUDA ran out of memory. No page completed.
+    - **Not settled within the timebox:** whether the answer never reached its end token or the decoding itself was this slow.
+    - **The current path on the same 18 documents** (from the calibration run): 1,721 of 2,262 cells right (0.7608), 2,106 s of extraction. The degraded scans are where table reading is weakest. The fax and phone copies of the Xactimate estimates and the ledger invoice read 0.67–0.78 of their cells, and the INV-C-2210 phone copy reads 0.59.
+- **A5, UI** (`5f67bff`):
+  - The header chip reads "GPU · 32/34 layers" while a model is loaded (from Ollama's server log: `offloaded 32/34 layers to GPU` after the load line, matched by the weights file). Under the planned step while jobs run it adds "· slower"; waiting jobs still read "Waiting for GPU memory".
+  - Every app the GPU guard closes on its own raises one toast.
+  - The jobs banner shows "about N min left" (`GET /api/claims/{id}/eta`: each queued or running step and the steps its document still goes through, at the seconds per page of the last 400 finished jobs).
+  - The review table names the failed signals as the reasons a value needs a look, with a "Closer look agrees / read: …" chip.
+  - Design sources (section 10): Carbon motion, Emil Kowalski's animation tips.
+- **GPU lock** (`app/gpu_lock.py`):
+  - `5dc7e3e`: only the claims app's own `/api/health` answer counts as the main app on :8000 (another project's mock server answered there on 14 Nov).
+  - `5ba58de`: the main app counts as busy only while it moves its queue: its `/api/health` names a running job or a lane that is not null, or one of its jobs started or finished in the last 3 minutes. On 19 Nov the app on :8000 sat idle over CLM-90008's paused queue (9 queued extract jobs and a 'running' row from 14 Nov), and every eval waited forever. A health answer that can't be read, or says nothing of running jobs, keeps the old row count. Test: `test_a_paused_main_queue_does_not_hold_measurements`.
+- **Gates** (19 Nov, Ollama 0.40.16, each eval under the GPU lock; before = `main`'s code on 14 Nov):
+
+  | Gate (plan) | Before | After | Met |
+  |---|---|---|---|
+  | 12-doc fields ≥ 0.987 | 0.987 | 0.987 | yes |
+  | 12-doc cells ≥ 0.9955 | 0.9955 | 0.9955 | yes |
+  | 12-doc classification 1.0 | 1.0 | 1.0 | yes |
+  | 12-doc extraction ≤ 274 s | 341.6 s | **193.1 s** | yes |
+  | 12-doc Verified precision ≥ 0.99 at the calibrated threshold | 0.987 (grounding rule) | 0.987 by the eval's metric, **1.0** by the calibration's label, coverage 1.0 (in-sample); held out **0.9973** at coverage 0.9254 | by the label and held out; not by the eval's metric (one free-text value, see follow-ups) |
+  | Long set 27/27 parts | 27/27 (26 exact) | 27/27 (26 exact) | yes |
+  | Long set fields ≥ 0.9795 | 0.9795 | 0.9795 | yes |
+  | Long set cells ≥ 0.99 (0.9664 in the plan) | 0.9935 | 0.9935 | yes |
+  | Table fixtures: cells ≥ 0.99, no model calls for rows on digital pages | no table set on `main` | 1.0; 118 rows by rules, 0 by the model, 0 table calls | yes |
+  | Every eval call at ≥ 32/34 layers | not recorded | 61 of 61 (12-doc 26, tables 8, long 27) | yes |
+  | Epic closed and audited, other apps only with a click | — | not run on 19 Nov (unit tests with fakes only) | not checked |
+
+  Not gated, same runs: 12-doc classification 134.0 s → **49.7 s**, cut-off calls 1 → **0**, seconds per page 20.1 → **11.4**, tokens in 21,531 → **14,977**; long-set extraction 969.4 s → **457.7 s**, cut-off calls **0**, rows by rules 141 vs the model 96; table set extraction 66.6 s for 7 pages. Before = `main`'s code on 14 Nov (12-doc `data/eval/A_before_v16.json`; long set from Session B's run that day). After = `data/eval/A_after_short.json`, `A_after_tables.json`, `A_after_long.json`, at `1cc7b2c`.
+  Tests (19 Nov, at `1cc7b2c`): 151 passed, 2 skipped; `ruff check --select F,E9` clean on `app tests scripts seed`; `tsc --noEmit` clean. The trial merge with Session B (`claude/ab-trial`): 182 passed, 2 skipped, ruff clean, UI build clean.
+
+- **CLM-90009 replay:** not run on this branch; it runs on the trial merge of Sessions A and B (`claude/ab-trial`), where the photos and FNOL work joins this. The replay script's changes are here (`7494d3b`: read a backup read-only, upload only people's files, the counts; `40672a7`: the replay server's test password from `DEMO_PASSWORD`).
+- **How to refit the confidence model** (from `backend/`):
+  - `python -m app.eval.calibrate collect --sets short,tables,long,hard --tag calib --fresh` (GPU, about 2 h)
+  - `python -m app.eval.calibrate reread --tag calib` (GPU)
+  - `python -m app.eval.calibrate fit --tag calib --write` (CPU, about 3 min; writes `app/vision/confidence_v1.json`)
+  - Refit whenever `VETO`, the signals or the second reader's labels change: until then the app ignores the old file.
+- **Settings:** `REREAD=off` turns the targeted re-reads off. Without a matching `confidence_v1.json`, the grounding check decides review as before, and only the re-read runs.
+- **Not done here:** the graph was not refreshed.
+- **Follow-ups:**
+  - **Values printed without a label** (a carrier in a letterhead, a vendor at the head of an invoice or estimate) have grounding as their only support, p 0.903 on a clean page against the 0.840 threshold. A refit that raises the threshold past it sends them back to review, and `test_flow` will fail again. On scans they are already under it: 9 of the 24 right values the held-out fit sends to review are vendors on scanned or photographed copies, and a tenth sits at the threshold. A letterhead reading in the second reader would confirm them; text values first need counterfactuals of their own, so that its false agreements can be measured.
+  - **The 12-document precision gate** turns on one free-text value: by the eval's metric the adjuster report's cause of loss ("Pipe burst (confirmed) - failed copper supply line fitting in utility room", key "Pipe burst") is wrong, which also holds fields at 0.987. Either the answer key takes the printed text, or the gate counts it as the calibration does.
+  - **Degraded scans** stay the weak spot: 0.7608 of cells on the HARD set's 18 table copies (calibration run), and held-out coverage 0.8205 there. `app.eval` has no HARD set; `calibrate collect --sets hard` reads it.
+  - **The `calibrated` block of `app.eval` is in-sample** (the weights saw these documents). A held-out check on fresh extractions needs new fixtures.
+  - **The main database** still holds CLM-90008's 9 queued extract jobs and a 'running' row from 14 Nov 05:40 UTC; the app on :8000 leaves them alone. Resuming or clearing them is the user's call.
+
+**25. 19 Nov: Sessions A and B combined, CLM-90009 replayed end to end, and the three fixes it called for** (worktree `ab-trial`, branch `claude/ab-trial`: entry 24's `claude/a-finish` merged with entry 18B's `claude/photos-fnol-insights-aa1afd`, both on `main` at `8708e7e`. Merged into `main` on 19 Nov with the user's OK; not pushed.)
+
+- **CLM-90009 replay** (`scripts/replay_claim.py` from the 11 Nov backup, read-only, under the GPU lock; counts only, in `backend/data/eval/replay_CLM-R1.json` and `replay_CLM-R1_extra.json`). First run = the claim's run recorded in the backup (older `main` code):
+
+  | Measure | First run | This branch |
+  |---|---|---|
+  | Start to finish | 24.1 h (jobs ran for 3.7 h of it) | **2.1 h** |
+  | Classify + extract (26 extraction jobs) | 3.6 h | **1.5 h** |
+  | Photos analysed | 2 | **129** (37 min; 478 found in 10 PDFs, 158 filed under the 60-per-file cap, 31 of them repeats) |
+  | Failed jobs | 0 | 0 |
+  | Model answers cut off | 42 of 273 | **13 of 292** |
+  | Cross-checks (CPU) | **40 s** | 27 min, beside the GPU work |
+  | Table rows read without the model / by the model | 934 / 1,766 | **2,102 / 950** |
+  | Estimate lines read twice (35-page estimate) | 75 | **37** |
+  | Open findings | 1,351 | 507, then **351** with the fixes below |
+
+- **Fix 1: duplicates are looked for by room and page section** (`rules/estimate.grouping`). Session A's table reader fills a room cell, so Session B's rule grouped by room name alone, and a room printed again further on joined the first (11 of 22 rooms on the 35-page estimate). Like for like on that estimate: 74 flags (B's rule on the first run's reading), 222 by room name, **44** by room and section; on the replay's current estimate 225 → **67**. Test: `test_a_room_printed_again_further_on_is_its_own_group`.
+- **Fix 2: the model's FNOL no longer hides the rules' pick** (`rules/initial.fnol_candidate` and `validations`, `facts.docs_of`). The model typed a 6-page file FNOL (an adjuster report in the first run). The FNOL scorer finds nothing like a first notice in it, and picks pages 1–4 of a 7-page letter (score 3.5, likely), as in B's test. A model-typed FNOL that does not read like one now raises `ICR.fnol_reads_like` (a warning), and the Likely FNOL card names it (`instead_of`, with a link). Once a person confirms an FNOL, documents only the model typed FNOL stop feeding the FNOL fields; their own type is left for a person to change. Tests: `test_a_model_fnol_that_does_not_read_like_one_gives_way_to_the_rules_pick`, `test_a_model_fnol_that_reads_like_one_is_left_alone`.
+- **Fix 3: an unconfirmed current estimate goes to a person** (`rules/estimate.version_order`, finding `EST.version_order`, high, so it blocks the settlement until settled). Every estimate check runs on the current estimate: the highest version number, then the latest upload. The first run read both version numbers but neither was found on the page; the replay read neither (8 of its 13 cut-off answers were on these two estimates), so the upload order picked the other estimate. With two or more estimates, a number not read, not found on the page, or shared now raises one finding naming the estimate the checks use; a person's correction or acceptance of each number settles it. Insights shows it as its own card, without the "potential variance" note. Test: `test_an_estimate_order_that_is_not_confirmed_goes_to_a_person`.
+- **The rules re-run on the replay data** (no model calls: `SCOPE_EMBED=cached`): open findings 507 → 351, `EST.duplicate` 225 → 67, `EST.version_order` 1 (both estimates to confirm), `ICR.fnol_reads_like` 1 (pages 1–4 of the letter), Insights 8 shown of 21.
+- **Tests:** 186 passed, 2 skipped; `ruff check --select F,E9` clean on `app tests scripts seed`; `npm run build` (tsc and vite) clean.
+- **Seen, not fixed:**
+  - 13 model answers are still cut off. All are extraction calls that used up their token budget, and the readable part is kept; one field call asked for 5 fields and ran to 4,096 tokens.
+  - 53 of 85 closer re-reads came back unreadable.
+  - Cross-checks went from 40 s to 27 min of CPU, most likely Session B's matching by meaning (not profiled).
+  - Both estimates repeat 150–170 lines exactly, and neither run's lines add up to the printed RCV: the packet split may keep repeated pages in one estimate. Not checked.
+  - At 11:18 the evidence-c session took the machine-wide GPU lock while the replay, holding it since 10:08, still had 12 extractions and all 129 photos to run. The lock counts a holder as gone only when its process has ended, and the replay's was alive, so how it got in is for that session to explain. Those timings may be slow; the counts are not affected.
+- **Replay data:** `backend/data/replay90009` in this worktree holds a local copy of CLM-90009's files and the replay database (git-ignored). Delete it once nothing needs it.

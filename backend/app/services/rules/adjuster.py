@@ -233,6 +233,30 @@ def photo_ids(values: dict) -> list[str]:
     return re.findall(r"[A-Z]{1,3}-?\d{1,3}", str(values.get("photo_refs") or "").upper())
 
 
+_PHOTO_PREFIX = {"", "P", "PH", "PIC", "IMG"}  # "P-01", "PH 1", "Photo 1", "Pic 1" and "IMG 1" all name photo 1
+_REF = re.compile(r"\b([A-Z]{1,3})-?(\d{1,3})\b")
+_CAPTION_REF = re.compile(r"\b(?:PHOTO(?:GRAPH)?|PIC(?:TURE)?|IMAGE|IMG)\s*(?:NO\.?\s*|#\s*)?[-:]?\s*([A-Z]{0,3})-?(\d{1,3})\b")
+
+
+def photo_key(letters: str, digits: str) -> str:
+    """One spelling for a photo reference: P-01, P1, PH-1 and "Photo 1" are all P1; other prefixes keep theirs."""
+    letters = letters.upper()
+    return f"{'P' if letters in _PHOTO_PREFIX else letters}{int(digits)}"
+
+
+def held_photo_keys(db: Session, claim_id: str) -> set[str]:
+    """The photo references the claim's photos carry: a reference in the file name of an uploaded photo, or the
+    "Photo N" / "P-01" label printed with a photo in a file (intake.file_figures keeps the caption)."""
+    out: set[str] = set()
+    for d in db.scalars(select(Document).where(Document.claim_id == claim_id, Document.kind == "image")):
+        s = d.source or {}
+        if s.get("channel") == "figure":
+            out |= {photo_key(a, n) for a, n in _CAPTION_REF.findall(str(s.get("caption") or "").upper())}
+        else:
+            out |= {photo_key(a, n) for a, n in _REF.findall(re.sub(r"[_.]", " ", (d.filename or "").upper()))}
+    return out
+
+
 def item_rows(rows: list[dict]) -> list[dict]:
     """Extracted table rows -> inventory items. Stored machine values stay exactly as extracted; this only decides how rows
     are presented.
@@ -269,6 +293,7 @@ def build(db: Session, claim: Claim) -> dict:
     obs = photo_observations(db, claim.id)
     pre_text = (adj.get("pre_existing") or {}).get("value")
     filenames = [d.filename.upper() for d in db.scalars(select(Document).where(Document.claim_id == claim.id, Document.kind == "image"))]
+    held = held_photo_keys(db, claim.id)
     inventory = []
     for it in items:
         v = it["values"]
@@ -282,7 +307,8 @@ def build(db: Session, claim: Claim) -> dict:
                 picks.append(o)
         refs = photo_ids(v)
         inventory.append({**it, "item_id": v.get("id"), "photo_ids": refs,
-                          "photo_ids_in_file": [p for p in refs if any(p in fn_ for fn_ in filenames)],
+                          "photo_ids_in_file": [p for p in refs if any(p in fn_ for fn_ in filenames)
+                                                or any(photo_key(a, n) in held for a, n in _REF.findall(p))],
                           "pre_existing": is_pre_existing(v, pre_text), "suggested_photos": picks})
     comparison = [compare_cause(fn.get("cause_of_loss"), adj.get("cause_of_loss")),
                   compare_scope(fn.get("loss_description"), items, adj.get("damage_scope")),

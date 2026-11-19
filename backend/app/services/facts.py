@@ -13,7 +13,11 @@ STATUS_RANK = {"verified": 0, "cited": 1, "relocated": 2, "partial": 3, "conflic
 
 def docs_of(db: Session, claim_id: str, doc_type: str) -> list[Document]:
     docs = db.scalars(select(Document).where(Document.claim_id == claim_id).order_by(Document.uploaded_at)).all()
-    return [d for d in docs if d.effective_type == doc_type and d.active]  # not a repeat, failed, retired or split file
+    out = [d for d in docs if d.effective_type == doc_type and d.active]  # not a repeat, failed, retired or split file
+    if doc_type == "fnol" and any(d.doc_type_corrected == "fnol" for d in out):
+        # a claim has one first notice: once a person confirms one, documents only the model typed FNOL stop feeding it
+        out = [d for d in out if d.doc_type_corrected == "fnol"]
+    return out
 
 
 def corrections_for(db: Session, output_ids: list[str]) -> dict[str, list[Correction]]:
@@ -28,6 +32,20 @@ def corrections_for(db: Session, output_ids: list[str]) -> dict[str, list[Correc
 def refs_of(o: AIOutput) -> list[dict]:
     """Source refs with the document id on every ref, so any consumer can open the evidence."""
     return [{**r, "document_id": r.get("document_id") or o.document_id} for r in (o.source_refs or [])]
+
+
+def _calibrated(c: dict | None) -> dict | None:
+    """The calibrated confidence as the review shows it (the signal numbers stay in the stored content)."""
+    if not c:
+        return None
+    return {k: c.get(k) for k in ("p", "verified", "threshold", "failed", "version")}
+
+
+def _reread(r: dict | None) -> dict | None:
+    """A closer re-read of the cited region: what it read and whether that agrees (a signal, never the value)."""
+    if not r or r.get("status") in (None, "no_region", "failed"):
+        return None
+    return {k: r.get(k) for k in ("value", "raw", "status", "agrees_with", "model", "source_refs", "version")}
 
 
 def output_view(o: AIOutput, doc: Document | None, corr: list[Correction], users: dict[str, User]) -> dict:
@@ -46,6 +64,7 @@ def output_view(o: AIOutput, doc: Document | None, corr: list[Correction], users
         "confidence": o.confidence, "check": c.get("check", {}), "kind": c.get("kind"),
         "needs_review": o.needs_review and o.review_status == "unreviewed", "review_status": o.review_status,
         "second_opinion": c.get("second_opinion"), "model": (o.model_metadata or {}).get("model"),
+        "calibrated": _calibrated(c.get("calibrated")), "reread": _reread(c.get("reread")),
         "history": [{"from": h.original_value, "to": h.corrected_value, "reason": h.reason,
                      "by": users[h.user_id].name if h.user_id in users else h.user_id, "at": h.created_at.isoformat()}
                     for h in corr],
@@ -65,7 +84,9 @@ def fields(db: Session, claim_id: str, doc_type: str) -> dict[str, dict]:
     for o in outs:
         cur = best.get(o.key)
         def rank(x: AIOutput):
-            return (0 if x.id in corr else 1, STATUS_RANK.get((x.content.get("check") or {}).get("status"), 5), -(x.confidence or 0))
+            cal = (x.content or {}).get("calibrated") or {}
+            return (0 if x.id in corr else 1, 0 if cal.get("verified") else 1,
+                    STATUS_RANK.get((x.content.get("check") or {}).get("status"), 5), -(x.confidence or 0))
         if cur is None or rank(o) < rank(cur):
             best[o.key] = o
     order = [n for n, _ in FIELDS.get(doc_type, [])]

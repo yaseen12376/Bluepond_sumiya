@@ -13,18 +13,18 @@ from app.config import settings
 from app.db import new_id
 from app.models import PACKET, AIOutput, Claim, Document, Job, Page
 from app.services import audit, intake, segments, storage
-from app.services.docs import children, pages_of
+from app.services.docs import children, pages_of, pdf_path
 from app.services.jobs import CLASSIFY_PRIORITY, HANDLERS, enqueue, handler, priority_for
 from app.vision import document as vdoc
 from app.vision import figures as vfig
-from app.vision import imagecheck
+from app.vision import imagecheck, ocr_reread
 from app.vision import profile as vprofile
 from app.vision.document import DocContent, Line
 from app.vision.document import Page as VPage
 from app.vision.providers.ollama import compact
 from app.vision.schemas import CRITICAL, FIELDS
 from app.vision.tasks import segment as vseg
-from app.vision.tasks.classify import classify, needs_image
+from app.vision.tasks.classify import classify, needs_image, photo_check, photo_result
 from app.vision.tasks.extract import extract, ground, run_model
 from app.vision.tasks.photo import analyze_photo
 
@@ -46,7 +46,8 @@ def content_for(db: Session, doc: Document) -> DocContent:
         path = storage.abs_path(p.image_path)
         lines = [Line(l["id"], l["page"], l["text"], tuple(l["bbox"]), l.get("conf")) for l in (p.lines or [])]
         pages.append(VPage(p.number, p.width, p.height, None, p.source, lines, loader=path.read_bytes, meta=p.meta or {}))
-    return DocContent("image" if doc.kind == "image" else "pdf", pages)  # emails, sheets, Word: their reading copy (a PDF)
+    return DocContent("image" if doc.kind == "image" else "pdf", pages,  # emails, sheets, Word: their reading copy (a PDF)
+                      path=pdf_path(db, doc))  # Session A: vision/rows.py's find_tables candidate reads the PDF
 
 
 def _gone(doc: Document | None) -> bool:
@@ -80,6 +81,7 @@ def ingest(db: Session, job: Job) -> None:
         pdf = copy
     else:
         content = vdoc.load_pdf(src) if doc.kind == "pdf" else vdoc.load_image(src, ocr=True)
+    reread = ocr_reread.reread_doc(content)  # a second OCR look at unsure digits; originals kept in the meta
     db.query(Page).filter(Page.document_id == doc.id).delete()
     for p in content.pages:
         fp, rel = storage.derived_path(doc.id, f"p{p.number}.{'jpg' if doc.kind == 'image' else 'png'}")
@@ -96,6 +98,8 @@ def ingest(db: Session, job: Job) -> None:
         doc.meta = {"exif": meta, "quality": qual, "phash": ph, "signals": _image_signals(db, doc, claim, meta, qual, ph)}
     job.message = f"{doc.page_count} page(s) via {'OCR' if doc.ocr_used else 'text layer'}"
     after = {"pages": doc.page_count, "ocr": doc.ocr_used, "image_pages_ocr": image_ocr}
+    if reread:
+        after["ocr_reread"] = reread
     figs = intake.file_figures(db, doc, pdf, content) if pdf is not None else None
     if figs and (figs["photos"] or figs["documents"]):
         doc.meta = {**(doc.meta or {}), "figures": figs}
@@ -118,6 +122,10 @@ def ingest(db: Session, job: Job) -> None:
         return
     if (doc.source or {}).get("channel") == "figure":
         _figure_typed(db, doc)
+        return
+    chk = photo_check(content) if doc.kind == "image" else None
+    if chk and chk["kind"] == "photo" and not doc.doc_type_corrected:
+        _photo_typed(db, doc, chk)
         return
     enqueue_classify(db, doc, content)
 
@@ -162,6 +170,19 @@ def _figure_typed(db: Session, doc: Document) -> None:
     route(db, doc)
 
 
+def _photo_typed(db: Session, doc: Document, chk: dict) -> None:
+    """An uploaded image the photo check calls a photo (classify.photo_check: few confident OCR words, not paper) is a
+    photo by rule, as a picture cut from a PDF is: no classifier call. Photographed and scanned documents are
+    classified by the model as before."""
+    r = photo_result(chk)
+    doc.doc_type, doc.doc_type_confidence = "photo", r["confidence"]
+    db.add(_cls_output(doc, r, {"how": "photo_check", "photo_check": chk}))
+    audit.record(db, "document.classified", claim_id=doc.claim_id, entity="document", entity_id=doc.id,
+                 after={"doc_type": "photo", "confidence": r["confidence"], "how": "photo_check",
+                        "ocr_words": chk["ocr_words"], "paper": chk["paper"]}, actor=chk["rule"])
+    route(db, doc)
+
+
 def enqueue_classify(db: Session, doc: Document, content: DocContent | None = None) -> Job:
     """Classification reads text only unless page 1 is a scan or a photo (classify.needs_image)."""
     content = content or content_for(db, doc)
@@ -170,7 +191,7 @@ def enqueue_classify(db: Session, doc: Document, content: DocContent | None = No
                    payload={"setup": "vision" if img else "text"}, priority=CLASSIFY_PRIORITY, message="Waiting to classify")
 
 
-CLS_KEYS = ("doc_type", "title", "reason", "keyword_prior", "model_confidence", "family_counts", "image")
+CLS_KEYS = ("doc_type", "title", "reason", "keyword_prior", "model_confidence", "family_counts", "image", "fnol", "overruled")
 
 
 def _cls_output(doc: Document, r: dict, extra: dict | None = None) -> AIOutput:
@@ -192,11 +213,21 @@ def _plan_split(content: DocContent) -> dict | None:
 
     def settle(ps: list[vseg.Part]) -> None:
         for part in ps:
+            wording = part.doc_type if part.how == "family" else None
             if part.result is None:
                 part.result = classify(DocContent(content.kind, content.pages[idx[part.start]: idx[part.end] + 1]))
                 plan["calls"] += 1
             t = part.result["doc_type"]
-            part.doc_type, part.confidence = ("other" if t == "photo" else t), float(part.result["confidence"])
+            t = "other" if t == "photo" else t
+            if wording and wording != t and pp[idx[part.start]].title_type == wording:
+                # the part's pages carry its type's wording and its first page opens with that type's title: the page
+                # wording keeps the label, and the model's other reading sends the part to review
+                part.result = {**part.result, "doc_type": wording, "overruled": t, "review": True,
+                               "confidence": min(float(part.result["confidence"]), 0.6),
+                               "reason": f"The part opens with a {wording} title and its pages carry {wording} wording; "
+                                         f"the model answered {t}."}
+                t = wording
+            part.doc_type, part.confidence = t, float(part.result["confidence"])
 
     for _ in range(3):
         settle(parts)
@@ -249,8 +280,9 @@ def classify_job(db: Session, job: Job) -> None:
     # a person's type correction ("treat as one document") is never overruled by a new split
     can_split = (settings.segment and doc.kind == "pdf" and not doc.parent_id and not doc.doc_type_corrected
                  and len(content.pages) >= vseg.MIN_PAGES)
+    email = doc.kind == "email"
     db.commit()
-    r = classify(content)
+    r = classify(content, email=email)  # an email is scored on its own body, never on what it has attached
     plan = _plan_split(content) if can_split else None
     doc = db.get(Document, job.document_id)
     if _gone(doc):
@@ -329,6 +361,7 @@ def extract_job(db: Session, job: Job) -> None:
     doc = db.get(Document, job.document_id)
     if _gone(doc):
         return
+    cal = _confidence(db, doc, content, dt, r)
     _supersede(db, doc.id, ("extraction", "line_item"))
     stage = STAGE_FOR_TYPE.get(dt, "intake")
     meta = _meta({"model": r["model"], "models": r["models"], "prompt_version": r["prompt_version"], "latency_s": r["latency_s"],
@@ -342,10 +375,20 @@ def extract_job(db: Session, job: Job) -> None:
                     "model_lines": f["model_lines"], "model_confidence": f["model_confidence"]}
         if f.get("raw_value") is not None:
             content_["raw_value"] = f["raw_value"]  # the model's own text, kept next to the canonical value
+        extra = cal.get(name) or {}
+        c = extra.get("calibrated")
+        if extra.get("reread"):
+            content_["reread"] = extra["reread"]  # a signal only: the extracted value stays as read
+        confidence, review = f["confidence"], f["review"]
+        if c is not None:  # Verified = calibrated p over the threshold whose held-out precision is >= 0.99
+            content_["calibrated"] = c
+            content_["heuristic_confidence"] = f["confidence"]
+            confidence = c["p"]
+            review = _review(f, c)
         db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key=stage, document_id=doc.id, output_type="extraction",
                         key=name, content=content_,
                         source_refs=[{"document_id": doc.id, **ref} for ref in f["check"].get("refs") or []],
-                        confidence=f["confidence"], model_metadata=meta, needs_review=bool(f["value"]) and f["review"]))
+                        confidence=confidence, model_metadata=meta, needs_review=bool(f["value"]) and review))
     for tname, rows in r["tables"].items():
         for row in rows:
             db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key=stage, document_id=doc.id,
@@ -357,14 +400,65 @@ def extract_job(db: Session, job: Job) -> None:
                             source_refs=[{"document_id": doc.id, **ref} for ref in row["refs"]],
                             confidence=row["confidence"], model_metadata=meta, needs_review=row["review"]))
     s = r["summary"]
+    scored = {n: v["calibrated"] for n, v in cal.items() if v.get("calibrated")}
+    if scored:  # the calibrated count replaces the grounding count in the summary
+        s = {**s, "verified": sum(1 for c in scored.values() if c["verified"]), "grounded": s["verified"],
+             "calibrated": len(scored),
+             "needs_review": sum(1 for n, f in r["fields"].items()
+                                 if f["value"] and (_review(f, scored[n]) if n in scored else f["review"]))}
+    rereads = [v["reread"] for v in cal.values() if v.get("reread")]
+    if rereads:
+        s = {**s, "reread": len(rereads), "reread_disagree": sum(1 for x in rereads if x.get("status") == "disagree")}
     doc.status = "needs_review" if (s["needs_review"] or s["rows_needing_review"]) else "processed"
-    job.payload = {**(job.payload or {}), "calls": [compact(m) for m in r["calls"]], "pages": doc.page_count}
+    job.payload = {**(job.payload or {}), "pages": doc.page_count, "rows_read": r.get("rows_read"),
+                   "calls": [compact(m) for m in r["calls"]] + [x["meta"] for x in rereads if x.get("meta")]}
     job.message = f"{s['found']}/{s['fields']} fields found, {s['verified']} verified" + (f", {s['rows']} table rows" if s["rows"] else "")
     audit.record(db, "document.extracted", claim_id=doc.claim_id, entity="document", entity_id=doc.id, after=s, actor=r["model"])
     enqueue(db, "crosscheck", doc.claim_id, message="Waiting for rule checks")
     if settings.second_opinion and CRITICAL.get(dt):
         enqueue(db, "second_opinion", doc.claim_id, doc.id, model=settings.model_second, priority=7,
                 message="Waiting for second opinion")
+
+
+def _review(f: dict, c: dict) -> bool:
+    """A calibrated field goes to a person below the threshold, and always when a rule found a conflict."""
+    return not c["verified"] or f["check"]["status"] == "conflict"
+
+
+def _peers(db: Session, doc: Document) -> dict:
+    """The values the claim's other documents give for the fields printed in several of them (claim and policy
+    number, date of loss, insured, address): the confidence engine's cross-document signal."""
+    from app.vision import confidence as cf
+
+    out: dict = {}
+    q = select(AIOutput).where(AIOutput.claim_id == doc.claim_id, AIOutput.output_type == "extraction",
+                               AIOutput.document_id != doc.id, AIOutput.review_status != "superseded",
+                               AIOutput.key.in_(sorted(cf._XDOC)))
+    for o in db.scalars(q):
+        c = o.content or {}
+        if c.get("value") in (None, ""):
+            continue
+        out.setdefault(o.key, []).append((c["value"], (c.get("check") or {}).get("status") == "verified", o.document_id))
+    return out
+
+
+def _confidence(db: Session, doc: Document, content: DocContent, dt: str, r: dict) -> dict:
+    """Per field: the calibrated confidence (vision/confidence.py; None until app/vision/confidence_v1.json is fitted)
+    and, for the values its signals dispute, a closer re-read of the cited region (vision/reread.py, at most
+    reread.MAX_PER_DOC short calls). {field: {"calibrated": {...}, "reread": {...}}}. Never fails the extraction."""
+    from app.vision import confidence as cf
+
+    fields = r.get("fields") or {}
+    if not fields:
+        return {}
+    try:  # vision/confidence.assess: the same re-read and verdict app.eval measures
+        return cf.assess(content, dt, fields, peers=_peers(db, doc), rows_result=r.get("rows_result"),
+                         reread=settings.reread)
+    except Exception as e:  # noqa: BLE001  (the extraction stands; its grounding check decides review)
+        import logging
+
+        logging.getLogger(__name__).warning("confidence for %s failed: %s: %s", doc.id, type(e).__name__, e)
+    return {}
 
 
 @handler("second_opinion")

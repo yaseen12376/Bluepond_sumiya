@@ -173,6 +173,11 @@ export interface FieldT {
   needs_review: boolean;
   review_status: string;
   second_opinion?: { model: string; value: string | null; agree: boolean } | null;
+  /** Calibrated confidence (confidence-v1): p that the value is right; verified above the threshold whose held-out
+   * precision is >= 0.99; `failed` names the signals that kept it below. */
+  calibrated?: { p: number; verified: boolean; threshold: number; failed: string[]; version: string } | null;
+  /** A closer re-read of the cited region at 300 DPI (a signal only; the value stays as extracted). */
+  reread?: { value: string | null; raw: string | null; status: "agree" | "disagree" | "unreadable"; agrees_with: string | null; model: string } | null;
   model: string | null;
   history: { from: string | null; to: string | null; reason: string | null; by: string; at: string }[];
 }
@@ -413,6 +418,18 @@ export interface GpuModelT {
   vram_mb: number;
   on_gpu: number | null;
   forced_layers: boolean;
+  /** Layers of the latest load on the GPU, as Ollama's log prints them ("offloaded 32/34 layers to GPU"). */
+  layers?: { gpu: number; total: number } | null;
+  /** The GPU_LAYERS step planned for this model (null: Ollama places it). */
+  planned_layers?: number | null;
+}
+
+/** About how long a claim's queued and running steps take (services/jobs.eta, measured seconds per page). */
+export interface EtaT {
+  seconds: number;
+  steps: number;
+  unknown: number;
+  rates: Record<string, number>;
 }
 
 export interface GpuT {
@@ -1229,4 +1246,77 @@ export interface ReportsT {
   activity: { id: number; at: string; claim_id: string; action: string; entity: string | null; entity_id: string | null; actor: string | null; role: string | null; reason: string | null; insured_name: string | null }[];
   events: number;
   can_export: boolean;
+}
+
+/* ---------- FNOL detection (backend vision/fnol.py, rules/initial.fnol_candidate) ---------- */
+
+/** The document whose pages read most like a first notice of loss, proposed when no document is typed FNOL or when the
+ *  documents the model typed FNOL do not read like one. A rules result (no model): a person confirms it (stored as a
+ *  type correction) or turns it down. */
+export interface FnolCandidateT {
+  document_id: string;
+  filename: string;
+  doc_type: string | null;
+  /** First and last page of the notice in that document (real page numbers). */
+  pages: [number, number];
+  score: number;
+  level: "strong" | "likely";
+  title: string | null;
+  fields: string[];
+  reporting: number;
+  reason: string;
+  version: string;
+  refs: Ref[];
+  /** The documents the model typed FNOL whose pages do not read like one (empty when no document is typed FNOL). */
+  instead_of?: { document_id: string; filename: string }[];
+}
+
+export interface InitialReviewT {
+  fnol_candidate?: FnolCandidateT | null;
+}
+
+export interface ValidationT {
+  candidate?: FnolCandidateT | null;
+}
+
+/** One grouped AI insight (services/insights.py): a stage and rule family, ranked; the badge counts these cards.
+ * `amount` is the Decimal sum the server made; the browser only formats it. */
+export interface InsightCardT {
+  id: string;
+  kind: "finding" | "photo";
+  stage: string;
+  code: string;
+  severity: string;
+  count: number;
+  amount: string | null;
+  amount_label: string | null;
+  headline: string;
+  evidence: string;
+  next_step: string;
+  page: string | null;
+  refs: Ref[];
+  finding_ids: string[];
+  origin: string;
+  note: string | null;
+  top: boolean;
+}
+
+/** The Bottom line over the insight cards (the fast local model's once checked; a template until then). */
+export interface InsightSummaryT {
+  bottom_line: {
+    text: string;
+    source: "ai" | "template";
+    pending: boolean;
+    /** The Bottom line job's state while the model's answer is on its way ("queued" behind the claim's other GPU work). */
+    job?: "queued" | "running" | null;
+    facts_hash: string;
+    output_id?: string;
+    model?: string | null;
+    template?: string;
+  };
+  notes: string[];
+  shown: number;
+  total_groups: number;
+  raw: number;
+  version: string;
 }

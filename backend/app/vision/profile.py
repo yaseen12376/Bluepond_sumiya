@@ -12,6 +12,7 @@ import math
 import re
 from dataclasses import asdict, dataclass
 
+from app.vision import fnol as vfnol
 from app.vision.document import DocContent
 from app.vision.document import Page as VPage
 
@@ -168,6 +169,19 @@ def doc_ids(p: VPage) -> tuple[tuple[str, str], ...]:
     return tuple(sorted(found.items()))
 
 
+FNOL_TITLE_LINES = 6  # a first notice's title often sits under a letterhead or a form header
+
+
+def _fnol_title(p: VPage) -> bool:
+    """A first-notice title (vision/fnol.py: property loss notice, ACORD 1, first notice of loss, notice of loss) on a
+    title-like line among the page's first lines: a notice filed inside a bigger PDF starts a part of its own."""
+    for line in p.lines[:FNOL_TITLE_LINES]:
+        ok, text = vfnol.title_like(line.text)
+        if ok and any(w >= 2.0 and rx.search(text) for rx, w, _ in vfnol.TITLES):
+            return True
+    return False
+
+
 def profile_page(p: VPage, meta: dict | None = None) -> PageProfile:
     meta = meta or {}
     words = sum(len(l.text.split()) for l in p.lines)
@@ -183,6 +197,8 @@ def profile_page(p: VPage, meta: dict | None = None) -> PageProfile:
     page_of, page_no = _markers(p)
     title_text = " ".join(l.text for l in p.lines[:TITLE_LINES])
     title_type = next((t for rx, t in TITLES if rx.search(title_text)), None)
+    if title_type is None and _fnol_title(p):
+        title_type = "fnol"
     top = p.lines[:10]
     email = sum(bool(EMAIL_HDR.match(l.text)) for l in top) >= 3
     half = [l for l in p.lines if l.bbox[1] < 0.5][:25]

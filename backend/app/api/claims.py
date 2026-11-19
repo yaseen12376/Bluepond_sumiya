@@ -223,6 +223,14 @@ def claim_jobs(claim_id: str, db: Session = Depends(get_db), user: User = Depend
              "finished_at": j(x.finished_at)} for x in jobs]
 
 
+@router.get("/claims/{claim_id}/eta")
+def claim_eta(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """About how long the claim's queued and running steps take, from measured seconds per page (services/jobs.eta)."""
+    from app.services import jobs as jobsvc
+
+    return jobsvc.eta(db, claim_id)
+
+
 @router.get("/claims/{claim_id}/activity")
 def activity(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     return [audit_view(a) for a in db.scalars(select(AuditEvent).where(AuditEvent.claim_id == claim_id).order_by(AuditEvent.id.desc()))]

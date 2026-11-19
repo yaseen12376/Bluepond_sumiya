@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Cpu, Gauge, Timer } from "lucide-react";
 import { api } from "../api";
 import { useDocs } from "../hooks";
-import type { JobT } from "../types";
+import type { EtaT, JobT } from "../types";
 import { elapsed, dateTime } from "../format";
 import { RunAnyway, runsAnywayAt, useHealth } from "./GpuPanel";
 import { Empty, Pill, Spinner } from "./ui";
@@ -44,11 +44,30 @@ export function useJobs(claimId: string, watch = false) {
 /** A job's own progress line ("Reading p. 3-8 (2/5 model calls)"), when it has one beyond the generic "Running". */
 const progressOf = (j: JobT) => (j.message && !["Running", "Queued", "Done"].includes(j.message) ? j.message : null);
 
+/** "about 12 min left", from the server's measured seconds per page (null while no step of a kind has finished yet). */
+export function etaText(e: EtaT | undefined): string | null {
+  if (!e || !e.steps || (e.seconds <= 0 && e.unknown)) return null;
+  const s = e.seconds;
+  if (s < 60) return "under a minute left";
+  const min = Math.round(s / 60);
+  if (min < 90) return `about ${min} min left`;
+  const h = Math.floor(min / 60);
+  const m = Math.round((min - h * 60) / 5) * 5;
+  return `about ${h} h${m ? ` ${m} min` : ""} left`;
+}
+
 export function JobsBanner({ claimId }: { claimId: string }) {
   const jobs = useJobs(claimId);
   const docs = useDocs(claimId);
   const health = useHealth();
   const active = (jobs.data ?? []).filter(isActive);
+  const eta = useQuery({
+    queryKey: ["eta", claimId],
+    queryFn: () => api.get<EtaT>(`/api/claims/${claimId}/eta`),
+    enabled: active.length > 0,
+    refetchInterval: 5000,
+  });
+  const left = etaText(eta.data);
   if (!active.length) return null;
   const running = active.find((j) => j.status === "running");
   const name = (id: string | null) => (id ? docs.data?.find((d) => d.id === id)?.filename ?? "" : "");
@@ -72,6 +91,16 @@ export function JobsBanner({ claimId }: { claimId: string }) {
         <span>Waiting for the GPU</span>
       )}
       <span className="ml-auto text-xs text-brand-700">
+        {left && (
+          <span
+            key={left}
+            className="anim-fade mr-1 inline-flex items-center gap-1 font-semibold text-brand-800"
+            title={eta.data ? `Measured on finished steps: ${Object.entries(eta.data.rates).map(([k, v]) => `${JOB_LABEL[k] ?? k} ${v} s`).join(", ")} (per page for reading, extraction and photos)` : undefined}
+          >
+            <Timer className="size-3.5" aria-hidden />
+            {left} ·
+          </span>
+        )}
         {active.length} step{active.length === 1 ? "" : "s"} left · screens update as each finishes
       </span>
       {waiting ? (

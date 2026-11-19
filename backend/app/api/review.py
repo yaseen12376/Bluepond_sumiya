@@ -8,8 +8,9 @@ from sqlalchemy.orm import Session
 from app.api.claims import finding_view
 from app.api.common import get_claim, j
 from app.db import get_db, now
-from app.models import OPEN_FINDING, AIOutput, Correction, Document, Finding, User
+from app.models import AIOutput, Correction, Decision, Document, Finding, User
 from app.services import audit, facts, workflow
+from app.services import insights as insights_svc
 from app.services.auth import STAGE_PERM, can, current_user
 from app.services.jobs import enqueue
 from app.services.rules import initial as initial_rules
@@ -45,7 +46,74 @@ def initial_review(claim_id: str, db: Session = Depends(get_db), user: User = De
             "can_review": can(user, "intake.review"),
             "fields": [{"name": k, "label": _label(k), "hint": FIELD_LABELS.get(k), **v} for k, v in fn.items()],
             "validations": vals, "completeness": comp, "summary": summary(db, c, fn, vals, comp),
+            "fnol_candidate": next((v["candidate"] for v in vals if v.get("candidate")), None),
             "blocking": [v for v in vals if v["blocking"] and not (v["finding"] and v["finding"]["status"] in ("waived", "dismissed"))]}
+
+
+class FnolChoice(BaseModel):
+    document_id: str
+    reason: str | None = None
+
+
+def _fnol_target(db: Session, claim_id: str, body: FnolChoice) -> tuple:
+    c = get_claim(db, claim_id)
+    if c.locked:
+        raise HTTPException(423, "Claim is closed and locked")
+    cand = initial_rules.fnol_candidate(db, c)
+    if not cand or cand["document_id"] != body.document_id:
+        raise HTTPException(409, "This document is no longer the proposed FNOL. Reload the page.")
+    return c, cand, db.get(Document, body.document_id)
+
+
+@router.post("/claims/{claim_id}/fnol/confirm")
+def confirm_fnol(claim_id: str, body: FnolChoice, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """A person confirms the likely FNOL (rules/initial.fnol_candidate). Stored as a type correction: the machine's type
+    stays on the document and on its classification output, the correction is its own row, and the audit trail keeps
+    the pages and the rule that proposed them. The document is then read as an FNOL."""
+    if not can(user, "intake.review"):
+        raise HTTPException(403, "Your role cannot confirm the FNOL")
+    c, cand, d = _fnol_target(db, claim_id, body)
+    from app.services.pipeline import route  # the pipeline imports the rules; import it only when used
+
+    reason = (body.reason or "").strip() or (f"Confirmed as the FNOL: {initial_rules._pages_text(cand['pages'])}, "
+                                             f"proposed because of {cand['reason']}")
+    before, machine = d.effective_type, d.doc_type
+    cls = db.scalars(select(AIOutput).where(AIOutput.document_id == d.id, AIOutput.output_type == "classification",
+                                            AIOutput.review_status != "superseded").order_by(AIOutput.created_at.desc())).first()
+    if cls:
+        cls.review_status = "corrected"
+        cls.reviewer_metadata = {"by": user.name, "user_id": user.id, "role": user.role, "at": now().isoformat(),
+                                 "action": "confirm_fnol", "reason": reason, "corrected_to": "fnol"}
+    db.add(Correction(claim_id=claim_id, ai_output_id=cls.id if cls else None, entity="document", field="doc_type",
+                      original_value=before, corrected_value="fnol", reason=reason, user_id=user.id))
+    d.doc_type_corrected = "fnol"
+    audit.record(db, "document.type_corrected", user=user, claim_id=claim_id, entity="document", entity_id=d.id,
+                 before={"doc_type": before, "machine": machine},
+                 after={"doc_type": "fnol", "via": "likely_fnol", "pages": cand["pages"], "score": cand["score"],
+                        "rule": cand["version"]}, reason=reason)
+    d.status, d.status_detail = "processing", None
+    route(db, d)
+    enqueue(db, "crosscheck", claim_id, message="Re-running rules after the FNOL was confirmed")
+    workflow.refresh(db, claim_id)
+    db.commit()
+    return {"document_id": d.id, "doc_type": "fnol", "status": d.status}
+
+
+@router.post("/claims/{claim_id}/fnol/dismiss")
+def dismiss_fnol(claim_id: str, body: FnolChoice, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """A person says the proposed document is not the FNOL: recorded as a decision, and the next candidate is shown."""
+    if not can(user, "intake.review"):
+        raise HTTPException(403, "Your role cannot decide on the FNOL")
+    if not (body.reason or "").strip():
+        raise HTTPException(400, "A reason is required")
+    c, cand, d = _fnol_target(db, claim_id, body)
+    db.add(Decision(claim_id=claim_id, stage_key="initial_review", subject=f"fnol_candidate:{d.id}",
+                    decision=initial_rules.NOT_FNOL, rationale=body.reason.strip(), source_refs=cand["refs"], user_id=user.id))
+    audit.record(db, "fnol.candidate_dismissed", user=user, claim_id=claim_id, entity="document", entity_id=d.id,
+                 after={"pages": cand["pages"], "score": cand["score"], "rule": cand["version"]}, reason=body.reason.strip())
+    enqueue(db, "crosscheck", claim_id, message="Re-running rules after the FNOL proposal was turned down")
+    db.commit()
+    return {"next": initial_rules.fnol_candidate(db, c)}
 
 
 def _refs(fn, *keys):
@@ -203,22 +271,22 @@ def stage_view(claim_id: str, key: str, db: Session = Depends(get_db), user: Use
 
 @router.get("/claims/{claim_id}/insights")
 def insights(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """Contextual, cited insights (WRK-05): open findings + photo observations, each linked to evidence and stage."""
-    get_claim(db, claim_id)
-    out = []
-    for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status.in_(OPEN_FINDING)).order_by(Finding.created_at)):
-        out.append({"kind": "finding", "stage": f.stage_key, "severity": f.severity, "title": f.title, "detail": f.detail,
-                    "refs": f.source_refs or [], "origin": f.origin, "id": f.id})
-    for o in db.scalars(select(AIOutput).where(AIOutput.claim_id == claim_id, AIOutput.output_type == "image_observation",
-                                               AIOutput.review_status != "superseded")):
-        for i, ob in enumerate(o.content.get("observations", [])):
-            if ob.get("severity") in ("moderate", "severe"):
-                out.append({"kind": "photo", "stage": "adjuster", "severity": "info",
-                            "title": f"{ob['damage_type'].replace('_', ' ').capitalize()} on {ob['component'].replace('_', ' ')} "
-                                     f"({ob['severity']})", "detail": ob.get("description"),
-                            "refs": [{"document_id": o.document_id, "page": 1, "bbox": ob.get("bbox")}], "origin": "ai",
-                            "id": f"{o.id}:{i}"})
-    return out
+    """Contextual, cited insights (WRK-05; services/insights.py): one ranked card per stage and rule family, with its
+    count, the money at stake (Decimal, summed on the server), a short headline, one evidence line, one next step and
+    its sources. `top` marks the cards shown before "N more"; the badge counts cards."""
+    return insights_svc.build(db, get_claim(db, claim_id))["cards"]
+
+
+@router.get("/claims/{claim_id}/insights/summary")
+def insights_summary(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The Bottom line over the cards (the fast model's, once written and checked; a template until then) and the
+    review notes, each listed once."""
+    c = get_claim(db, claim_id)
+    b = insights_svc.build(db, c)
+    bl = insights_svc.bottom_line(db, c, b)
+    db.commit()  # a Bottom line asked of the model is a queued job
+    return {"bottom_line": bl, "notes": b["notes"], "shown": b["shown"], "total_groups": b["total_groups"],
+            "raw": b["raw"], "version": b["version"]}
 
 
 @router.get("/claims/{claim_id}/review-queue")
