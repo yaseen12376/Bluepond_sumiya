@@ -12,8 +12,8 @@ from sqlalchemy import select
 
 from app.db import SessionLocal, new_id
 from app.intake import mail
-from app.models import AIOutput, AuditEvent, Correction, Decision, Document, Page
-from app.services import pipeline
+from app.models import AIOutput, AuditEvent, Claim, Correction, Decision, Document, Page
+from app.services import facts, pipeline
 from app.services.rules import initial
 from app.vision import document as vdoc
 from app.vision import fnol
@@ -204,3 +204,46 @@ def test_a_turned_down_proposal_gives_way_to_the_next(client, fixtures):  # noqa
     with SessionLocal() as db:
         dec = db.scalars(select(Decision).where(Decision.claim_id == cid)).one()
         assert dec.decision == "not_fnol" and dec.subject == f"fnol_candidate:{first}"
+
+
+def test_a_model_fnol_that_does_not_read_like_one_gives_way_to_the_rules_pick(client, fixtures):  # noqa: F811
+    """The model typed a document FNOL that does not read like one while another does (CLM-90009 replay, 19 Nov 2026):
+    the rules' pick is still proposed, naming the model's, and once a person confirms it the model's FNOL stops feeding
+    the FNOL fields."""
+    login(client, "sam")
+    cid = client.post("/api/claims", json={"id": "CLM-FN3", "insured_name": "Harbor Point Bakery LLC",
+                                            "loss_date": "2026-04-12"}).json()["id"]
+    with SessionLocal() as db:
+        wrong = _doc_with_pages(db, cid, fixtures["neg_cover_letter.pdf"][1], "fnol")  # the model's pick: a cover letter
+        db.add(AIOutput(id=new_id("AIO"), claim_id=cid, stage_key="intake", document_id=wrong.id, output_type="extraction",
+                        key="policy_number", content={"value": "PN-111111", "check": {"status": "verified"}}, confidence=0.9,
+                        source_refs=[{"document_id": wrong.id, "page": 1}], model_metadata={"model": "test"}))
+        email = _doc_with_pages(db, cid, fixtures["fnol_email.eml"][1], "correspondence", kind="email")
+        db.commit()
+        wrong_id, email_id = wrong.id, email.id
+    v = client.get(f"/api/claims/{cid}/initial-review").json()
+    cand = v["fnol_candidate"]
+    assert cand and cand["document_id"] == email_id and [x["document_id"] for x in cand["instead_of"]] == [wrong_id]
+    w = next(x for x in v["validations"] if x["code"] == "fnol_reads_like")
+    assert w["outcome"] == "warning" and not w["blocking"] and "do not read like a first notice" in w["detail"]
+    assert w["refs"][0]["document_id"] == email_id
+
+    login(client, "hannah")
+    assert client.post(f"/api/claims/{cid}/fnol/confirm", json={"document_id": email_id}).status_code == 200
+    with SessionLocal() as db:
+        assert initial.fnol_candidate(db, db.get(Claim, cid)) is None  # a person typed an FNOL: nothing more is proposed
+        assert [d.id for d in facts.docs_of(db, cid, "fnol")] == [email_id]  # the model's FNOL no longer feeds the fields
+        assert db.get(Document, wrong_id).effective_type == "fnol"  # its own type is left for a person to change
+    v = client.get(f"/api/claims/{cid}/initial-review").json()
+    assert v["fnol_candidate"] is None and not any(x["code"] == "fnol_reads_like" for x in v["validations"])
+
+
+def test_a_model_fnol_that_reads_like_one_is_left_alone(client, fixtures):  # noqa: F811
+    login(client, "sam")
+    cid = client.post("/api/claims", json={"id": "CLM-FN4", "insured_name": "Harbor Point Bakery LLC",
+                                            "loss_date": "2026-04-12"}).json()["id"]
+    with SessionLocal() as db:
+        _doc_with_pages(db, cid, fixtures["fnol_carrier_report.pdf"][1], "fnol")
+        _doc_with_pages(db, cid, fixtures["fnol_email.eml"][1], "correspondence", kind="email")
+        db.commit()
+        assert initial.fnol_candidate(db, db.get(Claim, cid)) is None

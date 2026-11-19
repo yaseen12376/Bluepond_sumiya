@@ -1250,8 +1250,9 @@ export interface ReportsT {
 
 /* ---------- FNOL detection (backend vision/fnol.py, rules/initial.fnol_candidate) ---------- */
 
-/** The document whose pages read most like a first notice of loss, proposed when no document is typed FNOL. A rules
- *  result (no model): a person confirms it (stored as a type correction) or turns it down. */
+/** The document whose pages read most like a first notice of loss, proposed when no document is typed FNOL or when the
+ *  documents the model typed FNOL do not read like one. A rules result (no model): a person confirms it (stored as a
+ *  type correction) or turns it down. */
 export interface FnolCandidateT {
   document_id: string;
   filename: string;
@@ -1266,6 +1267,8 @@ export interface FnolCandidateT {
   reason: string;
   version: string;
   refs: Ref[];
+  /** The documents the model typed FNOL whose pages do not read like one (empty when no document is typed FNOL). */
+  instead_of?: { document_id: string; filename: string }[];
 }
 
 export interface InitialReviewT {

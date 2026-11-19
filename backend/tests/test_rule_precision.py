@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 from decimal import Decimal as D
+from types import SimpleNamespace
 
 import httpx
 import numpy as np
@@ -116,6 +117,60 @@ def test_sections_come_from_headers_printed_again_and_capital_headings():
     assert est.sections(choppy, _rows(choppy, [f"Item {i} work" for i in range(8)])) == {}
     # rows without line ids cannot be placed: no sections
     assert est.sections(pages, [{**l, "refs": [{"page": 1}]} for l in lines]) == {}
+
+
+def test_a_room_printed_again_further_on_is_its_own_group():
+    """Rows with a room cell on printed pages that split into sections are grouped by both: a room name printed again in
+    a later section (a supplement or a second copy in the same file) is not compared with the first one."""
+    item = "{} | 10 | SF | 2.00 | 20.00"
+    pages = {
+        1: _page(1, ["Acme Restoration estimate", "Claim 123", HDR] + [item.format(f"r{i}") for i in range(4)]
+                 + ["Bedroom", "Height: 8 ft", HDR] + [item.format(f"r{i}") for i in range(4, 8)]),
+        2: _page(2, ["Acme Restoration estimate", HDR, "SUPPLEMENT 1"] + [item.format(f"r{i}") for i in range(8, 12)]),
+    }
+    same = "Remove baseboard - 3 1/4 inch"
+    descs = [same, "Paint ceiling flat", "Install door casing", "Replace outlet cover", "Clean window glass",
+             "Detach smoke detector", "Seal grout lines", "Mask cabinets carefully", same, same, "Hang wallpaper border",
+             "Caulk bathtub edge"]
+    lines = _rows(pages, descs)
+    for l, room in zip(lines, ["Kitchen"] * 4 + ["Bedroom"] * 4 + ["Kitchen"] * 4, strict=True):
+        l["room"] = room
+    groups, basis = est.grouping(None, {"lines": lines}, pages=pages)
+    assert basis == "room"
+    assert [groups[l["row"]] for l in lines] == [("kitchen", 0)] * 4 + [("bedroom", 1)] * 4 + [("kitchen", 2)] * 4
+    d = _dups(lines, groups=groups, basis=basis)
+    # 10 repeats 9 in the supplement's kitchen; 9 is the same work as 1, but printed in another section
+    assert [(a, b) for a, b, _ in d] == [("10", "9")] and d[0][2].endswith("in the same room")
+    # by the room name alone the supplement's lines repeat the first kitchen's (the 19 Nov replay's 222 flags)
+    rooms, _ = est.grouping(None, {"lines": lines})
+    assert [(a, b) for a, b, _ in _dups(lines, groups=rooms, basis="room")] == [("9", "1"), ("10", "1")]
+
+
+def _ver(label, version, field):
+    return {"label": label, "version": version, "fields": {"version": field} if field else {},
+            "document": SimpleNamespace(id=f"DOC-{label}", filename=f"{label}.pdf", page_from=1)}
+
+
+def test_an_estimate_order_that_is_not_confirmed_goes_to_a_person():
+    def field(value, status, **kw):
+        return {"value": value, "corrected_value": None, "review_status": "unreviewed", "check": {"status": status},
+                "calibrated": None, "refs": [], **kw}
+
+    assert est.version_order([_ver("v1", 1, field("1", "verified")), _ver("v2", 2, field("2", "relocated"))]) is None
+    assert est.version_order([_ver("v1", 1, field("1", "conflict", calibrated={"verified": True})),
+                              _ver("v2", 2, field("2", "verified"))]) is None
+    # not read, or read but not found on the page (the CLM-90009 replay and its first run)
+    order = est.version_order([_ver("Estimate 1", None, field(None, "missing")), _ver("v2", 2, field("2", "conflict")),
+                               _ver("Estimate 3", None, None)])
+    assert [v["label"] for v in order["unsure"]] == ["Estimate 1", "v2", "Estimate 3"] and not order["same"]
+    # a person's correction or acceptance settles a number
+    assert est.version_order([_ver("v1", 1, field("1", "missing", corrected_value="1")),
+                              _ver("v2", 2, field("2", "conflict", review_status="accepted"))]) is None
+    # two estimates with the same number cannot be ordered by it
+    order = est.version_order([_ver("v2", 2, field("2", "verified")), _ver("v2", 2, field("2", "verified"))])
+    assert not order["unsure"] and len(order["same"]) == 1
+    # one estimate: nothing to order
+    assert est.version_order([_ver("Estimate 1", None, None)]) is None
 
 
 def test_heading_and_header_shapes():

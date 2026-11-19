@@ -59,30 +59,34 @@ def turned_down(db: Session, claim_id: str) -> set[str]:
 
 
 def fnol_candidate(db: Session, claim: Claim) -> dict | None:
-    """When no active document of the claim is typed FNOL: the document whose pages read most like a first notice of
-    loss (a rules result, never a model's), for a person to confirm on Initial Review. None when nothing scores LIKELY,
-    or when a person turned every candidate down."""
-    docs = [d for d in db.scalars(select(Document).where(Document.claim_id == claim.id).order_by(Document.uploaded_at))
-            if d.active and d.kind != "image" and d.effective_type not in ("photo", "sov")]
-    if any(d.effective_type == "fnol" for d in docs):
+    """The document whose pages read most like a first notice of loss (a rules result, never a model's), for a person
+    to confirm on Initial Review: when no active document of the claim is typed FNOL, or when the model typed documents
+    FNOL and none of them reads like one (`instead_of` names them; on the CLM-90009 replay, 19 Nov 2026, the model's
+    pick hid the rules' pick). None when nothing scores LIKELY, when a person typed a document FNOL, or when a person
+    turned every candidate down."""
+    alls = list(db.scalars(select(Document).where(Document.claim_id == claim.id).order_by(Document.uploaded_at)))
+    typed = [d for d in alls if d.active and d.effective_type == "fnol"]
+    if any(d.doc_type_corrected == "fnol" for d in typed):
         return None
+    docs = [d for d in alls if d.active and d.kind != "image" and d.effective_type not in ("photo", "sov", "fnol")]
     no = turned_down(db, claim.id)
-    state = tuple((d.id, d.status, d.effective_type, d.page_count) for d in docs) + tuple(sorted(no))
+    state = tuple((d.id, d.status, d.effective_type, d.page_count) for d in typed + docs) + tuple(sorted(no))
     hit = _CANDIDATES.get(claim.id)
     if hit and hit[0] == state:
         return hit[1]
     best = None
-    for order, d in enumerate(docs):
-        if d.id in no:
-            continue
-        first = d.page_from or 1
-        for a, b, s in vfnol.candidates(_text_of(db, d), email=d.kind == "email"):
-            inside = a != first
-            if inside and d.effective_type not in WHOLE_DOC_TYPES:
+    if not any(vfnol.candidates(_text_of(db, d), email=d.kind == "email") for d in typed):
+        for order, d in enumerate(docs):
+            if d.id in no:
                 continue
-            rank = (round(s.score, 2), not inside, s.opens, -order)
-            if best is None or rank > best[0]:
-                best = (rank, d, a, b, s)
+            first = d.page_from or 1
+            for a, b, s in vfnol.candidates(_text_of(db, d), email=d.kind == "email"):
+                inside = a != first
+                if inside and d.effective_type not in WHOLE_DOC_TYPES:
+                    continue
+                rank = (round(s.score, 2), not inside, s.opens, -order)
+                if best is None or rank > best[0]:
+                    best = (rank, d, a, b, s)
     out = None
     if best:
         _, d, a, b, s = best
@@ -95,7 +99,8 @@ def fnol_candidate(db: Session, claim: Claim) -> dict | None:
             or [{"document_id": d.id, "page": a}]
         out = {"document_id": d.id, "filename": d.filename, "doc_type": d.effective_type, "pages": [a, b],
                "score": round(s.score, 2), "level": s.level, "title": s.title, "fields": s.fields, "reporting": s.reporting,
-               "reason": s.reason(), "version": vfnol.VERSION, "refs": refs}
+               "reason": s.reason(), "version": vfnol.VERSION, "refs": refs,
+               "instead_of": [{"document_id": x.id, "filename": x.filename} for x in typed]}
     _CANDIDATES[claim.id] = (state, out)
     return out
 
@@ -126,6 +131,12 @@ def validations(db: Session, claim: Claim) -> list[dict]:
         add("fnol_received", "FNOL received and extracted", "fail", blocking=True, detail=detail,
             refs=cand["refs"] if cand else None, candidate=cand)
         return out
+    cand = fnol_candidate(db, claim)  # the model's FNOL does not read like one, and another document does
+    if cand:
+        add("fnol_reads_like", "FNOL on file reads like a first notice", "warning", refs=cand["refs"], candidate=cand,
+            detail=(f"The AI typed {', '.join(x['filename'] for x in cand['instead_of'])} as the FNOL, but its pages do not "
+                    f"read like a first notice of loss. Likely FNOL: {cand['filename']}, {_pages_text(cand['pages'])}, "
+                    f"because of {cand['reason']}. A person confirms which is the FNOL on Initial Review."))
     pn = V(fn, "policy_number")
     if not pn:
         add("policy_number_format", "Policy number format", "fail", blocking=True, detail="Policy number not found on the FNOL.")

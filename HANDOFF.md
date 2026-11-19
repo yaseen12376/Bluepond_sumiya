@@ -1115,3 +1115,32 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
   - **Degraded scans** stay the weak spot: 0.7608 of cells on the HARD set's 18 table copies (calibration run), and held-out coverage 0.8205 there. `app.eval` has no HARD set; `calibrate collect --sets hard` reads it.
   - **The `calibrated` block of `app.eval` is in-sample** (the weights saw these documents). A held-out check on fresh extractions needs new fixtures.
   - **The main database** still holds CLM-90008's 9 queued extract jobs and a 'running' row from 14 Nov 05:40 UTC; the app on :8000 leaves them alone. Resuming or clearing them is the user's call.
+
+**25. 19 Nov: Sessions A and B combined, CLM-90009 replayed end to end, and the three fixes it called for** (worktree `ab-trial`, branch `claude/ab-trial`: entry 24's `claude/a-finish` merged with entry 18B's `claude/photos-fnol-insights-aa1afd`, both on `main` at `8708e7e`. Merged into `main` on 19 Nov with the user's OK; not pushed.)
+
+- **CLM-90009 replay** (`scripts/replay_claim.py` from the 11 Nov backup, read-only, under the GPU lock; counts only, in `backend/data/eval/replay_CLM-R1.json` and `replay_CLM-R1_extra.json`). First run = the claim's run recorded in the backup (older `main` code):
+
+  | Measure | First run | This branch |
+  |---|---|---|
+  | Start to finish | 24.1 h (jobs ran for 3.7 h of it) | **2.1 h** |
+  | Classify + extract (26 extraction jobs) | 3.6 h | **1.5 h** |
+  | Photos analysed | 2 | **129** (37 min; 478 found in 10 PDFs, 158 filed under the 60-per-file cap, 31 of them repeats) |
+  | Failed jobs | 0 | 0 |
+  | Model answers cut off | 42 of 273 | **13 of 292** |
+  | Cross-checks (CPU) | **40 s** | 27 min, beside the GPU work |
+  | Table rows read without the model / by the model | 934 / 1,766 | **2,102 / 950** |
+  | Estimate lines read twice (35-page estimate) | 75 | **37** |
+  | Open findings | 1,351 | 507, then **351** with the fixes below |
+
+- **Fix 1: duplicates are looked for by room and page section** (`rules/estimate.grouping`). Session A's table reader fills a room cell, so Session B's rule grouped by room name alone, and a room printed again further on joined the first (11 of 22 rooms on the 35-page estimate). Like for like on that estimate: 74 flags (B's rule on the first run's reading), 222 by room name, **44** by room and section; on the replay's current estimate 225 → **67**. Test: `test_a_room_printed_again_further_on_is_its_own_group`.
+- **Fix 2: the model's FNOL no longer hides the rules' pick** (`rules/initial.fnol_candidate` and `validations`, `facts.docs_of`). The model typed a 6-page file FNOL (an adjuster report in the first run). The FNOL scorer finds nothing like a first notice in it, and picks pages 1–4 of a 7-page letter (score 3.5, likely), as in B's test. A model-typed FNOL that does not read like one now raises `ICR.fnol_reads_like` (a warning), and the Likely FNOL card names it (`instead_of`, with a link). Once a person confirms an FNOL, documents only the model typed FNOL stop feeding the FNOL fields; their own type is left for a person to change. Tests: `test_a_model_fnol_that_does_not_read_like_one_gives_way_to_the_rules_pick`, `test_a_model_fnol_that_reads_like_one_is_left_alone`.
+- **Fix 3: an unconfirmed current estimate goes to a person** (`rules/estimate.version_order`, finding `EST.version_order`, high, so it blocks the settlement until settled). Every estimate check runs on the current estimate: the highest version number, then the latest upload. The first run read both version numbers but neither was found on the page; the replay read neither (8 of its 13 cut-off answers were on these two estimates), so the upload order picked the other estimate. With two or more estimates, a number not read, not found on the page, or shared now raises one finding naming the estimate the checks use; a person's correction or acceptance of each number settles it. Insights shows it as its own card, without the "potential variance" note. Test: `test_an_estimate_order_that_is_not_confirmed_goes_to_a_person`.
+- **The rules re-run on the replay data** (no model calls: `SCOPE_EMBED=cached`): open findings 507 → 351, `EST.duplicate` 225 → 67, `EST.version_order` 1 (both estimates to confirm), `ICR.fnol_reads_like` 1 (pages 1–4 of the letter), Insights 8 shown of 21.
+- **Tests:** 186 passed, 2 skipped; `ruff check --select F,E9` clean on `app tests scripts seed`; `npm run build` (tsc and vite) clean.
+- **Seen, not fixed:**
+  - 13 model answers are still cut off. All are extraction calls that used up their token budget, and the readable part is kept; one field call asked for 5 fields and ran to 4,096 tokens.
+  - 53 of 85 closer re-reads came back unreadable.
+  - Cross-checks went from 40 s to 27 min of CPU, most likely Session B's matching by meaning (not profiled).
+  - Both estimates repeat 150–170 lines exactly, and neither run's lines add up to the printed RCV: the packet split may keep repeated pages in one estimate. Not checked.
+  - At 11:18 the evidence-c session took the machine-wide GPU lock while the replay, holding it since 10:08, still had 12 extractions and all 129 photos to run. The lock counts a holder as gone only when its process has ended, and the replay's was alive, so how it got in is for that session to explain. Those timings may be slow; the counts are not affected.
+- **Replay data:** `backend/data/replay90009` in this worktree holds a local copy of CLM-90009's files and the replay database (git-ignored). Delete it once nothing needs it.

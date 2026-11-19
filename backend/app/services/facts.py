@@ -13,7 +13,11 @@ STATUS_RANK = {"verified": 0, "cited": 1, "relocated": 2, "partial": 3, "conflic
 
 def docs_of(db: Session, claim_id: str, doc_type: str) -> list[Document]:
     docs = db.scalars(select(Document).where(Document.claim_id == claim_id).order_by(Document.uploaded_at)).all()
-    return [d for d in docs if d.effective_type == doc_type and d.active]  # not a repeat, failed, retired or split file
+    out = [d for d in docs if d.effective_type == doc_type and d.active]  # not a repeat, failed, retired or split file
+    if doc_type == "fnol" and any(d.doc_type_corrected == "fnol" for d in out):
+        # a claim has one first notice: once a person confirms one, documents only the model typed FNOL stop feeding it
+        out = [d for d in out if d.doc_type_corrected == "fnol"]
+    return out
 
 
 def corrections_for(db: Session, output_ids: list[str]) -> dict[str, list[Correction]]:

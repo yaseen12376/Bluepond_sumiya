@@ -60,6 +60,7 @@ _NOTE_IN_DETAIL = re.compile(
 
 ICR = {  # Initial Review checks: the finding's title names the check, the headline says what failed
     "fnol_received": "No processed FNOL on file",
+    "fnol_reads_like": "The FNOL on file may not be the first notice of loss",
     "policy_number_format": "Policy number missing or not in the expected format",
     "loss_date_present": "Date of loss missing or unreadable",
     "date_sequence": "Loss, report and today's dates need checking",
@@ -102,6 +103,7 @@ ONE = {  # a single finding whose own title runs long (it quotes a line): a shor
 }
 NEXT = {
     "ICR.fnol_received": "Upload or locate the first notice of loss.",
+    "ICR.fnol_reads_like": "Confirm which document is the FNOL on Initial Review.",
     "ICR": "Check the value against its source on Initial Review.",
     "DOC.missing": "Request the missing documents from the party named on Initial Review.",
     "COV.loss_outside_term": "Compare the loss date with the policy period.",
@@ -114,6 +116,7 @@ NEXT = {
     "ADJ.gap": "Request the missing evidence from the adjuster.",
     "ADJ.reserve_variance": "Review the reserve against the estimate and invoices.",
     "EST.reconcile": "Check the estimate's printed totals against its lines.",
+    "EST.version_order": "Confirm or correct the version number on each estimate's document page.",
     "EST": "Review each flagged line, then confirm or dismiss it.",
     "FIN.payment_unverified": "Verify the payment before it is deducted.",
     "FIN.total": "Check the invoice lines against the printed total.",
@@ -127,8 +130,11 @@ def family(code: str) -> str:
     return next((f for f in FAMILIES if code.startswith(f + ".")), code)
 
 
+NOT_VARIANCE = ("EST.reconcile", "EST.version_order")  # estimate findings that are not about a line's amount
+
+
 def note_of(fam: str) -> str | None:
-    if fam.startswith("EST.") and fam != "EST.reconcile":
+    if fam.startswith("EST.") and fam not in NOT_VARIANCE:
         return "variance"
     if fam.startswith("FIN.") and fam not in ("FIN.total", "FIN.payment_unverified"):
         return "leakage"
@@ -139,7 +145,7 @@ def note_of(fam: str) -> str | None:
 
 def summed(fam: str) -> bool:
     """Do the family's amounts add up to money at stake? (A reserve variance is a difference, not a sum.)"""
-    return fam.startswith(("EST.", "FIN.")) and fam != "EST.reconcile"
+    return fam.startswith(("EST.", "FIN.")) and fam not in NOT_VARIANCE
 
 
 def amount_label(fam: str) -> str:

@@ -141,8 +141,9 @@ function Summary({ summary }: { summary: InitialReviewT["summary"] }) {
 
 const pagesText = (p: [number, number]) => (p[0] === p[1] ? `page ${p[0]}` : `pages ${p[0]}–${p[1]}`);
 
-/** No document is typed FNOL, but one reads like a first notice (rules/initial.fnol_candidate). A person confirms it
- *  (a type correction: the machine's type is kept, the change is audited) or says it is not the FNOL. */
+/** No document is typed FNOL, or the ones the model typed FNOL do not read like one, and another document reads like a
+ *  first notice (rules/initial.fnol_candidate). A person confirms it (a type correction: the machine's type is kept, the
+ *  change is audited) or says it is not the FNOL. */
 function LikelyFnol({ cand, claimId, canAct }: { cand: FnolCandidateT; claimId: string; canAct: boolean }) {
   const qc = useQueryClient();
   const [asking, setAsking] = useState(false);
@@ -164,6 +165,7 @@ function LikelyFnol({ cand, claimId, canAct }: { cand: FnolCandidateT; claimId: 
     },
   });
   const cues = [cand.title && `“${cand.title}”`, ...cand.fields.slice(0, 4)].filter(Boolean) as string[];
+  const instead = cand.instead_of ?? [];
   return (
     <div className="anim-fade relative overflow-hidden rounded-xl bg-white ring-1 ring-brand-200 shadow-[0_1px_2px_rgba(16,24,40,0.04)]">
       <span aria-hidden className="absolute inset-y-0 left-0 w-1 bg-gradient-to-b from-brand-500 to-violet-500" />
@@ -184,7 +186,24 @@ function LikelyFnol({ cand, claimId, canAct }: { cand: FnolCandidateT; claimId: 
             </Link>
             <span className="text-slate-500"> · {pagesText(cand.pages)}</span>
           </p>
-          <p className="mt-1 text-sm text-slate-600">No document is typed FNOL. This one reads like a first notice of loss because of {cand.reason}.</p>
+          <p className="mt-1 text-sm text-slate-600">
+            {instead.length > 0 ? (
+              <>
+                The AI typed{" "}
+                {instead.map((x, i) => (
+                  <span key={x.document_id}>
+                    {i > 0 && ", "}
+                    <Link to={`/claims/${claimId}/documents/${x.document_id}`} className="link break-all">
+                      {x.filename}
+                    </Link>
+                  </span>
+                ))}{" "}
+                as the FNOL, but its pages do not read like a first notice of loss. This one does, because of {cand.reason}.
+              </>
+            ) : (
+              <>No document is typed FNOL. This one reads like a first notice of loss because of {cand.reason}.</>
+            )}
+          </p>
           {cues.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
               {cues.map((x, i) => (
@@ -195,7 +214,8 @@ function LikelyFnol({ cand, claimId, canAct }: { cand: FnolCandidateT; claimId: 
             </div>
           )}
           <p className="mt-2 text-xs text-slate-500">
-            Found by rules in the page wording, not by a model. Confirming sets the document type to FNOL and reads its fields; the type the AI gave stays on record and the change is audited.
+            Found by rules in the page wording, not by a model. Confirming sets the document type to FNOL and reads its fields
+            {instead.length > 0 ? ", which then replace the fields read from the document the AI typed FNOL" : ""}; the type the AI gave stays on record and the change is audited.
           </p>
         </div>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-col sm:items-stretch">

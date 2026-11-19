@@ -133,6 +133,33 @@ def versions(db: Session, claim: Claim) -> list[dict]:
     return out
 
 
+def _version_confirmed(f: dict | None) -> bool:
+    """A version number the order may rest on: a person corrected or accepted it, or it was found on the page."""
+    f = f or {}
+    if f.get("corrected_value") not in (None, "") or f.get("review_status") == "accepted":
+        return True
+    return f.get("value") not in (None, "") and ((f.get("check") or {}).get("status") in ("verified", "relocated")
+                                                 or bool((f.get("calibrated") or {}).get("verified")))
+
+
+def version_order(vs: list[dict]) -> dict | None:
+    """Every estimate check runs on the current estimate: the highest version number, then the latest upload. With two
+    or more estimates, the ones whose number is not confirmed and the pairs that share a number, for a person to settle;
+    None when the order rests on confirmed, distinct numbers. On the CLM-90009 replay (19 Nov 2026) no version number
+    was read, the upload order picked the other estimate, and every estimate check ran on that one."""
+    if len(vs) < 2:
+        return None
+    unsure = [v for v in vs if not _version_confirmed(v["fields"].get("version"))]
+    first: dict[int, dict] = {}
+    same = []
+    for v in vs:
+        if v["version"] is not None:
+            if v["version"] in first:
+                same.append((first[v["version"]], v))
+            first.setdefault(v["version"], v)
+    return {"unsure": unsure, "same": same} if unsure or same else None
+
+
 def hval(v: dict, key: str) -> Decimal | None:
     return g.to_decimal((v["fields"].get(key) or {}).get("value"))
 
@@ -268,15 +295,22 @@ def sections(pages: dict[int, list[dict]], lines: list[dict], headings: bool = T
     return out if n and sizes[len(sizes) // 2] >= SECTION_MIN_MEDIAN else {}
 
 
-def grouping(db: Session | None, v: dict) -> tuple[dict, str | None]:
-    """({row: room or section}, "room" | "section" | None). Rows without one are compared with every line."""
+def grouping(db: Session | None, v: dict, pages: dict[int, list[dict]] | None = None) -> tuple[dict, str | None]:
+    """({row: group}, "room" | "section" | None). Rows without one are compared with every line.
+
+    The group is the row's room cell, and when the printed pages also split into sections, the room within its
+    section: a room printed again further on (a second copy or a supplement in the same file, or two rooms with one
+    name) is another group. The room name alone joined 11 of 22 rooms printed apart on a real estimate (CLM-90009
+    replay, 19 Nov 2026): 222 duplicate flags, 44 by room and section, 74 by section on the first run's reading.
+    `pages` ({page number: printed lines}) is read from the document when not given."""
     rooms = {l["row"]: g.norm(l["room"]) for l in v["lines"] if l.get("room") and g.norm(l["room"])}
+    if pages is None and db is not None and v.get("document") is not None:
+        pages = {p.number: p.lines or [] for p in pages_of(db, v["document"])}
+    sec = (sections(pages, v["lines"]) or sections(pages, v["lines"], headings=False)) if pages else {}
+    if rooms and sec:
+        return {r: (rooms.get(r), sec.get(r)) for r in rooms.keys() | sec.keys()}, "room"
     if rooms:
         return rooms, "room"
-    if db is None or v.get("document") is None:
-        return {}, None
-    pages = {p.number: p.lines or [] for p in pages_of(db, v["document"])}
-    sec = sections(pages, v["lines"]) or sections(pages, v["lines"], headings=False)
     return (sec, "section") if sec else ({}, None)
 
 
@@ -479,6 +513,24 @@ def run(db: Session, claim_id: str, sink) -> None:
     if not b["current"]:
         return
     cur = b["current"]
+    order = version_order(b["versions"])
+    if order:
+        why = [f"{v['label']} ({v['document'].filename}): version number "
+               + ("not read" if (v["fields"].get("version") or {}).get("value") in (None, "") else "not found on the page")
+               for v in order["unsure"]]
+        why += [f"{x['label']} and {y['label']} carry the same version number" for x, y in order["same"]]
+        refs, seen = [], set()
+        for v in order["unsure"] + [v for pair in order["same"] for v in pair]:
+            for r in (v["fields"].get("version") or {}).get("refs") or [{"document_id": v["document"].id,
+                                                                          "page": v["document"].page_from or 1}]:
+                if (r.get("document_id"), r.get("page")) not in seen:
+                    seen.add((r.get("document_id"), r.get("page")))
+                    refs.append(r)
+        sink.add("estimate", "EST.version_order", "Current estimate not confirmed", severity="high", category="reconciliation",
+                 detail=(f"Every estimate check uses {cur['label']} ({cur['document'].filename}) as the current estimate, "
+                         f"chosen by version number, then by upload time. {'; '.join(why)}. A person confirms or corrects "
+                         "the version number on each estimate's document page."),
+                 refs=refs, data={"current": cur["document"].id, "unsure": [v["document"].id for v in order["unsure"]]})
     for c in b["reconciliation"]:
         if c["ok"] is False:
             sink.add("estimate", f"EST.reconcile.{c['code']}", f"Estimate {cur['label']}: {c['label'].lower()} does not reconcile",
