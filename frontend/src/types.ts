@@ -744,7 +744,9 @@ export interface CategoryAmountsT extends AmountsByStatusT {
 }
 
 /** What a line's unit price was checked against: an applicable public record, the demo list, or nothing (context). */
-export type PricingBasis = "public" | "demo" | "context";
+/** public: an applicable public record; demo: the made-up list (the seeded demo claim only); context: records that
+ * may not flag; none: no record covers the line (it is not price-checked). */
+export type PricingBasis = "public" | "demo" | "context" | "none";
 
 /** One price printed in a public record (services/price_records.json), with whether it may flag this claim's lines. */
 export interface PriceRecordT {
@@ -801,6 +803,18 @@ export interface PriceSourceT {
   records: number;
 }
 
+/** How many of the current version's priced lines each kind of price reference covers (counts only). */
+export interface PriceCoverageT {
+  lines: number;
+  priced: number;
+  applicable: number;
+  context: number;
+  demo: number;
+  none: number;
+  demo_list: boolean;
+  version: string;
+}
+
 export interface BenchmarkT {
   code: string | null;
   description: string | null;
@@ -808,8 +822,9 @@ export interface BenchmarkT {
   unit_price: string;
   /** null when the public records are context only and nothing else covers the line. */
   reference: string | null;
-  reference_label: string;
-  /** null: not checked (context only). */
+  /** null when no record covers the line (basis "none"). */
+  reference_label: string | null;
+  /** null: not checked (context only, or no record). */
   within: boolean | null;
   basis: PricingBasis;
   pricing_version: string;
@@ -843,6 +858,12 @@ export interface EstimateViewT {
   pricing_version: string;
   region_policy: { id: string; text: string; months: number };
   loss_state: string | null;
+  /** Where the loss's state was read: the claim, else the FNOL's property address, else the adjuster report. */
+  loss_state_from: "claim" | "fnol" | "adjuster_report" | null;
+  loss_state_refs: Ref[];
+  /** The made-up demo list may check this claim's lines: the seeded demo claim only. */
+  demo_list: boolean;
+  price_coverage: PriceCoverageT | null;
   summary: { by_category: CategoryAmountsT[]; total: AmountsByStatusT };
   findings: FindingT[];
   tolerances: { total: string; quantity_pct: string; price_pct: string };

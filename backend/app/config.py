@@ -103,6 +103,10 @@ class Settings:
     # claims confirmed >= 90%, <= 10 s a photo)
     photo_check = os.environ.get("PHOTO_CHECK", "v3").strip().lower()
     ruleset = "RS-DEMO-1"
+    # the claims the made-up demo price list (services/pricing.py ITEMS) may check: the seeded demo claim. Every other
+    # claim's unit prices are checked against applicable public records only, and a line no applicable record covers is
+    # not price-checked (plan step 4, 19 Nov 2026)
+    demo_claims = frozenset(s.strip() for s in os.environ.get("DEMO_CLAIMS", "CLM-78452").split(",") if s.strip())
     data_dir = BASE / "data"
     # STORAGE_DIR lets tests and throwaway copies keep their files apart from the real store
     storage_dir = Path(os.environ["STORAGE_DIR"]) if os.environ.get("STORAGE_DIR") else BASE / "storage"

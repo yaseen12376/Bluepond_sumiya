@@ -11,6 +11,7 @@ import zipfile
 from decimal import Decimal as D
 
 import fitz
+import pytest
 from sqlalchemy import select
 
 from app.db import SessionLocal, new_id
@@ -23,6 +24,18 @@ from tests.test_api_contract import client, login  # noqa: F401  (module-scoped 
 from tests.test_build2 import _doc, _field, _row
 
 OVERRIDE = {"override": True, "reason": "Signed off in the build 3 test"}
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _demo_claims():
+    """These claims are built from the demo's ground truth, so the made-up demo price list checks them as it checks the
+    seeded demo claim (settings.demo_claims; on any other claim only public records check a unit price)."""
+    from app.config import settings
+
+    old = settings.demo_claims
+    settings.demo_claims = old | {"CLM-B3A", "CLM-B3S", "CLM-B3E"}
+    yield
+    settings.demo_claims = old
 
 
 def _line(db, d, stage, n, cells):
