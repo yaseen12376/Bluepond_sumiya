@@ -202,7 +202,8 @@ def file_figures(db: Session, doc: Document, pdf: Path, content) -> dict:
     photos = [(n, f) for n, f in found if f.get("kind") == "photo"]
     out = {"version": vfig.VERSION, "photos": len(photos), "documents": len(found) - len(photos), "filed": 0,
            "repeats": 0, "not_filed": max(0, len(photos) - FIGURES_MAX),
-           "document_pages": sorted({n for n, f in found if f.get("kind") != "photo"})}
+           "document_pages": sorted({n for n, f in found if f.get("kind") != "photo"}),
+           "on_scans": sum(1 for _, f in photos if f.get("found_by") == "layout")}
     if not photos:
         return out
     claim = db.get(Claim, doc.claim_id)
@@ -223,7 +224,10 @@ def file_figures(db: Session, doc: Document, pdf: Path, content) -> dict:
                          source={"channel": "figure", "parent_id": doc.id, "page": n, "k": f["k"], "of": per_page[n],
                                  "bbox": f["bbox"], "caption": f.get("caption") or "",
                                  "caption_lines": f.get("caption_lines") or [], "nearby": f.get("nearby") or [],
-                                 "version": vfig.VERSION})
+                                 "version": vfig.VERSION,
+                                 # scan-v1: found by the layout model on a scanned sheet (vision/scan_figures.py)
+                                 **({"found_by": f["found_by"], "score": f.get("score"), "within": f.get("within"),
+                                     "caption_side": f.get("caption_side")} if f.get("found_by") else {})})
             out["filed"] += 1
             out["repeats"] += d.status == "duplicate"
     return out

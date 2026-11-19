@@ -133,9 +133,47 @@ def main_alive(timeout: float = 5.0) -> bool:
         return False
 
 
+IDLE_RECHECK_S = 3.0
+
+
+def _health(timeout: float = 5.0) -> dict | None:
+    """The main app's /api/health answer, or None (no answer, an error page, not JSON)."""
+    try:
+        with urllib.request.urlopen(MAIN_HEALTH, timeout=timeout) as r:
+            body = json.loads(r.read(1 << 16))
+    except (OSError, ValueError):
+        return None
+    return body if isinstance(body, dict) else None
+
+
+def _lanes_idle(body: dict | None) -> bool:
+    jobs = (body or {}).get("jobs")
+    if not isinstance(jobs, dict):
+        return False
+    if jobs.get("paused") is True:
+        return True
+    lanes = jobs.get("lanes")
+    return isinstance(lanes, dict) and not jobs.get("running") and not any(lanes.values())
+
+
+def main_idle() -> bool:
+    """Whether the main app is working through none of the jobs its database holds: its job runner is paused
+    (RUN_JOBS=off reports `jobs.paused`), or no job lane holds a job on two looks IDLE_RECHECK_S apart (an app without
+    the flag). 19 Nov 2026: :8000 served `main` for browsing with CLM-90008's ten jobs paused, and every measurement
+    waited behind them. An answer without lanes, or no answer, counts as working."""
+    body = _health()
+    if not _lanes_idle(body):
+        return False
+    if body["jobs"].get("paused") is True:
+        return True
+    time.sleep(IDLE_RECHECK_S)
+    return _lanes_idle(_health())
+
+
 def main_busy() -> int:
     """Jobs the MAIN app is working through: queued or running rows in its database, read strictly read-only. They
-    count only while the app answers on :8000, because a stopped app's queue is paused, not using the GPU."""
+    count only while the app answers on :8000, because a stopped app's queue is paused, not using the GPU, and only
+    while it works on them (main_idle: a paused job runner holds its queue without using the GPU)."""
     if not MAIN_DB.exists():
         return 0
     try:
@@ -146,7 +184,7 @@ def main_busy() -> int:
             con.close()
     except sqlite3.Error:
         return 0
-    return n if n and main_alive() else 0
+    return n if n and main_alive() and not main_idle() else 0
 
 
 def _mine(cur: dict) -> bool:

@@ -45,6 +45,7 @@ WORD_GAP = 0.8  # a gap under this share of the row height joins two words of on
 NEARBY_GAP = 0.15
 PHOTO_PAGE_COVER = 0.5  # photos cover this much of a page with little other text: a photo page
 PHOTO_PAGE_WORDS = 80
+SHEET_COVER = 0.3  # a placement this big (share of the page) is searched for the photos printed on it (scan-v1)
 CROP_DPI = 220
 CROP_MAX_SIDE = 1600
 CAPTION_RX = re.compile(r"^\s*(photo(graph)?|picture|pic|image|img|fig(ure)?|exhibit|view)\s*(no\.?|#)?\s*\d+", re.I)
@@ -63,11 +64,23 @@ class Figure:
     caption_lines: list[str] = field(default_factory=list)
     nearby: list[str] = field(default_factory=list)
     ocr: list | None = field(default=None, repr=False)  # OCR items in page pixels at OCR_DPI (for the merge; not stored)
+    # scan-v1 (scan_figures.py): a photo found by the layout model inside a scanned sheet
+    within: int | None = None  # the k of the sheet it is printed on
+    found_by: str = "placement"  # placement | layout
+    score: float | None = None  # the layout model's score
+    holds: int = 0  # a sheet: the photos found on it
+    caption_side: str | None = None  # below | above | right (photos found on a sheet)
 
     def to_dict(self) -> dict:
-        return {"k": self.k, "bbox": [round(v, 4) for v in self.bbox], "kind": self.kind,
-                "words_inside": self.words_inside, "ocr_words": self.ocr_words, "caption": self.caption,
-                "caption_lines": self.caption_lines, "nearby": self.nearby}
+        d = {"k": self.k, "bbox": [round(v, 4) for v in self.bbox], "kind": self.kind,
+             "words_inside": self.words_inside, "ocr_words": self.ocr_words, "caption": self.caption,
+             "caption_lines": self.caption_lines, "nearby": self.nearby}
+        if self.found_by != "placement":
+            d.update({"within": self.within, "found_by": self.found_by, "score": self.score,
+                      "caption_side": self.caption_side})
+        if self.holds:
+            d["holds"] = self.holds
+        return d
 
 
 # ---------------------------------------------------------------- geometry
@@ -175,12 +188,15 @@ def _confident_words(items) -> int:
     return sum(len(it[4].split()) for it in items if (it[5] or 0) >= DOC_OCR_CONF)
 
 
-def find(pg, words, page_png: bytes, page_items: list | None = None) -> list[Figure]:
+def find(pg, words, page_png: bytes, page_items: list | None = None, raw_items: list | None = None,
+         sink: dict | None = None) -> list[Figure]:
     """The figures of one page.
 
     words: the text layer (pg.get_text("words")); page_png: the page as rendered for the viewer; page_items: OCR items
     of the page in 0-1 coordinates (x0, y0, x1, y1, text, score) when the page was OCR'd already. Otherwise each
-    figure is OCR'd on its own to tell a photographed document from a photo."""
+    figure is OCR'd on its own to tell a photographed document from a photo. raw_items: the OCR boxes before rows were
+    grouped (0-1), when known. A large sheet is then searched for the photos printed on it (scan_figures.py); what that
+    did goes in sink["scan_figures"]."""
     from app.vision import profile as prof
 
     W, H = pg.rect.width or 1.0, pg.rect.height or 1.0
@@ -203,6 +219,17 @@ def find(pg, words, page_png: bytes, page_items: list | None = None) -> list[Fig
         paper = prof.scan_like(page_png, r)
         f.kind = "document" if f.ocr_words >= DOC_OCR_WORDS or (paper and f.ocr_words >= PAPER_OCR_WORDS) else "photo"
         figs.append(f)
+    if any(_area(f.bbox) >= SHEET_COVER for f in figs):
+        from app.vision import scan_figures as sf
+
+        items = raw_items if raw_items is not None else page_items
+        if items is None:
+            s = OCR_DPI / 72
+            items = [(it[0] / (W * s), it[1] / (H * s), it[2] / (W * s), it[3] / (H * s), it[4], it[5])
+                     for f in figs for it in (f.ocr or [])]
+        done = sf.split(pg, figs, items)
+        if done is not None and sink is not None:
+            sink["scan_figures"] = done
     return figs
 
 
@@ -283,12 +310,20 @@ def _band_runs(f: Figure, items, band: list[int], aspect: float) -> list[tuple[l
     return out
 
 
-def _side(f: Figure, items, used: set[int], below: bool, aspect: float = 1.0) -> list[list[int]]:
+def _side(f: Figure, items, used: set[int], below: bool, aspect: float = 1.0, slack: float = 0.004,
+          by_middle: bool = False) -> list[list[int]]:
     """The caption rows on one side of a figure: the nearest row, plus the next one when it follows closely. Rows are
-    taken whole (a caption wider than its photo is not cut); a line of body text there means no caption."""
+    taken whole (a caption wider than its photo is not cut); a line of body text there means no caption.
+    `slack`: how far a row's box may reach over the figure's edge. `by_middle`: a row is on the side its middle is on
+    (scanned sheets, where a skewed line's box overlaps the photo's edge: scan_figures.attach_captions)."""
     _, y0, _, y1 = f.bbox
-    band = [j for j, it in enumerate(items) if j not in used and
-            ((below and y1 - 0.004 <= it[1] <= y1 + CAPTION_GAP) or (not below and y0 - CAPTION_GAP <= it[3] <= y0 + 0.004))]
+
+    def on_side(it) -> bool:
+        if by_middle and ((it[1] + it[3]) / 2 < y1 if below else (it[1] + it[3]) / 2 > y0):
+            return False
+        return y1 - slack <= it[1] <= y1 + CAPTION_GAP if below else y0 - CAPTION_GAP <= it[3] <= y0 + slack
+
+    band = [j for j, it in enumerate(items) if j not in used and on_side(it)]
     runs = _band_runs(f, items, band, aspect)
     seq = runs if below else runs[::-1]  # nearest first
     if not seq or not seq[0][1]:
@@ -318,7 +353,7 @@ def _line_ids(items, idx: list[int], lines) -> list[str]:
 def attach_captions(figs: list[Figure], items, lines, aspect: float = 1.0) -> None:
     """Give each photo its caption (with line ids) and up to two rows printed just above it (not another's caption).
     A document figure gets neither: its own text is read into the page's lines. `aspect`: page height / width."""
-    photos = [f for f in figs if f.kind == "photo"]
+    photos = [f for f in figs if f.kind == "photo" and f.within is None]  # photos on a sheet: scan_figures.py
     if not photos:
         return
 
@@ -346,7 +381,7 @@ def photo_page(p) -> bool:
     """A page that is (nearly) all photos: its content is analysed as photos, not read for fields."""
     figs = (p.meta or {}).get("figures") or []
     photos = [f["bbox"] for f in figs if f.get("kind") == "photo"]
-    if not photos or any(f.get("kind") == "document" for f in figs):
+    if not photos or any(f.get("kind") == "document" and not f.get("holds") for f in figs):
         return False
     if sum(_area(b) for b in photos) < PHOTO_PAGE_COVER:
         return False

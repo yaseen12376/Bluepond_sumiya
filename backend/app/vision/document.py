@@ -156,6 +156,11 @@ def group_rows(items, w: float, h: float, page: int, start: int = 1) -> list[Lin
 
 
 # ---------------------------------------------------------------- loaders
+def _norm(items, w: float, h: float) -> list[tuple]:
+    """OCR boxes in page pixels -> 0-1 page coordinates."""
+    return [(it[0] / w, it[1] / h, it[2] / w, it[3] / h, it[4], it[5]) for it in items]
+
+
 def _png(pix: fitz.Pixmap) -> bytes:
     return pix.tobytes("png")
 
@@ -186,6 +191,7 @@ def _image_ocr(pg, pix, words, i: int) -> tuple[list[Line] | None, dict]:
             if not inside((w[0] + w[2]) / 2 / W, (w[1] + w[3]) / 2 / H)]
     meta["ocr"] = "image"
     meta["text_words_kept"] = len(kept)
+    meta["_ocr_items"] = _norm(items + kept, hi.width, hi.height)  # for the figure finder; never stored
     return group_rows(items + kept, hi.width, hi.height, i), meta
 
 
@@ -211,8 +217,9 @@ def _figures(pg, png: bytes, words, i: int, lines: list[Line], source: str, meta
     from app.vision import figures as fig
 
     W, H = pg.rect.width or 1.0, pg.rect.height or 1.0
+    raw = meta.pop("_ocr_items", None)
     ocr_lines = [l for l in lines if l.conf is not None]
-    figs = fig.find(pg, words, png, [(*l.bbox, l.text, l.conf) for l in ocr_lines] if ocr_lines else None)
+    figs = fig.find(pg, words, png, [(*l.bbox, l.text, l.conf) for l in ocr_lines] if ocr_lines else None, raw, meta)
     if not figs:
         return lines, source
     if source == "text":
@@ -222,6 +229,10 @@ def _figures(pg, png: bytes, words, i: int, lines: list[Line], source: str, meta
             source = "ocr"
             meta.update({"ocr": "figure", "text_words_kept": kept})
     fig.attach_captions(figs, fig.word_items(words, W, H, figs) if words else fig.line_items(lines, figs), lines, H / W)
+    if any(f.within is not None for f in figs):
+        from app.vision import scan_figures as sf
+
+        sf.attach_captions(figs, sf.caption_items(pg, figs, words, raw), lines, H / W)
     meta["figures"] = [f.to_dict() for f in figs]
     meta["figures_version"] = fig.VERSION
     return lines, source
@@ -242,6 +253,7 @@ def load_pdf(path: Path, ocr: bool = True, force_ocr: bool = False) -> DocConten
                 lines = group_rows([(w[0], w[1], w[2], w[3], w[4], None) for w in words], W, H, i)
             if ocr and meta.get("image_cover"):
                 lines, source = _figures(pg, png, words, i, lines, source, meta)
+            meta.pop("_ocr_items", None)
             pages.append(Page(i, pix.width, pix.height, png, source, lines, meta=meta))
         elif ocr:
             from app.vision import profile as prof
@@ -252,8 +264,10 @@ def load_pdf(path: Path, ocr: bool = True, force_ocr: bool = False) -> DocConten
                 meta["scan_like"] = prof.scan_like(png, rect)
             hi = pg.get_pixmap(dpi=OCR_DPI)
             img = Image.frombytes("RGB" if hi.n >= 3 else "L", (hi.width, hi.height), hi.samples)
-            lines = group_rows(ocr_items(img), hi.width, hi.height, i)
+            items = ocr_items(img)
+            lines = group_rows(items, hi.width, hi.height, i)
             if cover:
+                meta["_ocr_items"] = _norm(items, hi.width, hi.height)
                 lines, _ = _figures(pg, png, words, i, lines, "ocr", meta)
             pages.append(Page(i, pix.width, pix.height, png, "ocr", lines, meta=meta))
         else:

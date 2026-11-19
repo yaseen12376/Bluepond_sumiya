@@ -23,7 +23,8 @@ from app.services import gpu
 
 log = logging.getLogger("jobs")
 HANDLERS: dict = {}
-LANES = {"ingest": "cpu", "crosscheck": "cpu", "classify": "gpu", "extract": "gpu", "photo": "gpu", "second_opinion": "gpu"}
+LANES = {"ingest": "cpu", "crosscheck": "cpu", "classify": "gpu", "extract": "gpu", "photo": "gpu", "second_opinion": "gpu",
+         "evidence": "cpu"}
 MAX_ATTEMPTS = 3
 CLASSIFY_PRIORITY = 1
 TYPE_PRIORITY = {"fnol": 2, "policy": 3, "estimate": 4, "invoice": 4, "adjuster_report": 4, "engineering_report": 4,

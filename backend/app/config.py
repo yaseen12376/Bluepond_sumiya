@@ -97,6 +97,11 @@ class Settings:
     ocr_engine = os.environ.get("OCR_ENGINE", "rapidocr")
     second_opinion = os.environ.get("SECOND_OPINION", "off").lower() in ("on", "1", "true")
     run_jobs = os.environ.get("RUN_JOBS", "on").lower() in ("on", "1", "true")
+    # photo-v4 (19 Nov 2026, services/evidence.py): each photo is described blind and every claim of the texts that
+    # describe it is checked; photos nothing describes get a quick tag until opened. v3: one caption check per photo.
+    # v3 stays the default until v4 passes its eval gate (app.eval.photo_claims: false claims accepted <= 10%, true
+    # claims confirmed >= 90%, <= 10 s a photo)
+    photo_check = os.environ.get("PHOTO_CHECK", "v3").strip().lower()
     ruleset = "RS-DEMO-1"
     data_dir = BASE / "data"
     # STORAGE_DIR lets tests and throwaway copies keep their files apart from the real store

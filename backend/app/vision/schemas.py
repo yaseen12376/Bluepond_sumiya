@@ -209,3 +209,50 @@ PHOTO_SCHEMA = {"type": "object", "properties": {
     "limitations": {"type": "array", "maxItems": 6, "items": {"type": "string"}}},
     "required": ["subject", "image_kind", "caption_match", "caption_note", "is_damage_photo", "area", "image_quality",
                  "observations", "summary", "limitations"]}
+
+
+# photo-v4 (19 Nov 2026, vision/photo_claims.py): the photo is described blind (no caption, no claim text), then
+# claims the description cannot settle are asked as neutral questions. Extent is a coarse share of what is in frame.
+EXTENT_ENUM = ["none", "under 10%", "10-50%", "50-90%", "all visible", "unclear"]
+YES_NO = {"type": "string", "enum": ["yes", "no", "unclear"]}
+BOX = {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4}
+PHOTO_DESCRIBE_SCHEMA = {"type": "object", "properties": {
+    "subject": {"type": "string"},
+    "image_kind": {"type": "string", "enum": ["damage_photo", "document", "diagram", "other"]},
+    "framing": {"type": "string", "enum": ["wide", "medium", "close_up"]},
+    "image_quality": {"type": "string", "enum": ["good", "fair", "poor"]},
+    "area": {"type": "string"},
+    "components": {"type": "array", "maxItems": 6, "items": {"type": "object", "properties": {
+        "name": {"type": "string", "enum": COMPONENTS}, "fully_in_frame": YES_NO},
+        "required": ["name", "fully_in_frame"]}},
+    "conditions": {"type": "array", "maxItems": 6, "items": {"type": "object", "properties": {
+        "component": {"type": "string", "enum": COMPONENTS},
+        "type": {"type": "string", "enum": DAMAGE_TYPES},
+        "extent_in_frame": {"type": "string", "enum": EXTENT_ENUM},
+        "count": {"type": "integer"},
+        "visual_severity": {"type": "string", "enum": ["minor", "moderate", "severe"]},
+        "description": {"type": "string"},
+        "box_2d": BOX},
+        "required": ["component", "type", "extent_in_frame", "count", "visual_severity", "description", "box_2d"]}},
+    "summary": {"type": "string"},
+    "not_visible": {"type": "array", "maxItems": 4, "items": {"type": "string"}}},
+    "required": ["subject", "image_kind", "framing", "image_quality", "area", "components", "conditions", "summary",
+                 "not_visible"]}
+PHOTO_TAG_SCHEMA = {"type": "object", "properties": {  # the quick tag for photos no text describes (about 40 tokens)
+    "subject": {"type": "string"}, "image_kind": {"type": "string", "enum": ["damage_photo", "document", "diagram", "other"]},
+    "damage_visible": YES_NO, "components": {"type": "array", "maxItems": 3, "items": {"type": "string", "enum": COMPONENTS}}},
+    "required": ["subject", "image_kind", "damage_visible", "components"]}
+
+
+def photo_verify_schema(kinds: list[str]) -> dict:
+    """One answer per question q1..qn, shaped by the question's kind (photo_claims.settle asks them)."""
+    shapes = {
+        "present": YES_NO,
+        "opposite": YES_NO,
+        "damage": {"type": "array", "maxItems": 3, "items": {"type": "string", "enum": [*DAMAGE_TYPES, "none", "unclear"]}},
+        "extent": {"type": "object", "properties": {"share": {"type": "string", "enum": EXTENT_ENUM}, "whole_in_frame": YES_NO,
+                                                    "box_2d": BOX}, "required": ["share", "whole_in_frame", "box_2d"]},
+        "count": {"type": "string"},
+    }
+    props = {f"q{i}": shapes[k] for i, k in enumerate(kinds, 1)}
+    return {"type": "object", "properties": props, "required": list(props)}

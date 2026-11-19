@@ -138,7 +138,36 @@ def test_main_queue_counts_only_while_the_main_app_answers(tmp_path, monkeypatch
     con.commit()
     con.close()
     monkeypatch.setattr(gl, "MAIN_DB", db)
+    monkeypatch.setattr(gl, "main_idle", lambda: False)
     monkeypatch.setattr(gl, "main_alive", lambda: False)
     assert gl.main_busy() == 0  # :8000 is down, so its queue is paused
     monkeypatch.setattr(gl, "main_alive", lambda: True)
     assert gl.main_busy() == 2
+    monkeypatch.setattr(gl, "main_idle", lambda: True)
+    assert gl.main_busy() == 0  # :8000 is up for browsing with its job runner paused (RUN_JOBS=off)
+
+
+def _answers(monkeypatch, *bodies):
+    seen = list(bodies)
+    monkeypatch.setattr(gl, "IDLE_RECHECK_S", 0)
+    monkeypatch.setattr(gl, "_health", lambda: seen.pop(0) if len(seen) > 1 else seen[0])
+
+
+def test_a_paused_job_runner_is_idle_at_once(monkeypatch):
+    _answers(monkeypatch, {"jobs": {"running": 0, "lanes": {"cpu": None, "gpu": None}, "paused": True}},
+             {"jobs": {"running": 1, "lanes": {"gpu": 7}}})  # never asked again: the flag is enough
+    assert gl.main_idle()
+
+
+def test_idle_lanes_count_as_idle_only_on_two_looks(monkeypatch):
+    idle = {"jobs": {"running": 0, "lanes": {"cpu": None, "gpu": None}}}
+    _answers(monkeypatch, idle, idle)
+    assert gl.main_idle()
+    _answers(monkeypatch, idle, {"jobs": {"running": 1, "lanes": {"cpu": None, "gpu": 12}}})
+    assert not gl.main_idle()  # it was between two jobs
+
+
+def test_a_working_lane_or_an_unknown_answer_counts_as_working(monkeypatch):
+    for body in ({"jobs": {"running": 1, "lanes": {"gpu": 3}, "paused": False}}, {"ok": True}, {"jobs": "?"}, None):
+        _answers(monkeypatch, body)
+        assert not gl.main_idle()

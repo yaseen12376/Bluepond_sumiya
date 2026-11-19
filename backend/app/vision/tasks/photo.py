@@ -13,8 +13,10 @@ from pathlib import Path
 from app.config import settings
 from app.vision.document import image_for_model
 from app.vision.grounding import MODEL_CONF
-from app.vision.providers.ollama import provider
-from app.vision.schemas import PHOTO_SCHEMA, TYPE_LABELS
+from app.vision import photo_claims as pc
+from app.vision.providers.ollama import CALL_KEYS, provider
+from app.vision.schemas import (COMPONENTS, DAMAGE_TYPES, PHOTO_DESCRIBE_SCHEMA, PHOTO_SCHEMA, PHOTO_TAG_SCHEMA, TYPE_LABELS,
+                                photo_verify_schema)
 
 PROMPT_VERSION = "photo-v3"
 # v2: definitions for the damage types models confused in the 8-photo bake-off (ceiling stains labelled
@@ -218,3 +220,218 @@ def analyze_photo(image: bytes, model: str | None = None, max_side: int = 1024, 
             "summary": _scrub(out.get("summary", ""), flags), "guardrail_flags": flags,
             "review": bool(flags) or not obs or any(o["bbox"] is None for o in obs) or match in ("no", "partly"),
             "meta": meta}
+
+
+# ---------------------------------------------------------------- photo-v4 (19 Nov 2026): describe blind, then verify
+# Small VLMs side with a caption over the image, so photo-v4 never shows the model the text first. describe_photo() gets
+# the image only (no caption, no claim text): the visible parts, whether each fits in the frame, and each area of damage
+# with its extent in the frame, count, severity and box. photo_claims.settle() compares each claim of the file's text
+# with that description. Claims it cannot settle are asked as neutral questions (verify_photo), and each not_supported
+# verdict is asked the opposite way round in a later call. The code decides the verdicts, never the model.
+V4 = "photo-v4"
+DESCRIBE_PREDICT = 640  # six conditions with boxes, six parts and the summary; answers that end normally use 150-400
+TAG_PREDICT = 90
+VERIFY_TOKENS = {"present": 8, "opposite": 8, "damage": 26, "extent": 40, "count": 8}  # one answer's JSON, roughly
+MAX_QUESTIONS = 10  # per verify call
+FRAME = {"yes": True, "no": False}
+PARTS_TEXT = "Part names: " + ", ".join(COMPONENTS) + "."
+TYPES_TEXT = "Damage types: " + ", ".join(DAMAGE_TYPES) + "."
+
+
+def _box_words(fmt: dict) -> str:
+    return f"{FORMAT_TEXT[fmt['order']]} {'in pixels' if fmt['scale'] == 'pixels' else 'normalised to 0-1000'}"
+
+
+def describe_prompt(fmt: dict) -> str:
+    return ("Describe this photo for a claim examiner, from what is visible only. First: subject (a few words, e.g. "
+            "'stained ceiling tiles in a stockroom'), image_kind (damage_photo, document, diagram or other), framing "
+            "(wide, medium or close_up), image_quality, and area (the room or area, if it can be seen). Then components: "
+            "each building part or item in the photo (at most 6), with fully_in_frame = yes when the whole part fits "
+            "inside the photo and no when the photo cuts it off. Then conditions: each distinct area of visible damage "
+            "once (at most 6; none is fine). For each give component, type, extent_in_frame (the share of that part's "
+            "visible surface that is affected: none, under 10%, 10-50%, 50-90% or all visible; unclear if it cannot be "
+            "judged), count (how many separate areas), visual_severity (minor, moderate or severe, from what is "
+            "visible), description (one short sentence of what is visible) and box_2d, a tight box around the damage "
+            f"as {_box_words(fmt)}. {PARTS_TEXT} {TYPES_TEXT} {TYPE_GUIDE} Last: summary, one sentence of visible "
+            "facts (at most 25 words), and not_visible: what cannot be judged from this photo (each said once).")
+
+
+def _count(v) -> int:
+    try:
+        return max(1, int(v))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _desc_from(out: dict, fmt: dict, w: int, h: int, flags: list) -> dict:
+    """The model's description, cleaned: boxes made page-free (0-1), the guardrail applied to its words, each part
+    once, and the same damage on the same spot said twice kept once."""
+    parts: list[dict] = []
+    for c in out.get("components") or []:
+        if c.get("name") and all(p["name"] != c["name"] for p in parts):
+            parts.append({"name": c["name"], "fully_in_frame": FRAME.get(c.get("fully_in_frame"))})
+    conds: list[dict] = []
+    merged = 0
+    for c in out.get("conditions") or []:
+        cond = {"component": c.get("component"), "type": c.get("type"),
+                "extent": pc.EXTENT_ANSWERS.get(c.get("extent_in_frame"), "unclear"), "count": _count(c.get("count")),
+                "severity": c.get("visual_severity"), "description": _scrub(c.get("description", ""), flags),
+                "box": _to_norm(c.get("box_2d"), fmt, w, h), "box_raw": c.get("box_2d")}
+        if any(k["component"] == cond["component"] and k["type"] == cond["type"] and (
+                _iou(k["box"], cond["box"]) >= 0.6 or (not k["box"] and not cond["box"]
+                                                       and k["description"] == cond["description"])) for k in conds):
+            merged += 1
+            continue
+        conds.append({"id": len(conds) + 1, **cond})
+        if cond["component"] and all(p["name"] != cond["component"] for p in parts):
+            parts.append({"name": cond["component"], "fully_in_frame": None})  # damage seen on it: the part is visible
+    kind = out.get("image_kind") if out.get("image_kind") in IMAGE_KINDS else "other"
+    return {"subject": _scrub(out.get("subject", ""), flags), "image_kind": kind, "framing": out.get("framing"),
+            "image_quality": out.get("image_quality"), "area": out.get("area", ""), "components": parts,
+            "conditions": conds, "summary": _scrub(out.get("summary", ""), flags),
+            "not_visible": _once(out.get("not_visible") or []), "merged_duplicates": merged}
+
+
+def describe_photo(image: bytes, model: str | None = None, max_side: int = 1024) -> tuple[dict, dict, list]:
+    """photo-v4 step 1, blind: what the photo shows, without its caption or any claim text. Returns (description,
+    meta, guardrail flags)."""
+    model = model or settings.model_photo
+    data, w, h = image_for_model(image, max_side)
+    fmt = box_format(model)
+    out, meta = provider.chat_json(model=model, system=SYSTEM, prompt=describe_prompt(fmt), schema=PHOTO_DESCRIBE_SCHEMA,
+                                   images=[data], task="photo_describe", num_predict=DESCRIBE_PREDICT)
+    flags: list[str] = []
+    desc = _desc_from(out, fmt, w, h, flags)
+    meta.update({"prompt_version": V4, "step": "describe", "box_format": fmt, "sent_size": [w, h]})
+    return desc, meta, flags
+
+
+def verify_prompt(questions: list[dict], fmt: dict) -> str:
+    lines = "\n".join(f"q{i}: {pc.question_text(q)}" for i, q in enumerate(questions, 1))
+    types = f" {TYPES_TEXT}" if any(q["kind"] == "damage" for q in questions) else ""
+    return ("Answer each question about this photo from what you can see in it; answer unclear when the photo does not "
+            f"show it. Boxes are {_box_words(fmt)}.{types}\n{lines}")
+
+
+def verify_photo(image: bytes, questions: list[dict], model: str | None = None, max_side: int = 1024
+                 ) -> tuple[list[dict], dict]:
+    """photo-v4 step 2: questions (photo_claims.question_text) in one call; the answers in order, as settle() reads
+    them. A question the answer leaves out reads as unclear."""
+    model = model or settings.model_photo
+    data, w, h = image_for_model(image, max_side)
+    fmt = box_format(model)
+    out, meta = provider.chat_json(model=model, system=SYSTEM, prompt=verify_prompt(questions, fmt),
+                                   schema=photo_verify_schema([q["kind"] for q in questions]), images=[data],
+                                   task="photo_verify",
+                                   num_predict=30 + sum(VERIFY_TOKENS[q["kind"]] for q in questions))
+    meta.update({"prompt_version": V4, "step": "verify", "questions": len(questions)})
+
+    def to_box(b):
+        return _to_norm(b, fmt, w, h)
+
+    return [pc.answer_for(q, out.get(f"q{i}"), to_box) for i, q in enumerate(questions, 1)], meta
+
+
+def _ask_round(image: bytes, model: str, claims: list, desc: dict, answers: list[dict], results: list[dict],
+               opposite: bool, calls: list[dict]) -> None:
+    """The open questions of one round, each asked once however many claims need it: the neutral ones first, the
+    opposite ones in a later round, so the text's value is never in front of the model before it has answered."""
+    pend = [i for i, r in enumerate(results) if r.get("ask") and (r["ask"]["kind"] == "opposite") == opposite]
+    if not pend:
+        return
+    qs: dict[tuple, dict] = {}
+    for i in pend:
+        qs.setdefault(pc.question_key(results[i]["ask"]), results[i]["ask"])
+    keys, got = list(qs), []
+    for at in range(0, len(keys), MAX_QUESTIONS):
+        part, meta = verify_photo(image, [qs[k] for k in keys[at:at + MAX_QUESTIONS]], model)
+        got += part
+        calls.append(meta)
+    by_key = dict(zip(keys, got))
+    for i in pend:
+        answers[i].update(by_key[pc.question_key(results[i]["ask"])])
+        results[i] = pc.settle(claims[i], desc, answers[i])
+
+
+def check_claims(image: bytes, claims: list, model: str | None = None, desc: dict | None = None) -> dict:
+    """photo-v4: the verdict on each claim (photo_claims.Claim) about one photo. Three calls at most (ten questions
+    a call): the blind description (skipped when `desc` is given), the neutral questions, the opposite questions."""
+    model = model or settings.model_photo
+    calls: list[dict] = []
+    flags: list[str] = []
+    if desc is None:
+        desc, meta, flags = describe_photo(image, model)
+        calls.append(meta)
+    answers: list[dict] = [{} for _ in claims]
+    results = [pc.settle(c, desc) for c in claims]
+    for opposite in (False, True):
+        _ask_round(image, model, claims, desc, answers, results, opposite, calls)
+    out = []
+    for c, r, a in zip(claims, results, answers):
+        if r.get("ask"):  # still open after both rounds: the photo cannot tell
+            r = {**r, "verdict": "cannot_tell", "why": r.get("why") or "The photo did not answer the question."}
+        out.append({**c.to_dict(), **{k: v for k, v in r.items() if k != "ask"}, "answers": a})
+    return {"description": desc, "claims": out, "counts": pc.summary(out), "calls": calls, "guardrail_flags": flags}
+
+
+def caption_match_of(results: list[dict], captioned: bool) -> str:
+    """photo-v3's caption chip from the caption's claims, so the viewer and the review queue keep working."""
+    if not captioned:
+        return "none"
+    vs = [r["verdict"] for r in results if (r.get("source") or {}).get("kind") == "caption"]
+    if "not_supported" in vs:
+        return "no"
+    if "partly_supported" in vs:
+        return "partly"
+    return "yes" if "supported" in vs else "unclear"
+
+
+def analyze_photo_v4(image: bytes, model: str | None = None, context: dict | None = None, claims: list | None = None,
+                     desc: dict | None = None) -> dict:
+    """photo-v4 in photo-v3's shape (observations with boxes, the caption chip, summary, review flag), plus the parts
+    in the frame and each claim's verdict. `claims` come from every text that describes the photo (its caption, report
+    sentences and damage rows that cite it); without any, only the blind description runs. `desc`: the photo's stored
+    blind description, when new text is checked against a photo already described (no describe call). The model is
+    never given `context`: it is kept on the result to show where the photo sits."""
+    model = model or settings.model_photo
+    r = check_claims(image, claims or [], model, desc=desc)
+    desc = r["description"]
+    obs = [{"component": c["component"], "damage_type": c["type"], "severity": c["severity"],
+            "description": c["description"], "bbox": c["box"], "box_raw": c["box_raw"], "extent": c["extent"],
+            "count": c["count"], "model_confidence": None, "confidence": MODEL_CONF["medium"] * (1.0 if c["box"] else 0.8),
+            "also": []} for c in desc["conditions"]]
+    flags = r["guardrail_flags"]
+    match = caption_match_of(r["claims"], has_caption(context))
+    doubtful = [c for c in r["claims"] if c["verdict"] in ("partly_supported", "not_supported")]
+    calls = r["calls"]
+    meta = {**(calls[0] if calls else {}), "prompt_version": V4, "claims_version": pc.VERSION,
+            "postprocess": POSTPROCESS_VERSION, "merged_duplicates": desc["merged_duplicates"], "context_sent": False,
+            "calls": [{k: m.get(k) for k in (*CALL_KEYS, "step", "questions") if m.get(k) is not None} for m in calls],
+            "latency_s": round(sum(m.get("latency_s") or 0 for m in calls), 2)}
+    return {"is_damage_photo": desc["image_kind"] == "damage_photo" and bool(obs), "area": desc["area"],
+            "subject": desc["subject"], "image_kind": desc["image_kind"], "framing": desc["framing"],
+            "caption_match": match, "caption_note": " ".join(c["why"] for c in doubtful[:2]),
+            "context": context or None, "image_quality": desc["image_quality"], "observations": obs,
+            "merged_duplicates": desc["merged_duplicates"], "components": desc["components"],
+            "limitations": desc["not_visible"], "summary": desc["summary"], "claims": r["claims"],
+            "claims_counts": r["counts"], "description": desc, "guardrail_flags": flags,
+            "review": bool(flags) or not obs or bool(doubtful) or any(o["bbox"] is None for o in obs), "meta": meta}
+
+
+def tag_photo(image: bytes, model: str | None = None, max_side: int = 768) -> tuple[dict, dict]:
+    """The quick tag for a photo no text describes (about 40 output tokens): what it shows, whether damage is visible
+    and which parts are in it. Its full check runs when someone opens it or asks to check all photos."""
+    model = model or settings.model_photo
+    data, _, _ = image_for_model(image, max_side)
+    out, meta = provider.chat_json(
+        model=model, system=SYSTEM, schema=PHOTO_TAG_SCHEMA, images=[data], task="photo_tag", num_predict=TAG_PREDICT,
+        prompt=("In a few words, what does this photo show (subject), what kind of image is it (damage_photo, document, "
+                "diagram or other), is any damage visible (yes, no or unclear), and which building parts or items are in "
+                f"it (at most 3)? {PARTS_TEXT}"))
+    flags: list[str] = []
+    tag = {"subject": _scrub(out.get("subject", ""), flags),
+           "image_kind": out.get("image_kind") if out.get("image_kind") in IMAGE_KINDS else "other",
+           "damage_visible": out.get("damage_visible") if out.get("damage_visible") in ("yes", "no") else "unclear",
+           "components": [c for c in out.get("components") or [] if c in COMPONENTS][:3], "guardrail_flags": flags}
+    meta.update({"prompt_version": V4, "step": "tag"})
+    return tag, meta

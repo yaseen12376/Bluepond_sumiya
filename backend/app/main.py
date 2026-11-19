@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import auth, claims, documents, reports, review, settlement, stages, system
+from app.api import auth, claims, documents, evidence, reports, review, settlement, stages, system
 from app.config import settings
 from app.db import init_db
 from app.services import gpu
@@ -53,7 +53,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 for r in (auth.router, claims.router, documents.router, review.router, stages.router, settlement.router, reports.router,
-          system.router):
+          system.router, evidence.router):
     app.include_router(r)
 
 
@@ -61,7 +61,8 @@ for r in (auth.router, claims.router, documents.router, review.router, stages.ro
 def health():
     lanes = dict(runner.current)
     return {"ok": True, "ollama": provider.health(), "gpu": provider.gpu_status(), "guard": gpu.status(include_holders=False),
-            "jobs": {"running": sum(1 for v in lanes.values() if v), "lanes": lanes, "last_model": runner.last_model},
+            "jobs": {"running": sum(1 for v in lanes.values() if v), "lanes": lanes, "last_model": runner.last_model,
+                     "paused": not runner.started},
             "models": {"extract": settings.model_extract, "fast": settings.model_fast, "photo": settings.model_photo,
                        "text": settings.model_text, "vision": settings.model_vision,
                        "second": settings.model_second, "second_opinion": settings.second_opinion}}
