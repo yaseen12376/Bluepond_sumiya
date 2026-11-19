@@ -22,6 +22,8 @@ import type { CaptionMatch, PhotoSourceT, PhotoT } from "../types";
 import { titleCase } from "../format";
 import { isActive, useJobs } from "./jobs";
 import { isTyping, useHotkey, vars } from "./motion";
+import { boxStyle } from "./Evidence";
+import { PhotoClaims } from "./PhotoClaims";
 import { ReviewActions, ReviewPill } from "./review";
 import { Confidence, cx, Empty, KV, Notice, Pill, Spinner, type Tone } from "./ui";
 
@@ -137,6 +139,8 @@ export function PhotoViewer({
   const [own, setOwn] = useState<string | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
+  // the region a text's claim is about, lit while the claim is hovered or focused (PhotoClaims)
+  const [lit, setLit] = useState<number[] | null>(null);
   const [showBoxes, setShowBoxes] = useState(true);
   const [ratio, setRatio] = useState(4 / 3);
   const [loaded, setLoaded] = useState("");
@@ -161,6 +165,7 @@ export function PhotoViewer({
     onSelect?.(id);
     setFocus(null);
     setHover(null);
+    setLit(null);
   };
   useHotkey(
     (e) => !e.defaultPrevented && !isTyping(e) && !e.ctrlKey && !e.metaKey && (e.key === "ArrowRight" || e.key === "ArrowLeft"),
@@ -306,6 +311,7 @@ export function PhotoViewer({
                     })}
                   </svg>
                 )}
+                {lit && loaded === photo.image && <div key={lit.join()} className="claim-box" style={boxStyle(lit, 0.004)} />}
               </div>
               {analyzing && (
                 <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -573,6 +579,8 @@ export function PhotoViewer({
               <p className="mt-1.5 text-xs text-slate-500">Signals are prompts for review, not findings of misconduct.</p>
             </div>
           )}
+
+          <PhotoClaims claimId={claimId} documentId={photo.document_id} lit={lit} onLight={setLit} />
 
           <details className="group rounded-lg ring-1 ring-slate-200">
             <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-sm font-medium text-slate-700 [&::-webkit-details-marker]:hidden">

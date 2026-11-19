@@ -32,7 +32,8 @@ from app.services import gpu
 
 log = logging.getLogger("jobs")
 HANDLERS: dict = {}
-LANES = {"ingest": "cpu", "crosscheck": "cpu", "classify": "gpu", "extract": "gpu", "photo": "gpu", "second_opinion": "gpu"}
+LANES = {"ingest": "cpu", "crosscheck": "cpu", "classify": "gpu", "extract": "gpu", "photo": "gpu", "second_opinion": "gpu",
+         "evidence": "cpu"}
 MAX_ATTEMPTS = 3
 HEARTBEAT_S = 15.0
 STALE_S = 120.0  # a lease without a heartbeat this long is a dead server's, even if its pid runs again

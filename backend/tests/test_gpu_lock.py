@@ -179,6 +179,20 @@ def test_a_paused_main_queue_does_not_hold_measurements(tmp_path, monkeypatch):
     assert gl.main_busy() == 0  # not answering at all
 
 
+def test_a_job_runner_that_is_off_holds_nothing_back(tmp_path, monkeypatch):
+    """RUN_JOBS=off: :8000 serves main for browsing, its health reports jobs.paused, and its queue holds nothing back
+    from the first look, even right after a job finished (evidence-c, 19 Nov)."""
+    rows = [("queued", None, None)] * 3 + [("done", _ago(200), _ago(30))]
+    monkeypatch.setattr(gl, "MAIN_DB", _main_db(tmp_path, rows))
+    health = {"jobs": {"running": 0, "lanes": {"cpu": None, "gpu": None}, "paused": True}}
+    monkeypatch.setattr(gl, "main_health", lambda timeout=None: (True, health))
+    assert gl.main_busy() == 0  # the runner is off, though a job finished 30 s ago
+    health["jobs"]["paused"] = False
+    assert gl.main_busy() == 3  # the runner is on and a job just finished: between two jobs
+    health["jobs"] = {"paused": True}
+    assert gl.main_busy() == 0  # the flag alone is enough
+
+
 def test_only_the_claims_app_on_8000_counts_as_the_main_app(monkeypatch):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 

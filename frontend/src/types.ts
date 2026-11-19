@@ -761,7 +761,9 @@ export interface CategoryAmountsT extends AmountsByStatusT {
 }
 
 /** What a line's unit price was checked against: an applicable public record, the demo list, or nothing (context). */
-export type PricingBasis = "public" | "demo" | "context";
+/** public: an applicable public record; demo: the made-up list (the seeded demo claim only); context: records that
+ * may not flag; none: no record covers the line (it is not price-checked). */
+export type PricingBasis = "public" | "demo" | "context" | "none";
 
 /** One price printed in a public record (services/price_records.json), with whether it may flag this claim's lines. */
 export interface PriceRecordT {
@@ -818,6 +820,18 @@ export interface PriceSourceT {
   records: number;
 }
 
+/** How many of the current version's priced lines each kind of price reference covers (counts only). */
+export interface PriceCoverageT {
+  lines: number;
+  priced: number;
+  applicable: number;
+  context: number;
+  demo: number;
+  none: number;
+  demo_list: boolean;
+  version: string;
+}
+
 export interface BenchmarkT {
   code: string | null;
   description: string | null;
@@ -825,8 +839,9 @@ export interface BenchmarkT {
   unit_price: string;
   /** null when the public records are context only and nothing else covers the line. */
   reference: string | null;
-  reference_label: string;
-  /** null: not checked (context only). */
+  /** null when no record covers the line (basis "none"). */
+  reference_label: string | null;
+  /** null: not checked (context only, or no record). */
   within: boolean | null;
   basis: PricingBasis;
   pricing_version: string;
@@ -860,6 +875,12 @@ export interface EstimateViewT {
   pricing_version: string;
   region_policy: { id: string; text: string; months: number };
   loss_state: string | null;
+  /** Where the loss's state was read: the claim, else the FNOL's property address, else the adjuster report. */
+  loss_state_from: "claim" | "fnol" | "adjuster_report" | null;
+  loss_state_refs: Ref[];
+  /** The made-up demo list may check this claim's lines: the seeded demo claim only. */
+  demo_list: boolean;
+  price_coverage: PriceCoverageT | null;
   summary: { by_category: CategoryAmountsT[]; total: AmountsByStatusT };
   findings: FindingT[];
   tolerances: { total: string; quantity_pct: string; price_pct: string };
@@ -1319,4 +1340,134 @@ export interface InsightSummaryT {
   total_groups: number;
   raw: number;
   version: string;
+}
+
+/* ---------- photo evidence (photo-v4) and damage descriptions across documents (desc-v1) ---------- */
+
+export type PhotoVerdict = "supported" | "partly_supported" | "not_supported" | "cannot_tell";
+
+/** Where a text that describes a photo was read: its document, page and lines. */
+export interface TextSourceT {
+  kind?: string;
+  document_id?: string;
+  document_name?: string | null;
+  page?: number;
+  lines?: string[];
+  bbox?: number[];
+  output_id?: string;
+  label?: string;
+  text?: string;
+}
+
+/** One thing a text says about a photo, and what the photo shows (described blind, then asked neutral questions). */
+export interface PhotoClaimT {
+  output_id: string;
+  attribute: string | null;
+  asserted: string | number | null;
+  asserted_text: string;
+  component: string | null;
+  component_label: string | null;
+  quote: string | null;
+  source: TextSourceT;
+  verdict: PhotoVerdict | null;
+  observed: string | null;
+  why: string | null;
+  /** Normalized [x0, y0, x1, y1] on the photo, when the answer gave one. */
+  box: number[] | null;
+  needs_review: boolean;
+  review_status: string;
+  refs: Ref[];
+}
+
+/** Where a photo printed in a file sits: the file, page and box. */
+export interface PhotoPlaceT {
+  document_id: string | null;
+  filename: string | null;
+  page: number | null;
+  bbox: number[] | null;
+  k: number | null;
+  caption: string;
+}
+
+export interface PhotoEvidenceT {
+  document_id: string;
+  filename: string;
+  numbers: string[];
+  where: PhotoPlaceT | null;
+  copies: { document_id: string; filename: string; how: "same" | "crop"; where: PhotoPlaceT | null }[];
+  /** full: described and every claim checked; tag: a quick tag until opened; v3: an older caption check. */
+  check: "full" | "tag" | "v3" | null;
+  subject: string | null;
+  summary: string | null;
+  texts: TextSourceT[];
+  claims: PhotoClaimT[];
+  counts: Record<PhotoVerdict, number>;
+  /** The texts changed since the full check. */
+  stale: boolean;
+  job?: "queued" | "running" | null;
+}
+
+export interface PhotoEvidenceViewT {
+  /** Which photo check this server runs: "v4" checks each claim of a photo's texts; "v3" only its caption. */
+  mode: "v3" | "v4";
+  photos: PhotoEvidenceT[];
+  totals: { photos: number; distinct: number; checked: number; tagged: number; not_checked: number; claims: number } & Record<PhotoVerdict, number>;
+  refs: { unlinked: number; ambiguous: number };
+  texts: number;
+  version: string;
+}
+
+export interface DescStatementT {
+  document_id: string | null;
+  document: string | null;
+  doc_type: string | null;
+  doc_type_label: string | null;
+  kind: string;
+  says: string;
+  label: string | null;
+  present: boolean | null;
+  damage: string[];
+  extent: string | null;
+  severity: string | null;
+  quantity: string | null;
+  action: string | null;
+  photos: string[];
+  photo_results: { photo: string; output_id: string; attribute: string | null; says: string; verdict: PhotoVerdict | null; observed: string | null }[];
+  refs: Ref[];
+  where_area: string | null;
+  where_component: string | null;
+  where_side: string | null;
+}
+
+export interface DescDifferenceT {
+  kind: "extent" | "severity" | "quantity" | "presence" | "damage" | "action" | "photo";
+  /** Indexes into the card's statements (not for a photo row). */
+  a?: number;
+  b?: number;
+  a_says: string;
+  b_says: string;
+  steps?: number;
+  gap_pct?: number;
+  photo?: string;
+  output_id?: string;
+  verdict?: PhotoVerdict | null;
+}
+
+export interface DescCardT {
+  key: string;
+  title: string;
+  area: string | null;
+  component: string | null;
+  side: string | null;
+  photo: string | null;
+  documents: number;
+  statements: DescStatementT[];
+  differences: DescDifferenceT[];
+  result: "differs" | "consistent";
+}
+
+export interface DescriptionsT {
+  version: string;
+  cards: DescCardT[];
+  stats: { mentions: number; mentions_by_kind: Record<string, number>; cards: number; differing: number; differences: Record<string, number>; no_area: number; photos: number; seconds: number };
 }

@@ -6,6 +6,7 @@ import {
   Calculator,
   CircleCheck,
   CircleMinus,
+  ChevronRight,
   CircleX,
   Copy,
   ExternalLink,
@@ -540,25 +541,50 @@ function RecordChips({ recs }: { recs: PriceRecordT[] }) {
   );
 }
 
+const STATE_FROM: Record<string, string> = { fnol: "the FNOL", adjuster_report: "the adjuster report" };
+
 function Prices({ v }: { v: EstimateViewT }) {
+  const [showNone, setShowNone] = useState(false);
   const demo = v.pricing_source;
   const demoName = demo.name.charAt(0).toLowerCase() + demo.name.slice(1);
   const ls = v.loss_state;
-  const nPublic = v.benchmarks.filter((b) => b.basis === "public").length;
-  const nDemo = v.benchmarks.filter((b) => b.basis === "demo").length;
+  const months = v.region_policy.months;
+  const rows = v.benchmarks.filter((b) => b.basis !== "none");
+  const none = v.benchmarks.filter((b) => b.basis === "none");
+  const nPublic = rows.filter((b) => b.basis === "public").length;
+  const nDemo = rows.filter((b) => b.basis === "demo").length;
   const impact = new Map(v.flags.filter((f) => f.category === "price").map((f) => [f.code, f.rcv_impact]));
-  const status = nPublic
-    ? `${plural(nPublic, "line is", "lines are")} checked against ${stateName(ls)} public records${nDemo ? `, and ${plural(nDemo, "line")} against the ${demoName}` : ""}.`
-    : ls
-      ? `There is no ${stateName(ls)} record within ${v.region_policy.months} months of the loss yet, so the ${demoName} checks these lines and the public records are context.`
-      : `The loss's state is not known, so the public records are context and the ${demoName} checks these lines.`;
+  const from = v.loss_state_from && v.loss_state_from !== "claim" ? STATE_FROM[v.loss_state_from] : null;
+  const cov = v.price_coverage;
+  const status = v.demo_list
+    ? nPublic
+      ? `${plural(nPublic, "line is", "lines are")} checked against ${stateName(ls)} public records${nDemo ? `, and ${plural(nDemo, "line")} against the ${demoName}` : ""}.`
+      : ls
+        ? `There is no ${stateName(ls)} record within ${months} months of the loss yet, so the ${demoName} checks these lines and the public records are context.`
+        : `The loss's state is not known, so the public records are context and the ${demoName} checks these lines.`
+    : nPublic
+      ? `${plural(nPublic, "line is", "lines are")} checked against ${stateName(ls)} public records. A line with no applicable record is not price-checked.`
+      : ls
+        ? `No ${stateName(ls)} public record within ${months} months of the loss covers these lines, so no unit price is checked. Records from other states or years are shown as context.`
+        : "The loss's state is not known, so no unit price is checked. Public records are shown as context.";
   return (
     <>
       <div className="border-b border-slate-100 px-5 py-3">
         <Notice tone="warn">
-          <b>Public records, not an approved pricing source (PRD 14.3).</b> {status} A price above the checked price by more than{" "}
+          <b>Public records, not an approved pricing source (PRD 14.3).</b> {status}
+          {from && ` The loss's state (${stateName(ls)}) was read from ${from}.`} A price above the checked price by more than{" "}
           {v.tolerances.price_pct}% is a potential variance for review, not a finding of overcharging.
         </Notice>
+        {cov && cov.priced > 0 && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+            <span>
+              Of {plural(cov.priced, "priced line")}: <b className="font-semibold text-slate-700">{cov.applicable}</b> with an applicable public
+              record, {cov.context} with context records only, {cov.none} with no public record
+              {cov.demo ? `, ${cov.demo} checked against the ${demoName}` : ""}.
+            </span>
+            {from && v.loss_state_refs.length > 0 && <SourceButton refs={v.loss_state_refs} title="Loss location" label="Loss state source" />}
+          </div>
+        )}
       </div>
       {v.benchmarks.length ? (
         <div className="overflow-x-auto">
@@ -574,7 +600,7 @@ function Prices({ v }: { v: EstimateViewT }) {
               </tr>
             </thead>
             <tbody>
-              {v.benchmarks.map((b, i) => {
+              {rows.map((b, i) => {
                 const p = b.public;
                 const over = b.within === false && b.reference ? (Number(b.unit_price) / Number(b.reference) - 1) * 100 : null;
                 return (
@@ -597,7 +623,7 @@ function Prices({ v }: { v: EstimateViewT }) {
                             {p.low !== p.high && <> – {money(p.high, true)}</>} <span className="text-slate-400">/ {p.unit}</span>
                           </div>
                           <div className="text-xs text-slate-500">
-                            {plural(p.n, "record")}, {plural(p.sources, "source")} · {recordsNote(p, ls, v.region_policy.months)}
+                            {plural(p.n, "record")}, {plural(p.sources, "source")} · {recordsNote(p, ls, months)}
                           </div>
                           <RecordChips recs={p.records} />
                         </>
@@ -607,7 +633,7 @@ function Prices({ v }: { v: EstimateViewT }) {
                     </td>
                     <td className="whitespace-nowrap">
                       {b.basis === "context" || !b.reference ? (
-                        <span className="text-xs text-slate-500">Not checked</span>
+                        <span className="text-xs text-slate-500">No applicable record</span>
                       ) : (
                         <>
                           <div className="num text-slate-700">
@@ -619,7 +645,7 @@ function Prices({ v }: { v: EstimateViewT }) {
                     </td>
                     <td>
                       {b.within === null ? (
-                        <Pill tone="slate">Context only</Pill>
+                        <Pill tone="slate">Not checked</Pill>
                       ) : b.within ? (
                         <Pill tone="green" dot>
                           Within tolerance
@@ -637,12 +663,49 @@ function Prices({ v }: { v: EstimateViewT }) {
                   </tr>
                 );
               })}
+              {none.length > 0 && (
+                <tr className="bg-slate-50/70">
+                  <td colSpan={6} className="py-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowNone((x) => !x)}
+                      aria-expanded={showNone}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 transition-colors hover:text-ink"
+                    >
+                      <ChevronRight className={cx("size-3.5 transition-transform duration-200", showNone && "rotate-90")} aria-hidden />
+                      {plural(none.length, "line")} with no public record · not price-checked
+                    </button>
+                  </td>
+                </tr>
+              )}
+              {showNone &&
+                none.map((b, i) => (
+                  <tr key={`none-${b.code}-${i}`} className="reveal align-top" style={vars({ "--i": Math.min(i, 14) })}>
+                    <td>
+                      <span className="mono-id rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">{b.code}</span>
+                    </td>
+                    <td className="min-w-[190px] text-ink">{b.description}</td>
+                    <td className="num text-right whitespace-nowrap">
+                      {money(b.unit_price, true)} <span className="text-slate-400">/ {b.unit}</span>
+                    </td>
+                    <td>
+                      <span className="text-xs text-slate-500">No public record</span>
+                    </td>
+                    <td>
+                      <span className="text-xs text-slate-500">Not checked</span>
+                    </td>
+                    <td>
+                      <Pill tone="slate">Not checked</Pill>
+                    </td>
+                  </tr>
+                ))}
             </tbody>
           </table>
         </div>
       ) : (
-        <Empty icon={<Tag className="size-6" />} title="No lines matched a price record">
-          The public records and the demo list cover common water-loss items. Lines without a match are not price-checked.
+        <Empty icon={<Tag className="size-6" />} title="No priced lines to check">
+          The public records cover drying equipment (air movers, dehumidifiers, air scrubbers), antimicrobial and dumpsters
+          {v.demo_list ? ", and the demo list covers the demo claim's items" : ""}. Lines without a match are not price-checked.
         </Empty>
       )}
       <div className="space-y-2 border-t border-slate-100 px-5 py-3">
@@ -661,9 +724,11 @@ function Prices({ v }: { v: EstimateViewT }) {
               <ExternalLink className="size-3 opacity-60" aria-hidden />
             </a>
           ))}
-          <span className="chip" title={demo.note}>
-            {demo.name} · {demo.region}
-          </span>
+          {v.demo_list && (
+            <span className="chip" title={demo.note}>
+              {demo.name} · {demo.region}
+            </span>
+          )}
         </div>
         <p className="text-xs text-slate-500">
           Region policy: {v.region_policy.text} Price records {v.pricing_version}.

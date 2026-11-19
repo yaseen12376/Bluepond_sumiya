@@ -120,7 +120,9 @@ def estimate_view(claim_id: str, db: Session = Depends(get_db), user: User = Dep
             "current": cur["label"] if cur else None, "reconciliation": b["reconciliation"], "deltas": b["deltas"],
             "flags": flags, "benchmarks": b["benchmarks"], "scope": b["scope"], "pricing_source": pricing.SOURCE,
             "pricing_sources": pricing.sources_view(), "pricing_version": pricing.VERSION, "region_policy": pricing.policy(),
-            "loss_state": pricing.state_of(c.property_address),
+            "loss_state": b["loss_state"]["state"], "loss_state_from": b["loss_state"]["from"],
+            "loss_state_refs": b["loss_state"]["refs"], "demo_list": pricing.demo_list_for(c.id),
+            "price_coverage": b["price_coverage"],
             "summary": {"by_category": [{"category": k, "label": est_rules.CATEGORY[k], **by_status(cats.get(k, []))}
                                         for k in est_rules.CATEGORY],
                         "total": by_status([f for v in cats.values() for f in v])},

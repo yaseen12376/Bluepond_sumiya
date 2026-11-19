@@ -415,6 +415,9 @@ def extract_job(db: Session, job: Job) -> None:
     job.message = f"{s['found']}/{s['fields']} fields found, {s['verified']} verified" + (f", {s['rows']} table rows" if s["rows"] else "")
     audit.record(db, "document.extracted", claim_id=doc.claim_id, entity="document", entity_id=doc.id, after=s, actor=r["model"])
     enqueue(db, "crosscheck", doc.claim_id, message="Waiting for rule checks")
+    from app.services import evidence
+
+    evidence.queue_evidence(db, doc.claim_id)  # new text may describe photos already checked
     if settings.second_opinion and CRITICAL.get(dt):
         enqueue(db, "second_opinion", doc.claim_id, doc.id, model=settings.model_second, priority=7,
                 message="Waiting for second opinion")
@@ -500,6 +503,10 @@ def photo_job(db: Session, job: Job) -> None:
         return
     data = storage.abs_path(doc.storage_path).read_bytes()
     ctx = photo_context(db, doc)
+    if settings.photo_check == "v4":  # each claim of the texts that describe the photo (services/evidence.py)
+        from app.services import evidence
+
+        return evidence.photo_job(db, job, doc, data, ctx)
     db.commit()
     r = analyze_photo(data, job.model, context=ctx)
     doc = db.get(Document, job.document_id)

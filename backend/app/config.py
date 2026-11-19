@@ -108,7 +108,16 @@ class Settings:
     # a closer look (300 DPI crop, MODEL_REREAD) at extracted values the confidence signals dispute (vision/reread.py)
     reread = _on("REREAD", "on")
     run_jobs = os.environ.get("RUN_JOBS", "on").lower() in ("on", "1", "true")
+    # photo-v4 (19 Nov 2026, services/evidence.py): each photo is described blind and every claim of the texts that
+    # describe it is checked; photos nothing describes get a quick tag until opened. v3: one caption check per photo.
+    # v3 stays the default until v4 passes its eval gate (app.eval.photo_claims: false claims accepted <= 10%, true
+    # claims confirmed >= 90%, <= 10 s a photo)
+    photo_check = os.environ.get("PHOTO_CHECK", "v3").strip().lower()
     ruleset = "RS-DEMO-1"
+    # the claims the made-up demo price list (services/pricing.py ITEMS) may check: the seeded demo claim. Every other
+    # claim's unit prices are checked against applicable public records only, and a line no applicable record covers is
+    # not price-checked (plan step 4, 19 Nov 2026)
+    demo_claims = frozenset(s.strip() for s in os.environ.get("DEMO_CLAIMS", "CLM-78452").split(",") if s.strip())
     data_dir = BASE / "data"
     # STORAGE_DIR lets tests and throwaway copies keep their files apart from the real store
     storage_dir = Path(os.environ["STORAGE_DIR"]) if os.environ.get("STORAGE_DIR") else BASE / "storage"

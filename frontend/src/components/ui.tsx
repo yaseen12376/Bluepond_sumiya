@@ -300,6 +300,12 @@ export function Tabs<T extends string>({
     const measure = () => {
       const a = el.querySelector<HTMLElement>(`[data-tab="${value}"]`);
       setInd(a ? { x: a.offsetLeft, w: a.offsetWidth } : null);
+      // a strip wider than its box (four claim tabs on a phone): bring the active tab into view, in the strip only
+      if (a && el.scrollWidth > el.clientWidth) {
+        const left = a.offsetLeft;
+        const right = left + a.offsetWidth;
+        if (left < el.scrollLeft || right > el.scrollLeft + el.clientWidth) el.scrollLeft = Math.max(0, left - 16);
+      }
     };
     measure();
     const ro = new ResizeObserver(measure);

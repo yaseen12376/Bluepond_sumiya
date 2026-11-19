@@ -1,13 +1,17 @@
 """Unit-price references for estimate rate checks (PRD 5.7 EST-04, AC-040).
 
 Two kinds, never mixed up:
-- public records (price_records.json, PUB-2026-11): unit prices printed in public government records (state contract
-  rate schedules). Each record cites its document, page, the words printed there, the region and the effective date.
+- public records (price_records.json; VERSION is its version): unit prices printed in public government records (state
+  and public-university contract rate schedules). Each record cites its document, page, the words printed there, the region and the effective date.
   A record can raise a potential variance only under the region policy (REGION_POLICY "same_state_36m": the source
   covers the loss's state and took effect within 36 months of the loss date). Every other record is shown beside the
-  line as context and never flags it. Prices are as printed: no unit is converted and nothing is derived;
-- the demo reference (SOURCE and ITEMS, made up for this build): used for a line that no applicable public record
-  covers, and labelled as made up wherever it is shown.
+  line as context and never flags it. Prices are as printed: no unit is converted and nothing is derived. A line's unit
+  is read as printed (line_unit): "EA" with "(per 24 hour period)" in its description is a day rate, as Xactimate
+  prints one, but an hourly, weekly or monthly price never meets a daily one;
+- the demo reference (SOURCE and ITEMS, made up for this build): used only on the seeded demo claim
+  (settings.demo_claims), for a line that no applicable public record covers, and labelled as made up wherever it is
+  shown. On any other claim such a line is not price-checked: it reads "No public record" (or shows its records as
+  context) and is never flagged.
 Neither is an approved pricing source (PRD 14.3: which benchmark the carrier licenses is an open decision). A price
 above a reference is a potential variance for a person to review, never an inflated charge.
 """
@@ -19,6 +23,8 @@ from datetime import date
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
+
+from app.config import settings
 
 RECORDS_PATH = Path(__file__).with_name("price_records.json")
 REGION_POLICY = "same_state_36m"
@@ -103,9 +109,24 @@ def applicable(src: dict, loss_state: str | None, loss_date: date | None) -> tup
     return True, f"{st} record that took effect {m} months from the loss date"
 
 
+# a day rate printed in the line's own words: "(per 24 hour period)", "(24 hr period)", "per day"
+PER_DAY = re.compile(r"\b24\s*-?\s*h(?:ou)?rs?\b|\bper\s+day\b|/\s*day\b", re.I)
+DAY_UNITS = {"EA-DAY", "EA/DAY", "DA", "DAY", "DAYS"}
+
+
+def line_unit(description: str | None, unit: str | None) -> str:
+    """A line's unit as printed, in the records' terms: EA-DAY when the line prints a day unit (DA, DAY), or EA with
+    the 24-hour period in its description ("Air mover (per 24 hour period) - No monitoring"). Nothing is converted:
+    any other unit is returned as printed, so a weekly or hourly line never meets a daily record."""
+    u = (unit or "").upper().strip()
+    if u in DAY_UNITS or (u == "EA" and PER_DAY.search(description or "")):
+        return "EA-DAY"
+    return u
+
+
 def item_for(description: str | None, unit: str | None) -> str | None:
     """The public-record item an estimate line is (same unit as printed, words of the item in its description)."""
-    t, u = (description or "").lower(), (unit or "").upper()
+    t, u = (description or "").lower(), line_unit(description, unit)
     for key, it in data()["items"].items():
         if it["unit"] == u and re.search(it["match"], t) and not (it.get("exclude") and re.search(it["exclude"], t)):
             return key
@@ -139,19 +160,26 @@ def public_for(description: str | None, unit: str | None, loss_state: str | None
 
 def _demo_for(description: str | None, unit: str | None) -> dict | None:
     t = (description or "").lower()
-    u = (unit or "").upper()
+    u = line_unit(description, unit)
     for pat, ref_unit, price, label in ITEMS:
         if ref_unit == u and re.search(pat, t):
             return {"label": label, "unit": ref_unit, "unit_price": Decimal(price), **SOURCE}
     return None
 
 
+def demo_list_for(claim_id: str | None) -> bool:
+    """May the made-up demo list check this claim's lines? Only on the seeded demo claim (settings.demo_claims)."""
+    return claim_id in settings.demo_claims
+
+
 def reference_for(description: str | None, unit: str | None, loss_state: str | None = None,
-                  loss_date: date | None = None) -> dict | None:
+                  loss_date: date | None = None, demo_list: bool = False) -> dict | None:
     """What a line's unit price is checked against (None when nothing covers the line):
     - basis "public": the highest applicable public record (a price above every record that may flag);
-    - basis "demo": the demo reference, when no applicable public record covers the line;
-    - basis "context": public records exist but none may flag and the demo list has nothing, so there is no check.
+    - basis "demo": the demo reference, when no applicable public record covers the line and `demo_list` is set (the
+      seeded demo claim only, demo_list_for);
+    - basis "context": public records exist but none may flag and the demo list has nothing or may not be used, so
+      there is no check.
     `public` carries the line's public records (applicable and context) in every case."""
     pub = public_for(description, unit, loss_state, loss_date)
     if pub and pub["applicable"]:
@@ -160,7 +188,7 @@ def reference_for(description: str | None, unit: str | None, loss_state: str | N
                 "name": "Public records", "region": loss_state, "effective": max(r["effective"] for r in app),
                 "note": f"Highest of {len(app)} applicable public record(s); not an approved pricing source.",
                 "public": pub, "version": VERSION}
-    demo = _demo_for(description, unit)
+    demo = _demo_for(description, unit) if demo_list else None
     if demo:
         return {**demo, "basis": "demo", "public": pub, "version": VERSION}
     if pub:
@@ -182,3 +210,22 @@ def source_text(ref: dict) -> str:
             parts.append(f"{r['issuer']}, {r['title']}, p. {r['page']} ({r['vendor']}), effective {r['effective']}, "
                          f"{r['region']['state']}")
     return "; ".join(parts) + f" [{VERSION}, {REGION_POLICY}; public records, not an approved pricing source]"
+
+
+def coverage() -> dict:
+    """The public records by item and state (plan step 4's coverage table): for each item, the states with records,
+    how many records from how many sources, their price range and the newest effective date."""
+    by_id = {x["id"]: x for x in sources()}
+    cells: dict[tuple[str, str], dict] = {}
+    for r in data()["records"]:
+        src = by_id[r["source"]]
+        c = cells.setdefault((r["item"], src["region"]["state"]), {"prices": [], "sources": set(), "effective": []})
+        c["prices"].append(Decimal(r["price"]))
+        c["sources"].add(r["source"])
+        c["effective"].append(src["effective"])
+    states = sorted({st for _, st in cells})
+    items = [{"item": k, "label": it["label"], "unit": it["unit"]} for k, it in data()["items"].items()]
+    return {"version": VERSION, "policy": REGION_POLICY, "items": items, "states": states,
+            "cells": [{"item": k, "state": st, "records": len(c["prices"]), "sources": len(c["sources"]),
+                       "low": str(min(c["prices"])), "high": str(max(c["prices"])), "newest": max(c["effective"])}
+                      for (k, st), c in sorted(cells.items())]}

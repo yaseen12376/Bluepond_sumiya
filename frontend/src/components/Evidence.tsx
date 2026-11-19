@@ -5,6 +5,7 @@ import { ExternalLink, FileSearch, Rows3, ZoomIn, ZoomOut } from "lucide-react";
 import { api } from "../api";
 import { useDocs } from "../hooks";
 import type { DocDetail, LineT, Ref } from "../types";
+import { EvidenceCrop } from "./EvidenceCrop";
 import { cx, Drawer, ErrorBox, IconButton, Loading } from "./ui";
 import { vars } from "./motion";
 
@@ -180,6 +181,12 @@ function EvidenceDrawer({ req, claimId, onClose }: { req: EvidenceReq; claimId: 
         <div className="p-5 text-sm text-slate-500">This page has not been rendered yet.</div>
       ) : (
         <div className="overflow-auto bg-slate-100 p-4">
+          {doc.data?.kind === "image" && boxes.length > 0 && (
+            <div className="mx-auto mb-3 max-w-xl">
+              <EvidenceCrop src={pg.image} box={boxes[0]} alt={`Region of ${doc.data.filename}`} label="Cited region" />
+              <p className="mt-1.5 text-center text-xs text-slate-500">The cited region, enlarged. The whole photo is below.</p>
+            </div>
+          )}
           <div className="relative mx-auto bg-white shadow-md" style={{ width: `${zoom * 100}%` }}>
             <img src={pg.image} alt={`Page ${page}`} className="block w-full" onLoad={() => setLoadedSrc(pg.image)} />
             {allLines &&

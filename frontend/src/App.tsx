@@ -16,6 +16,7 @@ const Overview = lazy(() => import("./pages/claim/Overview"));
 const Documents = lazy(() => import("./pages/claim/Documents"));
 const DocumentView = lazy(() => import("./pages/claim/DocumentView"));
 const Photos = lazy(() => import("./pages/claim/Photos"));
+const Descriptions = lazy(() => import("./pages/claim/Descriptions"));
 const InitialReview = lazy(() => import("./pages/claim/InitialReview"));
 const Adjuster = lazy(() => import("./pages/claim/Adjuster"));
 const Coverage = lazy(() => import("./pages/claim/Coverage"));
@@ -45,6 +46,7 @@ export default function App() {
             <Route path="documents" element={<Documents />} />
             <Route path="documents/:docId" element={<DocumentView />} />
             <Route path="photos" element={<Photos />} />
+            <Route path="descriptions" element={<Descriptions />} />
             <Route path="initial-review" element={<InitialReview />} />
             <Route path="coverage" element={<Coverage />} />
             <Route path="adjuster" element={<Adjuster />} />

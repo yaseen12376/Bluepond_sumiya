@@ -51,7 +51,7 @@ def run_all(db: Session, claim_id: str) -> int:
 
     sink = FindingSink(db, claim_id)
     initial.run(db, claim_id, sink)
-    for mod in ("adjuster", "coverage", "estimate", "financial"):
+    for mod in ("adjuster", "coverage", "estimate", "financial", "evidence"):
         try:
             m = __import__(f"app.services.rules.{mod}", fromlist=["run"])
         except ModuleNotFoundError as e:

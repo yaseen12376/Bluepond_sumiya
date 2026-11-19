@@ -9,8 +9,9 @@ with the main app. Timings and GPU-placement checks only mean something when one
   :8000, and it is moving them: its /api/health names a running job or a busy lane, or one of its jobs started or
   finished in the last MOVING_S (the gap between two jobs). A queue the app leaves alone is paused and holds nothing
   back (19 Nov: CLM-90008's 9 queued extract jobs and a 'running' row left from 14 Nov kept every measurement
-  waiting while the app sat idle). When its health answer can't be read, or says nothing of running jobs, its
-  queued and running rows count, as before.
+  waiting while the app sat idle). Neither does the queue of an app whose job runner is off (RUN_JOBS=off: its
+  health reports `jobs.paused`), from the first look. When its health answer can't be read, or says nothing of
+  running jobs, its queued and running rows count, as before.
 - A worktree server calls `wait_turn()` before each model call (providers/ollama.py). While another process holds
   the lock, the call waits. The holder's own process, a child it started (GPU_LOCK_TOKEN), and servers in the
   checkout the holder names in `allow_checkout` (a replay against its own worktree's server) go straight on.
@@ -168,6 +169,13 @@ def _working(health: dict | None) -> bool | None:
     return running > 0 or (isinstance(lanes, dict) and any(v is not None for v in lanes.values()))
 
 
+def _paused(health: dict | None) -> bool:
+    """Whether the main app's job runner is off (RUN_JOBS=off: /api/health reports `jobs.paused`). Such an app holds
+    its queue without using the GPU, however recently a job moved (evidence-c, 19 Nov)."""
+    jobs = (health or {}).get("jobs")
+    return isinstance(jobs, dict) and jobs.get("paused") is True
+
+
 def _main_queue() -> tuple[int, bool]:
     """(queued or running jobs, whether one of the main database's jobs started or finished in the last MOVING_S),
     read strictly read-only. Job times are stored in UTC (app/db.now)."""
@@ -195,13 +203,13 @@ def _main_queue() -> tuple[int, bool]:
 def main_busy() -> int:
     """Jobs the MAIN app is working through: its queued or running rows, while it answers on :8000 and moves them (its
     health names a running job or a busy lane, or a job started or finished in the last MOVING_S). A stopped app's
-    queue, and one the running app leaves alone, are paused and not using the GPU. A health answer that can't be read,
-    or says nothing of running jobs, leaves the rows counting."""
+    queue, one the running app leaves alone, and one whose job runner is off (`jobs.paused`) are paused and not using
+    the GPU. A health answer that can't be read, or says nothing of running jobs, leaves the rows counting."""
     n, moved = _main_queue()
     if not n:
         return 0
     alive, health = main_health()
-    if not alive:
+    if not alive or _paused(health):
         return 0
     working = _working(health)
     if working is None:

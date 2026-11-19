@@ -6,6 +6,9 @@ Each source goes to its own folder, backend/data/pricing_sources/<id>/source.pdf
 committed, and downloaded files are kept apart from code). The records cite pages of the checked version, so a file
 whose sha256 differs is kept as source.new.pdf and reported, never put in place of the checked copy: check the
 records against it before changing price_records.json. Exit 1 when a source is missing or has changed.
+
+Some hosts refuse scripted downloads (19 Nov 2026: maine.gov answers 403 to this script). The script does not try to get
+around a refusal: save the file from its URL by hand to the path it prints, and run it again to check the sha256.
 """
 from __future__ import annotations
 
@@ -48,7 +51,8 @@ def main(argv: list[str] | None = None) -> int:
         try:
             data = fetch(s["url"])
         except RuntimeError as e:
-            print(f"{s['id']}: FAILED {e}", flush=True)
+            print(f"{s['id']}: FAILED {e}. If the host refuses scripted downloads, save {s['url']} by hand as {p}",
+                  flush=True)
             bad += 1
             continue
         sha = hashlib.sha256(data).hexdigest()

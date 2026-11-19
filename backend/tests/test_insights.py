@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from decimal import Decimal as D
 
+import pytest
 from sqlalchemy import select
 
 from app.db import SessionLocal
@@ -13,6 +14,18 @@ from app.services import insights as ins
 from app.vision.providers import ollama
 from tests.test_api_contract import client, login  # noqa: F401  (module-scoped app fixture)
 from tests.test_build3 import build_claim
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _demo_claims():
+    """These claims are built from the demo's ground truth (build_claim), so the made-up demo price list checks them
+    as it checks the seeded demo claim (settings.demo_claims; on any other claim only public records check a price)."""
+    from app.config import settings
+
+    old = settings.demo_claims
+    settings.demo_claims = old | {"CLM-INS1", "CLM-INS2", "CLM-INS3"}
+    yield
+    settings.demo_claims = old
 
 
 def _answer(text: str, calls: list):

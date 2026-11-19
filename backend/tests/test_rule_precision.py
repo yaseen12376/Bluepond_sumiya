@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import httpx
 import numpy as np
+import pytest
 from sqlalchemy import select
 
 from app.db import SessionLocal
@@ -23,6 +24,18 @@ from tests.test_api_contract import client, login  # noqa: F401  (module-scoped 
 from tests.test_build3 import build_claim
 
 HDR = "Description | Qty | Unit | Unit price | Total"
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _demo_claims():
+    """CLM-RP1 is built from the demo's ground truth (build_claim), so the made-up demo price list checks it as it
+    checks the seeded demo claim (settings.demo_claims; on any other claim only public records check a price)."""
+    from app.config import settings
+
+    old = settings.demo_claims
+    settings.demo_claims = old | {"CLM-RP1"}
+    yield
+    settings.demo_claims = old
 
 
 def _l(row, code, desc, unit="SF", qty="10", price="2.00", room=None, ids=None):

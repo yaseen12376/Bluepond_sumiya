@@ -422,11 +422,20 @@ def flags(v: dict, inventory: list[dict], cov_decisions: dict[str, dict], where:
                  f"{plain(l['qty'])} {l['unit']}", f"{plain(meas)} {l['unit']} measured", over * l["unit_price"],
                  [r for i, _ in hits for r in i.get("refs") or []], {"variance_qty": plain(over)})
 
-    # unit prices against public records or the demo reference (EST-04, AC-040; the region policy is in pricing.py)
+    # unit prices against public records, or the demo reference on the seeded demo claim only (EST-04, AC-040; the
+    # region policy and the demo scope are in pricing.py). Every priced line gets a row: a line nothing covers reads
+    # "No public record" (basis "none") and is never flagged
     where = where or {}
+    demo_list = bool(where.get("demo_list"))
     for l in lines:
-        ref = pricing.reference_for(l["description"], l["unit"], where.get("state"), where.get("loss_date"))
-        if not ref or l["unit_price"] is None or l["qty"] is None:
+        if l["unit_price"] is None or l["qty"] is None:
+            continue
+        ref = pricing.reference_for(l["description"], l["unit"], where.get("state"), where.get("loss_date"), demo_list)
+        if not ref:
+            bench.append({"code": l["code"], "description": l["description"], "unit": l["unit"],
+                          "unit_price": money(l["unit_price"]), "reference": None, "reference_label": None,
+                          "basis": "none", "within": None, "refs": l["refs"], "pricing_version": pricing.VERSION,
+                          "policy": pricing.REGION_POLICY, "public": None})
             continue
         row = {"code": l["code"], "description": l["description"], "unit": l["unit"], "unit_price": money(l["unit_price"]),
                "reference": money(ref["unit_price"]), "reference_label": ref["label"], "basis": ref["basis"],
@@ -495,7 +504,8 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
     vs = versions(db, claim)
     current = vs[-1] if vs else None
     inventory = adj.build(db, claim)["inventory"] if current else []
-    where = {"state": pricing.state_of(claim.property_address), "loss_date": claim.loss_date}
+    loss = loss_state(db, claim)
+    where = {"state": loss["state"], "loss_date": claim.loss_date, "demo_list": pricing.demo_list_for(claim.id)}
     groups, basis = grouping(db, current) if current else ({}, None)
     vec = scope_vectors(db, current["lines"], inventory, embed == "compute") if current else None
     fl, bench, scope = flags(current, inventory, decisions_for(db, claim.id, "coverage"), where, groups=groups,
@@ -504,7 +514,35 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
             "deltas": [delta(a, b) for a, b in zip(vs, vs[1:])], "flags": fl, "benchmarks": bench, "scope": scope,
             "grouping": {"basis": basis, "groups": len(set(groups.values()))},
             "meaning": vec.info() if vec else {"version": semantic.VERSION, "mode": semantic.mode(), "texts": 0},
-            "rule_version": settings.ruleset}
+            "price_coverage": price_coverage(current, bench, where["demo_list"]) if current else None,
+            "loss_state": loss, "rule_version": settings.ruleset}
+
+
+STATE_FROM = (("fnol", "property_address"), ("adjuster_report", "loss_location"))
+
+
+def loss_state(db: Session, claim: Claim) -> dict:
+    """The loss's state for the region policy (pricing.REGION_POLICY) and where it was read: the claim's property
+    address, else the FNOL's property address, else the adjuster report's loss location (effective values, so a
+    person's correction wins), with the refs of the words it was read from."""
+    st = pricing.state_of(claim.property_address)
+    if st:
+        return {"state": st, "from": "claim", "refs": []}
+    for doc_type, name in STATE_FROM:
+        f = facts.fields(db, claim.id, doc_type).get(name)
+        st = pricing.state_of(f["value"] if f else None)
+        if st:
+            return {"state": st, "from": doc_type, "refs": f.get("refs") or []}
+    return {"state": None, "from": None, "refs": []}
+
+
+def price_coverage(v: dict, bench: list[dict], demo_list: bool) -> dict:
+    """How many of an estimate version's lines have an applicable public record (counts only, plan step 4): priced
+    lines checked against an applicable record, shown with context records only, checked against the demo list (the
+    demo claim only), and with no record."""
+    n = {k: sum(1 for r in bench if r["basis"] == b) for k, b in
+         (("applicable", "public"), ("context", "context"), ("demo", "demo"), ("none", "none"))}
+    return {"lines": len(v["lines"]), "priced": len(bench), **n, "demo_list": demo_list, "version": pricing.VERSION}
 
 
 def run(db: Session, claim_id: str, sink) -> None:
