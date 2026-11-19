@@ -26,9 +26,13 @@ def j(v):
 
 
 def get_claim(db: Session, claim_id: str) -> Claim:
+    """The claim, or 404; 410 once it was removed (services/removal.py), so every claim screen and action stops."""
     c = db.get(Claim, claim_id)
     if not c:
         raise HTTPException(404, f"Claim {claim_id} not found")
+    if c.removed_at:  # no-store: browsers keep a plain 410 as permanent, and a restored claim would still look removed
+        raise HTTPException(410, f"Claim {claim_id} was removed. Restore it from the Removed list in Claims.",
+                            headers={"Cache-Control": "no-store"})
     return c
 
 

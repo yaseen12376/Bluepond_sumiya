@@ -27,8 +27,12 @@ def main(argv=None) -> int:
     ap.add_argument("--dry-run", action="store_true", help="read the files and count the photos; file nothing")
     a = ap.parse_args(argv)
     with SessionLocal() as db:
-        if db.get(Claim, a.claim_id) is None:
+        claim = db.get(Claim, a.claim_id)
+        if claim is None:
             print(f"No claim {a.claim_id} in this checkout's database.", file=sys.stderr)
+            return 2
+        if claim.removed_at:
+            print(f"Claim {a.claim_id} was removed. Restore it in the app first.", file=sys.stderr)
             return 2
         res = backfill.backfill(db, a.claim_id, dry_run=a.dry_run, log=lambda m: print(m, flush=True))
     print("SUMMARY", json.dumps(res), flush=True)

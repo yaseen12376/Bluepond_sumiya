@@ -43,7 +43,7 @@ from app.models import (
     User,
 )
 from app.money import fmt
-from app.services import audit, report
+from app.services import audit, removal, report
 from app.services import settlement as stl
 from app.services.auth import can, current_user, require
 from app.services.rules import financial as fin_rules
@@ -138,6 +138,8 @@ def _files(db: Session, names: dict[str, str | None]) -> list[dict]:
         kind = "report" if e.action == "report.generated" else "pack"
         a = e.after or {}
         rel = a.get("path" if kind == "report" else "pack")
+        if e.claim_id not in names:  # a removed claim's report and pack are not offered
+            continue
         latest = (e.claim_id, kind) not in seen
         seen.add((e.claim_id, kind))
         on_disk = bool(rel) and (settings.storage_dir / rel).is_file()
@@ -149,7 +151,7 @@ def _files(db: Session, names: dict[str, str | None]) -> list[dict]:
 
 def _exceptions(db: Session, claims: list[Claim]) -> dict:
     """PRD §12 exception report: counts and amounts by category, status, source, reviewer and disposition."""
-    fs = db.scalars(select(Finding)).all()
+    fs = db.scalars(select(Finding).where(Finding.claim_id.in_(removal.live()))).all()
     cats: dict[str, list[Finding]] = {}
     for f in fs:
         cats.setdefault(f.category or "other", []).append(f)
@@ -215,14 +217,14 @@ def _evals() -> list[dict]:
 
 def _ai(db: Session) -> dict:
     """PRD §12 AI quality report: extraction quality, confidence distribution, correction rate, false positives/negatives."""
-    outs = db.scalars(select(AIOutput).where(AIOutput.review_status != "superseded")).all()
+    outs = db.scalars(select(AIOutput).where(AIOutput.review_status != "superseded", AIOutput.claim_id.in_(removal.live()))).all()
     st = Counter(o.review_status for o in outs)
     reviewed = st["accepted"] + st["corrected"] + st["rejected"]
     conf = [o.confidence for o in outs if o.confidence is not None]
     types: dict[str, list[AIOutput]] = {}
     for o in outs:
         types.setdefault(o.output_type, []).append(o)
-    corr = db.scalars(select(Correction)).all()
+    corr = db.scalars(select(Correction).where(Correction.claim_id.in_(removal.live()))).all()
     return {"outputs": len(outs), "by_status": {k: st[k] for k in ("unreviewed", "accepted", "corrected", "rejected")},
             "waiting": sum(o.needs_review and o.review_status == "unreviewed" for o in outs),
             "rule_verified": sum(not o.needs_review and o.review_status == "unreviewed" for o in outs),
@@ -242,7 +244,8 @@ def _ai(db: Session) -> dict:
 def _productivity(db: Session, claims: list[Claim]) -> dict:
     """PRD §12 review productivity report: stage cycle time, rework, pending workload and reviewer throughput."""
     waiting = Counter(o.stage_key for o in db.scalars(select(AIOutput).where(AIOutput.needs_review.is_(True),
-                                                                              AIOutput.review_status == "unreviewed")))
+                                                                              AIOutput.review_status == "unreviewed",
+                                                                              AIOutput.claim_id.in_(removal.live()))))
     stages = []
     for key, label in STAGES:
         ss = [s for c in claims for s in c.stages if s.key == key]
@@ -279,7 +282,7 @@ def _event_view(e: AuditEvent) -> dict:
 
 @router.get("")
 def reports(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    claims = db.scalars(select(Claim).order_by(Claim.id)).all()
+    claims = db.scalars(select(Claim).where(Claim.removed_at.is_(None)).order_by(Claim.id)).all()  # removed claims are left out
     users = {u.id: u for u in db.scalars(select(User))}
     names = {c.id: c.insured_name for c in claims}
     recent = db.scalars(select(AuditEvent).where(AuditEvent.claim_id.is_not(None)).order_by(AuditEvent.id.desc()).limit(40)).all()

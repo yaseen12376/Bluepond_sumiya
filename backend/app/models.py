@@ -69,6 +69,10 @@ class Claim(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime)
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # "Remove claim" (services/removal.py): hidden from every list and its steps held; nothing deleted, restorable
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime)
+    removed_by: Mapped[str | None] = mapped_column(String(40))  # users.id; None when the system removed it
+    removed_reason: Mapped[str | None] = mapped_column(String(240))
     stages: Mapped[list[Stage]] = relationship(back_populates="claim", cascade="all, delete-orphan", order_by="Stage.seq")
     documents: Mapped[list[Document]] = relationship(back_populates="claim", cascade="all, delete-orphan")
 
@@ -203,7 +207,7 @@ class Job(Base):
     kind: Mapped[str] = mapped_column(String(30))  # ingest|classify|extract|photo|second_opinion|crosscheck
     lane: Mapped[str] = mapped_column(String(10), default="gpu")  # cpu | gpu
     model: Mapped[str | None] = mapped_column(String(60))
-    status: Mapped[str] = mapped_column(String(15), default="queued", index=True)  # queued|running|done|failed
+    status: Mapped[str] = mapped_column(String(15), default="queued", index=True)  # queued|running|done|failed|held (claim removed)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     priority: Mapped[int] = mapped_column(Integer, default=5)
     payload: Mapped[dict | None] = mapped_column(JSON)

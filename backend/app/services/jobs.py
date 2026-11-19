@@ -27,11 +27,13 @@ from sqlalchemy.orm import Session
 
 from app import checkpoints, gpu_lock
 from app.db import SessionLocal, now
-from app.models import Job, JobLease
+from app.models import Claim, Job, JobLease
 from app.services import gpu
 
 log = logging.getLogger("jobs")
 HANDLERS: dict = {}
+HELD = "held"  # a removed claim's step: neither queued nor running, so no lane picks it and the GPU lock skips it
+HELD_MSG = "Held: the claim was removed"
 LANES = {"ingest": "cpu", "crosscheck": "cpu", "classify": "gpu", "extract": "gpu", "photo": "gpu", "second_opinion": "gpu",
          "evidence": "cpu"}
 MAX_ATTEMPTS = 3
@@ -71,16 +73,20 @@ def handler(kind: str):
 
 def enqueue(db: Session, kind: str, claim_id: str, document_id: str | None = None, model: str | None = None,
             payload: dict | None = None, priority: int = 5, dedupe: bool = True, message: str | None = None) -> Job:
+    with db.no_autoflush:  # a removed claim's steps are held until it is restored (services/removal.py)
+        held = db.scalar(select(Claim.removed_at).where(Claim.id == claim_id)) is not None
+    status = HELD if held else "queued"
     if dedupe:
-        q = select(Job).where(Job.kind == kind, Job.claim_id == claim_id, Job.status == "queued")
+        q = select(Job).where(Job.kind == kind, Job.claim_id == claim_id, Job.status == status)
         q = q.where(Job.document_id == document_id) if document_id else q.where(Job.document_id.is_(None))
         existing = db.scalars(q).first()
         if existing:
             return existing
     j = Job(kind=kind, lane=LANES[kind], claim_id=claim_id, document_id=document_id, model=model, payload=payload,
-            priority=priority, message=message or "Queued")
+            priority=priority, status=status, message=HELD_MSG if held else (message or "Queued"))
     db.add(j)
-    runner.wake(LANES[kind])
+    if not held:
+        runner.wake(LANES[kind])
     return j
 
 

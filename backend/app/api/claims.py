@@ -11,8 +11,9 @@ from sqlalchemy.orm import Session
 from app.api.common import STATUS_LABELS, claim_card, exposure, get_claim, j
 from app.db import get_db, now
 from app.models import OPEN_FINDING, STAGES, AIOutput, AuditEvent, Claim, Finding, Job, User
-from app.services import audit, workflow
+from app.services import audit, removal, workflow
 from app.services.auth import STAGE_PERM, can, current_user, require
+from app.services.jobs import runner
 
 router = APIRouter(prefix="/api", tags=["claims"])
 LABELS = dict(STAGES)
@@ -20,12 +21,12 @@ LABELS = dict(STAGES)
 
 @router.get("/dashboard")
 def dashboard(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    claims = db.scalars(select(Claim).order_by(Claim.updated_at.desc())).all()
+    claims = db.scalars(select(Claim).where(Claim.removed_at.is_(None)).order_by(Claim.updated_at.desc())).all()
     users = {u.id: u for u in db.scalars(select(User))}
     cards = [claim_card(db, c, users) for c in claims]
     open_ = [c for c in cards if c["status"] not in ("closed", "settled")]
     leak = db.scalar(select(func.count()).select_from(Finding).where(Finding.status.in_(OPEN_FINDING), Finding.category.in_(
-        ("quantity", "price", "duplicate", "scope"))))
+        ("quantity", "price", "duplicate", "scope")), Finding.claim_id.in_(removal.live())))
     by_status: dict[str, int] = {}
     for c in cards:
         by_status[c["status_label"]] = by_status.get(c["status_label"], 0) + 1
@@ -40,7 +41,7 @@ def dashboard(db: Session = Depends(get_db), user: User = Depends(current_user))
 
 @router.get("/claims")
 def list_claims(q: str | None = None, status: str | None = None, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    s = select(Claim).order_by(Claim.updated_at.desc())
+    s = select(Claim).where(Claim.removed_at.is_(None)).order_by(Claim.updated_at.desc())
     if q:
         like = f"%{q}%"
         s = s.where(or_(Claim.id.ilike(like), Claim.insured_name.ilike(like), Claim.policy_number.ilike(like),
@@ -49,6 +50,42 @@ def list_claims(q: str | None = None, status: str | None = None, db: Session = D
         s = s.where(Claim.status == status)
     users = {u.id: u for u in db.scalars(select(User))}
     return [claim_card(db, c, users) for c in db.scalars(s)]
+
+
+@router.get("/claims/removed")
+def removed_claims(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Removed claims, most recently removed first, for the Removed list in Claims (declared before /claims/{id})."""
+    users = {u.id: u for u in db.scalars(select(User))}
+    out = []
+    for c in db.scalars(select(Claim).where(Claim.removed_at.is_not(None)).order_by(Claim.removed_at.desc())):
+        by = users.get(c.removed_by)
+        out.append({**claim_card(db, c, users), "removed_at": j(c.removed_at), "removed_reason": c.removed_reason,
+                    "removed_by": by.name if by else ("System" if c.removed_by is None else None)})
+    return out
+
+
+class RemoveIn(BaseModel):
+    reason: str | None = None
+
+
+@router.post("/claims/{claim_id}/remove")
+def remove_claim(claim_id: str, body: RemoveIn, db: Session = Depends(get_db), user: User = Depends(require("claim.remove"))):
+    """Take the claim off every list and hold its steps. Nothing is deleted; Restore undoes it."""
+    res = removal.remove(db, get_claim(db, claim_id), user, body.reason)
+    db.commit()
+    return res
+
+
+@router.post("/claims/{claim_id}/restore")
+def restore_claim(claim_id: str, body: RemoveIn, db: Session = Depends(get_db), user: User = Depends(require("claim.remove"))):
+    c = db.get(Claim, claim_id)
+    if not c:
+        raise HTTPException(404, f"Claim {claim_id} not found")
+    res = removal.restore(db, c, user, body.reason)
+    workflow.refresh(db, claim_id)
+    db.commit()
+    runner.wake()
+    return res
 
 
 class ClaimIn(BaseModel):
@@ -80,8 +117,9 @@ def create_claim(body: ClaimIn, db: Session = Depends(get_db), user: User = Depe
         while db.get(Claim, cid):
             n += 1
             cid = f"CLM-{90001 + n}"
-    if db.get(Claim, cid):
-        raise HTTPException(409, f"Claim {cid} already exists")
+    if (old := db.get(Claim, cid)) is not None:
+        raise HTTPException(409, f"Claim {cid} was removed. Restore it from the Removed list in Claims, or use another number."
+                            if old.removed_at else f"Claim {cid} already exists")
     data = body.model_dump(exclude={"id"})
     c = Claim(id=cid, status="new", assigned_to=user.id, created_by=user.id, **data)
     db.add(c)

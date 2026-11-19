@@ -31,6 +31,7 @@ PERMS: dict[str, set[str]] = {
     "claim.close": {"claims_examiner", "claims_manager"},
     "claim.reopen": {"claims_manager"},
     "claim.hold": {"claims_examiner", "claims_manager"},
+    "claim.remove": {"claims_handler", "claims_examiner", "claims_manager", "administrator"},  # and restore
     "job.retry": {"claims_handler", "claims_examiner", "administrator"},
     "admin.manage": {"administrator"},
     "audit.export": {"auditor", "claims_manager", "administrator"},

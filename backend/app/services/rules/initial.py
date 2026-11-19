@@ -213,7 +213,7 @@ def validations(db: Session, claim: Claim) -> list[dict]:
 
 def duplicate_candidates(db: Session, claim: Claim, pn, dl, addr) -> list[dict]:
     res = []
-    for c in db.scalars(select(Claim).where(Claim.id != claim.id)):
+    for c in db.scalars(select(Claim).where(Claim.id != claim.id, Claim.removed_at.is_(None))):  # a removed claim is no match
         reasons = []
         if pn and c.policy_number and g.same_value(pn, c.policy_number, "id"):
             reasons.append("same policy")

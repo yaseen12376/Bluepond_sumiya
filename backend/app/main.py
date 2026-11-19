@@ -32,7 +32,7 @@ def recheck_open_claims() -> int:
 
     with SessionLocal() as db:
         checked = select(Job.claim_id).where(Job.kind == "crosscheck")
-        ids = list(db.scalars(select(Claim.id).where(Claim.locked.is_(False), Claim.id.in_(checked))))
+        ids = list(db.scalars(select(Claim.id).where(Claim.locked.is_(False), Claim.removed_at.is_(None), Claim.id.in_(checked))))
         for cid in ids:
             enqueue(db, "crosscheck", cid, message="Re-running rules after an update")
         db.commit()
@@ -40,9 +40,21 @@ def recheck_open_claims() -> int:
     return len(ids)
 
 
+def hold_removed_claims() -> int:
+    """Hold queued steps of removed claims before the runner starts (services/removal.hold_strays)."""
+    from app.db import SessionLocal
+    from app.services import removal
+
+    with SessionLocal() as db:
+        n = removal.hold_strays(db)
+        db.commit()
+    return n
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    hold_removed_claims()
     runner.after_job = workflow.refresh
     if settings.run_jobs:
         runner.start()

@@ -312,6 +312,7 @@ Pages are in `frontend/src/pages/`; claim pages are in `pages/claim/`. Every pag
 
 ## 8. Contracts cheat-sheet (backend ↔ UI)
 
+- **Removed claims** (entry 27): `POST /api/claims/{id}/remove` and `/restore` (body `{reason?}`, permission `claim.remove`), `GET /api/claims/removed`. A removed claim's page and actions answer 410 with `Cache-Control: no-store`; its steps have job status `held`.
 - **Stages**, in order: intake, initial_review, coverage, adjuster, estimate, financials, settlement, closure.
   - Statuses: not_started, queued, in_progress, needs_review, blocked, completed, failed, waived (an override sign-off).
   - The gate stages (settlement, closure) report `blocked` with a note starting "Waiting for: …". The UI shows that as "Waiting".
@@ -1264,3 +1265,30 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
     - `npm ci --offline` restored it from npm's cache: 92 packages, nothing downloaded, the lockfile unchanged.
     - `main`'s database and storage were checked afterwards: 47 documents, and every stored file is on disk.
   - **Left as it is:** this branch's worktree, `evidence-c`, which belongs to its session. Remove its `node_modules` junction before removing the worktree.
+
+**27. 19 Nov: remove a claim, and restore it** (on `main`, not committed. The user asked to remove CLM-90008, "and for now I should be able to remove".)
+- **What Remove does** (`services/removal.py`):
+  - The claim leaves the claims list, the dashboard and its KPIs, search and the command palette, reports and the duplicate check. Its page and actions answer 410 (`api/common.get_claim`).
+  - Its queued steps become `held`, and so does a 'running' row that no live server holds. No lane picks a held step, and the GPU lock does not count it.
+  - A step queued for the claim later is held from the start (`jobs.enqueue`). A server start holds any step that older code queued (`main.hold_removed_claims`).
+  - Nothing is deleted: documents, pages, AI outputs, findings and the audit trail stay. **Restore** clears the removal and queues the held steps again.
+  - It is refused (409) while a live server runs one of the claim's steps.
+  - Audit events: `claim.removed` and `claim.restored`, with the optional reason and the step counts.
+  - Permission `claim.remove` (also for Restore): handler, examiner, manager, administrator.
+  - Why reversible: the PRD (§10, Retention) leaves deletion to a retention policy, which the MVP does not have. Deleting for good is a follow-up for the user to ask for.
+- **Screens:**
+  - A trash button in the claim header opens a dialog with an optional reason.
+  - Claims gets a **Removed (n)** toggle next to "Needs attention". It lists the removed claims with who, when and why, each with Restore.
+  - A removed claim's address shows "was removed" with Restore.
+- **Gotcha, fixed before it shipped:** Chromium keeps a 410 forever (like a 301) unless `Cache-Control` says otherwise, so a restored claim still looked removed. The 410 now carries `Cache-Control: no-store`.
+- **CLM-90008 removed on the main database** (counts only):
+  - Backed up first to `data/backups/app-2026-11-19-before-removing-CLM-90008.db`: 8 claims and 47 documents, the same as the database.
+  - 11 steps held: 10 queued and 1 'running' row left from 14 Nov. Its 63 done steps are untouched.
+  - The main database now has no queued or running job, so the GPU lock no longer sees :8000 as busy (entry 24's note).
+  - Removed by "System", with the reason "Removed at the user's request on 19 Nov 2026 (Claude Code session)".
+  - :8000 (pre-merge code, no reload) still lists it until it is restarted on this code.
+- **Checked:**
+  - 5 new tests (`test_removal.py`). Full suite: 238 passed, 6 skipped (233 before). Code graph: 3,738 nodes (278 from the PRD).
+  - ruff and `npx tsc --noEmit` are clean.
+  - On a trial server with seeded demo data only (scratchpad, jobs off): remove, the Removed list, the removed page, restore and the step counts.
+- **Waiting on the user:** restarting :8000 on this code (`npm run build` first), and the commit.

@@ -1,7 +1,7 @@
 import { Suspense, useState, type ReactNode } from "react";
 import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, ChevronDown, ChevronRight, CloudUpload, FileSearch, Info, Lock, Send, Sparkles } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Archive, ArrowLeft, ArrowRight, ChevronDown, ChevronRight, CloudUpload, FileSearch, Info, Lock, RotateCcw, Send, Sparkles, Trash } from "lucide-react";
 import { api, ApiError } from "../../api";
 import { useAuth } from "../../auth";
 import { useDocs, useRefreshClaim, useUpload } from "../../hooks";
@@ -23,9 +23,11 @@ import {
   ErrorBoundary,
   ErrorBox,
   errText,
+  IconButton,
   Modal,
   Notice,
   Pill,
+  ReasonModal,
   Skeleton,
   Spinner,
   STATUS_TONE,
@@ -246,6 +248,46 @@ function UploadModal({ open, onClose, claimId }: { open: boolean; onClose: () =>
   );
 }
 
+/** A removed claim's address (the API answers 410): what removal kept, and Restore for the roles that may. */
+function RemovedClaim({ id, canRestore }: { id: string; canRestore: boolean }) {
+  const qc = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const restore = async () => {
+    setBusy(true);
+    try {
+      await api.post(`/api/claims/${id}/restore`);
+      toast(`${id} restored`);
+      void qc.invalidateQueries({ queryKey: ["claims"] });
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
+      await qc.invalidateQueries({ queryKey: ["claim", id] });
+    } catch (e) {
+      toast(errText(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Empty
+      icon={<Archive className="size-6" />}
+      title={`${id} was removed`}
+      action={
+        <div className="flex flex-wrap justify-center gap-2">
+          {canRestore && (
+            <Button loading={busy} onClick={() => void restore()}>
+              <RotateCcw className="size-4" /> Restore claim
+            </Button>
+          )}
+          <Link to="/claims?removed=1" className={btnClass("secondary")}>
+            <ArrowLeft className="size-4" /> Removed claims
+          </Link>
+        </div>
+      }
+    >
+      It is kept with its documents, AI results and audit trail, and its queued steps are on hold. Restore it to work on it again.
+    </Empty>
+  );
+}
+
 export default function ClaimLayout() {
   const { id = "" } = useParams();
   const loc = useLocation();
@@ -275,9 +317,14 @@ export default function ClaimLayout() {
   });
   const [showUpload, setShowUpload] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const qc = useQueryClient();
+  const [showRemove, setShowRemove] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<unknown>(null);
 
   if (claim.isPending) return <ClaimSkeleton />;
   if (claim.error || !claim.data) {
+    if (claim.error instanceof ApiError && claim.error.status === 410) return <RemovedClaim id={id} canRestore={can("claim.remove")} />;
     const missing = claim.error instanceof ApiError && claim.error.status === 404;
     return missing ? (
       <Empty
@@ -320,6 +367,24 @@ export default function ClaimLayout() {
       toast(errText(e), "error");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const remove = async (reason: string) => {
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      await api.post(`/api/claims/${c.id}/remove`, { reason });
+      setShowRemove(false);
+      toast(`${c.id} removed. Restore it from Removed in the claims list.`);
+      qc.removeQueries({ queryKey: ["claim", c.id] });
+      void qc.invalidateQueries({ queryKey: ["claims"] });
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
+      nav("/claims");
+    } catch (e) {
+      setRemoveError(e);
+    } finally {
+      setRemoving(false);
     }
   };
 
@@ -385,6 +450,15 @@ export default function ClaimLayout() {
                   <CloudUpload className="size-4" /> Upload
                 </Button>
               )}
+              {can("claim.remove") && (
+                <IconButton
+                  title="Remove claim"
+                  className="size-9 rounded-[10px] text-slate-400 hover:bg-red-50 hover:text-red-600"
+                  onClick={() => setShowRemove(true)}
+                >
+                  <Trash className="size-4" />
+                </IconButton>
+              )}
             </div>
           </div>
           <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-100 pt-3.5 text-sm [&>span+span]:border-l [&>span+span]:border-slate-200 [&>span+span]:pl-4">
@@ -433,6 +507,27 @@ export default function ClaimLayout() {
         summary={summary.data}
       />
       <UploadModal open={showUpload} onClose={() => setShowUpload(false)} claimId={c.id} />
+      <ReasonModal
+        open={showRemove}
+        title={`Remove ${c.id}?`}
+        description={
+          <>
+            It leaves the claims list, the dashboard, search and reports, and its queued steps are put on hold. Nothing is
+            deleted: its documents, AI results and audit trail stay, and you can restore it from <b>Removed</b> in the claims
+            list.
+          </>
+        }
+        confirmLabel="Remove claim"
+        confirmVariant="danger"
+        reasonRequired={false}
+        busy={removing}
+        error={removeError}
+        onClose={() => {
+          setShowRemove(false);
+          setRemoveError(null);
+        }}
+        onSubmit={(reason) => void remove(reason)}
+      />
     </EvidenceProvider>
   );
 }

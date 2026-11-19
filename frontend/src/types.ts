@@ -43,6 +43,13 @@ export interface ClaimCard {
   created_at: string;
 }
 
+/** A removed claim in the Removed list (GET /api/claims/removed): kept with all its data, and restorable. */
+export interface RemovedClaimT extends ClaimCard {
+  removed_at: string;
+  removed_by: string | null;
+  removed_reason: string | null;
+}
+
 export interface StageT {
   key: string;
   seq: number;
