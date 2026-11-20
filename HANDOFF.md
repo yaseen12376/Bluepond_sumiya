@@ -1292,3 +1292,92 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
   - ruff and `npx tsc --noEmit` are clean.
   - On a trial server with seeded demo data only (scratchpad, jobs off): remove, the Removed list, the removed page, restore and the step counts.
 - **Waiting on the user:** restarting :8000 on this code (`npm run build` first), and the commit.
+
+**28. 20–21 Nov: GPU layers, the image model, llama-server and LFM3-VL-2B, measured on the merged code** (worktree `evidence-c`, branch `claude/evidence-c`, fast-forwarded to `main` at `4b29b57`; plan `temporal-gathering-peach`, steps 1b, 1c and 2, finished by a new session after the 19 Nov one hit its limit).
+
+- **Why again:**
+  - The 19 Nov batch stopped at 12:45, when its session ended, so llama-server with drafting never ran (entry 26).
+  - Its runs were on the pre-merge code. Session A's merged code reads most table rows by rules, so the model's share of the time is smaller: 11.9 s per page against 16.6.
+- **How:**
+  - Everything ran on `4b29b57`, back to back under the GPU lock, with nothing else running, on synthetic files only.
+  - The generated files were refreshed first with `python -m seed.generate_docs`, plus `--set tables` for the tables set, which this worktree did not have.
+  - Today's setting ran first and last on the 12-document set: 249.1 s and 247.5 s, so heat did not skew the runs between.
+  - Results are in `backend/data/eval/I_*.json`, and the logs in `data/probe/batch6.log` and `batch7.log`.
+  - The runs, as scripts: `scripts/batch_decide_gpu.sh` (12-document set, tables set, photos) and `scripts/batch_decide_long_gpu.sh` (long set).
+- **12-document set and tables set** (seconds = extraction + classification; every run scored fields 0.987 and cells 0.9955 on the 12-document set, and 1.0 and 1.0 on the tables set):
+
+  | Setting | 12 documents | Tables | Both | Against today | Cut-off calls |
+  |---|---|---|---|---|---|
+  | Ollama, `qwen3.5:4b` at 32 layers (today) | 248.3 s | 86.8 s | 335.1 s | – | 0 |
+  | Ollama, 34 layers | 256.0 s | 101.4 s | 357.4 s | +6.7% | 0 |
+  | Ollama, 34 layers, `qwen3-vl:4b-instruct` for images | 242.8 s | 96.6 s | 339.4 s | +1.3% | 1 |
+  | Ollama, `qwen3-vl:4b-instruct` for every call | **199.6 s** | 90.4 s | 290.0 s | −13.5% | 1 |
+  | llama-server, no drafting | 215.6 s | 69.1 s | 284.7 s | −15.0% | 0 |
+  | llama-server, n-gram drafting | 210.3 s | **64.8 s** | **275.1 s** | **−17.9%** | 0 |
+
+  - **Where the time goes** (12-document set):
+    - Text output runs at 43 tok/s at 32 layers. At 34 layers, on llama-server and on qwen3-vl it runs at 52–53 tok/s.
+    - A scanned page takes 29.0 s at 32 layers, 35.6 s of which is the image prompt: the encoder runs on the CPU.
+    - On llama-server a scanned page takes 19.3 s (11.9 s of image prompt, encoder on the GPU). On qwen3-vl it takes 17.2 s.
+    - **34 layers costs 45 s of model loads**, against 6 s at 32. qwen3.5 reloads whenever a call switches between text (34 layers) and an image (32). That erases its faster text.
+    - On the pre-merge code, 34 layers still won (16.6 s per page against 19.2), because more of the time was model output.
+  - **Tables set:** qwen3-vl's read of the scanned estimate was cut off once and split into 3 calls, so it lost its lead there.
+- **Long set, end to end** (`--set long --e2e`; 78 pages in 6 files, 27 parts; seconds = reading + splitting + extraction):
+
+  | Setting | Parts found (exact pages) | Fields | Cells | Seconds | Against today | Cut-off calls |
+  |---|---|---|---|---|---|---|
+  | Ollama, `qwen3.5:4b` at 32 layers (today) | 27/27 (27) | 0.9795 | 0.9935 | 607.9 s | – | 0 |
+  | Ollama, `qwen3-vl:4b-instruct` for every extraction call | 27/27 (26) | 0.9795 | 0.9935 | **430.2 s** | **−29.2%** | 1 |
+  | llama-server, n-gram drafting | 27/27 (27) | 0.9795 | 0.9935 | 512.0 s | −15.8% | 1 |
+
+  - Verified precision was 0.9795 in all three.
+  - The qwen3-vl run set `MODEL_TEXT` and `MODEL_VISION`, as :8000 would be configured (see the eval gotcha below).
+  - **Over all three sets:**
+    - today's setting took 943.0 s;
+    - qwen3-vl for every call took **720.2 s (−23.6%)**;
+    - llama-server with drafting took 787.1 s (−16.5%).
+- **LFM3-VL-2B for photos (step 2): rejected.**
+  - It ran as `lfm3-vl:2b-q4_K_M` from Ollama's library, on the same photo code (unchanged since `fa0fb5c`).
+  - It was removed again with `ollama rm`.
+  - Its licence (LFM Open v1.0) allows testing, but business use is free only for companies under $10M a year in revenue.
+
+  | Measure | `qwen3-vl:4b-instruct` | LFM3-VL-2B | Gate |
+  |---|---|---|---|
+  | Box calibration IoU (`app.vision.calibrate`) | 0.929 | **0.970** | ≥ 0.9 |
+  | photo-v4, false claims accepted (151 claims, 8 photos) | **6.0%** (19 Nov) | 10.7% | ≤ 10% |
+  | photo-v4, true claims confirmed | 56.7% (19 Nov) | **58.2%** | ≥ 90% |
+  | photo-v4, seconds per photo | 29.1 (19 Nov) | **6.5** | ≤ 10 |
+  | Caption check (photo-v3), 12 true and 3 false captions | **11/12 confirmed, 3/3 flagged** (19 Nov) | 11/12 confirmed, 2/3 flagged, 1/3 accepted | – |
+  | 11 photos in PDFs: true captions confirmed / right flags | **8/8 / 2/2** | 6/8 / 2/4 | – |
+  | Seconds per photo: 8 photos / 11 in PDFs (photo-v3) | 14.0 / 15.2 | **3.6 / 3.7** | – |
+  | Guardrail flags (cause-like words stripped): 8 photos + 11 in PDFs | 2 + 2 | 4 + 0 | – |
+
+  - It is four times faster, but it fails the false-claim gate. It also accepted a false caption, and it doubted 2 of the 8 true captions in PDFs.
+  - photo-v4 still fails its true-claim gate with either model, so `PHOTO_CHECK` stays `v3`.
+- **Decisions:**
+  - **Step 1c, llama-server: not adopted.**
+    - It is 16.5% faster over the three sets at the same accuracy, under the plan's 20% bar.
+    - It would also mean running and watching a second server.
+    - `providers/llamacpp.py` and `scripts/eval_llamacpp.py` stay for later A/Bs.
+  - **Step 1b, layers:** :8000 stays at 32 layers. On this code, 34 layers is slower because of the reloads, and so is 34 layers with qwen3-vl for images.
+  - **Step 1b, qwen3-vl for every call:** it is the fastest setting at the same fields and cells on all three sets, so by the plan's rule it is the one to adopt. **It is not switched on yet:**
+    - **Confidence weights:** Session A's weights (`app/vision/confidence_v1.json`, fitted 19 Nov 00:47) were fitted on qwen3.5's answers. On the 12-document set, qwen3-vl kept Verified precision at 0.987 and coverage at 1.0. Entry 24's held-out check has not been run on it.
+    - **Cut-off calls:** it cut off 2 calls over the three sets, against 0. Both were salvaged and split, and no value was lost.
+    - **Context:** it runs at a 4,096 context (`NUM_CTX_MODEL`), against 8,192 for qwen3.5. Dense real estimate pages may cut off more often than the synthetic ones.
+    - **Next step, if wanted** (about 2 h of GPU): `MODEL_TEXT=qwen3-vl:4b-instruct MODEL_VISION=qwen3-vl:4b-instruct python -m app.eval.calibrate collect --sets short,tables,long,hard --tag calib_vl --fresh`, then `fit --tag calib_vl`. Switch :8000 (`MODEL_TEXT` and `MODEL_VISION` in `backend/.env`) only if precision holds.
+  - **Step 2:** LFM3-VL-2B is rejected (above). Of the two step 2 candidates, LFM3 1.7B was already rejected in entry 26.
+- **Eval gotcha:** `python -m app.eval --set long` ignores `--model`, `--text-model` and `--vision-model`. It hands off to `app/eval/long.py` before reading them, and that takes `MODEL_TEXT` and `MODEL_VISION` from the settings.
+  - So 19 Nov's `C_long_e2e_vl_only` actually ran qwen3.5. Its file says `text_model: qwen3.5:4b`.
+  - The long-set runs above set the models through the environment instead.
+  - **Fixed here:**
+    - `app.eval.__main__.models_of` now chooses the extraction models for every set.
+    - `long.py` passes them to `extract` and records them in its report.
+    - Tests: `tests/test_eval_models.py`.
+- **Gates:**
+  - 246 passed. `main` had 238 passed and 6 skipped; the refreshed generated files let those 6 run.
+  - ruff and `npx tsc --noEmit` are clean.
+  - Code graph: 3,758 nodes (278 from the PRD), 199 communities.
+- **Waiting on the user:**
+  - Fast-forwarding `main` to this branch: this entry, the eval fix and the graph.
+  - Starting :8000 on `main`'s code (`npm run build` first, after a backup of `app.db`). It has not run since the evening of 19 Nov. `RUN_JOBS` stays `off` unless the user says otherwise.
+  - Whether to run the qwen3-vl check against the confidence weights (about 2 h of GPU), and then switch :8000 to it.

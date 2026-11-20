@@ -154,13 +154,18 @@ def table_stats(ex: dict) -> dict:
             "table_calls": sum(1 for m in ex["calls"] if m.get("table")), "table_method": ex.get("table_method")}
 
 
+def models_of(a) -> tuple[str, str]:
+    """A run's extraction models, for every set: --text-model / --vision-model, else --model, else MODEL_TEXT /
+    MODEL_VISION. (Until 21 Nov the long set ignored the options, so a "--model" long run measured the default.)"""
+    return a.text_model or a.model or settings.model_text, a.vision_model or a.model or settings.model_vision
+
+
 def _run(a) -> None:
     if a.set == "long":
         from app.eval.long import main as long_main
 
         return long_main(a)
-    tm = a.text_model or a.model or settings.model_text
-    vm = a.vision_model or a.model or settings.model_vision
+    tm, vm = models_of(a)
     gt_dir = TABLES_DIR if a.set == "tables" else GT_DIR
     gt = json.loads((gt_dir / "ground_truth.json").read_text(encoding="utf-8"))
     docs = [d for d in gt["documents"] if not a.docs or d["file"] in a.docs.split(",")]

@@ -12,7 +12,7 @@ import json
 import time
 
 from app.config import settings
-from app.eval.__main__ import GT_DIR, gpu_summary, match_rows, table_stats
+from app.eval.__main__ import GT_DIR, gpu_summary, match_rows, models_of, table_stats
 from app.services import segments
 from app.vision import document, ocr_reread
 from app.vision import grounding as g
@@ -57,8 +57,9 @@ def main(a) -> None:
     truth = json.loads((LONG / "ground_truth_long.json").read_text(encoding="utf-8"))
     short = {d["file"]: d for d in json.loads((GT_DIR / "ground_truth.json").read_text(encoding="utf-8"))["documents"]}
     files = [f for f in truth["files"] if not a.docs or f["file"] in a.docs.split(",")]
-    report = {"set": "long", "e2e": a.e2e, "segment": settings.segment, "text_model": settings.model_text,
-              "vision_model": settings.model_vision, "temperature": settings.temperature,
+    tm, vm = models_of(a)  # --model and friends choose the extraction models here too (splitting stays the pipeline's)
+    report = {"set": "long", "e2e": a.e2e, "segment": settings.segment, "text_model": tm,
+              "vision_model": vm, "temperature": settings.temperature,
               "gpu_layers": {k: v[0] for k, v in settings.gpu_layers.items()}, "started": time.strftime("%Y-%m-%d %H:%M"),
               "files": []}
     for f in files:
@@ -108,7 +109,8 @@ def main(a) -> None:
                 if not e or e["doc_type"] != p["doc_type"] or not e["source"] or p["duplicate_of"] is not None:
                     continue
                 t2 = time.time()
-                ex = extract(_sub(content, *p["pages"]), p["doc_type"], refine=not a.no_refine)
+                ex = extract(_sub(content, *p["pages"]), p["doc_type"], text_model=tm, vision_model=vm,
+                             refine=not a.no_refine)
                 sc = _score_fields(ex, short[e["source"]])
                 sc.update({"part": p["pages"], "source": e["source"], "latency_s": ex["latency_s"], "wall_s": round(time.time() - t2, 1),
                            "calls": [{**compact(m), "table": bool(m.get("table"))} for m in ex["calls"]], **table_stats(ex)})
@@ -145,6 +147,6 @@ def main(a) -> None:
     report["summary"] = s
     out = settings.data_dir / "eval"
     out.mkdir(parents=True, exist_ok=True)
-    tag = a.tag or f"long_{settings.model_text.replace(':', '_')}{'_e2e' if a.e2e else ''}"
+    tag = a.tag or f"long_{tm.replace(':', '_')}{'_e2e' if a.e2e else ''}"
     (out / f"{tag}.json").write_text(json.dumps(report, indent=2, default=str), encoding="utf-8")
     print("SUMMARY", json.dumps(s), flush=True)
