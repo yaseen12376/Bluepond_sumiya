@@ -1381,3 +1381,35 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
   - Fast-forwarding `main` to this branch: this entry, the eval fix and the graph.
   - Starting :8000 on `main`'s code (`npm run build` first, after a backup of `app.db`). It has not run since the evening of 19 Nov. `RUN_JOBS` stays `off` unless the user says otherwise.
   - Whether to run the qwen3-vl check against the confidence weights (about 2 h of GPU), and then switch :8000 to it.
+
+**29. 21 Nov: qwen3-vl checked against the confidence weights (not switched), and :8000 restarted on `main`** (worktree `evidence-c`, branch `claude/evidence-c`; `main` was fast-forwarded to entry 28's `4e130f6` with the user's OK, not pushed).
+
+- **The check the user asked for:** qwen3-vl for every extraction call, switched on :8000 only if Verified precision held at 0.99 or better on held-out documents.
+  - Command: `MODEL_TEXT=qwen3-vl:4b-instruct MODEL_VISION=qwen3-vl:4b-instruct python -m app.eval.calibrate collect --sets short,tables,long,hard --tag calib_vl --fresh`, then `reread` and `fit` with the same tag. The HARD set was made first with `python -m seed.generate_hard`.
+  - Records: `data/eval/calib_calib_vl.json`. Fit: `calib_calib_vl_fit.json`. Log: `data/probe/calib_vl.log`. Synthetic files only.
+
+  | Measure | `qwen3.5:4b` (the weights, fitted 19 Nov) | `qwen3-vl:4b-instruct` |
+  |---|---|---|
+  | Documents read | **every fixture**: 927 values, 532 of them wrong (counterfactuals included) | 57 of 66: 777 values, 442 wrong. **9 failed**, see below |
+  | Refit, held-out precision (Wilson low) | **0.992 (0.9767)** | 0.9909 (0.9736) |
+  | Refit, held-out coverage | 0.4035 | **0.4247** |
+  | Refit, held-out AUC / ECE | 0.991 / 0.0098 | **0.9991 / 0.009** |
+  | Today's weights on its real answers: precision / coverage | – (fitted on them) | 0.997 / 0.9704 |
+  | The same, on the HARD scans it could read | – | **0.9878** / 0.8913 |
+
+  - **9 documents failed outright.** All 9 are HARD-set fax and phone copies: the policy, both adjuster reports, both estimates and both Xactimate layouts.
+    - Ollama answered 400: "request (4,495 to 6,034 tokens) exceeds the available context size (4096 tokens)". It is not a cut-off, so nothing is split or salvaged.
+    - qwen3-vl runs at a 4,096 context (`NUM_CTX_MODEL`), so its 37 layers fit the 4 GB card (3,900 MB). qwen3.5 runs at 8,192.
+  - **Decision: not switched. :8000 keeps `qwen3.5:4b` for text and images.**
+    - Dense degraded scans would fail on :8000 too.
+    - On the HARD scans it could read, today's weights fall below 0.99.
+    - The 23.6% speed-up of entry 28 therefore holds only for documents that fit 4,096 tokens.
+  - **Not tried:** qwen3-vl at an 8,192 context. With the q8 KV cache it needs about 300 MB more, so not all 37 layers fit. Ollama then keeps the vision encoder on the CPU (entry 26's 1b note), which is where most of its lead came from. Measure it before choosing it.
+  - `app/vision/confidence_v1.json` is unchanged. Nothing was written with `--write`.
+- **:8000 restarted on `main` (`4e130f6`), jobs off,** with the user's OK:
+  - Backed up first to `data/backups/app-2026-11-21-before-restart.db`. It holds 9 claims and 63 documents, the same as the database.
+  - Started after `npm run build`, as `claims-app` from `.claude/launch.json`. `/api/health` is ok, the GPU idle, the sign-in page loads.
+  - **A claim added since entry 27** (counts only) has 16 steps queued. They run only once `RUN_JOBS=on`. CLM-90008 stays removed, with its 11 steps held.
+- **Waiting on the user:**
+  - `RUN_JOBS=on` at :8000, so the new claim's 16 steps run.
+  - Pushing `main`. Nothing has been pushed.
