@@ -1390,7 +1390,7 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
 
   | Measure | `qwen3.5:4b` (the weights, fitted 19 Nov) | `qwen3-vl:4b-instruct` |
   |---|---|---|
-  | Documents read | **every fixture**: 927 values, 532 of them wrong (counterfactuals included) | 57 of 66: 777 values, 442 wrong. **9 failed**, see below |
+  | Documents read | 927 values, 532 of them wrong (counterfactuals included). The HARD scans were read at its 8,192 context: entry 24 scores their tables | 57 of 66: 777 values, 442 wrong. **9 failed**, see below |
   | Refit, held-out precision (Wilson low) | **0.992 (0.9767)** | 0.9909 (0.9736) |
   | Refit, held-out coverage | 0.4035 | **0.4247** |
   | Refit, held-out AUC / ECE | 0.991 / 0.0098 | **0.9991 / 0.009** |
