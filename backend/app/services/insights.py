@@ -178,14 +178,17 @@ def _finding_card(fam: str, items: list[Finding]) -> dict:
     sev = lead.severity
     head_key = fam.split(".", 1)[1] if fam.startswith("ICR.") else None
     amount = sum((f.amount for f in items if f.amount is not None), D0) if summed(fam) else None
-    # FIN.out_of_scope is one finding per invoice (rules/financial.py): the card counts the charges inside them
-    charges = sum(int((f.data or {}).get("lines") or 1) for f in items) if fam == "FIN.out_of_scope" else n
+    # FIN.out_of_scope is one finding per invoice (rules/financial.py) and EST.out_of_scope one per line item, with its
+    # lines in every room (rules/estimate.py): the card counts the charges and lines inside them
+    charges = sum(int((f.data or {}).get("lines") or 1) for f in items) if fam in ("FIN.out_of_scope", "EST.out_of_scope") else n
     if head_key and head_key in ICR:
         headline = ICR[head_key]
         if head_key == "fnol_received" and (lead.data or {}).get("candidate"):
             headline = "No document typed FNOL; a likely FNOL was found"
     elif charges > 1 and fam == "FIN.out_of_scope":
         headline = f"{charges} invoice charges not in the estimate" + (f", on {n} invoices" if n > 1 else "")
+    elif charges > 1 and fam == "EST.out_of_scope":
+        headline = _n(MANY[fam], charges)
     elif n > 1 and fam in MANY:
         headline = _n(MANY[fam], n)
     elif n == 1 and len(lead.title.split()) > HEADLINE_WORDS and fam in ONE:

@@ -313,6 +313,18 @@ function FlagCard({ f, claimId, canAct, lit, i }: { f: EstFlagT; claimId: string
             <span className="font-medium text-ink">{f.line.description}</span>
           </div>
           <p className="mt-1 text-[13px] text-slate-600">{f.title}</p>
+          {f.repeats && f.repeats.length > 0 && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-slate-500">
+              <span>
+                Also on {f.repeats.length} other line{f.repeats.length > 1 ? "s" : ""}, one decision for all:
+              </span>
+              {f.repeats.map((x) => (
+                <span key={x.output_id} className="mono-id rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                  {x.code ?? x.row}
+                </span>
+              ))}
+            </div>
+          )}
           <dl className="mt-3 grid gap-x-6 gap-y-2.5 text-[13px] sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1.3fr)]">
             <div>
               <dt className="eyebrow">Submitted</dt>
@@ -840,7 +852,11 @@ export default function Estimate() {
   );
   const flagsByCode = useMemo(() => {
     const m = new Map<string, EstFlagT[]>();
-    if (version?.current) for (const f of v?.flags ?? []) m.set(f.code ?? "", [...(m.get(f.code ?? "") ?? []), f]);
+    // a scope flag covers its item's repeats in the other rooms too: each of those lines shows it
+    if (version?.current)
+      for (const f of v?.flags ?? [])
+        for (const code of new Set([f.code, ...(f.repeats ?? []).map((x) => x.code)].map((c) => c ?? "")))
+          m.set(code, [...(m.get(code) ?? []), f]);
     return m;
   }, [v, version]);
 

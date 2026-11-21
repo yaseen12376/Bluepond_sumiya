@@ -13,6 +13,16 @@ Fewer false flags (B4, 14 Nov 2026):
   not a duplicate. On a real 320-row estimate this was 60 of the 105 flags left within sections;
 - a line is out of scope only when no damage item matches it by id, description or words, and then not by meaning
   either (rules/semantic.py: bge-m3 on the CPU, when it can run without disturbing the GPU model).
+
+Per-room repeats (21 Nov 2026): a long Xactimate estimate repeats one line item in every room it applies to ("Seal/prime
+then paint the walls" in five rooms). On a real 319-line estimate read by the model, with no room cells, that was 270
+duplicate and 211 out-of-scope findings (82 distinct descriptions over 319 lines):
+- a room also ends at its totals line ("Totals: Kitchen") and starts at its measurements ("Height: 8'", "352.00 SF
+  Walls"), wherever they fall on the page, so the rooms are sections even when no row carries a room cell;
+- a row is placed on the printed line that reads as its description. Headers, room totals and measurements a model's
+  row cites by mistake (112 of those 319 rows cite one) are never taken for part of a row;
+- the lines of one item that no damage item supports are one out-of-scope flag: the first line carries it, with the
+  others as `repeats` and the amounts of all of them. One decision covers the item in every room.
 """
 from __future__ import annotations
 
@@ -50,6 +60,12 @@ EDGE_TOP, EDGE_BOTTOM = 4, 3  # page headers and footers sit in these lines of a
 TOPN = 8  # a table header this far down a page opens a new room; nearer the top it carries on the page before
 SECTION_MIN_MEDIAN = 3  # median rows per section: a finer split is noise, and the lines are compared as before
 SAME = {"room": "in the same room", "section": "in the same section of the estimate"}
+# a room's edges: its totals line after its last row ("Totals: Kitchen", "Area Totals: Main Level", not a page total),
+# and its measurements before its first ("Height: 8'", "352.00 SF Walls", a roof's "23.46 Number of Squares")
+TOTALS = re.compile(r"(?i)\s*(?!page\b)(?:[a-z][\w.&'/-]*\s+){0,3}(?:sub-?)?totals?\s*:")
+DIMS = re.compile(r"(?i)\bheight\s*:|\d[\d,]*(?:\.\d+)?\s*(?:sf|lf|sy)\s+(?:walls?\b|ceil|floor|perim)"
+                  r"|\d[\d,]*(?:\.\d+)?\s+(?:surface area|number of squares|total perimeter length)\b")
+REPEATS_IN_DETAIL = 8  # line codes a grouped scope finding names in its detail
 # building parts a line can name: two lines that each name one the other does not are different work
 PART = re.compile(r"\b(wall|ceiling|floor|door|window|trim|baseboard|casing|cabinet|countertop|counter|vanit(?:y|ies)|"
                   r"toilet|tub|shower|sink|roof|shingle|gutter|downspout|fascia|soffit|siding|insulation|carpet|pad|tile|"
@@ -251,25 +267,45 @@ def heading(text: str | None) -> bool:
     return not (re.match(r"(?i)\s*(page\b|totals?\b|sub-?totals?\b|notes?\b)", t) or re.search(r"(?i)\bcont(inued|'d|\.|\b)", t))
 
 
+def room_edge(text: str | None) -> bool:
+    """A room's totals line or its measurements ("Totals: Kitchen", "Height: 8'  352.00 SF Walls"): one room ends or
+    the next starts there. No line item reads like either."""
+    t = text or ""
+    return bool(TOTALS.match(t) or DIMS.search(t))
+
+
 def _shape(text: str | None) -> str:
     return re.sub(r"\d+", "#", (text or "").strip().lower())
 
 
+def _anchor(desc: str | None, cited: list[int], flat: list) -> int:
+    """A row's own printed line among the ones it cites: the one sharing most words with its description, the first on
+    a tie. A model's row can also cite a header, a room total or a neighbour's number."""
+    w = words(desc)
+    return max(cited, key=lambda i: (len(w & words(flat[i][2].get("text"))), -i))
+
+
 def sections(pages: dict[int, list[dict]], lines: list[dict], headings: bool = True) -> dict[int, int]:
-    """Section number per row, from the printed page lines between consecutive rows: a table header printed again lower
-    on a page (not the one a page opens with to carry its table on) or (headings=True) an all-capitals heading row
-    starts a section. Lines repeated at the page edges (headers, footers) are ignored. {} when the rows carry no line
-    ids, nothing starts a section, or the split is finer than SECTION_MIN_MEDIAN rows per section."""
+    """Section number per row, from the printed page lines between consecutive rows: a room's totals line or its
+    measurements (room_edge), a table header printed again lower on a page (not the one a page opens with to carry its
+    table on) or (headings=True) an all-capitals heading row starts a section. Each row sits on the line that reads as
+    its description (_anchor), and the headers, room totals and measurements a row cites are never taken for part of
+    it. Lines repeated at the page edges (headers, footers) are ignored. {} when the rows carry no line ids, nothing
+    starts a section, or the split is finer than SECTION_MIN_MEDIAN rows per section."""
     flat = [(pn, k, ln) for pn in sorted(pages) for k, ln in enumerate(pages[pn])]
     pos = {ln.get("id"): i for i, (_, _, ln) in enumerate(flat)}
-    row_ids = {i for l in lines for r in l["refs"] or [] for i in r.get("lines") or []}
-    spans = {}
+    marks = {i for i, (_, _, ln) in enumerate(flat) if colhdr(ln.get("text")) or room_edge(ln.get("text"))}
+    at: dict[int, int] = {}
+    own: set[int] = set()  # the printed lines that are part of a row
     for l in lines:
-        ids = [pos[i] for r in l["refs"] or [] for i in r.get("lines") or [] if i in pos]
-        if ids and l["row"] is not None:
-            spans[l["row"]] = (min(ids), max(ids))
-    if len(spans) < 2:
+        cited = sorted({pos[i] for r in l["refs"] or [] for i in r.get("lines") or [] if i in pos})
+        mine = [i for i in cited if i not in marks] or cited
+        if mine and l["row"] is not None:
+            at[l["row"]] = _anchor(l["description"], mine, flat)
+            own.update(mine)
+    if len(at) < 2:
         return {}
+    row_ids = {flat[i][2].get("id") for i in own}
     edge_of = {pn: ls[:EDGE_TOP] + ls[-EDGE_BOTTOM:] for pn, ls in pages.items()}
     edge = {x.get("id") for ls in edge_of.values() for x in ls}
     seen = collections.Counter(t for ls in edge_of.values() for t in {_shape(x.get("text")) for x in ls})
@@ -279,15 +315,16 @@ def sections(pages: dict[int, list[dict]], lines: list[dict], headings: bool = T
         k = next((k for k, x in enumerate(ls) if colhdr(x.get("text"))), None)
         if k is not None and not any(x.get("id") in row_ids for x in ls[:k]):
             opens[pn] = k
-    order = sorted(spans, key=lambda r: spans[r])
+    order = sorted(at, key=lambda r: (at[r], r))
     out, n = {}, 0
     for prev, row in zip([None] + order, order):
         if prev is not None:
-            for pn, k, ln in flat[spans[prev][1] + 1: spans[row][0]]:
+            for i in range(at[prev] + 1, at[row]):
+                pn, k, ln = flat[i]
                 t = (ln.get("text") or "").strip()
-                if not t or ln.get("id") in row_ids or (ln.get("id") in edge and _shape(t) in furniture):
+                if not t or i in own or (ln.get("id") in edge and _shape(t) in furniture):
                     continue
-                if (colhdr(t) and k >= TOPN and opens.get(pn) != k) or (headings and heading(t)):
+                if room_edge(t) or (colhdr(t) and k >= TOPN and opens.get(pn) != k) or (headings and heading(t)):
                     n += 1
                     break
         out[row] = n
@@ -456,8 +493,10 @@ def flags(v: dict, inventory: list[dict], cov_decisions: dict[str, dict], where:
                  {"pricing_version": pricing.VERSION, "pricing_basis": ref["basis"]})
 
     # scope against the adjuster inventory and coverage decisions (EST-06): by the damage id a line cites, its
-    # description or its words, and only then by meaning (B4)
+    # description or its words, and only then by meaning (B4). The lines of one item (its description) share their
+    # outcome: one flag on the first line covers the repeats in the other rooms
     comps = [component(i) for i in inventory]
+    outside: dict[tuple[str, str], list[tuple[dict, list[dict], list[dict], bool]]] = {}
     for l in lines:
         desc = l["description"] or ""
         row = {"code": l["code"], "description": desc, "total": money(l["total"]), "refs": l["refs"], "items": []}
@@ -479,20 +518,30 @@ def flags(v: dict, inventory: list[dict], cov_decisions: dict[str, dict], where:
                    else "not_covered" if nc and len(nc) == len(current) else "in_scope",
                    note=f"Matched by meaning (similarity {sim:.2f}), not by its words: check the link" if how == "meaning" else None,
                    match=how, similarity=sim)
-        if not hits:
-            flag("out_of_scope", l, f"{l['code']} is not in the adjuster's damage inventory",
+        if row["status"] in ("no_match", "pre_existing_only", "not_covered"):
+            outside.setdefault((row["status"], g.norm(desc) or f"row {l['row']}"), []).append((l, hits, nc, tried))
+    for (status, _), members in outside.items():
+        l, hits, nc, tried = members[0]
+        more = [m[0] for m in members[1:]]
+        k = len(more)
+        also, plural = (f" and {k} more line{'s' if k > 1 else ''} of the same item", True) if k else ("", False)
+        rcv = sum((m[0]["total"] or D0 for m in members), D0)
+        group = {"repeats": [line_view(x) for x in more], "lines": k + 1,
+                 "acv_impact": money(sum((acv_share(m[0], m[0]["total"] or D0) for m in members), D0))} if k else {}
+        desc = l["description"] or ""
+        if status == "no_match":
+            flag("out_of_scope", l, f"{l['code']}{also} {'are' if plural else 'is'} not in the adjuster's damage inventory",
                  "Estimate line without a matching damage item (by damage id, description or words"
                  + (", or by meaning)" if tried else ")"), "Adjuster inventory", desc, "No matching damage item",
-                 l["total"] or D0, [])
-        elif not current:
-            flag("out_of_scope", l, f"{l['code']} matches only damage noted as pre-existing",
+                 rcv, [], group)
+        elif status == "pre_existing_only":
+            flag("out_of_scope", l, f"{l['code']}{also} {'match' if plural else 'matches'} only damage noted as pre-existing",
                  "Estimate line linked only to pre-existing damage", "Adjuster inventory",
-                 desc, ", ".join(str(i["item_id"]) for i in hits), l["total"] or D0, [r for i in hits for r in i.get("refs") or []])
+                 desc, ", ".join(str(i["item_id"]) for i in hits), rcv, [r for i in hits for r in i.get("refs") or []], group)
         else:
-            if nc and len(nc) == len(current):
-                flag("out_of_scope", l, f"{l['code']} is linked to an item decided not covered",
-                     "Estimate line vs coverage decision", "Coverage review", desc,
-                     ", ".join(f"{i['item_id']}: not covered" for i in nc), l["total"] or D0, [r for i in nc for r in i.get("refs") or []])
+            flag("out_of_scope", l, f"{l['code']}{also} {'are' if plural else 'is'} linked to an item decided not covered",
+                 "Estimate line vs coverage decision", "Coverage review", desc,
+                 ", ".join(f"{i['item_id']}: not covered" for i in nc), rcv, [r for i in nc for r in i.get("refs") or []], group)
     return out, bench, scope
 
 
@@ -576,11 +625,18 @@ def run(db: Session, claim_id: str, sink) -> None:
                      detail=f"Computed {c['computed'] or '—'}, printed {c['printed'] or '—'} (difference {c['difference'] or '—'}). "
                             f"{c['basis']}." if c["computed"] else c["basis"], refs=c["refs"])
     for f in b["flags"]:
+        more = f.get("repeats") or []
+        codes = [f["code"]] + [x["code"] for x in more]
+        shown = ", ".join(str(c) for c in codes[:REPEATS_IN_DETAIL]) + (
+            f" and {len(codes) - REPEATS_IN_DETAIL} more" if len(codes) > REPEATS_IN_DETAIL else "")
         sink.add("estimate", f"EST.{f['category']}", f["title"], severity="medium", category=f["category"],
                  key=f"{cur['document'].id}:{f['code']}", amount=Decimal(f["acv_impact"]),
                  detail=f"{f['rule']}. Submitted {f['submitted']}; reference {f['reference'] or '—'} ({f['source']}). "
-                        f"Potential impact {f['rcv_impact']} RCV / {f['acv_impact']} ACV. A potential variance for review, "
+                        + (f"The same line item is on {len(codes)} lines ({shown}); one decision covers them. " if more else "")
+                        + f"Potential impact {f['rcv_impact']} RCV / {f['acv_impact']} ACV. A potential variance for review, "
                         "not a finding of overcharging.",
-                 refs=f["refs"], data={**{k: f[k] for k in ("code", "rule", "source", "submitted", "reference", "rcv_impact",
-                                                            "acv_impact", "category_label")},
-                                       **{k: f[k] for k in ("pricing_version", "pricing_basis") if k in f}})
+                 refs=f["refs"] + [r for x in more for r in x["refs"]],
+                 data={**{k: f[k] for k in ("code", "rule", "source", "submitted", "reference", "rcv_impact",
+                                            "acv_impact", "category_label")},
+                       **{k: f[k] for k in ("pricing_version", "pricing_basis") if k in f},
+                       **({"lines": len(codes), "codes": codes} if more else {})})

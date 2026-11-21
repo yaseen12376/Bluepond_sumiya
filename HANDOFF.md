@@ -1413,3 +1413,94 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
 - **Waiting on the user:**
   - `RUN_JOBS=on` at :8000, so the new claim's 16 steps run.
   - Pushing `main`. Nothing has been pushed.
+
+**30. 21 Nov: per-room repeats on long Xactimate estimates are not duplicates, and an out-of-scope item is one finding** (worktree `practical-sinoussi-594728`, branch `claude/practical-sinoussi-594728`, from `main` at `4e130f6`, then rebased onto entry 29's `65062d5`. Started from another session for entry 26's "Follow-up, not changed here". Fast-forwarded into `main` on 21 Nov with the user's OK; not pushed.)
+
+- **Why:**
+  - CLM-90008's current estimate has 319 lines over 35 pages. It had 270 open duplicate findings and 211 out-of-scope ones (entry 26).
+  - All its rows were read by the model, so none has a room cell. Entry 25's grouping then falls back to page sections, and it found only 19: from column headers printed again and headings in capitals.
+  - A room's dimensions line ("Height: 8' …") and its "Totals: <room>" line did not start a section.
+  - The model's rows also cite header, totals and dimensions lines, and their spans overlap. A row was placed on the first line it cited, so a room's first row could land in the room before.
+  - 82 distinct descriptions are spread over the 319 lines. 297 of the lines repeat a description that appears elsewhere.
+- **What changed** (`rules/estimate.py`, plus the screens):
+  - **Room edges start a section** (`room_edge`, `TOTALS`, `DIMS`):
+    - A room's totals line: "Totals: Kitchen", "Area Totals: …", "Sub-totals: …", "Line Item Totals: …". "Page Total: …" is not one.
+    - Its dimensions line: "Height: 8'", "352.00 SF Walls", "… Surface Area".
+  - **A row is placed on its own line** (`_anchor`):
+    - The header, totals and dimensions lines it cites are left out.
+    - Of the rest, it goes on the line that shares the most words with its description. Before, it went on the first line it cited.
+  - **One out-of-scope flag per line item:**
+    - Lines with the same description and the same scope outcome share one flag, on the first line. The rest are listed as `repeats`, with `lines` (the count), and the RCV and ACV amounts are summed.
+    - On the planted test estimate below, its title reads "9 and 2 more lines of the same item are not in the adjuster's damage inventory".
+    - The finding's detail names every line ("The same line item is on 3 lines (9, 20, 30); one decision covers them."). It cites every line's refs, and `data` gets `lines` and `codes`.
+    - An item on one line keeps the old title, amounts and key, so existing findings and decisions keep their ids.
+    - This follows `FIN.out_of_scope` (one finding per invoice, entry 18B).
+  - **Insights** counts the lines inside `EST.out_of_scope` findings, as it does the charges inside `FIN.out_of_scope`. Headline: "6 estimate lines outside the adjuster's scope".
+  - **Estimate screen:**
+    - A scope flag with repeats shows "Also on N other lines, one decision for all:" with their codes.
+    - Each repeat's row in the lines table shows the flag.
+    - `types.ts`: `EstFlagT` gets `repeats` and `lines`.
+  - **Generator:** `xact_estimate(path, fmt, rooms=None)`, so tests can plant lines. The tables set is unchanged.
+- **CLM-90008, re-computed on a read-only copy of `app.db`.** The claim stays removed (entry 27). Counts only, with `SCOPE_EMBED=cached`, so no model was called.
+
+  | CLM-90008 | Stored | `main` re-run | This branch |
+  |---|---|---|---|
+  | `EST.duplicate` open | 270 | 105 | **28** |
+  | `EST.out_of_scope` open | 211 | 211 | **56** (covering all 211 lines) |
+  | Sections found | – | 19 | **53** (median 5 rows) |
+  | Resolved by the system on the next run | – | 165 duplicates | **242 duplicates, 155 out of scope** |
+
+- **Synthetic estimates.** These are the tables set's Xactimate estimates: 29 lines in 5 rooms, with the walls painted in all 5 rooms, and drywall, baseboard and carpet work in 2.
+  - The planted copy adds 3 real duplicates, each within one room: the kitchen walls painted twice, a second toilet reset, and the bedroom walls painted again with the ceiling. It also adds "Contents - move out then reset" in 3 rooms.
+  - Both column layouts (RCV and remove/replace) gave the same counts.
+  - The number in brackets is how many duplicates pair lines from different rooms.
+
+  | Estimate · rows | Duplicates, `main` | Duplicates, this branch | Scope flags, `main` | Scope flags, this branch |
+  |---|---|---|---|---|
+  | Standard · with room cells | 2 (0) | 2 (0) | 3 | 3 |
+  | Standard · no room cells, as the model reads | 14 (13) | **2 (0)** | 3 | 3 |
+  | Planted · with room cells | 5 (0) | 5 (0) | 6 | **4** (the same 6 lines) |
+  | Planted · no room cells | 19 (17) | **5 (0)** | 6 | **4** (the same 6 lines) |
+
+  - The planted copy's 5 are the 3 planted duplicates and the 2 within-room pairs under "Seen, not fixed".
+  - Rows citing 1 or 3 printed lines above them and 1 below give the same counts as rows without room cells.
+- **Tests** (`tests/test_room_repeats.py`, 24, no model):
+  - Room edge shapes.
+  - Without room cells, each room is one section, in both layouts. Checked three ways: no room cells, loose citations (1 line above and 1 below), and wide citations (3 above, so a room's first row also cites the previous room's totals and last row).
+  - The 3 real duplicates are flagged and no per-room repeat is, four ways in both layouts. Compared line by line across the whole estimate (no rooms, no sections), the repeats are flagged: 19 flags, 17 of them across rooms.
+  - An item outside the scope is one flag for its 3 rooms, with the summed amounts. The Scope tab still lists every line.
+  - The rule run, through the API:
+    - It raises one finding per item.
+    - The per-line findings of the earlier rules are resolved by the system.
+    - `/estimate` joins every flag to its finding, and Insights counts lines.
+    - One dismissal covers the item in every room on the next run.
+  - Mutation checks (scratchpad plugins):
+    - With room edges switched off, 10 of the 24 tests fail.
+    - With each row placed on the first line it cites, the 4 wide-citation tests fail.
+- **Gates:**
+  - Tests: 264 passed, 6 skipped. This worktree before the change: 240 passed, 6 skipped. The 24 new tests are this branch's.
+    - 4 skips need the price-record source PDFs (`python -m seed.fetch_price_sources`).
+    - 2 skips need the layout model (`python scripts/fetch_layout_model.py`).
+  - `ruff check --select F,E9 app seed scripts tests` and `npx tsc --noEmit` are clean.
+  - Code graph (`.claude/graphify_code_update.py`): 3,789 nodes (278 from the PRD), 192 communities.
+  - **Gotcha, fresh worktree:** the update script needs `graphify-out/.graphify_labels.json`, which is git-ignored. It was rebuilt from `graph.json`, which keeps each node's `community` and `community_name`, so 184 of the 192 names carried over.
+  - The Estimate screen change was type-checked, not looked at in a browser.
+- **Seen, not fixed:**
+  - **28 duplicate pairs remain on CLM-90008, each within one section.**
+    - 26 of them have different descriptions and 26 differ in quantity. 23 have one line naming an extra building part, and 3 of those are compound names.
+    - 2 pairs have the same description, so they may be real duplicates.
+    - The near-duplicate test (B4: 2 shared words, an overlap of 0.6, the same kind of work) is unchanged.
+    - The synthetic estimates show two such pairs within one room: "Remove Carpet pad" with "Remove Carpet", and "Dryer - remove & reset" with "Washing machine - remove & reset".
+    - Tightening the test needs labelled pairs. Not done here.
+  - **Scope matching on CLM-90008:**
+    - Only 20 of the 319 lines match one of the 45 damage items: 18 by words, 2 by description. 88 lines are general conditions. The other 211 match nothing.
+    - The meaning tier never ran on this claim: the copy has no cached vectors for it (0 texts). The next rule run with `SCOPE_EMBED` on would compute them.
+    - Whether the inventory's wording or `adjuster.VOCAB` is the gap was not looked at, since only counts may be read.
+  - **Lines without a code share one finding key** (`doc:None`). This predates this branch. It does not arise on CLM-90008, where every line has a code.
+  - **Claims decided before this change:** suppose a person decided one line's own scope finding while another line of the same item stays open. The item's open finding would then count the decided line's amount again.
+    - It does not arise now. No `EST.duplicate` or `EST.out_of_scope` finding in the copy was decided by a person: 483 are open and 1 was resolved by the system, over 2 claims.
+- **This worktree's `frontend/node_modules`** is a junction to `main`'s. Remove the junction before removing the worktree (entry 26's side effect).
+- **Waiting on the user:**
+  - Pushing `main` (entry 29's work waits on it too).
+  - :8000 runs `4e130f6` (entry 29), so it shows this change only after another restart on `main`, with `npm run build` first.
+  - CLM-90008 stays removed, so its stored findings change only if it is restored and the rules run again.

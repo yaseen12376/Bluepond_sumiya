@@ -661,10 +661,10 @@ XACT_ROOMS = [
 TAX_RATE, OP_RATE = Decimal("0.0725"), Decimal("0.20")
 
 
-def _xact_lines(fmt: str) -> list[dict]:
+def _xact_lines(fmt: str, rooms: list | None = None) -> list[dict]:
     """The line items with their arithmetic: RCV = qty x price + tax + O&P (price = remove + replace in "rr")."""
     out, n = [], 0
-    for room, _dims, items in XACT_ROOMS:
+    for room, _dims, items in rooms or XACT_ROOMS:
         for desc, qty, unit, price, material, age, life, cond, nonrec in items:
             n += 1
             q, p = Decimal(qty), Decimal(price)
@@ -691,10 +691,12 @@ def _xact_lines(fmt: str) -> list[dict]:
     return out
 
 
-def xact_estimate(path: Path, fmt: str) -> dict:
+def xact_estimate(path: Path, fmt: str, rooms: list | None = None) -> dict:
     """fmt "rcv": DESCRIPTION QUANTITY UNIT PRICE TAX O&P RCV AGE/LIFE COND. DEP % DEPREC. ACV (rooms, room totals,
-    line item totals). fmt "rr": DESCRIPTION QTY REMOVE REPLACE TAX O&P TOTAL. Quantity and unit print together."""
-    lines = _xact_lines(fmt)
+    line item totals). fmt "rr": DESCRIPTION QTY REMOVE REPLACE TAX O&P TOTAL. Quantity and unit print together.
+    `rooms` replaces XACT_ROOMS (tests plant lines in it; the tables set always uses XACT_ROOMS)."""
+    rooms = rooms or XACT_ROOMS
+    lines = _xact_lines(fmt, rooms)
     est_id = "NGS-WTR-0714" if fmt == "rcv" else "NGS-WTR-0714-RR"
     if fmt == "rcv":
         cols = [("QUANTITY", 262), ("UNIT PRICE", 300), ("TAX", 330), ("O&P", 364), ("RCV", 406), ("AGE/LIFE", 444),
@@ -750,7 +752,7 @@ def xact_estimate(path: Path, fmt: str) -> dict:
         else:
             s.text(tx["TOTAL"], _m(t["total"]), "Helvetica-Bold", right=True)
 
-    for room, dims, _items in XACT_ROOMS:
+    for room, dims, _items in rooms:
         rows = [r for r in lines if r["room"] == room]
         room_now["name"] = None
         s.need(40)

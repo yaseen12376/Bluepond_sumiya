@@ -745,6 +745,10 @@ export interface EstFlagT {
   refs: Ref[];
   other?: PricedLineT;
   variance_qty?: string;
+  /** Scope flags: the same line item's other lines (one per room). One decision covers them, and the amounts add them up. */
+  repeats?: PricedLineT[];
+  /** Scope flags with repeats: the lines the flag covers, its own included. */
+  lines?: number;
   /** Price flags: the price-record version and what the line was checked against. */
   pricing_version?: string;
   pricing_basis?: PricingBasis;
