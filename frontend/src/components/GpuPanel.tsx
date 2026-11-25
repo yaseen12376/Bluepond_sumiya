@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, Cpu, Layers, Power, ShieldCheck, Timer, Zap } from "lucide-react";
+import { ChevronDown, CirclePause, Cpu, Layers, Power, ShieldCheck, Timer, Zap } from "lucide-react";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import type { GpuGuardT, GpuHolderT, HealthT } from "../types";
@@ -51,15 +51,23 @@ export function RunAnyway({ className }: { className?: string }) {
   );
 }
 
-type Tone = "off" | "wait" | "slow" | "busy" | "ready";
+type Tone = "off" | "paused" | "wait" | "slow" | "busy" | "ready";
 const CHIP: Record<Tone, string> = {
   off: "bg-red-50 text-red-700 ring-red-200",
+  paused: "bg-amber-50 text-amber-800 ring-amber-200 hover:bg-amber-100/70",
   wait: "bg-amber-50 text-amber-800 ring-amber-200 hover:bg-amber-100/70",
   slow: "bg-amber-50/70 text-amber-800 ring-amber-200/80 hover:bg-amber-50",
   busy: "bg-brand-50 text-brand-700 ring-brand-200 hover:bg-brand-100/70",
   ready: "bg-white text-slate-600 ring-slate-200 shadow-[0_1px_2px_rgb(10_18_48/0.05)] hover:ring-slate-300",
 };
-const DOT: Record<Tone, string> = { off: "", wait: "text-amber-500", slow: "text-amber-500", busy: "text-brand-500", ready: "text-emerald-500" };
+const DOT: Record<Tone, string> = {
+  off: "",
+  paused: "",
+  wait: "text-amber-500",
+  slow: "text-amber-500",
+  busy: "text-brand-500",
+  ready: "text-emerald-500",
+};
 
 /** The loaded model's GPU layers: the model of the job that ran last, else the first loaded model with a count. */
 export function layersOf(h: HealthT): { model: string; gpu: number; total: number; planned: number | null } | null {
@@ -72,6 +80,8 @@ function chipOf(h: HealthT): { tone: Tone; label: string; title?: string } {
   const running = h.jobs?.running ?? 0;
   const g = h.guard;
   if (!h.ollama?.ok) return { tone: "off", label: "Local AI offline" };
+  if (h.jobs?.paused && !running)
+    return { tone: "paused", label: "AI paused", title: "This server's job runner is off (RUN_JOBS=off): uploads are stored, but no AI step runs" };
   if (g?.state === "waiting") return { tone: "wait", label: "Waiting for GPU memory" };
   const l = layersOf(h);
   const planned = l?.planned ?? null;
@@ -145,7 +155,13 @@ export function GpuChip() {
           CHIP[c.tone],
         )}
       >
-        {c.tone === "off" ? <Cpu className="size-3.5" aria-hidden /> : <span className={cx("live-dot", DOT[c.tone])} />}
+        {c.tone === "off" ? (
+          <Cpu className="size-3.5" aria-hidden />
+        ) : c.tone === "paused" ? (
+          <CirclePause className="size-3.5 text-amber-600" aria-hidden />
+        ) : (
+          <span className={cx("live-dot", DOT[c.tone])} />
+        )}
         {c.label}
         <ChevronDown className={cx("size-3.5 opacity-60 transition-transform duration-200", open && "rotate-180")} aria-hidden />
       </button>
@@ -220,6 +236,26 @@ function GpuPanel({ open, health }: { open: boolean; health: HealthT }) {
           </div>
         </section>
 
+        {health.jobs?.paused && (
+          <div className="rounded-xl bg-amber-50 px-3 py-2.5 text-xs text-amber-900 ring-1 ring-amber-200" role="status">
+            <div className="flex items-center gap-1.5 font-semibold">
+              <CirclePause className="size-3.5" aria-hidden />
+              AI processing is paused on this server
+            </div>
+            <p className="mt-1 leading-relaxed">
+              Uploads are stored, but no step runs: the server started with its job runner off.
+              {admin ? (
+                <>
+                  {" "}
+                  Set <code className="font-mono text-[11px]">RUN_JOBS=on</code> in{" "}
+                  <code className="font-mono text-[11px]">backend/.env</code> and restart the server; queued steps then run in order.
+                </>
+              ) : (
+                " An administrator can turn it on."
+              )}
+            </p>
+          </div>
+        )}
         {g?.state === "waiting" && (
           <div className="rounded-xl bg-amber-50 px-3 py-2.5 text-xs text-amber-900 ring-1 ring-amber-200" role="status">
             <div className="flex items-center gap-1.5 font-semibold">

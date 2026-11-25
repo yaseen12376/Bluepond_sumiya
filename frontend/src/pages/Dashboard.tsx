@@ -164,6 +164,11 @@ function LocalAi() {
         )}
         <span className="text-sm font-medium text-slate-800">{ok ? "Ollama running on this machine" : "Ollama not reachable"}</span>
         {running > 0 && <Pill status="running">{running} job{running === 1 ? "" : "s"} running</Pill>}
+        {d.jobs?.paused && !running && (
+          <Pill tone="amber" className="cursor-help" dot>
+            <span title="This server's job runner is off (RUN_JOBS=off): uploads are stored, but no AI step runs">Processing paused</span>
+          </Pill>
+        )}
       </div>
       <dl className="mt-3 space-y-2 text-sm">
         {rows.map(([k, v]) => (

@@ -256,7 +256,8 @@ def reopen_stage(claim_id: str, key: str, body: StageAction, db: Session = Depen
 @router.get("/claims/{claim_id}/jobs")
 def claim_jobs(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     jobs = db.scalars(select(Job).where(Job.claim_id == claim_id).order_by(Job.id)).all()
-    return [{"id": x.id, "kind": x.kind, "document_id": x.document_id, "model": x.model, "status": x.status,
+    # lane: what a queued step waits for (cpu or gpu), so the claim's banner can say which one is busy
+    return [{"id": x.id, "kind": x.kind, "lane": x.lane, "document_id": x.document_id, "model": x.model, "status": x.status,
              "message": x.message, "attempts": x.attempts, "created_at": j(x.created_at), "started_at": j(x.started_at),
              "finished_at": j(x.finished_at)} for x in jobs]
 

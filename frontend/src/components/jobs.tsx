@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Cpu, Gauge, Timer } from "lucide-react";
+import { CirclePause, Cpu, Gauge, Timer } from "lucide-react";
 import { api } from "../api";
+import { useAuth } from "../auth";
 import { useDocs } from "../hooks";
 import type { EtaT, JobT } from "../types";
 import { elapsed, dateTime } from "../format";
@@ -44,32 +45,77 @@ export function useJobs(claimId: string, watch = false) {
 /** A job's own progress line ("Reading p. 3-8 (2/5 model calls)"), when it has one beyond the generic "Running". */
 const progressOf = (j: JobT) => (j.message && !["Running", "Queued", "Done"].includes(j.message) ? j.message : null);
 
-/** "about 12 min left", from the server's measured seconds per page (null while no step of a kind has finished yet). */
-export function etaText(e: EtaT | undefined): string | null {
+/** "about 12 min left", from the server's measured seconds per page (null while no step of a kind has finished yet).
+ *  `paused` (the job runner is off): nothing counts down, so it reads "about 12 min of work". */
+export function etaText(e: EtaT | undefined, paused = false): string | null {
   if (!e || !e.steps || (e.seconds <= 0 && e.unknown)) return null;
   const s = e.seconds;
-  if (s < 60) return "under a minute left";
+  const tail = paused ? "of work" : "left";
+  if (s < 60) return `under a minute ${tail}`;
   const min = Math.round(s / 60);
-  if (min < 90) return `about ${min} min left`;
-  const h = Math.floor(min / 60);
-  const m = Math.round((min - h * 60) / 5) * 5;
-  return `about ${h} h${m ? ` ${m} min` : ""} left`;
+  if (min < 90) return `about ${min} min ${tail}`;
+  const r = Math.round(min / 5) * 5; // rounded before the split, so 119 min reads "2 h", not "1 h 60 min"
+  const h = Math.floor(r / 60);
+  const m = r - h * 60;
+  return `about ${h} h${m ? ` ${m} min` : ""} ${tail}`;
+}
+
+/** Why none of the claim's steps is running while the job runner is on: a lane its queued steps need is busy (the gpu
+ *  lane holds one model call at a time; the cpu lane reads pages and runs rules), or the runner is about to pick one
+ *  up (it looks every 2 s). Reading pages never waits for the GPU. */
+function waitingFor(queued: JobT[], lanes: Record<string, number | null> | undefined): string {
+  const needs = new Set(queued.map((j) => j.lane));
+  if (needs.has("gpu") && lanes?.gpu != null) return "Waiting for the GPU";
+  if (needs.has("cpu") && lanes?.cpu != null) return "Waiting for the step ahead to finish";
+  return "Starting the next step";
+}
+
+/** The job runner is off on this server (RUN_JOBS=off): the claim's steps stay queued until it is turned on, so the
+ *  banner says so instead of showing work in progress. */
+function PausedBanner({ steps, work, admin }: { steps: number; work: string | null; admin: boolean }) {
+  return (
+    <div
+      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-950 ring-1 ring-amber-200"
+      role="status"
+    >
+      <CirclePause className="size-4 shrink-0 text-amber-600" aria-hidden />
+      <span className="font-semibold">AI processing is paused</span>
+      <span className="min-w-0 text-amber-900">This server's job runner is off, so these steps don't start</span>
+      <span className="ml-auto text-xs text-amber-800 tabular">
+        {steps} step{steps === 1 ? "" : "s"} queued{work && ` · ${work}`}
+      </span>
+      <span className="w-full text-xs text-amber-800">
+        {admin ? (
+          <>
+            To run them, set <code className="font-mono text-[11px]">RUN_JOBS=on</code> in{" "}
+            <code className="font-mono text-[11px]">backend/.env</code> and restart the server. Queued steps then run in order.
+          </>
+        ) : (
+          "An administrator can turn processing on; queued steps then run in order."
+        )}
+      </span>
+    </div>
+  );
 }
 
 export function JobsBanner({ claimId }: { claimId: string }) {
   const jobs = useJobs(claimId);
   const docs = useDocs(claimId);
   const health = useHealth();
+  const { can } = useAuth();
   const active = (jobs.data ?? []).filter(isActive);
+  const running = active.find((j) => j.status === "running");
+  // a step that runs wins over the flag: the runner may have just started (health polls every 15 s)
+  const paused = !running && health.data?.jobs?.paused === true;
   const eta = useQuery({
     queryKey: ["eta", claimId],
     queryFn: () => api.get<EtaT>(`/api/claims/${claimId}/eta`),
     enabled: active.length > 0,
-    refetchInterval: 5000,
+    refetchInterval: paused ? 30_000 : 5000,
   });
-  const left = etaText(eta.data);
+  const left = etaText(eta.data, paused);
   if (!active.length) return null;
-  const running = active.find((j) => j.status === "running");
+  if (paused) return <PausedBanner steps={active.length} work={left} admin={can("admin.manage")} />;
   const name = (id: string | null) => (id ? docs.data?.find((d) => d.id === id)?.filename ?? "" : "");
   const gpu = health.data?.gpu;
   const guard = health.data?.guard;
@@ -88,7 +134,7 @@ export function JobsBanner({ claimId }: { claimId: string }) {
           {progress && <span className="text-brand-700"> · {progress}</span>}
         </span>
       ) : (
-        <span>Waiting for the GPU</span>
+        <span>{waitingFor(active, health.data?.jobs?.lanes)}</span>
       )}
       <span className="ml-auto text-xs text-brand-700">
         {left && (

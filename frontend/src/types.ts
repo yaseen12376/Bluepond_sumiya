@@ -247,6 +247,8 @@ export interface InitialReviewT {
 export interface JobT {
   id: number;
   kind: string;
+  /** The runner lane the step waits for: "cpu" (reading pages, rules) or "gpu" (model calls). */
+  lane: string;
   document_id: string | null;
   model: string | null;
   status: string;
@@ -494,7 +496,8 @@ export interface HealthT {
   ollama: { ok: boolean; models?: string[]; error?: string };
   gpu?: GpuT;
   guard?: GpuGuardT;
-  jobs?: { running: number; lanes?: Record<string, number | null>; last_model: string | null };
+  /** `paused`: this server's job runner is off (RUN_JOBS=off), so queued steps never start. */
+  jobs?: { running: number; lanes?: Record<string, number | null>; last_model: string | null; paused?: boolean };
   models: { extract: string; fast: string; photo: string; second: string; second_opinion: boolean; text?: string; vision?: string };
 }
 

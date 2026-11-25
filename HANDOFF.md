@@ -1504,3 +1504,47 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
   - Pushing `main` (entry 29's work waits on it too).
   - :8000 runs `4e130f6` (entry 29), so it shows this change only after another restart on `main`, with `npm run build` first.
   - CLM-90008 stays removed, so its stored findings change only if it is restored and the rules run again.
+
+**31. 26 Nov: CLM-90009 said "Waiting for the GPU" for days because :8000's job runner was off** (on `main`, not committed. The user sent a screenshot and asked why, and to fix it.)
+
+- **What the user saw:** the claim's banner read "Local AI is working · Waiting for the GPU · about 2 h 35 min left · 16 steps left". The GPU panel showed 0 of 4,096 MB in use and no app holding memory.
+- **Why:**
+  - `backend/.env` kept `RUN_JOBS=off` from entry 29. :8000 was started again on 24 Nov and at 00:52 on 26 Nov, by the desktop app's preview (`claims-app`), each time with the runner off. `/api/health` reported `jobs.paused: true`.
+  - So the claim's 16 steps were never picked up. All 16 were "Reading pages" (ingest, cpu lane).
+  - The banner printed "Waiting for the GPU" whenever none of the claim's steps was running. It never read `jobs.paused`, and these steps don't use the GPU at all. The header chip read "Local AI ready".
+- **What changed:**
+  - `api/claims.py`: `/claims/{id}/jobs` gives each step its `lane`.
+  - `components/jobs.tsx`:
+    - Runner off and none of the claim's steps running: an amber "AI processing is paused" banner, "This server's job runner is off, so these steps don't start", with "N steps queued · about X of work".
+      - Administrators see how to turn it on: `RUN_JOBS=on` in `backend/.env`, then restart the server.
+      - Others see "An administrator can turn processing on".
+    - Runner on and none of the claim's steps running:
+      - "Waiting for the GPU" only when a queued step needs the gpu lane and that lane is busy.
+      - "Waiting for the step ahead to finish" when the cpu lane is busy.
+      - "Starting the next step" otherwise.
+    - `etaText` rounds before splitting off the hours, so 119 min reads "about 2 h", not "about 1 h 60 min".
+  - `components/GpuPanel.tsx`: the chip reads "AI paused" (amber, pause icon), and the panel opens with a paused notice.
+  - `pages/Dashboard.tsx`: the Local AI card shows "Processing paused".
+- **Checked:**
+  - Tests: 265 passed, 6 skipped (264 before). `tests/test_job_status.py` is new: with the runner off, health reports `paused`, and each step carries its lane.
+  - ruff and `npx tsc --noEmit` are clean.
+  - **In the browser, on a throwaway server:** a fresh empty database in the session scratchpad, `RUN_JOBS=off`, the test-suite password, and 6 synthetic PDFs uploaded.
+    - Checked: the banner at 800 and 1440 px, as Avery Admin and as Alex Rivera, plus the chip and its panel.
+    - The server and its temporary `launch.json` entry were removed afterwards.
+  - The runner-on wording ("Waiting for…", "Starting the next step") was type-checked, not seen.
+- **:8000 restarted on `main` (`84666bd` plus this change), jobs on, because the user asked for the fix:**
+  - Backed up first to `data/backups/app-2026-11-26-before-restart.db`. Integrity ok: 9 claims, 63 documents, 183 jobs.
+  - `npm run build`, then `RUN_JOBS=on` in `backend/.env` (line 17).
+    - The line was changed with sed, so the file (which holds `DEMO_PASSWORD`) was never displayed.
+  - The old server was stopped: PID 31628 and its launcher 24980, children of the desktop app. The new one runs as `claims-app` from this session's preview.
+  - Within seconds of the start:
+    - `paused` was false.
+    - CLM-90009's first ingest was done and the next one was running.
+    - Its first classification was running on the GPU.
+    - The usual start-up rule pass for CLM-78452 was queued.
+  - The restart also brings entry 30's change onto :8000.
+  - CLM-90008's 11 steps stay held.
+  - While the queue runs, the main checkout's GPU guard closes listed launchers and overlays (Steam, Discord, …) if a job needs their memory (entry 21).
+- **Waiting on the user:**
+  - Committing this change.
+  - Pushing `main`.
