@@ -38,14 +38,21 @@ def _calibrated(c: dict | None) -> dict | None:
     """The calibrated confidence as the review shows it (the signal numbers stay in the stored content)."""
     if not c:
         return None
-    return {k: c.get(k) for k in ("p", "verified", "threshold", "failed", "version")}
+    return {k: c.get(k) for k in ("p", "verified", "threshold", "failed", "version", "signals", "conflict",
+                                  "settled_by_label", "label_value")}
 
 
-def _reread(r: dict | None) -> dict | None:
-    """A closer re-read of the cited region: what it read and whether that agrees (a signal, never the value)."""
+def _reread(r: dict | None, cal: dict | None = None) -> dict | None:
+    """A closer re-read of the cited region: what it read and whether that agrees (a signal, never the value). The
+    status shown is the scorer's verdict when it has one (signals-v2: agree, partial, misread or disagree), so a crop
+    slip on a digital page, which the score ignores, does not show as a disagreement."""
     if not r or r.get("status") in (None, "no_region", "failed"):
         return None
-    return {k: r.get(k) for k in ("value", "raw", "status", "agrees_with", "model", "source_refs", "version")}
+    out = {k: r.get(k) for k in ("value", "raw", "status", "agrees_with", "model", "source_refs", "version")}
+    rel = (cal or {}).get("reread")
+    if rel:
+        out["status"] = rel
+    return out
 
 
 def output_view(o: AIOutput, doc: Document | None, corr: list[Correction], users: dict[str, User]) -> dict:
@@ -64,7 +71,7 @@ def output_view(o: AIOutput, doc: Document | None, corr: list[Correction], users
         "confidence": o.confidence, "check": c.get("check", {}), "kind": c.get("kind"),
         "needs_review": o.needs_review and o.review_status == "unreviewed", "review_status": o.review_status,
         "second_opinion": c.get("second_opinion"), "model": (o.model_metadata or {}).get("model"),
-        "calibrated": _calibrated(c.get("calibrated")), "reread": _reread(c.get("reread")),
+        "calibrated": _calibrated(c.get("calibrated")), "reread": _reread(c.get("reread"), c.get("calibrated")),
         "history": [{"from": h.original_value, "to": h.corrected_value, "reason": h.reason,
                      "by": users[h.user_id].name if h.user_id in users else h.user_id, "at": h.created_at.isoformat()}
                     for h in corr],

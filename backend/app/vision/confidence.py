@@ -33,6 +33,20 @@ held-out families with these in, a harsher test than the real error rate; covera
 Reviewer corrections can be added to the fit later: `x` (the signal numbers stored with each scored field) and
 whether the value was right; no document text is needed.
 
+signals-v2 (27 Nov). On the first real claim (CLM-90009, 191 scored values) the signals fired on things that are not
+errors, because the fit had only seen synthetic forms with one clean value per label:
+  - a "conflict" (two different values printed for one field, both found where they were cited) counted as "not found
+    on the line the model cited", which 52 of its 67 conflicts were. A conflict's value is grounded; the conflict is
+    its own reason ("Also printed on p. 6: ...") and is never Verified (HOLD), unless the field's label settles it: the
+    label confirms this value and none of the others (kv.label_settles);
+  - the second reader and the re-read compare in three ways (kv.relation): a model text that goes on after the
+    printed one is "partial", no evidence either way (a value cut short still disagrees); a cause code that the
+    printed cause names first agrees; phones ignore extension and country code;
+  - a closer re-read that misreads a digital page (one letter off, and not printed anywhere in its crop) is no
+    disagreement: the text layer is exact, and the model's value is on it;
+  - a re-read whose model says "not legible" but returns a value is compared like any other (48 of 80 did that).
+A value that fails its format says why ("“Per Attached Schedule” is placeholder text, not a policy number").
+
 API:
   context(doc, doc_type, fields, peers=None, reread=None) -> Context   per document (second reader, rows, quality)
   field_signals(name, field, doc, doc_type, ctx=None) -> dict          the signals of one extracted field
@@ -69,7 +83,7 @@ from app.vision.document import DocContent, Line
 log = logging.getLogger(__name__)
 
 VERSION = "confidence-v1"
-SIGNALS_VERSION = "signals-v1"
+SIGNALS_VERSION = "signals-v2"
 WEIGHTS = Path(__file__).with_name("confidence_v1.json")
 NARRATIVE = {"summary", "loss_description", "notes", "findings"}  # as tasks/extract.py: paraphrase, cited only
 
@@ -84,7 +98,7 @@ FEATURES: list[tuple[str, int, str]] = [
     ("rows_agree", +1, "The table's printed total was not read"),
     ("check_ok", +1, "No arithmetic or date check confirms it"),
     ("check_bad", -1, "{check_note}"),
-    ("format_bad", -1, "Not a valid {kind}"),
+    ("format_bad", -1, "{format_note}"),
     ("xdoc_agree", +1, "No other document of the claim confirms it"),
     ("xdoc_disagree", -1, "Another document of this claim prints “{xdoc_peer}”"),
     ("ocr", -1, "Read from a scanned image"),
@@ -282,12 +296,38 @@ def format_ok(name: str, kind: str, value) -> bool:
         d = g.parse_date(v)
         return d is not None and 1990 <= d.year <= 2040
     if kind == "phone":
-        return len(re.sub(r"\D", "", v)) in (10, 11)
+        return len(g.phone_digits(v)) in (10, 11)
     if kind == "email":
         return bool(_EMAIL.match(v))
     if kind == "id":
         return bool(re.search(r"\d", v)) or name == "version"
     return len(re.findall(r"[A-Za-z]", v)) >= 2
+
+
+# words a form prints in an identifier's box when the number is somewhere else
+_PLACEHOLDER = re.compile(r"(?i)\b(?:per|see|attached|schedule|tbd|tba|pending|various|unknown|n/?a|none|applied\s+for|"
+                          r"to\s+follow|on\s+file|refer)\b")
+
+
+def format_note(name: str, kind: str, value) -> str:
+    """Why a value fails its format, in words a reviewer can act on."""
+    v = str(value or "").strip()
+    what = name.replace("_", " ")
+    if name == "loss_type":
+        return f"“{v}” is not one of the loss types ({', '.join(sorted(LOSS_TYPES))})"
+    if kind == "id":
+        if _PLACEHOLDER.search(v):
+            return f"“{v}” is placeholder text, not a {what}"
+        return f"“{v}” has no digits, so it is not a {what}"
+    if kind == "phone":
+        return f"“{v}” is not a 10-digit phone number"
+    if kind == "email":
+        return f"“{v}” is not an email address"
+    if kind == "date":
+        return f"“{v}” is not a date between 1990 and 2040"
+    if kind in ("money", "number"):
+        return f"“{v}” is not an amount"
+    return f"“{v}” has no words in it"
 
 
 # ---------------------------------------------------------------- OCR words of a value
@@ -334,9 +374,12 @@ def field_signals(name: str, f: dict, doc: DocContent, doc_type: str, ctx: Conte
     status = chk.get("status") or ("missing" if value in (None, "") else "unverified")
     sig: dict = {"field": name, "kind": kind, "value": value, "status": status, "narrative": name in NARRATIVE,
                  "model_confidence": f.get("model_confidence")}
-    sig["ground_verified"] = float(status == "verified")
+    # a conflict's value was found where it was cited (tasks/extract._pick only lets verified values conflict); the
+    # conflict is a separate question, which printed value is the field's
+    grounded = status in ("verified", "conflict")
+    sig["ground_verified"] = float(grounded)
     sig["ground_relocated"] = float(status == "relocated")
-    sig["ground_match"] = float(chk.get("match") or 0.0) if status in ("verified", "relocated") else 0.0
+    sig["ground_match"] = float(chk.get("match") or 0.0) if grounded or status == "relocated" else 0.0
 
     k = ctx.kv.get(name)
     cmp = kvmod.compare(value, k, name)
@@ -345,6 +388,14 @@ def field_signals(name: str, f: dict, doc: DocContent, doc_type: str, ctx: Conte
     if k is not None:
         sig.update({"kv_value": k.value, "kv_raw": k.raw, "kv_label": k.label, "kv_lines": k.lines, "kv_how": k.how, "kv_page": k.page,
                     "kv_bbox": k.bbox})
+
+    alts = [a for a in chk.get("alternatives") or [] if isinstance(a, dict) and a.get("value") not in (None, "")]
+    sig["alternatives"] = alts
+    settled = status == "conflict" and bool(alts) and kvmod.label_settles(name, value, [a["value"] for a in alts], k)
+    sig["settled_by_label"] = settled
+    sig["conflict"] = float(status == "conflict" and not settled)
+    if sig["conflict"]:
+        sig["conflict_note"] = conflict_note(chk, alts)
 
     sig["rows_agree"] = float(_rows_agree(ctx, name, value))
 
@@ -355,6 +406,8 @@ def field_signals(name: str, f: dict, doc: DocContent, doc_type: str, ctx: Conte
     if bad:
         sig["check_note"] = bad[0]
     sig["format_bad"] = float(not format_ok(name, kind, value))
+    if sig["format_bad"]:
+        sig["format_note"] = format_note(name, kind, value)
 
     agree, peer = _xdoc(ctx, name, value, kind)
     sig["xdoc_agree"], sig["xdoc_disagree"] = float(agree is True), float(agree is False)
@@ -395,15 +448,44 @@ def field_signals(name: str, f: dict, doc: DocContent, doc_type: str, ctx: Conte
 
     rr = ctx.reread.get(name)
     ra = rd = 0.0
+    sig["reread"] = None
     if rr and rr.get("value") not in (None, ""):
-        if kvmod._same(value, rr["value"], kind, name):
+        rel = kvmod.relation(value, rr["value"], kind, name)
+        if rel == "disagree" and not is_ocr and grounded and float(chk.get("match") or 0) >= 0.999 \
+                and not _printed_in(rr["value"], kind, line_ids + [i for i in sig.get("kv_lines") or []], ctx):
+            rel = "misread"  # a digital page's text is exact; a crop read that is printed nowhere in it is a slip
+        sig["reread"] = rel
+        if rel == "agree":
             ra = 1.0
-        else:
+        elif rel == "disagree":
             rd = 1.0
             sig["reread_value"] = rr.get("raw") or rr["value"]
     sig["reread_agree"], sig["reread_disagree"] = ra, rd
     sig["has_region"] = bool(chk.get("refs") or line_ids or k is not None)
     return sig
+
+
+def _printed_in(value, kind: str, line_ids: list[str], ctx: Context) -> bool:
+    """Whether exactly this value is printed on one of these lines: a crop read that is printed nowhere in its crop's
+    text layer is a slip, not another value (grounding's fuzzy match would find a one-letter slip "printed")."""
+    lines = [ctx.lmap[i] for i in dict.fromkeys(line_ids) if i in ctx.lmap]
+    if kind in ("email", "id"):
+        clean = lambda s: re.sub(r"[^a-z0-9@.]", "", str(s).lower())  # noqa: E731
+        return bool(clean(value)) and any(clean(value) in clean(ln.text) for ln in lines)
+    if kind == "text":
+        return bool(g.norm(value)) and any(f" {g.norm(value)} " in f" {g.norm(ln.text)} " for ln in lines)
+    return any(g.score(value, ln.text, kind) >= 1.0 for ln in lines)
+
+
+def conflict_note(chk: dict, alts: list[dict]) -> str:
+    """The reason a conflict gives: the other printed value and its page, or the rule's own note."""
+    if alts:
+        a = alts[0]
+        pages = sorted({r.get("page") for r in a.get("refs") or [] if r.get("page") is not None})
+        where = f"p. {', '.join(str(p) for p in pages)}" if pages else "another page"
+        more = f" (and {len(alts) - 1} more)" if len(alts) > 1 else ""
+        return f"Also printed on {where}: “{a['value']}”{more}; a person picks the right one"
+    return chk.get("note") or "Different values are printed for this field; a person picks the right one"
 
 
 def _rows_agree(ctx: Context, name: str, value) -> bool:
@@ -473,7 +555,7 @@ def mismatch(data: dict) -> str | None:
     veto kept the threshold the vetoed wrong values had forced up (0.942 instead of 0.840), and a right, grounded
     carrier name went to review."""
     want = {"version": VERSION, "signals_version": SIGNALS_VERSION, "kv_version": kvmod.VERSION,
-            "labels_version": lab.VERSION, "veto": list(VETO)}
+            "labels_version": lab.VERSION, "veto": list(VETO), "hold": list(HOLD)}
     for k, v in want.items():
         if data.get(k) != v:
             return f"fitted with {k} {data.get(k)!r}, this code has {v!r}"
@@ -541,9 +623,12 @@ def explain(sig: dict, model: Model, x: dict[str, float] | None = None, top: int
             continue
         try:
             text = TEXTS.get(n, n).format(**{**{"kv_raw": "", "check_note": "", "kind": sig.get("kind"), "xdoc_peer": "",
-                                                  "ocr_min": "", "model_confidence": "", "reread_value": ""}, **info})
+                                                  "ocr_min": "", "model_confidence": "", "reread_value": "",
+                                                  "format_note": f"Not a valid {sig.get('kind')}"}, **info})
         except (KeyError, ValueError, IndexError):
             text = TEXTS.get(n, n)
+        if n == "kv_agree" and sig.get("kv") == "partial" and sig.get("kv_raw"):
+            text = f"Its label prints more than this: “{sig['kv_raw']}”"
         into.append({"signal": n, "text": text, "effect": round(c, 3)})
     out.sort(key=lambda r: r["effect"])
     missing.sort(key=lambda r: r["effect"])
@@ -556,10 +641,17 @@ def explain(sig: dict, model: Model, x: dict[str, float] | None = None, top: int
 # rule. On the 14 Nov calibration these fired on 233 values, 229 of them wrong; without the veto two depreciation
 # values read as the RCV (a failed sum) were Verified at p 0.995 and 0.999.
 VETO = ("check_bad", "format_bad", "xdoc_disagree")
+# never Verified either (signals-v2): two different values are printed for the field and its label does not settle
+# which one is its; the score says how surely this value is read right, a person picks between the two
+HOLD = ("conflict",)
 
 
 def vetoes(x: dict) -> list[str]:
     return [n for n in VETO if float(x.get(n) or 0.0) > 0]
+
+
+def holds(sig: dict) -> list[str]:
+    return [n for n in HOLD if float(sig.get(n) or 0.0) > 0]
 
 
 def score(sig: dict, model: Model | None = None) -> dict | None:
@@ -569,15 +661,29 @@ def score(sig: dict, model: Model | None = None) -> dict | None:
     x = features(sig)
     p = model.prob(x)
     veto = vetoes(x)
-    ok = p >= model.threshold and not sig.get("narrative") and not veto
+    hold = holds(sig)
+    ok = p >= model.threshold and not sig.get("narrative") and not veto and not hold
     failed: list[str] = []
     if not ok:
         why = explain(sig, model, x, top=len(model.names))
         why = [r for r in why if r["signal"] in veto] + [r for r in why if r["signal"] not in veto]
-        failed = [r["text"] for r in why[:max(3, len(veto))]] or [
-            f"Only its cited line supports it (score {p:.2f}, Verified from {model.threshold:.2f})"]
+        failed = [r["text"] for r in why[:max(3, len(veto))]]
+        if hold:
+            failed = [sig.get("conflict_note") or conflict_note({}, [])] + failed[:2]
+        failed = failed or [f"Only its cited line supports it (score {p:.2f}, Verified from {model.threshold:.2f})"]
+    # what the field's own label prints when that is something else: a reviewer can take it with one click (stored as a
+    # correction; the AI value stays in the history). A rules reading offered to a person, never applied by itself.
+    # Structured kinds only: the second reader checks an id, amount, date, phone or email by its kind, while free text
+    # after a label can be any words ("At time of loss, the basis of adjustment shall be as follows:"); there the
+    # label's text stays a reason.
+    label_value = None
+    if not ok and sig.get("kv") == "disagree" and sig.get("kv_value") not in (None, "") and sig.get("kind") != "text":
+        label_value = {"value": str(sig["kv_value"]), "page": sig.get("kv_page"),
+                       "bbox": list(sig["kv_bbox"]) if sig.get("kv_bbox") else None, "lines": sig.get("kv_lines") or []}
     return {"p": round(p, 4), "verified": bool(ok), "threshold": round(model.threshold, 4), "version": model.version,
-            "failed": failed, "veto": veto, "x": {k: round(v, 4) for k, v in x.items() if v}}
+            "signals": SIGNALS_VERSION, "failed": failed, "veto": veto, "conflict": bool(hold),
+            "settled_by_label": bool(sig.get("settled_by_label")), "reread": sig.get("reread"),
+            "label_value": label_value, "x": {k: round(v, 4) for k, v in x.items() if v}}
 
 
 def annotate(result: dict, doc: DocContent, doc_type: str, *, peers: dict | None = None, reread: dict | None = None,
@@ -769,7 +875,8 @@ def examples_from_corrections(rows: list[dict]) -> list[Example]:
     numbers are the `x` stored in field["calibrated"] when the value was scored, so no document text is needed."""
     return [Example(x={n: float((r.get("x") or {}).get(n, 0.0)) for n in NAMES}, y=int(bool(r["correct"])),
                     group=str(r.get("group") or "corrections"), field=r.get("field", ""), kind=r.get("kind", ""),
-                    status=r.get("status", ""), key=str(r.get("key", "")), set="corrections") for r in rows]
+                    status=r.get("status", ""), key=str(r.get("key", "")), set="corrections",
+                    sig={"conflict": float(bool(r.get("conflict")))}) for r in rows]
 
 
 # ---------------------------------------------------------------- fitting (numpy only)
@@ -920,8 +1027,8 @@ def calibrate(examples: list[Example], target: float = 0.99, l2: float = 1.0) ->
         te = groups == gname
         w, b = fit(X[~te], y[~te], SIGNS, l2)
         oof[te] = _prob(X[te], w, b)
-    veto = np.array([bool(vetoes(e.x)) for e in examples], dtype=bool)
-    t = pick_threshold(np.where(veto, -1.0, oof), y, target)  # the verdict the app gives: score and no veto
+    veto = np.array([bool(vetoes(e.x)) or bool(holds(e.sig)) for e in examples], dtype=bool)
+    t = pick_threshold(np.where(veto, -1.0, oof), y, target)  # the verdict the app gives: score, no veto, no hold
     sel = (oof >= t) & ~veto
     today = np.array([e.status == "verified" for e in examples])
     w, b = fit(X, y, SIGNS, l2)
@@ -1002,7 +1109,11 @@ def save_weights(report: dict, path: Path | None = None) -> Path:
                                    "examples", "errors", "groups", "features", "weights", "bias", "threshold")}
     keep["signs"] = {n: s for n, s, _ in FEATURES}
     keep["veto"] = list(VETO)  # the verdict rule the threshold was picked under (load_weights checks it)
+    keep["hold"] = list(HOLD)
     keep["held_out"] = {k: report["held_out"][k] for k in ("precision", "coverage", "wilson_low", "ece", "brier", "auc")}
+    if report.get("held_out_real"):  # the values a model really read, without the made-up wrong ones
+        keep["held_out_real"] = {k: report["held_out_real"].get(k) for k in ("verified", "precision", "coverage",
+                                                                             "wilson_low", "errors", "errors_caught", "ece")}
     keep["today"] = {k: report["today"][k] for k in ("precision", "coverage", "wilson_low")}
     keep["page_quality_refs"] = {"sharpness": [SHARP_REF, SHARP_FLOOR], "contrast": [CONTRAST_REF, CONTRAST_FLOOR]}
     p.write_text(json.dumps(keep, indent=2), encoding="utf-8")

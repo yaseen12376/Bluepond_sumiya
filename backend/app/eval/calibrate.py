@@ -20,8 +20,11 @@ family, so no field is scored by a model that saw the same printed values. The v
 whose held-out precision is >= --target; coverage, calibration error (ECE) and a Wilson lower bound on the precision
 are reported. --write saves the weights fitted on every row as app/vision/confidence_v1.json.
 
-Reviewer corrections can join the fit later as rows of the same shape (confidence.Example): numbers and labels only,
-no text leaves the database (`--corrections <json>`, written by a future export from the corrections table).
+Reviewer outcomes join the fit as rows of the same shape (confidence.Example): numbers and labels only, no text leaves
+the database. Export them, then fit with them (each claim is one held-out group):
+
+  python -m app.eval.calibrate corrections [--out data/eval/corrections.json]    # CPU: accepted / corrected / rejected
+  python -m app.eval.calibrate fit --tag calib_v2 --corrections data/eval/corrections.json [--write]
 """
 from __future__ import annotations
 
@@ -231,6 +234,53 @@ def fit_stage(a) -> None:
     print(f"report: {out}", flush=True)
 
 
+# ---------------------------------------------------------------- reviewer outcomes (CPU)
+def corrections_rows(db) -> list[dict]:
+    """What reviewers decided about scored values, as calibration rows: numbers and labels only, no document text.
+    An accepted value was right; a rejected one wrong; a corrected one right only when the correction is the same value
+    written another way (confidence.label_right). Only values scored under this code's signals count: their stored
+    `x` means what the fit's numbers mean."""
+    from sqlalchemy import select
+
+    from app.models import AIOutput, Correction
+    from app.vision import confidence as cf
+    from app.vision import grounding as g
+
+    last: dict[str, Correction] = {}
+    for c in db.scalars(select(Correction).where(Correction.entity == "ai_output").order_by(Correction.id)):
+        last[c.ai_output_id] = c
+    rows = []
+    for o in db.scalars(select(AIOutput).where(AIOutput.output_type == "extraction",
+                                               AIOutput.review_status.in_(("accepted", "corrected", "rejected")))):
+        c = o.content or {}
+        cal = c.get("calibrated") or {}
+        if cal.get("signals") != cf.SIGNALS_VERSION or c.get("value") in (None, ""):
+            continue
+        kind = c.get("kind") or g.kind_of(o.key)
+        if o.review_status == "accepted":
+            right = True
+        elif o.review_status == "rejected":
+            right = False
+        else:
+            fix = last.get(o.id)
+            right = bool(fix) and cf.label_right(c.get("value"), fix.corrected_value, kind)
+        rows.append({"x": cal.get("x") or {}, "correct": right, "group": o.claim_id, "field": o.key, "kind": kind,
+                     "status": (c.get("check") or {}).get("status", ""), "key": o.id, "conflict": bool(cal.get("conflict"))})
+    return rows
+
+
+def export_corrections(a) -> None:
+    from app.db import SessionLocal
+
+    with SessionLocal() as db:
+        rows = corrections_rows(db)
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    print(f"calibrate corrections: {len(rows)} reviewer outcome(s), {sum(not r['correct'] for r in rows)} wrong, "
+          f"from {len({r['group'] for r in rows})} claim(s) -> {out}", flush=True)
+
+
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="python -m app.eval.calibrate")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -249,9 +299,11 @@ def main(argv=None) -> None:
     f.add_argument("--l2", type=float, default=1.0)
     f.add_argument("--corrections", help="reviewer corrections as confidence examples (numbers only)")
     f.add_argument("--write", action="store_true", help="save the weights as app/vision/confidence_v1.json")
+    x = sub.add_parser("corrections", help="export reviewer outcomes as calibration rows (numbers only)")
+    x.add_argument("--out", default=str(EVAL_DIR / "corrections.json"))
     a = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
-    {"collect": collect, "reread": reread_stage, "fit": fit_stage}[a.cmd](a)
+    {"collect": collect, "reread": reread_stage, "fit": fit_stage, "corrections": export_corrections}[a.cmd](a)
 
 
 if __name__ == "__main__":

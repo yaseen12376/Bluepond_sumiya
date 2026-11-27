@@ -1,4 +1,8 @@
-"""Printed labels of every extracted field (labels-v1, 14 Nov 2026), for the second field reader (vision/kv.py).
+"""Printed labels of every extracted field (labels-v2, 27 Nov 2026), for the second field reader (vision/kv.py).
+
+labels-v2 (27 Nov): a form's contact block ("Contact Information: name  email  phone  X 1512" on one line) is a label
+of all three contact fields. On the first real FNOL the reader knew only "Phone" and "Email", found them in another
+block (a reporting adjuster's, on p. 6) and called the right contact phone a misread.
 
 Each field of schemas.FIELDS gets the wordings forms print in front of (or above) its value: carrier FNOL forms and
 the ACORD 1 property loss notice ("Date of loss", "DOL", "Loss date"), declarations pages ("Policy No.", "Policy #"),
@@ -19,7 +23,7 @@ from __future__ import annotations
 import re
 from functools import lru_cache
 
-VERSION = "labels-v1"
+VERSION = "labels-v2"
 PREFIX_TAIL = 5  # a long label may be followed by this many more words in its cell
 
 _ADDRESS = ["property address", "loss location", "location of loss", "loss address", "address of loss",
@@ -37,6 +41,9 @@ _INSURED = ["named insured", "insured", "insured name", "name of insured", "insu
             "policyholder", "policy holder", "policyholder name", "insured party"]
 _CARRIER = ["carrier", "insurer", "insurance company", "insurance carrier", "writing company", "company name insurer",
             "issuing company"]
+# a contact block: the name, email and phone printed after one label (each field takes the value of its own kind)
+_CONTACT = ["contact information", "contact info", "contact details", "point of contact", "claimant contact",
+            "insured contact", "contact for this claim"]
 
 LABELS: dict[str, list[str]] = {
     # FNOL / loss notice
@@ -55,10 +62,11 @@ LABELS: dict[str, list[str]] = {
                         "loss estimate", "loss amount", "estimated damage", "estimated damages", "reported amount",
                         "claimed amount", "amount claimed", "estimate of loss", "estimated value of loss"],
     "contact_name": ["contact name", "contact", "contact person", "name of contact", "primary contact",
-                     "contact for inspection", "person to contact"],
+                     "contact for inspection", "person to contact", *_CONTACT],
     "contact_phone": ["phone", "contact phone", "telephone", "tel", "phone number", "telephone number",
-                      "contact telephone", "mobile", "cell", "cell phone", "business phone", "primary phone"],
-    "contact_email": ["email", "e mail", "email address", "e mail address", "contact email"],
+                      "contact telephone", "mobile", "cell", "cell phone", "business phone", "primary phone",
+                      "contact", *_CONTACT],
+    "contact_email": ["email", "e mail", "email address", "e mail address", "contact email", "contact", *_CONTACT],
     # policy declarations
     "named_insured": _INSURED,
     "period_start": ["effective date", "policy effective date", "inception date", "effective", "policy period",

@@ -16,7 +16,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRight, CircleExclamationPoint as CircleAlert, CircleCheck, Info, LoaderCircle, ShieldCheck, X } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, CircleExclamationPoint as CircleAlert, CircleCheck, Info, LoaderCircle, ShieldCheck, X } from "lucide-react";
 import { ApiError } from "../api";
 import { titleCase } from "../format";
 import { CountUp, useMounted, usePresence, vars } from "./motion";
@@ -759,8 +759,29 @@ export const CHECK_TEXT: Record<string, string> = {
 export const OK_CHECKS = new Set(["verified", "cited", "computed"]);
 
 /** `verified`: the calibrated verdict (confidence-v1) when the field has one; it replaces the grounding status for the
- * shield and the colour, since a calibrated p under the threshold can still be high. */
-export function Confidence({ value, status, verified }: { value: number | null | undefined; status?: string; verified?: boolean }) {
+ * shield and the colour, since a calibrated p under the threshold can still be high. `values` (2 or more): different
+ * values are printed for the field and a person picks one, so no single % stands for it. */
+export function Confidence({
+  value,
+  status,
+  verified,
+  values,
+}: {
+  value: number | null | undefined;
+  status?: string;
+  verified?: boolean;
+  values?: number;
+}) {
+  if (values && values > 1)
+    return (
+      <span
+        title={`${values} different values are printed for this field. Pick the one that is right.`}
+        className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-xs font-semibold whitespace-nowrap text-amber-800 ring-1 ring-amber-600/20 ring-inset"
+      >
+        <ArrowLeftRight className="size-3" />
+        {values} values
+      </span>
+    );
   if (value === null || value === undefined) return <span className="text-xs text-fg-3">n/a</span>;
   const pct = Math.round(value * 100);
   const calibrated = verified !== undefined;

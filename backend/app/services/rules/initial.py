@@ -207,7 +207,8 @@ def validations(db: Session, claim: Claim) -> list[dict]:
         "; ".join(f"{d['claim_id']} ({', '.join(d['reasons'])})" for d in dups), compare=dups)
     low = [k for k, f in fn.items() if f["needs_review"]]
     add("extraction_confidence", "Extraction confidence", "pass" if not low else "warning",
-        detail="All FNOL fields verified against the source." if not low else f"Review: {', '.join(low)}.")
+        detail="All FNOL fields verified against the source." if not low else
+        f"Review: {', '.join(k.replace('_', ' ') for k in low)}.")
     return out
 
 

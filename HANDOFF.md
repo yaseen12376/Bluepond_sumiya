@@ -2,7 +2,7 @@
 
 First written Fri 6 Nov 2026. **Updated Sat 7 Nov 2026, 09:40, after Build #4 (log 16).**
 
-> **Newest state: log entry 34 (Fri 27 Nov), at the end of section 11.** Sections 1–10 were last rewritten on 7 Nov. Where a later log entry disagrees with them, the log entry wins.
+> **Newest state: log entry 35 (Fri 27 Nov), at the end of section 11.** Sections 1–10 were last rewritten on 7 Nov. Where a later log entry disagrees with them, the log entry wins.
 
 Release is **Tue 10 Nov 2026**. Everything in the release scope is built: Builds #1–#3 plus settlement, approvals, payment, closure and the claim pack. Build #4 adds the Reports page, an audit-trail CSV export and bulk accept on Coverage.
 - Commits on branch `build-1-workbench`: `a5e60ad V1`, `feb0f5a new design` (with the demo-walk fixes, log 14), and `c0e903e` (this file and the graph, log 15).
@@ -1844,3 +1844,123 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
 - **Not done:**
   - Committing: waiting on the user.
   - Checked in Playwright's Chromium at iPhone size with touch, not on a real iPhone. Only a device shows the keyboard case.
+
+**35. 27 Nov: why the confidence looked low on a real FNOL, and the fix: signals-v2, refitted weights, CLM-90009 and CLM-90008 re-scored, "2 values · Use this"** (on branch `UI-v1`, not committed, on top of entry 34's `24d7abf`, which is committed but not pushed. The user sent a screenshot of CLM-90009's Initial review, "5 fields to check": policy number 36 %, cause of loss 0 %, contact name 99 % but Needs review, contact phone 0 %, contact email 38 %. They asked: "why are confidence so low? is there any deeper problem. and fix it ask me if you have any doubts.")
+
+- **What the five were:** four values are right, and the fifth is rightly flagged.
+  - **Policy number:** the FNOL's box prints a placeholder, and a number is printed after the field's label on p. 2. The flag is right. The reason now says it is placeholder text, and the label's number is offered with **Use this**.
+  - **Contact name, phone and email:** the FNOL prints two contact blocks, the claimant's "Contact Information" on p. 3 and a reporting adjuster's on p. 6.
+    - Extraction saw two values and marked a `conflict`.
+    - The scorer explained it as "Not found on the line the model cited". That was false: both values were found.
+  - **Contact phone:** printed with an extension ("X 1512"). The extension failed the 10-digit check and every comparison.
+  - **Cause of loss:** the model answered with the cause code ("Fire"), and the form prints a sentence. PRD p10 asks for exactly that: "Free text plus optional controlled cause code".
+- **The deeper problems:**
+  1. The 19 Nov weights were fitted only on synthetic forms with one clean value per label. They had never seen a document that prints a field twice.
+  2. A conflict was scored as a grounding failure (52 of the claim's 67 conflicts), and 20 conflicts were "Verified" and in review at the same time.
+  3. The comparisons were too strict: phone extensions and country codes, cause codes, a text cut at a cell edge.
+  4. The closer re-read counted its own slips on digital pages (one letter off, printed nowhere) as disagreements. It also threw away 48 of 80 answers where the model copied the value exactly but called the crop "not legible".
+  5. No reviewer decision has ever fed a fit. The real DB holds one accepted extraction and no corrections, so there was nothing to add this time either.
+- **The user's choices** (AskUserQuestion, each time the recommended option):
+  - Re-collect with today's extraction model, then refit, and show old vs new before switching.
+  - Re-score the stored fields on the CPU, with a backup, values untouched.
+  - Show both values and let a person pick: "2 values", "Also printed on p. N", **Use this**.
+  - Restart :8000 once the tests pass.
+- **Fixed in code** (`SIGNALS_VERSION` signals-v2, `kv.VERSION` kv-v2, `labels.VERSION` labels-v2; weights fitted before these no longer load):
+  - **Conflicts** (`confidence.field_signals`, `score`, `HOLD`):
+    - A conflict's value counts as grounded. The conflict is its own reason: "Also printed on p. 6: “…”; a person picks the right one".
+    - It is never Verified (`HOLD = ("conflict",)`). `mismatch` checks it, and the threshold is picked under the same rule.
+    - The exception: the field's label settles the conflict (`kv.label_settles`), because it confirms this value and none of the others.
+    - New extractions settle such pairs in `extract._pick`. The second reader runs only when a field has more than one candidate.
+  - **Contact blocks** (`labels._CONTACT`): "Contact Information" and similar headings label the contact name, phone and email. A name read from a block stops before its email and phone (`kv._NAME_END`).
+  - **Comparisons** (`kv.relation`):
+
+    | Result | When |
+    |---|---|
+    | agree | the same value, or a cause code that the printed cause names first and does not negate |
+    | partial | the model's text goes on after the printed text; counts as no evidence either way |
+    | disagree | a model value cut short (unless only "Inc" or "LLC" follows), or any other difference |
+
+    Phones compare without extension or country code (`grounding.phone_core`).
+  - **Re-read:**
+    - A slip on a digital page counts as "misread", not as a disagreement. That covers an exactly grounded value whose re-read is printed nowhere in its lines.
+    - A returned value counts whatever its legible flag says.
+    - The review shows the scorer's verdict (`facts._reread`).
+  - **Reasons:**
+    - A failed format says why (`confidence.format_note`, e.g. placeholder text).
+    - A value that is not Verified gets `calibrated.label_value` (value, page, bbox, lines) when its label prints something else, offered as **Use this**.
+      - Only ids, amounts, dates, phones and emails get it. For free text the words after a label can be anything ("At time of loss, the basis of adjustment shall be as follows:"), so there the label's text stays a reason.
+    - The "Extraction confidence" check names fields in words.
+  - **Review flag** (`pipeline._review`): the calibrated `conflict` decides. A score from before signals-v2 falls back to the check.
+- **New tools:**
+  - `app/services/rescore.py` scores stored outputs again on the CPU.
+    - Values, checks and re-reads stay as stored. The old score moves to `calibrated_history`.
+    - Each document gets one `confidence.rescored` audit row (counts only).
+    - The review flag changes only on unreviewed outputs.
+    - It backs up the DB it runs on to `<db dir>/backups/<name>-pre-rescore-<time>.db`.
+    - Usage: `python -m app.services.rescore --claim CLM-… | --all [--dry-run] [--no-backup]`
+  - `python -m app.eval.calibrate corrections [--out …]` exports reviewer outcomes scored under signals-v2 as calibration rows, numbers only.
+    - Accepted counts as right and rejected as wrong. Corrected counts as right only when it is the same value written another way.
+    - Feed them to the fit with `fit --corrections <json>`.
+  - The weights file now keeps `held_out_real`. The 19 Nov weights are in `backend/data/backups/confidence_v1-fitted-2026-11-19.json`.
+- **UI** (`review.tsx` `OtherValues`, `ui.tsx` `Confidence`):
+  - A held conflict shows an amber "2 values" chip in the confidence column instead of a %.
+  - Under the value, "Also printed on p. N:" lists each other value with its Source and **Use this**. A label value appears as "Its label on p. N prints:", also with Source and **Use this**.
+  - **Use this** is stored as a correction with its reason and an audit row. "Mark reviewed" keeps the AI's value.
+  - A re-read shows only agree, partial (muted) or disagree.
+- **Refit:**
+  - The re-read of the 66 synthetic answer-key documents with qwen3.5:4b took about 80 min of GPU, with 0 failures.
+  - The closer re-read covered 24 disputed values: 21 agree, 3 disagree.
+  - The fit used 923 values (530 wrong, 521 of them made up) in 12 families: `data/eval/calib_calib_v2_fit.json`.
+  - Both weight sets were then scored on the same values (scratchpad `compare_weights.py`):
+
+    | Today's re-read | Old weights (19 Nov) | New weights (27 Nov) |
+    |---|---|---|
+    | Threshold | 0.840 | 0.845 |
+    | Precision of Verified, real values | 0.9973 | 0.9973 |
+    | Real values Verified, weights fitted on these documents | **374 of 402** | 372 of 402 |
+    | Real values Verified, held out (one family at a time) | n/a | 368 of 402 (Wilson low 0.9848) |
+    | Wrong values Verified, real / made up | 1 / 1 | 1 / 1 (held out 1 / 2) |
+    | ECE (real values) / Brier / AUC | **0.030** / **0.0170** / 0.9923 | 0.039 / 0.0171 / **0.9924** |
+    | Loads with signals-v2 | no | **yes** |
+    | CLM-90009 verdicts | 106 Verified, 89 to review | the same |
+
+  - The old weights saw a 14 Nov read of the same documents, so neither set is truly held out in row 3.
+  - The one wrong real value still Verified is, as on 19 Nov, the ledger invoice's number on its phone copy (p 0.971).
+  - Written with `cf.save_weights` from that exact report, fitted 20:25:59.
+- **Re-scored on the real DB, CLM-90009:**
+  - 196 fields. Verified went 117 → 106: 20 conflicts that were Verified and in review at once are now held, and 9 values became Verified. Needing review went 98 → 89. 55 conflicts are held and 12 were settled by their label.
+  - The screenshot's five: policy number 36 % → 1 % (to review: placeholder, the label's number offered); cause of loss, contact name, phone and email Verified.
+  - Two runs, each with a backup:
+    - `data/backups/app-pre-rescore-20261127-203648.db`
+    - `…-204035.db`, before the second run, which dropped the free-text label values.
+  - 48 audit rows.
+- **Re-scored on the real DB, CLM-90008:** at 21:03, after the user's "Yes, CLM-90008". The result matched the sandbox preview exactly.
+  - Backup: `data/backups/app-pre-rescore-20261127-210304.db`.
+  - 14 documents, 96 fields. They were extracted before calibration existed, so this is their first calibrated score. Verified went 0 → 42, needing review 29 → 54.
+  - The 54:
+    - 26 held conflicts, in review before too
+    - 14 low scores, mostly scanned pages
+    - 7 failed formats
+    - 6 contradicted by another document
+    - 1 failed arithmetic check
+  - 5 fields offer the value printed after their label (2 ids, 2 amounts, 1 date). 3 documents went from processed to needs review. 14 audit rows.
+  - **The claim is still removed** (entry 27), so none of this shows unless it is restored. Its 10 "processing" documents and 11 held steps come from that removal, not from the re-score.
+- **Not re-scored: CLM-78452 (demo).** Only CLM-90008 was asked about, and the recommendation was to leave the demo as it is. A re-score would send 1 field to review: the carrier on `fnol_scanned.pdf`, p 0.842 against 0.845, with no printed label.
+- **Checked:**
+  - `pytest -q`: 312 passed, 6 skipped. `ruff check --select F,E9`: clean. `tsc --noEmit`: clean.
+  - **Sandbox `data/sandbox_cf`:** a copy of the real DB made at 19:32, UI-only (`OLLAMA_URL=http://127.0.0.1:9`), served on :8003, now stopped.
+    - Before the re-score it showed 5 fields to check; after it, 1.
+    - **Use this** on the label value stored a correction and an `ai_output.correct` audit row, and kept the machine value.
+    - Looked at in desktop dark and light, and at 375 px. Console: only the signed-out 401.
+- **:8000 restarted at about 20:46 on this code** (the user's OK: once the tests pass).
+  - It now runs in the Terminal tab "app :8000". Before, it was a background task started at 07:49.
+  - The previous UI build is in `data/backups/static-2026-11-27-2044/`; `npm run build` gave `index-aSgm12oF.js`, the bundle the sandbox ran.
+  - The tunnel serves it, with 200 on the asset and 401 on `/api/auth/me` when signed out. The super admin is still on there.
+- **Memory:** `confidence-choices-27nov.md`. **Graph:** `.claude/graphify_code_update.py`: 4,264 nodes (278 from the PRD), 208 communities.
+- **Not done:**
+  - Committing: waiting on the user. Add the three new files by name (`backend/app/services/rescore.py`, `backend/tests/test_confidence_v2.py`, `backend/tests/test_rescore.py`): `git commit -a` leaves them out. `24d7abf` is still not pushed.
+  - CLM-78452 (demo) still has its scores from the 19 Nov weights. Re-scoring it is the user's call: `python -m app.services.rescore --claim CLM-78452`.
+  - On phones the field table scrolls sideways, so the confidence chip and the review buttons sit off screen at 375 px. The layout predates this entry.
+    - A separate session, "Phone layout for the field review tables" (branch `claude/nervous-carson-533942`), takes it on once this entry is committed, since it changes the same `review.tsx` rows. It stopped at that check and has changed nothing.
+  - Reviewer outcomes for the next refit: none yet (export with `calibrate corrections`).
+  - `data/sandbox_cf` (894 MB, git-ignored) can be deleted. The 26 Nov sandbox on :8002 (PID 4420) still runs from an earlier session.

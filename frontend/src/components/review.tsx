@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { useDisposition, useRefreshClaim, useReview, type ReviewAction } from "../hooks";
-import type { FieldT, FindingT, RowT, ValidationT } from "../types";
+import type { AltValueT, FieldT, FindingT, RowT, ValidationT } from "../types";
 import { ago, fmtValue, isMoneyKey, money, titleCase } from "../format";
 import { SourceButton } from "./Evidence";
 import { vars } from "./motion";
@@ -156,6 +156,77 @@ function useFlash(): [string | null, (id: string) => void] {
 
 /* ---------- extracted fields ---------- */
 
+const pagesOf = (a: AltValueT) => [...new Set((a.refs ?? []).map((r) => r.page))].sort((x, y) => x - y);
+const where = (pages: number[]) => (pages.length ? `p. ${pages.join(", ")}` : "another page");
+
+/** Values a person can pick instead of the AI's: the other values printed for a field whose label does not settle
+ * which one is its, and what the field's own label prints when that differs. Each comes with its proof and, for a
+ * reviewer, "Use this" (stored as a correction with its reason and an audit row; the AI value stays in the history).
+ * Keeping the value shown above is "Mark reviewed". */
+function OtherValues({
+  field,
+  label,
+  alts,
+  labelled,
+  claimId,
+  canReview,
+  onDone,
+}: {
+  field: FieldT;
+  label: string;
+  alts: AltValueT[];
+  labelled?: AltValueT | null;
+  claimId: string;
+  canReview: boolean;
+  onDone: () => void;
+}) {
+  const review = useReview(claimId);
+  const all = [...new Set(alts.flatMap(pagesOf))].sort((x, y) => x - y);
+  const pick = (a: AltValueT, i: number, what: string, reason: string) => {
+    const v = fmtValue(a.value, field.kind, field.key) || a.value || "";
+    const refs = (a.refs ?? []).map((r) => ({ ...r, document_id: field.document_id ?? "" }));
+    const busy = review.isPending && review.variables?.value === a.value;
+    return (
+      <li key={`${a.value}-${i}`} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="text-fg">{v}</span>
+        <SourceButton refs={refs} documentId={field.document_id} title={`${label}: ${what}`} value={v} />
+        {canReview && (
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-6 px-2"
+            loading={busy}
+            disabled={review.isPending}
+            onClick={() => review.mutate({ id: field.output_id, action: "correct", value: a.value ?? "", reason }, { onSuccess: onDone })}
+          >
+            Use this
+          </Button>
+        )}
+      </li>
+    );
+  };
+  return (
+    <div className="mt-1.5 space-y-1.5 rounded-md bg-warn-soft/50 px-2 py-1.5 text-xs ring-1 ring-amber-600/15 ring-inset">
+      {alts.length > 0 && (
+        <div>
+          <div className="font-medium text-amber-800">Also printed on {where(all)}:</div>
+          <ul className="mt-1 space-y-1">
+            {alts.map((a, i) => pick(a, i, "the other printed value", `Chose the value printed on ${where(pagesOf(a))}`))}
+          </ul>
+        </div>
+      )}
+      {labelled && (
+        <div>
+          <div className="font-medium text-amber-800">Its label on {where(pagesOf(labelled))} prints:</div>
+          <ul className="mt-1 space-y-1">
+            {[pick(labelled, 0, "the value printed after its label", `Chose the value printed after the field's label on ${where(pagesOf(labelled))}`)]}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function FieldTable({
   fields,
   claimId,
@@ -190,6 +261,18 @@ export function FieldTable({
             const shown = fmtValue(f.value, f.kind, f.key);
             const last = f.history.length ? f.history[f.history.length - 1] : null;
             const st = f.check?.status;
+            // two different printed values and no label to settle them: show both, a person picks one
+            const alts = (f.check?.alternatives ?? []).filter((a) => a && a.value);
+            const conflict = (f.calibrated?.conflict ?? st === "conflict") && alts.length > 0 && f.review_status === "unreviewed";
+            // the field's own label prints something else: offered next to the AI's value, never applied by itself
+            const lv = f.calibrated?.label_value;
+            const labelled: AltValueT | null =
+              lv?.value && !f.calibrated?.verified && f.review_status === "unreviewed" && lv.value !== f.value && !alts.some((a) => a.value === lv.value)
+                ? { value: lv.value, lines: lv.lines ?? null, refs: lv.page != null ? [{ page: lv.page, bbox: lv.bbox ?? null, lines: lv.lines ?? [] }] : [] }
+                : null;
+            const why = (f.calibrated?.failed ?? []).filter(
+              (w) => !(conflict && w.startsWith("Also printed on")) && !(labelled && w.startsWith("The value printed after its label")),
+            );
             return (
               <tr key={`${f.output_id}:${f.key}`} className={cx(attention && "bg-warn-soft/40", flash === f.output_id && "anim-flash")}>
                 <td>
@@ -222,31 +305,44 @@ export function FieldTable({
                       Model wrote <span className="font-mono text-[11px] text-slate-600">{f.raw_value}</span>
                     </div>
                   )}
-                  {f.calibrated && !f.calibrated.verified && f.calibrated.failed.length > 0 && f.review_status === "unreviewed" ? (
+                  {(conflict || labelled) && (
+                    <OtherValues
+                      field={f}
+                      label={label}
+                      alts={conflict ? alts : []}
+                      labelled={labelled}
+                      claimId={claimId}
+                      canReview={canReview}
+                      onDone={() => setFlash(f.output_id)}
+                    />
+                  )}
+                  {f.calibrated && !f.calibrated.verified && why.length > 0 && f.review_status === "unreviewed" ? (
                     <ul className="mt-0.5 space-y-0.5 text-xs text-amber-700" aria-label="Why this needs a look">
-                      {f.calibrated.failed.map((why) => (
-                        <li key={why} className="flex items-start gap-1">
+                      {why.map((w) => (
+                        <li key={w} className="flex items-start gap-1">
                           <TriangleAlert className="mt-px size-3 shrink-0" />
-                          <span>{why}</span>
+                          <span>{w}</span>
                         </li>
                       ))}
                     </ul>
                   ) : (
                     st &&
                     !OK_CHECKS.has(st) &&
-                    !f.calibrated?.verified && (
+                    !conflict &&
+                    !f.calibrated?.verified &&
+                    !(f.calibrated && !f.calibrated.conflict && st === "conflict") && (
                       <div className="mt-0.5 flex items-center gap-1 text-xs text-amber-700">
                         <TriangleAlert className="size-3 shrink-0" />
                         {CHECK_TEXT[st] ?? titleCase(st)}
                       </div>
                     )
                   )}
-                  {f.reread && f.reread.status !== "unreadable" && (
+                  {f.reread && (f.reread.status === "agree" || f.reread.status === "disagree" || f.reread.status === "partial") && (
                     <div
                       title={`The cited region read again at 300 DPI by ${f.reread.model}; the value above stays as extracted`}
                       className={cx(
                         "mt-1 mr-3 inline-flex items-center gap-1 text-[11.5px]",
-                        f.reread.status === "agree" ? "text-ok" : "font-medium text-warn",
+                        f.reread.status === "agree" ? "text-ok" : f.reread.status === "partial" ? "text-fg-3" : "font-medium text-warn",
                       )}
                     >
                       {f.reread.status === "agree" ? (
@@ -277,7 +373,12 @@ export function FieldTable({
                   )}
                 </td>
                 <td>
-                  <Confidence value={f.confidence} status={st} verified={f.calibrated ? f.calibrated.verified : undefined} />
+                  <Confidence
+                    value={f.confidence}
+                    status={st}
+                    verified={f.calibrated ? f.calibrated.verified : undefined}
+                    values={conflict ? alts.length + 1 : undefined}
+                  />
                 </td>
                 <td>
                   <SourceButton refs={f.refs} documentId={f.document_id} title={label} value={shown || null} />

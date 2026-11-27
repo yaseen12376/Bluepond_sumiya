@@ -15,6 +15,10 @@ API:
   crop(doc, page, bbox, dpi=300) -> PNG bytes  from the PDF (or the page image of a photo)
   reread_field(doc, doc_type, name, field, sig) -> dict   one structured call; the result carries its source_refs and
                                                model metadata, to be stored with the field's AI output
+
+27 Nov: the answer is compared by kv.relation (agree / partial / disagree), and a returned value counts even when the
+model marks the crop not legible. Whether a disagreement is a slip on a digital page is decided with the page's text
+(confidence.field_signals), and the review shows that verdict, not this status.
 """
 from __future__ import annotations
 
@@ -143,10 +147,15 @@ def reread_field(doc: DocContent, doc_type: str, name: str, f: dict, sig: dict, 
         value = d.isoformat() if d else raw
     legible = bool((data or {}).get("legible", bool(raw)))
     model_value = f.get("value")
-    if not raw or not legible:
+    # a value it returns is compared even when the model calls the crop "not legible": on the first real claim 48 of 80
+    # re-reads said that and still copied the value exactly (the flag is kept, the value decides)
+    rel = kvmod.relation(model_value, value, kind, name) if raw else None
+    if not raw:
         status, agrees = "unreadable", None
-    elif kvmod._same(model_value, value, kind, name):
+    elif rel == "agree":
         status, agrees = "agree", "model"
+    elif rel == "partial":
+        status, agrees = "partial", None
     else:
         status = "disagree"
         agrees = "kv" if sig.get("kv_value") not in (None, "") and kvmod._same(sig["kv_value"], value, kind, name) else None

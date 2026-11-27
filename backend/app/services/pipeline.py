@@ -424,8 +424,12 @@ def extract_job(db: Session, job: Job) -> None:
 
 
 def _review(f: dict, c: dict) -> bool:
-    """A calibrated field goes to a person below the threshold, and always when a rule found a conflict."""
-    return not c["verified"] or f["check"]["status"] == "conflict"
+    """A calibrated field goes to a person below the threshold, and always when two printed values conflict and the
+    field's label does not settle which is its (a score from before signals-v2 has no "conflict": the check decides)."""
+    conflict = c.get("conflict")
+    if conflict is None:
+        conflict = f["check"]["status"] == "conflict"
+    return not c["verified"] or bool(conflict)
 
 
 def _peers(db: Session, doc: Document) -> dict:

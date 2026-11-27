@@ -21,6 +21,7 @@ import re
 
 from app.config import settings
 from app.vision import grounding as g
+from app.vision import kv as kvmod
 from app.vision import route
 from app.vision import rows as tablerows
 from app.vision import tables as layout
@@ -304,10 +305,12 @@ def _pages_of(c: dict) -> set[int]:
     return {r.get("page") for r in c["check"].get("refs") or []}
 
 
-def _pick(name: str, cands: list[dict], home: dict[str, int]) -> dict:
+def _pick(name: str, cands: list[dict], home: dict[str, int], kv=None) -> dict:
     """Best candidate for one field across page groups. Two verified values that differ are not settled by order:
-    the one on the field's home page wins (a declarations page against an endorsement's example), otherwise the
-    field becomes a `conflict` that lists the alternatives and goes to review."""
+    the one printed after the field's own label wins when the label confirms it and none of the others (27 Nov: a real
+    FNOL prints "Contact Information: ..." on p. 3 and a reporting adjuster's block on p. 6; `kv` is the second
+    reader's result for the field), then the one on the field's home page (a declarations page against an endorsement's
+    example); otherwise the field becomes a `conflict` that lists the alternatives and goes to review."""
     cands = sorted(cands, key=lambda c: (RANK.get(c["check"]["status"], 5), -(c["confidence"] or 0)))
     best = cands[0]
     if name in NARRATIVE:
@@ -323,6 +326,15 @@ def _pick(name: str, cands: list[dict], home: dict[str, int]) -> dict:
     def alt(c: dict) -> dict:
         return {"value": c["value"], "lines": c["check"].get("lines"), "refs": c["check"].get("refs")}
 
+    if kv is not None:
+        labelled = [c for c in distinct
+                    if kvmod.label_settles(name, c["value"], [d["value"] for d in distinct if d is not c], kv)]
+        if len(labelled) == 1:
+            win = labelled[0]
+            pages = sorted({p for c in distinct if c is not win for p in _pages_of(c) if p is not None})
+            where = f"p. {', '.join(map(str, pages))}" if pages else "another page"
+            return {**win, "check": {**win["check"], "alternatives": [alt(c) for c in distinct if c is not win],
+                                     "note": f"Also printed on {where}, not after the field's label"}}
     hp = home.get(name)
     on_home = [c for c in distinct if hp is not None and hp in _pages_of(c)]
     if len(on_home) == 1:
@@ -353,9 +365,15 @@ def ground(raws: list[dict], doc: DocContent, doc_type: str, only_fields: list[s
     names = [n for n, _ in FIELDS.get(doc_type, FIELDS["other"]) if not only_fields or n in only_fields]
     home = home if home is not None else route.home_pages(doc, doc_type)
     fields = {}
+    kvs: dict | None = None
     for n in names:
         cands = [_check_field(n, r[n], doc, lmap, ordered) for r in raws if isinstance(r.get(n), dict)]
-        fields[n] = _pick(n, cands, home) if cands else _check_field(n, {}, doc, lmap, ordered)
+        if len(cands) > 1 and kvs is None:  # the second reader settles two printed values; only read when needed
+            try:
+                kvs = kvmod.read(doc, doc_type)
+            except Exception:  # noqa: BLE001  (a rules reader must never stop an extraction)
+                kvs = {}
+        fields[n] = _pick(n, cands, home, (kvs or {}).get(n)) if cands else _check_field(n, {}, doc, lmap, ordered)
     _cross_checks(fields)
     tables = {}
     if doc_type in TABLES and not only_fields:

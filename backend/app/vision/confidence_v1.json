@@ -1,13 +1,13 @@
 {
   "version": "confidence-v1",
-  "signals_version": "signals-v1",
-  "kv_version": "kv-v1",
-  "labels_version": "labels-v1",
-  "fitted": "2026-11-19 00:47:22",
+  "signals_version": "signals-v2",
+  "kv_version": "kv-v2",
+  "labels_version": "labels-v2",
+  "fitted": "2026-11-27 20:25:59",
   "target": 0.99,
   "l2": 1.0,
-  "examples": 927,
-  "errors": 532,
+  "examples": 923,
+  "errors": 530,
   "groups": 12,
   "features": [
     "ground_verified",
@@ -31,28 +31,28 @@
     "reread_disagree"
   ],
   "weights": {
-    "ground_verified": 1.22029,
-    "ground_relocated": 2.68043,
-    "ground_match": 1.49352,
-    "kv_agree": 1.99069,
-    "kv_disagree": -5.72923,
-    "rows_agree": 2.26489,
-    "check_ok": 0.14558,
-    "check_bad": -2.12261,
-    "format_bad": -1.8943,
-    "xdoc_agree": 2.38464,
-    "xdoc_disagree": -3.12148,
-    "ocr": -0.22263,
-    "ocr_doubt": -6.57676,
-    "blur": -1.06028,
+    "ground_verified": 1.16393,
+    "ground_relocated": 2.86216,
+    "ground_match": 1.44185,
+    "kv_agree": 2.02244,
+    "kv_disagree": -5.74948,
+    "rows_agree": 2.28955,
+    "check_ok": 0.04711,
+    "check_bad": -2.073,
+    "format_bad": -1.9805,
+    "xdoc_agree": 2.41321,
+    "xdoc_disagree": -3.04209,
+    "ocr": -0.28052,
+    "ocr_doubt": -8.33228,
+    "blur": -0.86566,
     "low_contrast": 0.0,
     "model_doubt": 0.0,
     "kind_text": 0.0,
-    "reread_agree": 4.81137,
+    "reread_agree": 4.23623,
     "reread_disagree": 0.0
   },
-  "bias": -0.48159,
-  "threshold": 0.839993,
+  "bias": -0.38588,
+  "threshold": 0.844838,
   "signs": {
     "ground_verified": 1,
     "ground_relocated": 1,
@@ -79,18 +79,30 @@
     "format_bad",
     "xdoc_disagree"
   ],
+  "hold": [
+    "conflict"
+  ],
   "held_out": {
-    "precision": 0.992,
-    "coverage": 0.4035,
-    "wilson_low": 0.9767,
-    "ece": 0.0098,
-    "brier": 0.02037,
+    "precision": 0.9919,
+    "coverage": 0.4009,
+    "wilson_low": 0.9764,
+    "ece": 0.0106,
+    "brier": 0.02062,
     "auc": 0.991
   },
+  "held_out_real": {
+    "verified": 368,
+    "precision": 0.9973,
+    "coverage": 0.9154,
+    "wilson_low": 0.9848,
+    "errors": 9,
+    "errors_caught": 8,
+    "ece": 0.0419
+  },
   "today": {
-    "precision": 0.6115,
-    "coverage": 0.6775,
-    "wilson_low": 0.5728
+    "precision": 0.6102,
+    "coverage": 0.6782,
+    "wilson_low": 0.5715
   },
   "page_quality_refs": {
     "sharpness": [

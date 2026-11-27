@@ -196,8 +196,8 @@ def score(value, text: str, kind: str, signed: bool = True) -> float:
                     return 0.9
         return 0.0
     if kind == "phone":
-        dv, dt = re.sub(r"\D", "", str(value)), re.sub(r"\D", "", text)
-        return 1.0 if len(dv) >= 7 and dv[-10:] in dt else 0.0
+        dv, dt = phone_core(value), re.sub(r"\D", "", text)
+        return 1.0 if len(dv) >= 7 and dv in dt else 0.0
     if kind in ("email", "id"):
         cv, ct = re.sub(r"[^a-z0-9@.]", "", str(value).lower()), re.sub(r"[^a-z0-9@.]", "", text.lower())
         if len(cv) <= 3:
@@ -296,8 +296,22 @@ def confidence(check: dict, model_conf: str | None) -> float | None:
     return round((0.8 * g + 0.2 * m) * ocr_f, 3)
 
 
+_PHONE_EXT = re.compile(r"(?i)\s*(?:x|ext\.?|extension)\s*\.?\s*\d{1,6}\s*$")
+
+
+def phone_digits(s) -> str:
+    """The digits of a phone number without a trailing extension ("512-555-0100 X 1512", "ext. 12")."""
+    return re.sub(r"\D", "", _PHONE_EXT.sub("", str(s or "")))
+
+
+def phone_core(s) -> str:
+    """The number itself: its last ten digits, so "+1 512 555 0100" and "512-555-0100 X 1512" are the same phone."""
+    return phone_digits(s)[-10:]
+
+
 def same_value(a, b, kind: str) -> bool:
-    """Semantic equality used by the second-opinion check and the eval."""
+    """Semantic equality used by the second-opinion check and the eval. Phones compare without their extension and
+    country code (27 Nov: the closer look read "512-555-0100 X 1512" for the contact phone 5125550100)."""
     if a in (None, "") or b in (None, ""):
         return a in (None, "") and b in (None, "")
     if kind in ("money", "number"):
@@ -307,7 +321,7 @@ def same_value(a, b, kind: str) -> bool:
         x, y = parse_date(a), parse_date(b)
         return x is not None and x == y
     if kind == "phone":
-        return re.sub(r"\D", "", str(a))[-10:] == re.sub(r"\D", "", str(b))[-10:]
+        return phone_core(a) == phone_core(b)
     if kind in ("id", "email"):
         return re.sub(r"[^a-z0-9@.]", "", str(a).lower()) == re.sub(r"[^a-z0-9@.]", "", str(b).lower())
     x, y = norm(a), norm(b)

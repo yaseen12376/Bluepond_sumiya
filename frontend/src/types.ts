@@ -10,6 +10,13 @@ export interface User {
   authority_limit: string | null;
 }
 
+/** Another value printed for a field, with where it is printed (refs carry no document id: the field's own). */
+export interface AltValueT {
+  value: string | null;
+  lines?: string[] | null;
+  refs?: Omit<Ref, "document_id">[] | null;
+}
+
 export interface Ref {
   document_id: string;
   page: number;
@@ -175,16 +182,37 @@ export interface FieldT {
   corrected_value: string | null;
   value: string | null;
   confidence: number | null;
-  check: { status?: string; match?: number | null; ocr_conf?: number | null; note?: string; alternatives?: unknown[] };
+  /** `alternatives`: other values printed for this field (each where it is printed). A `conflict` lists them; a value
+   * its label settled keeps them for reference. */
+  check: { status?: string; match?: number | null; ocr_conf?: number | null; note?: string; alternatives?: AltValueT[] };
   kind: string | null;
   needs_review: boolean;
   review_status: string;
   second_opinion?: { model: string; value: string | null; agree: boolean } | null;
   /** Calibrated confidence (confidence-v1): p that the value is right; verified above the threshold whose held-out
-   * precision is >= 0.99; `failed` names the signals that kept it below. */
-  calibrated?: { p: number; verified: boolean; threshold: number; failed: string[]; version: string } | null;
-  /** A closer re-read of the cited region at 300 DPI (a signal only; the value stays as extracted). */
-  reread?: { value: string | null; raw: string | null; status: "agree" | "disagree" | "unreadable"; agrees_with: string | null; model: string } | null;
+   * precision is >= 0.99; `failed` names the signals that kept it below. `conflict` (signals-v2): two different
+   * values are printed and the field's label does not settle which is its, so a person picks one. `label_value`: what
+   * the field's own label prints when that differs from a value that is not Verified, offered as "Use this". */
+  calibrated?: {
+    p: number;
+    verified: boolean;
+    threshold: number;
+    failed: string[];
+    version: string;
+    signals?: string;
+    conflict?: boolean;
+    settled_by_label?: boolean;
+    label_value?: { value: string; page?: number | null; bbox?: number[] | null; lines?: string[] | null } | null;
+  } | null;
+  /** A closer re-read of the cited region at 300 DPI (a signal only; the value stays as extracted). `partial`: it read
+   * the start of the value; `misread`: it slipped on a digital page, so the score ignores it. */
+  reread?: {
+    value: string | null;
+    raw: string | null;
+    status: "agree" | "disagree" | "partial" | "misread" | "unreadable";
+    agrees_with: string | null;
+    model: string;
+  } | null;
   model: string | null;
   history: { from: string | null; to: string | null; reason: string | null; by: string; at: string }[];
 }

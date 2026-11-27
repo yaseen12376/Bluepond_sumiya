@@ -18,10 +18,19 @@ a digit, phones ten digits, emails an address; a checkbox list ("[X] Water [ ] F
 Line-item table headers (three or more column words: DESCRIPTION, QTY, ACV ...) are never labels, so the "ACV"
 column header does not hand the first row's ACV to the estimate's ACV total.
 
+kv-v2 (27 Nov): the comparison has a middle answer. "partial": the model's text goes on after the printed one (the
+reader stopped at a cell edge), neither a confirmation nor a contradiction; the other way round the model's value is
+cut short and disagrees, unless only "Inc" or "LLC" follows. A cause of loss given as
+a controlled cause code ("Fire") agrees with the printed cause that names it first ("At a fire of a frame house,
+..."): the PRD (p10) asks for free text plus an optional cause code. A name printed in a contact block stops before the
+block's email and phone. Phones compare without their extension or country code (grounding.same_value).
+
 API:
   read(doc, doc_type) -> {field: KV}             every field of schemas.FIELDS[doc_type] that has a printed label
   read_field(doc, doc_type, field) -> KV | None
-  compare(model_value, kv, field) -> "agree" | "disagree" | "missing"
+  compare(model_value, kv, field) -> "agree" | "partial" | "disagree" | "missing"
+  relation(model_value, printed, kind, field) -> "agree" | "partial" | "disagree"   one value against one printed text
+  label_settles(field, value, alternatives, kv) -> bool   the label confirms this value and none of the others
 """
 from __future__ import annotations
 
@@ -34,7 +43,7 @@ from app.vision import labels as lab
 from app.vision.document import DocContent, Line
 from app.vision.document import Page as VPage
 
-VERSION = "kv-v1"
+VERSION = "kv-v2"
 BELOW_GAP = 1.8  # a value printed under its label sits within this many line heights
 X_TOL = 0.01
 
@@ -236,9 +245,14 @@ def extract_value(field_name: str, kind: str, text: str, role: int = 0) -> tuple
             tok = f"{prev} {tok}"
         return tok, tok
     # text: the printed cell, without a trailing qualifier the label already says
+    if field_name.endswith("_name"):  # a contact block: "Jane Roe  jane.roe@acme.com  512-555-0100 X 1512"
+        t = _NAME_END.split(t, maxsplit=1)[0].strip(" ,;|-–")
     if sum(ch.isalpha() for ch in t) < 2:
         return None
     return t, t
+
+
+_NAME_END = re.compile(r"\s+(?=[\w.+-]+@[\w-]+\.|\(?\+?\d[\d\s().-]{6,}\d)")
 
 
 # ---------------------------------------------------------------- the reader
@@ -394,21 +408,91 @@ def _same(a, b, kind: str, name: str) -> bool:
     return g.same_value(a, b, kind)
 
 
-def compare(model_value, kv, field_name: str) -> str:
-    """"agree" when the model's value is a value printed after the field's label, "disagree" when the label prints
-    something else (or the model found nothing where the label prints a value), "missing" when no label was found."""
-    if kv is None:
-        return "missing"
+# controlled cause codes (PRD p10: "Free text plus optional controlled cause code"): a model that answers "Fire" for
+# "At a fire of a frame house, 1234 Market St." gave the cause's code, not another cause
+CAUSE_CODES = {"water", "fire", "wind", "hail", "theft", "smoke", "flood", "vandalism", "collapse", "mold", "mould",
+               "lightning", "freeze", "freezing", "frozen pipe", "explosion", "earthquake", "burglary", "hurricane",
+               "tornado", "windstorm", "storm", "ice", "snow", "sewer backup", "pipe burst", "burst pipe", "leak"}
+_NEGATION = {"no", "not", "without", "non"}
+
+
+def _cause_code(model, printed) -> bool:
+    """The model's value is a cause code, and it is the first cause code the printed cause names (not after "no")."""
+    m = re.sub(r"\s+(?:damage|loss)$", "", g.norm(model))
+    if m not in CAUSE_CODES:
+        return False
+    words = g.norm(printed).split()
+    for i in range(len(words)):
+        for code in sorted(CAUSE_CODES, key=lambda c: -len(c.split())):
+            cw = code.split()
+            if words[i:i + len(cw)] == cw:
+                return code == m and not set(words[max(0, i - 3):i]) & _NEGATION
+    return False
+
+
+_SUFFIX = {"inc", "llc", "ltd", "co", "corp", "corporation", "company", "pllc", "lp", "llp", "plc", "pc"}
+
+
+def _rest_after(short: str, long_: str) -> list[str] | None:
+    """The words `long_` prints after `short` when it starts with it at a word boundary (normalised), else None."""
+    x, y = g.norm(_strip_parens(short)), g.norm(_strip_parens(long_))
+    if not x or not y or x == y or not y.startswith(x + " "):
+        return None
+    return y[len(x):].split()
+
+
+def relation(model_value, printed, kind: str, name: str) -> str:
+    """How one value stands to one printed text: "agree" (the same value, any format), "partial" (the model's text
+    goes on after the printed one: a reader that stopped at a cell edge, neither confirmation nor contradiction), or
+    "disagree". A model value the printed text goes on after is cut short: "Replacement Cost" where the policy prints
+    "Replacement Cost except roof surfacing, Actual Cash Value" disagrees, unless all that follows is "Inc" or "LLC"."""
+    if _same(model_value, printed, kind, name):
+        return "agree"
+    if name == "cause_of_loss" and _cause_code(model_value, printed):
+        return "agree"
+    if kind == "text" or name == "loss_type":
+        cut = _rest_after(str(model_value), str(printed))
+        if cut is not None and set(cut) <= _SUFFIX:
+            return "agree"
+        if _rest_after(str(printed), str(model_value)) is not None:
+            return "partial"
+    return "disagree"
+
+
+def _printed(kv) -> list:
     if isinstance(kv, KV):
         values = [kv.value] + [a["value"] for a in kv.alternatives]
     elif isinstance(kv, dict):
         values = [kv.get("value")] + [a.get("value") for a in kv.get("alternatives") or []]
     else:
         values = [kv]
-    values = [v for v in values if v not in (None, "")]
+    return [v for v in values if v not in (None, "")]
+
+
+def compare(model_value, kv, field_name: str) -> str:
+    """"agree" when the model's value is a value printed after the field's label, "partial" when the printed value is
+    the model's text cut short at a word (the label's cell ended first), "disagree" when the label prints something
+    else (or the model found nothing where the label prints a value), "missing" when no label was found."""
+    if kv is None:
+        return "missing"
+    values = _printed(kv)
     if not values:
         return "missing"
     if model_value in (None, "") or (isinstance(model_value, str) and not model_value.strip()):
         return "disagree"
     kind = g.kind_of(field_name)
-    return "agree" if any(_same(model_value, v, kind, field_name) for v in values) else "disagree"
+    rel = [relation(model_value, v, kind, field_name) for v in values]
+    return "agree" if "agree" in rel else ("partial" if "partial" in rel else "disagree")
+
+
+def label_settles(field_name: str, value, alternatives: list, kv) -> bool:
+    """Two values are printed for one field: the one printed after the field's own label is the field's when the
+    label confirms it and none of the others ("Contact Information: Jane Roe ..." on p. 3 against a reporting
+    adjuster's block on p. 6)."""
+    if kv is None or value in (None, ""):
+        return False
+    printed = _printed(kv)
+    kind = g.kind_of(field_name)
+    if not any(relation(value, v, kind, field_name) == "agree" for v in printed):
+        return False
+    return not any(relation(a, v, kind, field_name) == "agree" for a in alternatives if a not in (None, "") for v in printed)
