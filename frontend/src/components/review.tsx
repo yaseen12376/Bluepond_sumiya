@@ -22,17 +22,27 @@ import { Button, CHECK_TEXT, Confidence, cx, Empty, errText, IconButton, OK_CHEC
 
 /* ---------- review status + actions ---------- */
 
-export function ReviewPill({ status, needs }: { status: string; needs?: boolean }) {
+export function ReviewPill({ status, needs, className }: { status: string; needs?: boolean; className?: string }) {
   if (status === "unreviewed")
     return needs ? (
-      <Pill tone="amber" dot>
+      <Pill tone="amber" dot className={className}>
         Needs review
       </Pill>
     ) : (
-      <Pill tone="slate">Not reviewed</Pill>
+      <Pill tone="slate" className={className}>
+        Not reviewed
+      </Pill>
     );
-  return <Pill status={status} />;
+  return <Pill status={status} className={className} />;
 }
+
+/* Below 768 px a stacked FieldTable row draws its review actions as one group of 44 px buttons (WCAG 2.5.5), tinted by
+ * what they do, because a phone has no hover to reveal it. The focus outline is drawn inside each button, so the
+ * group's rounded clip never hides it. From 768 px up these classes do nothing. */
+const STACK_GROUP = "max-md:gap-0 max-md:overflow-hidden max-md:rounded-[10px] max-md:bg-surface max-md:shadow-[var(--shadow-btn2)]";
+const STACK_BTN =
+  "max-md:size-11 max-md:rounded-none max-md:border-line max-md:not-first:border-l max-md:active:bg-surface-3 max-md:focus-visible:-outline-offset-2";
+const STACK_ICON = "max-md:size-[18px]";
 
 export function ReviewActions({
   outputId,
@@ -42,6 +52,7 @@ export function ReviewActions({
   value,
   allowCorrect = true,
   buttons = false,
+  stack = false,
   onDone,
 }: {
   outputId: string;
@@ -51,6 +62,8 @@ export function ReviewActions({
   value?: string | null;
   allowCorrect?: boolean;
   buttons?: boolean;
+  /** In a stacked FieldTable row: below 768 px the icons become one group of 44 px buttons. */
+  stack?: boolean;
   onDone?: (a: ReviewAction) => void;
 }) {
   const review = useReview(claimId);
@@ -93,25 +106,40 @@ export function ReviewActions({
           )}
         </div>
       ) : (
-        <div className="flex items-center justify-end gap-0.5">
+        <div className={cx("flex items-center justify-end gap-0.5", stack && STACK_GROUP)}>
           {status !== "accepted" && (
-            <IconButton title="Accept the AI value" disabled={busy} onClick={() => run("accept")} className="hover:bg-emerald-50 hover:text-emerald-700">
-              <Check className="size-4" />
+            <IconButton
+              title="Accept the AI value"
+              disabled={busy}
+              onClick={() => run("accept")}
+              className={cx("hover:bg-emerald-50 hover:text-emerald-700", stack && `${STACK_BTN} max-md:text-ok`)}
+            >
+              <Check className={cx("size-4", stack && STACK_ICON)} />
             </IconButton>
           )}
           {allowCorrect && (
-            <IconButton title="Correct the value" disabled={busy} onClick={() => setMode("correct")} className="hover:bg-brand-50 hover:text-brand-700">
-              <Pencil className="size-3.5" />
+            <IconButton
+              title="Correct the value"
+              disabled={busy}
+              onClick={() => setMode("correct")}
+              className={cx("hover:bg-brand-50 hover:text-brand-700", stack && `${STACK_BTN} max-md:text-fg-2`)}
+            >
+              <Pencil className={cx("size-3.5", stack && STACK_ICON)} />
             </IconButton>
           )}
           {status !== "rejected" && (
-            <IconButton title="Reject the value" disabled={busy} onClick={() => setMode("reject")} className="hover:bg-red-50 hover:text-red-600">
-              <Ban className="size-3.5" />
+            <IconButton
+              title="Reject the value"
+              disabled={busy}
+              onClick={() => setMode("reject")}
+              className={cx("hover:bg-red-50 hover:text-red-600", stack && `${STACK_BTN} max-md:text-danger`)}
+            >
+              <Ban className={cx("size-3.5", stack && STACK_ICON)} />
             </IconButton>
           )}
           {status !== "unreviewed" && (
-            <IconButton title="Undo review" disabled={busy} onClick={() => run("reset")}>
-              <RotateCcw className="size-3.5" />
+            <IconButton title="Undo review" disabled={busy} onClick={() => run("reset")} className={cx(stack && `${STACK_BTN} max-md:text-fg-2`)}>
+              <RotateCcw className={cx("size-3.5", stack && STACK_ICON)} />
             </IconButton>
           )}
         </div>
@@ -186,31 +214,41 @@ function OtherValues({
     const v = fmtValue(a.value, field.kind, field.key) || a.value || "";
     const refs = (a.refs ?? []).map((r) => ({ ...r, document_id: field.document_id ?? "" }));
     const busy = review.isPending && review.variables?.value === a.value;
+    // On phones the value takes the line and its two buttons (36 px drawn, 44 px to tap) sit at its end, or wrap
+    // under it together when the value is long; from 768 px up the wrapper is `display: contents`, as before.
     return (
-      <li key={`${a.value}-${i}`} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-fg">{v}</span>
-        <SourceButton refs={refs} documentId={field.document_id} title={`${label}: ${what}`} value={v} />
-        {canReview && (
-          <Button
-            size="sm"
-            variant="secondary"
-            className="h-6 px-2"
-            loading={busy}
-            disabled={review.isPending}
-            onClick={() => review.mutate({ id: field.output_id, action: "correct", value: a.value ?? "", reason }, { onSuccess: onDone })}
-          >
-            Use this
-          </Button>
-        )}
+      <li key={`${a.value}-${i}`} className="flex flex-wrap items-center gap-x-2 gap-y-1 max-md:gap-y-2">
+        <span className="text-fg max-md:min-w-0 max-md:flex-auto max-md:break-words">{v}</span>
+        <span className="contents max-md:ml-auto max-md:flex max-md:items-center max-md:gap-2">
+          <SourceButton
+            refs={refs}
+            documentId={field.document_id}
+            title={`${label}: ${what}`}
+            value={v}
+            className="max-md:hit-44 max-md:h-9 max-md:px-2.5 max-md:text-[13px]"
+          />
+          {canReview && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-6 px-2 max-md:hit-44 max-md:h-9 max-md:px-3 max-md:text-[13px]"
+              loading={busy}
+              disabled={review.isPending}
+              onClick={() => review.mutate({ id: field.output_id, action: "correct", value: a.value ?? "", reason }, { onSuccess: onDone })}
+            >
+              Use this
+            </Button>
+          )}
+        </span>
       </li>
     );
   };
   return (
-    <div className="mt-1.5 space-y-1.5 rounded-md bg-warn-soft/50 px-2 py-1.5 text-xs ring-1 ring-amber-600/15 ring-inset">
+    <div className="mt-1.5 space-y-1.5 rounded-md bg-warn-soft/50 px-2 py-1.5 text-xs ring-1 ring-amber-600/15 ring-inset max-md:mt-2 max-md:space-y-2.5 max-md:rounded-lg max-md:px-3 max-md:py-2.5 max-md:text-[13px]">
       {alts.length > 0 && (
         <div>
           <div className="font-medium text-amber-800">Also printed on {where(all)}:</div>
-          <ul className="mt-1 space-y-1">
+          <ul className="mt-1 space-y-1 max-md:mt-2 max-md:space-y-2">
             {alts.map((a, i) => pick(a, i, "the other printed value", `Chose the value printed on ${where(pagesOf(a))}`))}
           </ul>
         </div>
@@ -218,7 +256,7 @@ function OtherValues({
       {labelled && (
         <div>
           <div className="font-medium text-amber-800">Its label on {where(pagesOf(labelled))} prints:</div>
-          <ul className="mt-1 space-y-1">
+          <ul className="mt-1 space-y-1 max-md:mt-2 max-md:space-y-2">
             {[pick(labelled, 0, "the value printed after its label", `Chose the value printed after the field's label on ${where(pagesOf(labelled))}`)]}
           </ul>
         </div>
@@ -242,9 +280,12 @@ export function FieldTable({
 }) {
   const [flash, setFlash] = useFlash();
   if (!fields.length) return <Empty title={empty}>Fields appear here once the local model has read the document.</Empty>;
+  // Below 768 px each row stacks (`.tbl-stack`, index.css): label and status, the value with its reasons, then
+  // confidence, source and the review actions on one line. The `max-md:` classes place the cells there; the same cells
+  // serve both layouts, so nothing remounts when a phone turns (a half-typed correction stays open).
   return (
     <div className="overflow-x-auto">
-      <table className="tbl tbl-hover">
+      <table className="tbl tbl-hover tbl-stack">
         <thead>
           <tr>
             <th className="w-[26%]">Field</th>
@@ -275,17 +316,18 @@ export function FieldTable({
             );
             return (
               <tr key={`${f.output_id}:${f.key}`} className={cx(attention && "bg-warn-soft/40", flash === f.output_id && "anim-flash")}>
-                <td>
+                <td className="max-md:basis-full">
                   <div className="flex items-center gap-2 font-medium text-fg">
                     {attention && <span role="img" aria-label="Needs review" className="size-1.5 shrink-0 rounded-full bg-warn" />}
-                    {label}
+                    <span className="max-md:min-w-0 max-md:flex-1">{label}</span>
+                    <ReviewPill status={f.review_status} needs={f.needs_review} className="shrink-0 md:hidden" />
                   </div>
-                  {f.hint && <div className="text-xs text-slate-500">{f.hint}</div>}
+                  {f.hint && <div className="text-xs text-slate-500 max-md:mt-0.5">{f.hint}</div>}
                   {showDoc && f.document_name && <div className="truncate text-xs text-slate-400">{f.document_name}</div>}
                 </td>
-                <td className="min-w-[220px]">
+                <td className="min-w-[220px] max-md:mt-2 max-md:min-w-0 max-md:basis-full max-md:break-words">
                   {shown ? (
-                    <div className={cx("text-slate-900", f.review_status === "rejected" && "text-slate-400 line-through")}>{shown}</div>
+                    <div className={cx("text-slate-900 max-md:text-[15px]", f.review_status === "rejected" && "text-slate-400 line-through")}>{shown}</div>
                   ) : (
                     <div className="text-sm text-slate-400 italic">Not found</div>
                   )}
@@ -317,7 +359,7 @@ export function FieldTable({
                     />
                   )}
                   {f.calibrated && !f.calibrated.verified && why.length > 0 && f.review_status === "unreviewed" ? (
-                    <ul className="mt-0.5 space-y-0.5 text-xs text-amber-700" aria-label="Why this needs a look">
+                    <ul className="mt-0.5 space-y-0.5 text-xs text-amber-700 max-md:mt-2 max-md:space-y-1" aria-label="Why this needs a look">
                       {why.map((w) => (
                         <li key={w} className="flex items-start gap-1">
                           <TriangleAlert className="mt-px size-3 shrink-0" />
@@ -372,20 +414,29 @@ export function FieldTable({
                     </div>
                   )}
                 </td>
-                <td>
+                <td className="max-md:mt-3.5">
+                  {/* on phones there is no column header to say what the chip is */}
+                  <span className="sr-only md:hidden">Confidence: </span>
                   <Confidence
                     value={f.confidence}
                     status={st}
                     verified={f.calibrated ? f.calibrated.verified : undefined}
                     values={conflict ? alts.length + 1 : undefined}
+                    stack
                   />
                 </td>
-                <td>
-                  <SourceButton refs={f.refs} documentId={f.document_id} title={label} value={shown || null} />
+                <td className="max-md:mt-3.5">
+                  <SourceButton
+                    refs={f.refs}
+                    documentId={f.document_id}
+                    title={label}
+                    value={shown || null}
+                    className="max-md:hit-44 max-md:h-9 max-md:px-2 max-md:text-[13px]"
+                  />
                 </td>
-                <td className="text-right whitespace-nowrap">
+                <td className="text-right whitespace-nowrap max-md:mt-3.5 max-md:ml-auto">
                   <div className="flex items-center justify-end gap-2">
-                    <ReviewPill status={f.review_status} needs={f.needs_review} />
+                    <ReviewPill status={f.review_status} needs={f.needs_review} className="max-md:hidden" />
                     {canReview && (
                       <ReviewActions
                         outputId={f.output_id}
@@ -393,6 +444,7 @@ export function FieldTable({
                         status={f.review_status}
                         label={label}
                         value={f.value}
+                        stack
                         onDone={() => setFlash(f.output_id)}
                       />
                     )}

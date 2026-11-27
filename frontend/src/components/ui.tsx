@@ -766,11 +766,15 @@ export function Confidence({
   status,
   verified,
   values,
+  stack,
 }: {
   value: number | null | undefined;
   status?: string;
   verified?: boolean;
   values?: number;
+  /** In a stacked FieldTable row: below 768 px the small bar is left out (the colour and the % say the same), so a
+   * 360 px row keeps the chip, Source and three 44 px review buttons on one line. */
+  stack?: boolean;
 }) {
   if (values && values > 1)
     return (
@@ -805,7 +809,7 @@ export function Confidence({
       title={title}
       className={cx("inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-semibold ring-1 ring-inset tabular", chip)}
     >
-      <span className="h-1 w-6 overflow-hidden rounded-full bg-surface/80">
+      <span className={cx("h-1 w-6 overflow-hidden rounded-full bg-surface/80", stack && "max-md:hidden")}>
         <span className={cx("block h-full rounded-full", bar)} style={{ width: `${pct}%` }} />
       </span>
       {shown}%

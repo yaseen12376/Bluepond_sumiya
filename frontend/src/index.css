@@ -458,6 +458,47 @@ body {
     @apply bg-surface-2;
     box-shadow: inset 2px 0 0 var(--ac);
   }
+  /* A table whose rows stack on phones (FieldTable). Below 48rem each row is a flex line that wraps: its cells say where
+   * they go with max-md: classes (label and value take a whole line; confidence, source and actions share the last).
+   * The cells stay the same at every width, so nothing remounts when a phone turns. From 48rem up it is the plain .tbl.
+   * The selectors out-rank .tbl td:first-child and the .need-block paddings above, which come earlier in this layer. */
+  @media (width < 48rem) {
+    .tbl-stack,
+    .tbl-stack > tbody {
+      display: block;
+    }
+    .tbl-stack > thead {
+      display: none;
+    }
+    .tbl-stack > tbody > tr {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      /* 6 px: at 360 px a "2 values" chip, a two-page Source and three 44 px buttons still share one line */
+      column-gap: 0.375rem;
+      padding: 0.875rem 1.25rem 1rem;
+      border-top: 1px solid var(--bd);
+    }
+    .tbl.tbl-stack td,
+    .need-block .tbl.tbl-stack td {
+      display: block;
+      min-width: 0;
+      padding: 0;
+      border: 0;
+    }
+    /* a touch screen keeps :hover after a tap, and a stacked row must not look selected (a Needs you tint, a utility,
+     * still wins over this) */
+    .tbl-hover.tbl-stack > tbody > tr:hover {
+      background-color: transparent;
+      box-shadow: none;
+    }
+  }
+  /* inside Needs you the rows line up with its header (px-6 from 40rem) */
+  @media (40rem <= width < 48rem) {
+    .need-block .tbl-stack > tbody > tr {
+      padding-inline: 1.5rem;
+    }
+  }
   .link {
     @apply font-medium text-accent underline-offset-2 hover:underline;
   }
@@ -473,6 +514,22 @@ body {
   }
   .mono-id {
     @apply font-mono text-[0.92em] tracking-[-0.01em];
+  }
+}
+
+/* At least 44 × 44 px to tap (WCAG 2.5.5) around a control drawn smaller, without changing how it looks: an invisible
+ * ::after, centred on the control. Keep 8 px between two such controls, so their tap areas never overlap.
+ * Used with max-md: on the stacked field rows (Source, Use this). */
+@utility hit-44 {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
   }
 }
 

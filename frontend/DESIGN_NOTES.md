@@ -147,6 +147,8 @@ CSS and React's `<ViewTransition>`; no animation library.
 - **Tables:**
   - Tables sit in `overflow-x-auto` wrappers.
   - `.tbl` cells are `align-top`; tables of one-line rows add `[&_td]:align-middle`.
+  - **Stacked rows on phones** (`.tbl-stack`, the field review table `FieldTable`): below 768 px each row is a wrapping flex line. The label and its status take the first line, the value with its reasons the next, then confidence, Source and the review actions share the last. The cells place themselves with `max-md:` classes. The same cells serve both layouts, so nothing remounts when a phone turns: a half-typed correction stays open.
+- **Touch targets:** on phones every control in a stacked row can be tapped across at least 44 × 44 px (WCAG 2.5.5). The review actions are one group of 44 px buttons; Source and Use this are drawn 36 px tall and get the rest from `hit-44` (`index.css`), an invisible centred `::after`. Keep 8 px between two `hit-44` controls so their tap areas never overlap.
 - **Popovers:** a card that holds a menu must not clip it (no `overflow-hidden`). It raises itself while the menu is open (`has-[[aria-expanded=true]]:z-10`).
 - **Errors:** an `ErrorBoundary` around each outlet keeps the shell alive when one screen throws. It offers Reload, and it resets when the section changes.
 
