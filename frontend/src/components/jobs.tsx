@@ -1,13 +1,13 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CirclePause, Cpu, Gauge, Timer } from "lucide-react";
+import { ChevronDown, CirclePause, Cpu, Gauge, Timer } from "lucide-react";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import { useDocs } from "../hooks";
 import type { EtaT, JobT } from "../types";
 import { elapsed, dateTime } from "../format";
 import { RunAnyway, runsAnywayAt, useHealth } from "./GpuPanel";
-import { Empty, Pill, Spinner } from "./ui";
+import { cx, Empty, Pill, Spinner } from "./ui";
 
 export const JOB_LABEL: Record<string, string> = {
   ingest: "Reading pages",
@@ -70,39 +70,17 @@ function waitingFor(queued: JobT[], lanes: Record<string, number | null> | undef
   return "Starting the next step";
 }
 
-/** The job runner is off on this server (RUN_JOBS=off): the claim's steps stay queued until it is turned on, so the
- *  banner says so instead of showing work in progress. */
-function PausedBanner({ steps, work, admin }: { steps: number; work: string | null; admin: boolean }) {
-  return (
-    <div
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-950 ring-1 ring-amber-200"
-      role="status"
-    >
-      <CirclePause className="size-4 shrink-0 text-amber-600" aria-hidden />
-      <span className="font-semibold">AI processing is paused</span>
-      <span className="min-w-0 text-amber-900">This server's job runner is off, so these steps don't start</span>
-      <span className="ml-auto text-xs text-amber-800 tabular">
-        {steps} step{steps === 1 ? "" : "s"} queued{work && ` · ${work}`}
-      </span>
-      <span className="w-full text-xs text-amber-800">
-        {admin ? (
-          <>
-            To run them, set <code className="font-mono text-[11px]">RUN_JOBS=on</code> in{" "}
-            <code className="font-mono text-[11px]">backend/.env</code> and restart the server. Queued steps then run in order.
-          </>
-        ) : (
-          "An administrator can turn processing on; queued steps then run in order."
-        )}
-      </span>
-    </div>
-  );
-}
-
+/**
+ * The claim's live AI work as one slim line: what runs now, the time left and the steps left. "Details" opens the rest
+ * in place: the model and its progress, how the time left was measured, and what to do when processing is paused or
+ * the GPU is short of memory. Nothing shows while no step is queued.
+ */
 export function JobsBanner({ claimId }: { claimId: string }) {
   const jobs = useJobs(claimId);
   const docs = useDocs(claimId);
   const health = useHealth();
   const { can } = useAuth();
+  const [open, setOpen] = useState(false);
   const active = (jobs.data ?? []).filter(isActive);
   const running = active.find((j) => j.status === "running");
   // a step that runs wins over the flag: the runner may have just started (health polls every 15 s)
@@ -115,58 +93,91 @@ export function JobsBanner({ claimId }: { claimId: string }) {
   });
   const left = etaText(eta.data, paused);
   if (!active.length) return null;
-  if (paused) return <PausedBanner steps={active.length} work={left} admin={can("admin.manage")} />;
   const name = (id: string | null) => (id ? docs.data?.find((d) => d.id === id)?.filename ?? "" : "");
   const gpu = health.data?.gpu;
   const guard = health.data?.guard;
-  const waiting = guard?.state === "waiting";
+  const waiting = !paused && guard?.state === "waiting";
   const at = runsAnywayAt(guard);
   const progress = running ? progressOf(running) : null;
+  const warn = paused || waiting;
+  const rates = eta.data ? Object.entries(eta.data.rates) : [];
+  const head = paused ? "AI processing is paused" : waiting ? "Waiting for GPU memory" : "Local AI is working";
+  const what = paused
+    ? "This server's job runner is off"
+    : running
+      ? `${JOB_LABEL[running.kind] ?? running.kind}${running.document_id ? `: ${name(running.document_id)}` : ""}`
+      : waitingFor(active, health.data?.jobs?.lanes);
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl bg-brand-50 px-4 py-2.5 text-sm text-brand-900 ring-1 ring-brand-100">
-      <Spinner />
-      <span className="font-semibold">Local AI is working</span>
-      {running ? (
-        <span className="min-w-0">
-          {JOB_LABEL[running.kind] ?? running.kind}
-          {running.document_id ? `: ${name(running.document_id)}` : ""}
-          {running.model ? ` (${running.model})` : ""} · {elapsed(running.started_at)}
-          {progress && <span className="text-brand-700"> · {progress}</span>}
-        </span>
-      ) : (
-        <span>{waitingFor(active, health.data?.jobs?.lanes)}</span>
-      )}
-      <span className="ml-auto text-xs text-brand-700">
-        {left && (
-          <span
-            key={left}
-            className="anim-fade mr-1 inline-flex items-center gap-1 font-semibold text-brand-800"
-            title={eta.data ? `Measured on finished steps: ${Object.entries(eta.data.rates).map(([k, v]) => `${JOB_LABEL[k] ?? k} ${v} s`).join(", ")} (per page for reading, extraction and photos)` : undefined}
-          >
-            <Timer className="size-3.5" aria-hidden />
-            {left} ·
-          </span>
+    <div
+      role="status"
+      className={cx("anim-fade rounded-xl text-[13px] ring-1 ring-inset", warn ? "bg-warn-soft ring-warn/20" : "bg-accent-soft ring-accent/15")}
+    >
+      <div className="flex min-h-10 flex-wrap items-center gap-x-2.5 gap-y-1 px-3.5 py-1.5">
+        {paused ? (
+          <CirclePause className="size-4 shrink-0 text-warn" aria-hidden />
+        ) : waiting ? (
+          <Timer className="size-4 shrink-0 text-warn" aria-hidden />
+        ) : (
+          <Spinner className="size-3.5 shrink-0" />
         )}
-        {active.length} step{active.length === 1 ? "" : "s"} left · screens update as each finishes
-      </span>
-      {waiting ? (
-        <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-1.5 text-xs text-amber-900" role="status">
-          <Timer className="size-3.5 shrink-0" aria-hidden />
-          <span className="min-w-0 flex-1">
-            The model needs more GPU memory than is free, so jobs wait rather than run partly on the CPU. Close an app that
-            uses the GPU (the Local AI chip at the top lists them), or run now, slower.{at && ` They run anyway at ${at}.`}
-          </span>
-          <RunAnyway />
+        <span className="shrink-0 font-medium text-fg">{head}</span>
+        <span className="min-w-0 flex-1 basis-40 truncate text-fg-2">{what}</span>
+        <span key={left ?? ""} className="anim-fade shrink-0 text-[12.5px] text-fg-3 tabular">
+          {left ? `${left} · ` : ""}
+          {active.length} step{active.length === 1 ? "" : "s"} {paused ? "queued" : "left"}
         </span>
-      ) : (
-        gpu?.degraded &&
-        gpu.hint && (
-          <span className="flex w-full items-start gap-1.5 text-xs text-amber-800" role="status">
-            <Gauge className="mt-px size-3.5 shrink-0" aria-hidden />
-            {gpu.hint}
-          </span>
-        )
-      )}
+        {waiting && <RunAnyway />}
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[12.5px] font-medium text-fg-2 hover:bg-surface/70 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+        >
+          Details
+          <ChevronDown className={cx("size-3.5 transition-transform duration-200", open && "rotate-180")} aria-hidden />
+        </button>
+      </div>
+      <div className="disclosure" data-open={open} inert={!open}>
+        <div className="disclosure-inner">
+          <div className="space-y-1.5 border-t border-line px-3.5 py-2.5 text-[12.5px] leading-relaxed text-fg-2">
+            {running && (
+              <p>
+                {JOB_LABEL[running.kind] ?? running.kind} has run for {elapsed(running.started_at)}
+                {running.model ? ` on ${running.model}` : ""}
+                {progress ? `: ${progress}` : ""}.
+              </p>
+            )}
+            {rates.length > 0 && (
+              <p>
+                Time left is measured on finished steps:{" "}
+                {rates.map(([k, v]) => `${JOB_LABEL[k] ?? k} ${v} s`).join(", ")} (per page for reading, extraction and photos).
+              </p>
+            )}
+            {paused &&
+              (can("admin.manage") ? (
+                <p>
+                  To run them, set <code className="font-mono text-[11.5px]">RUN_JOBS=on</code> in{" "}
+                  <code className="font-mono text-[11.5px]">backend/.env</code> and restart the server. Queued steps then run in order.
+                </p>
+              ) : (
+                <p>An administrator can turn processing on; queued steps then run in order.</p>
+              ))}
+            {waiting && (
+              <p>
+                The model needs more GPU memory than is free, so jobs wait rather than run partly on the CPU. Close an app that
+                uses the GPU (the AI status chip at the top lists them), or run now, slower.{at && ` They run anyway at ${at}.`}
+              </p>
+            )}
+            {!waiting && gpu?.degraded && gpu.hint && (
+              <p className="flex items-start gap-1.5 text-warn">
+                <Gauge className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                {gpu.hint}
+              </p>
+            )}
+            <p className="text-fg-3">Screens update as each step finishes.</p>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -205,20 +216,20 @@ export function JobsList({ claimId, limit = 12 }: { claimId: string; limit?: num
         <tbody>
           {list.map(({ job: j, runs }) => (
             <tr key={j.id}>
-              <td className="font-medium text-slate-800">
+              <td className="font-medium text-fg">
                 {JOB_LABEL[j.kind] ?? j.kind}
-                {runs > 1 && <span className="ml-1.5 text-xs font-normal text-slate-400 tabular">{runs} runs</span>}
+                {runs > 1 && <span className="ml-1.5 text-xs font-normal text-fg-3 tabular">{runs} runs</span>}
               </td>
-              <td className="max-w-[220px] truncate text-slate-600" title={name(j.document_id)}>
+              <td className="max-w-[220px] truncate text-fg-2" title={name(j.document_id)}>
                 {name(j.document_id)}
               </td>
-              <td className="text-xs text-slate-500">{j.model ?? "—"}</td>
+              <td className="text-xs text-fg-3">{j.model ?? "—"}</td>
               <td>
                 <Pill status={j.status === "done" ? "completed" : j.status} />
-                {j.attempts > 1 && <span className="ml-1 text-xs text-slate-400">try {j.attempts}</span>}
-                {j.message && j.status !== "done" && <div className="mt-0.5 max-w-[260px] text-xs text-slate-500">{j.message}</div>}
+                {j.attempts > 1 && <span className="ml-1 text-xs text-fg-3">try {j.attempts}</span>}
+                {j.message && j.status !== "done" && <div className="mt-0.5 max-w-[260px] text-xs text-fg-3">{j.message}</div>}
               </td>
-              <td className="text-right text-xs whitespace-nowrap text-slate-500 tabular">
+              <td className="text-right text-xs whitespace-nowrap text-fg-3 tabular">
                 {j.started_at ? elapsed(j.started_at, j.finished_at) : dateTime(j.created_at)}
               </td>
             </tr>

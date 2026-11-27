@@ -287,7 +287,7 @@ def test_settlement_approval_payment_and_closure(client):  # noqa: F811
     assert {x[2] for x in rows[1:]} == {cid} and {"claim.closed", "claim.reopened"} <= {x[5] for x in rows[1:]}
     assert report.cell("=HYPERLINK(1)") == "'=HYPERLINK(1)" and report.cell("122960.00") == "122960.00"
     with SessionLocal() as db:
-        ev = db.scalars(select(AuditEvent).where(AuditEvent.action == "audit.exported")).first()
+        ev = db.scalars(select(AuditEvent).where(AuditEvent.action == "audit.exported").order_by(AuditEvent.id.desc())).first()
         assert ev.actor_name == "Olivia Grant" and ev.after["rows"] == len(rows) - 1
 
 

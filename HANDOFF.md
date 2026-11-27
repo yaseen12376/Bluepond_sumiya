@@ -1,6 +1,9 @@
 # Handoff: Property Claim Review & Settlement (local-vision MVP)
 
 First written Fri 6 Nov 2026. **Updated Sat 7 Nov 2026, 09:40, after Build #4 (log 16).**
+
+> **Newest state: log entry 32 (Fri 27 Nov), at the end of section 11.** Sections 1–10 were last rewritten on 7 Nov. Where a later log entry disagrees with them, the log entry wins.
+
 Release is **Tue 10 Nov 2026**. Everything in the release scope is built: Builds #1–#3 plus settlement, approvals, payment, closure and the claim pack. Build #4 adds the Reports page, an audit-trail CSV export and bulk accept on Coverage.
 - Commits on branch `build-1-workbench`: `a5e60ad V1`, `feb0f5a new design` (with the demo-walk fixes, log 14), and `c0e903e` (this file and the graph, log 15).
 - **Uncommitted:** everything in log 16 (Build #4, the label fixes, this file and the graph).
@@ -50,6 +53,11 @@ Release is **Tue 10 Nov 2026**. Everything in the release scope is built: Builds
 - "Focus more on the build, not reporting."
 - A professional, animated, high-quality design that matches the 9-screen reference board, and a premium logo. The user chose the "Pond monogram" (`components/Logo.tsx`).
 - Show quick inline previews, and ask before any big new visual direction (user memory). Keep motion purposeful and respect reduced motion.
+- **26 Nov, after the client presentation** (entry 32):
+  - Users were shown too much. Every screen shows what matters and its proof, and tucks the rest away cleanly.
+  - The look is **A · Refined depth** with a **Midnight** dark switch, and it must not look AI-made or generic. The reference board now says what each screen is for, not how it looks (`frontend/DESIGN_NOTES.md`).
+  - Photos: **accuracy over speed**. photo-v5 (config v5-a) is on since 27 Nov (`docs/photo_v5.md`).
+  - A **testing super admin** that can do everything, deleting claims included.
 
 **Process rules:**
 - **Commit or push only when the user asks.** Work is on branch `build-1-workbench`, last commit `feb0f5a new design`.
@@ -69,6 +77,7 @@ Release is **Tue 10 Nov 2026**. Everything in the release scope is built: Builds
   - The demo password lives only in `backend/.env` as `DEMO_PASSWORD`. Never read, print, hardcode or prefill it.
   - The quick-tunnel URL is public, so login is always required.
   - The test-suite password in `backend/tests/conftest.py` may be typed only into sandbox logins on 127.0.0.1.
+  - The testing super admin's password is `SUPERADMIN_PASSWORD` in `backend/.env`; the user chose a simple one. Never print it. `SUPERADMIN=off` plus a restart turns the account off: do that before anyone shares a tunnel link.
 - **Denied actions: do not work around them.**
   - Reading `DEMO_PASSWORD`.
   - Stopping old uvicorn processes: PIDs 28936 and 23728 on :8000 (6 Nov), and 30260 on :8002 (7 Nov). All of them were gone by 7 Nov morning.
@@ -264,7 +273,7 @@ Pages are in `frontend/src/pages/`; claim pages are in `pages/claim/`. Every pag
 - `format.ts`: `ACTION_VERB` maps audit actions to verb phrases ("signed off …"). The claim timeline (Overview) and Reports share it.
 - `components/StageControls.tsx`: **Complete & proceed**, plus **Override and sign off** (needs a reason) and reopen.
 - `components/Logo.tsx`: the Pond monogram, animated draw and water level.
-- **Design:** Geist (UI and display), Geist Mono (ids), Instrument Serif (a few accents), all bundled locally. Midnight navy and one Pond-blue accent. Carbon motion tokens. Details are in `frontend/DESIGN_NOTES.md`.
+- **Design:** v2 since 26 Nov (entry 32): look A, a calm light theme plus Midnight, Geist and Geist Mono bundled locally, one blue accent, Carbon motion tokens. The rules, tokens and motion are in `frontend/DESIGN_NOTES.md`.
 
 ## 6. Verification status
 
@@ -1545,6 +1554,154 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
   - The restart also brings entry 30's change onto :8000.
   - CLM-90008's 11 steps stay held.
   - While the queue runs, the main checkout's GPU guard closes listed launchers and overlays (Steam, Discord, …) if a job needs their memory (entry 21).
+- **CLM-90009 is larger than its 16 files:** reading them unpacked about 180 parts (split PDFs, email and Word attachments, photos). An hour in, 127 photo steps and 15 extractions were queued, so its step count and time estimate grow as files are read.
+- **The user then asked whether the free GPU memory (about 1.3 GB during qwen3.5 steps) could speed things up.** It was answered from earlier measurements; nothing was changed.
+  - `ollama ps`: `qwen3.5:4b` is 3,727 MB in all, 2,791 MB of it on the card, at 32 of 34 layers.
+  - 34 layers fits for text, and text output runs about 21% faster. But Ollama then moves the vision encoder onto the card as well, so image calls stay at 32 layers and every switch between the two reloads the model: 6.7% slower overall (entry 28). 33 layers was 21% slower (B1b, entry 17).
+  - The photo model (`qwen3-vl:4b-instruct`, 37 layers, about 3.9 GB) fills the card during photo steps.
+  - Two model calls at once (`OLLAMA_NUM_PARALLEL=2`, so a second slot uses the free memory) had not been measured anywhere. It was offered as a probe after CLM-90009 finishes, and the user said "Yes, try it after".
+- **Two model calls at once, measured on 26 Nov after CLM-90009 finished. Not adopted; the app is unchanged.**
+  - CLM-90009 finished by 03:12, all steps done: 146 ingest, 18 classify, 23 extract, 127 photo, 147 crosscheck.
+  - **Method:**
+    - The app's own classify, extract and photo code ran on the 12 synthetic PDFs (CLM-78452) and 4 demo photos, recording all 28 `/api/chat` bodies: 24 `qwen3.5:4b`, 4 `qwen3-vl:4b-instruct`.
+    - The bodies were then replayed one at a time and two at a time, under the GPU lock ("probe: two calls at once"), against a temporary `ollama serve` with `OLLAMA_NUM_PARALLEL=2`. Its other settings matched the tray app's exactly.
+    - Each run started from an unloaded model and warmed up on a short unrelated prompt with the same load options. llama-server keeps recent prompts in RAM (up to 1 GB) and restores a whole prompt it has already seen. The first photo replay skipped reading the images (0.05 s instead of about 6 s) and was discarded.
+    - The scripts and results are in that session's scratchpad (`probe/`), not in the repo.
+  - **Results:**
+
+    | Run | Classify + extract (24 calls) | Photos (4) | Answers same as one at a time | GPU memory, peak |
+    |---|---|---|---|---|
+    | Today: 1 slot, one at a time | 242.1 s | 52.1 s (54.1 s on a repeat) | 24/24 and 4/4; repeats identical | 2,769 / 3,949 MiB |
+    | 2 slots, one at a time | 239.1 s | 63.3 s (21% slower) | 22/24, 2/4 | 2,981 / 3,953 MiB |
+    | 2 slots, two at a time | **183.8 s (24% faster)** | **41.7 s (20% faster)** | 17/24, 0/4 | 2,983 / 3,953 MiB |
+
+    - Run-to-run noise: under 1% for classify + extract, 4% for photos.
+  - **Memory:**
+    - A second `qwen3.5:4b` slot costs about 212 MiB and keeps 32 of 34 layers: KV cache 136 → 272 MiB, recurrent state 50 → 100 MiB, compute buffer 97 → 129 MiB.
+    - For the photo model the KV cache doubles, 306 → 612 MiB. All 37 layers still load, but the card is at its limit (3,953 of 4,096 MiB) and reading images slows: prompt time for the 4 photos went from 23.1 to 33.9 s.
+  - **Answers:**
+    - The values checked were identical in every run: the policy's deductible 25,000.00, mold sublimit 25,000.00 and "Replacement Cost", and the adjuster's organization.
+    - What moved: cited source lines, free-text wording (`reason`, `summary`, `observations`), and answer length.
+    - One citation got worse: with 2 slots, the deductible cited p1:L15 ("Total insured limit") instead of p1:L13 (the deductible row). The mold sublimit's citation got slightly better (p3:L15, the "$25,000" sentence).
+    - Today the same request gives the identical answer on every run. With two slots that stops: an answer depends on which other call runs beside it.
+  - **Why not adopted:**
+    - Photos are most of a real claim's GPU time (CLM-90009: 127 photo steps). With two slots they sit at the card's limit, and a photo that runs alone gets 21% slower.
+    - Using it would also need app changes: two GPU calls at once in the provider (`GPU_LOCK`) and in the job runner's gpu lane, and the GPU guard's memory plan for the photo model, whose `need_mb` of 4,050 would grow by about 306 MiB, past the card.
+  - **Ollama restored afterwards:**
+    - The tray app was relaunched, and its server settings are identical to before (`OLLAMA_NUM_PARALLEL:0`).
+    - `:8000/api/health` reports Ollama ok, and the GPU lock is released.
+  - **Gotcha:** `scripts/gpu_lock.py hold --help` doesn't print help. It ignores `--help` and holds the lock for 30 min as "manual hold". Stop it, then run `status` and `clear`.
 - **Waiting on the user:**
   - Committing this change.
   - Pushing `main`.
+
+**32. 26–27 Nov: "show what matters, with proof": the UI rebuilt (look A plus Midnight), a testing super admin, and photo-v5** (on `main`, not committed: 68 files changed and 13 new, about +8,100 / −5,100 lines. Plan: `C:\Users\asus\.claude\plans\now-what-i-want-iterative-dream-of-95e4f91b-d6fa-481a-855f-83b416ce113f.md`. The photo work ran in its own session, "Photo-v5: stop reporting damage on clean photos"; its full record is `docs/photo_v5.md`.)
+
+- **What the user asked (26 Nov):** at the client presentation they were called out because users were "dumped with too much info". Show only what matters and its proof, and tuck the rest away cleanly. Also:
+  - a super admin that "can do everything for now to test and delete claims", with a simple password;
+  - photo analysis that stops finding damage on photos with none, with research into a more accurate or faster model;
+  - a complete UI revamp: modern, clean, professional, with good animations, and previews of everything.
+- **The user's decisions:**
+  - Look **A · Refined depth** with a **Midnight** dark switch: "just dont make AI looking. and genric".
+  - The super admin signs in anywhere, the tunnel included, and skips the settlement controls, each skip logged ("just for testing").
+  - Photos: accuracy over speed. Approved downloads: about 40 Wikimedia test photos and MiniCPM-V 4.6. AirLLM was ruled out: it runs text models only, at seconds per token.
+  - On the photo results: "Switch and re-run" (v5-a on :8000, then CLM-90009).
+
+**Super admin and permanent delete**
+- **The account:**
+  - User `superadmin`, role `super_admin`, holds every permission and is the only holder of `claim.purge`.
+  - `SUPERADMIN=on|off` and `SUPERADMIN_PASSWORD` are in `backend/.env`. They were appended without the file being displayed.
+  - At startup, `ensure_super_admin()` creates or re-hashes the account (authority $999,999,999.99), or sets it inactive when the switch is off.
+  - The tests set their own value in `conftest.py`.
+- **Settlement:** it skips segregation of duties and approval routing. Each approval records the override in the approval and its audit event, and the timeline reads "Super admin override (testing): segregation of duties, routing not applied".
+- **Permanent delete:** `POST /api/claims/{id}/purge {confirm, reason}` erases the claim's rows and files. The audit trail stays and gains a `claim.deleted` event, and a deleted claim number is never reused.
+  - UI: the claim's ⋯ menu, **Delete permanently** (you type the claim number), and **Admin › Danger zone**.
+- **Tests:** `tests/test_superadmin.py`:
+  - signs in with every permission;
+  - settles a claim alone, with each skipped control recorded;
+  - purge deletes the rows and files, keeps the trail, and never reuses the number;
+  - `SUPERADMIN=off` turns the account off.
+- **Open risk:** `SUPERADMIN=on` right now. No tunnel was running on 27 Nov at 07:40. With one up, anyone with the link and the simple password can delete claims, so set `SUPERADMIN=off` and restart :8000 before sharing a link.
+
+**Photo-v5** (its own session; the steps, numbers and gaps are in `docs/photo_v5.md`)
+- **The pipeline, behind `PHOTO_PIPELINE=v3|v5`:**
+  1. Free checks: a page heading is never a caption, identical photos reuse one result, and the photo's own printed text goes in as context.
+  2. A quick look: is damage visible?
+  3. A full read, only when the photo might show damage.
+  4. A close-up check of each box.
+  5. A second look when the steps disagree.
+  6. The code, not the model, files the photo as Damage, Needs a look or Context.
+- Boxes the close-up check drops are kept for audit and never shown. Shown confidence comes from the steps agreeing, not from the model's own percentage.
+- **Results on the 49-photo test set (round 2):**
+
+  | Config | False damage | Missed damage | Needs a look | Wrong types | s/photo | IoU | Swapped captions flagged |
+  |---|---|---|---|---|---|---|---|
+  | v3 (before) | 30/30 | 0/19 | 8/49 | 10/39 | 14.6 | 0.93 | 2/2 |
+  | **v5-a (chosen)** | **0/30** | **0/19** | **2/49** | **0/28** | **13.4** | **0.93** | **2/2** |
+
+- `PHOTO_PIPELINE=v5` is set in `backend/.env`, and :8000 has run with it since 06:25 on 27 Nov.
+- **CLM-90009 re-run, 27 Nov 06:26–07:03:** backed up first to `data/backups/app-2026-11-27-before-photo-v5.db`. Counts only:
+
+  | | photo-v3 (before) | photo-v5, first re-run | **After the heading fix** |
+  |---|---|---|---|
+  | Damage | 46 | 18 | **16** |
+  | Needs a look | 81 | 25 | **27** |
+  | No damage | 0 | 84 | **84** |
+  | Damage boxes shown | 296 | 48 | **45** |
+
+  The last column was checked here with `python -m app.eval.triage --claim CLM-90009`, which reads the database without changing it and reports counts only.
+
+- **Tests:** under pytest the suite pins photo-v3 (a guarded block in `conftest.py`), so `backend/.env`'s v5 never reaches the v3 fakes. `tests/test_photo_v5.py` covers the v5 job.
+- **Page headings fixed on 27 Nov, from 07:50** (photo session):
+  - `services/photos.py` now checks a caption's own lines by their position on the page, as filing does. That covers what the model reads and the caption the API shows.
+  - 25 photos were re-read: the 22 expected, plus 3 whose nearby text or caption mixed in heading words. A backup was taken first: `data/backups/app-2026-11-27-before-heading-rerun.db`.
+  - 152 older results are kept as superseded; none was edited. The claim's 117 open findings didn't change.
+
+**Design system v2 and the screens** (the rules, tokens and motion are in `frontend/DESIGN_NOTES.md`)
+- Semantic tokens with a Midnight theme (`index.css`, `theme.tsx`). The older palettes are remapped in dark. The v1 decoration is gone: navy sidebar, grain, spotlight cards, serif accents. On 27 Nov the last no-op rules for those were deleted.
+- **Every screen:** the answer first, **Needs you** (open items only), one proof chip per statement, at most 4 figures, and the rest folded.
+- **New files:**
+  - `components/StageScreen.tsx`, the shape of every stage page.
+  - `components/insights.tsx`: the Bottom line and the insight cards.
+  - `pages/Admin.tsx`: Users, System, Danger zone.
+  - `components/DeleteClaim.tsx` and `theme.tsx`.
+  - Backend `api/brief.py`: `GET /api/claims/{id}/brief`, money as strings, with `tests/test_brief.py`.
+- Every screen in plan Part 4 was rebuilt: shell, sign-in, home, claims, the claim header, Brief, the six stage pages, Photos, Documents, the proof panel, Reports and Admin.
+
+**27 Nov: the final checks (this session, after a context reset)**
+- **Phone width (390 px):**
+  - The claim header and the document toolbar.
+  - Documents in 2 columns, with a ⋯ menu per card and file names that break after `_ . -`.
+  - Menus kept inside the viewport.
+  - Secondary columns folded into the first cell on Admin's tables and the Documents list.
+- **Admin › System:** the rule set became a figure, and raw connection errors moved into tooltips.
+- **Accessibility:**
+  - A DOM sweep of the settlement page, with the sidebar open and as a rail, found no unnamed controls.
+  - Three suspicions were false: `find` shows a placeholder, value or tooltip where the name should be.
+  - One real fix: the logo link was named "Home" while it shows "BluePond.ai". It is now "BluePond.ai home".
+- **The README demo, walked alone as the super admin** on a throwaway copy of the real database (`data/walk/`, :8003, its AI pointed at a dead port):
+  - It calculated, submitted and approved, requested, sent (PAY-SBX-0001) and confirmed the payment, generated the report and closed the claim: **$122,960.00**.
+  - Each stage needed **Override and sign off** there. The copy's "Bottom line" step waited for an AI that wasn't running, and sign-off reads a waiting step as "Documents are still processing". With Ollama up, as on :8000, that step finishes by itself.
+  - The copy and its server were removed afterwards.
+- **Docs:** the README's demo script follows the new screens and covers the super admin, and `frontend/DESIGN_NOTES.md` was rewritten for v2.
+- **`.playwright-mcp/`:** its 17 screenshots and logs from 26 Nov (untracked) moved to `backend/data/sandbox/previews/2026-11-26_stage_pages_playwright/`. The Playwright MCP writes there by default, and `.gitignore` has no line for it yet.
+- **Graph:** `.claude/graphify_code_update.py`, run again after the heading fix: 4,138 nodes, 278 of them from the PRD, in 222 communities.
+- **Checked:**
+  - Full suite: 296 passed, 6 skipped (run again here after the heading fix).
+  - ruff (F, E9), `npx tsc --noEmit` and the build are clean.
+  - Screenshots at 1440 (light and dark) and at 390 are in `backend/data/sandbox/previews/<date>_*/`.
+- **:8002** ("sandbox", PID 4420) serves the new UI from `data/sandbox/static`, built 27 Nov at 07:32. It was launched with `OLLAMA_URL=http://127.0.0.1:9`, so it never reaches the models.
+- **Sandboxes reach the models again** (`scripts/sandbox.py`; the photo session spotted the cause):
+  - Since 14 Nov (`84d8d37`), `tests/conftest.py` has set `OLLAMA_URL` to a dead port, the GPU lock off and embeddings off, all meant for tests. `sandbox.py` runs conftest for the test passwords, so every sandbox inherited them. Its AI calls failed, and conftest's assignment even overrode an `OLLAMA_URL` given at launch. Any AI step left waiting then blocks sign-off ("Documents are still processing"), which is what the walk above ran into.
+  - Now `sandbox.py` drops those three test values, as it already did for the GPU guard. The launcher's value wins, else `backend/.env`, like :8000. `GPU_AUTOCLOSE` still stays empty unless the launcher sets it. `conftest.py` is unchanged, so the tests still never reach Ollama.
+  - Checked by running the edited lines in two launch scenarios (scratch harness): with nothing set, the three fall through to `backend/.env`; with a dead `OLLAMA_URL` given, it is kept.
+  - **So a sandbox started without `OLLAMA_URL` now runs its queued AI steps on the GPU**, waiting its turn under the machine-wide GPU lock shared with :8000. For a UI-only copy, launch with `OLLAMA_URL=http://127.0.0.1:9`.
+- **:8000 serves the new UI since 27 Nov, about 07:45**, with the user's OK ("Yes, build it"):
+  - `npm run build` wrote `backend/static`. No restart was needed: :8000 reads the files per request, and its backend already matched (it started at 06:25, after the last backend edit at 02:01).
+  - `/`, `/login` and a claim route serve the new `index-5gQ4k4zP.js`; it, the stylesheet and a lazy page all load. The sign-in page renders with its 8 demo users and the Super admin row.
+  - The previous build (26 Nov, 01:03) is kept in `backend/data/backups/static-2026-11-26-0103/`. To undo, copy it back over `backend/static/`.
+  - A tab still open on the old UI needs a reload, because the old files are gone.
+  - **The photo session then restarted :8000 at about 07:50** for its heading fix (now PID 20812). It runs from that session's preview, so if that preview stops, start :8000 again from `claims-app`. Checked after that restart: it still serves `index-5gQ4k4zP.js`.
+- **Not done:**
+  - Committing and pushing: waiting on the user.
+  - Not every page was swept for accessibility, and dark mode was not shot at 390.

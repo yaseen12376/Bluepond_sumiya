@@ -11,33 +11,29 @@ import {
   FileText,
   GitCompareArrows,
   HandCoins,
-  Landmark,
-  Layers,
   Receipt,
-  ReceiptText,
   Sigma,
-  TriangleExclamationPoint as TriangleAlert,
 } from "lucide-react";
 import { api } from "../../api";
 import type { FinFlagT, FinancialsViewT, InvoiceT, PaymentEvidenceT, ReconRowT } from "../../types";
-import { date, money, todayIso } from "../../format";
+import { date, money, plural, todayIso } from "../../format";
 import { useRefreshClaim } from "../../hooks";
 import { SourceButton } from "../../components/Evidence";
 import { FindingActions, FindingList, isOpenFinding } from "../../components/review";
-import { StageBar, useCanStage } from "../../components/StageControls";
-import { StageTitle } from "../../components/decisions";
+import { isDone, StageBar, useCanStage } from "../../components/StageControls";
+import { NeedRow, scrollToDetails, StageScreen } from "../../components/StageScreen";
 import { Amt, FLAG, FlagChip, ReadMethod } from "../../components/finance";
 import { Donut, vars } from "../../components/motion";
 import {
+  Amount,
   btnClass,
   Button,
-  Card,
   cx,
   Empty,
   ErrorBox,
   errText,
   Field,
-  Kpi,
+  Figure,
   Modal,
   Pill,
   Skeleton,
@@ -50,7 +46,6 @@ import { useClaim } from "./ClaimLayout";
 type Tab = "invoices" | "recon" | "summary" | "leakage" | "payments";
 const TABS: Tab[] = ["invoices", "recon", "summary", "leakage", "payments"];
 const TOTAL = { short: "Total mismatch", label: "Invoice total", tone: "red" as Tone, color: "#ef4444", icon: Sigma };
-const meta = (c: FinFlagT["category"]) => (c === "total" ? TOTAL : FLAG[c]);
 const qty = (v: string | null | undefined) => (v === null || v === undefined ? "—" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 }));
 /** A deduction in accounting brackets, e.g. ($25,000.00). Display only. */
 const less = (v: string | null | undefined) => (v === null || v === undefined ? "—" : /^-?0*(\.0*)?$/.test(v) ? money("0", true) : `(${money(v, true)})`);
@@ -96,15 +91,15 @@ function SummaryRow({
     <li
       className={cx(
         "reveal flex items-center gap-3 px-5 py-3",
-        tone === "net" && "mx-3 my-2 rounded-xl bg-[linear-gradient(90deg,#fef3c7,#fef9e7)] px-4 py-3.5 ring-1 ring-amber-200/80",
+        tone === "net" && "border-t border-line-2 bg-surface-2 py-3.5",
       )}
       style={vars({ "--i": i })}
     >
       <div className="min-w-0 flex-1">
-        <div className={cx("text-[13.5px]", strong ? "font-semibold text-ink" : "text-slate-700")}>{label}</div>
-        {sub && <div className="mt-0.5 text-xs text-pretty text-slate-500">{sub}</div>}
+        <div className={cx("text-[13.5px]", strong ? "font-semibold text-fg" : "text-fg-2")}>{label}</div>
+        {sub && <div className="mt-0.5 text-xs text-pretty text-fg-3">{sub}</div>}
       </div>
-      <span className={cx("num whitespace-nowrap", tone === "net" ? "text-lg font-semibold text-ink" : tone === "less" ? "text-slate-600" : "font-semibold text-ink")}>
+      <span className={cx("num whitespace-nowrap", tone === "net" ? "text-lg font-semibold text-fg" : tone === "less" ? "text-fg-2" : "font-semibold text-fg")}>
         {value}
       </span>
       <span className="w-12 shrink-0 text-right">{refs && refs.length > 0 && <SourceButton refs={refs} documentId={documentId} title={label} value={value} />}</span>
@@ -125,11 +120,9 @@ function Summary({ v, claimId, onTab }: { v: FinancialsViewT; claimId: string; o
   return (
     <div className="grid gap-5 p-5 lg:grid-cols-12 *:min-w-0">
       <section className="lg:col-span-7">
-        <h3 className="flex items-center gap-2 font-semibold text-ink">
-          <Landmark className="size-4 text-slate-400" /> Financial summary
-        </h3>
+        <h3 className="font-semibold text-fg">Financial summary</h3>
         <p className="mt-0.5 text-xs text-slate-500">Live figures from the estimate, policy and verified payments. Open variances are never deducted.</p>
-        <ul className="mt-3 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200/80 [&>li+li:not(:last-child)]:border-t [&>li+li:not(:last-child)]:border-slate-100">
+        <ul className="mt-3 overflow-hidden rounded-xl bg-surface shadow-[0_0_0_1px_var(--bd)] [&>li+li:not(:last-child)]:border-t [&>li+li:not(:last-child)]:border-line">
           <SummaryRow
             i={0}
             label="Total estimate (RCV)"
@@ -169,7 +162,7 @@ function Summary({ v, claimId, onTab }: { v: FinancialsViewT; claimId: string; o
           <SummaryRow i={6} label="Net settlement consideration" sub="Before approval. The settlement screen holds the full derivation." value={money(st.net, true)} tone="net" strong />
         </ul>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-          <span>Method: demo methodology, pending carrier approval · {v.rule_version}</span>
+          <span>How this was found: demo methodology, pending carrier approval · rule set {v.rule_version}. Amounts are exact; nothing is rounded in the browser.</span>
           <Link to={`/claims/${claimId}/settlement`} className="link inline-flex items-center gap-1">
             Open settlement &amp; approval <ArrowRight className="size-3.5" />
           </Link>
@@ -177,11 +170,9 @@ function Summary({ v, claimId, onTab }: { v: FinancialsViewT; claimId: string; o
       </section>
 
       <section className="lg:col-span-5">
-        <h3 className="flex items-center gap-2 font-semibold text-ink">
-          <ReceiptText className="size-4 text-slate-400" /> Potential leakage
-        </h3>
+        <h3 className="font-semibold text-fg">Potential leakage</h3>
         <p className="mt-0.5 text-xs text-slate-500">Invoice amounts above the estimate. Not savings until a reviewer confirms them.</p>
-        <div className="@container mt-3 rounded-xl bg-white p-5 ring-1 ring-slate-200/80">
+        <div className="@container mt-3 rounded-xl bg-surface shadow-[0_0_0_1px_var(--bd)] p-5">
           {segs.length ? (
             <div className="flex flex-col items-center gap-5 @[34rem]:flex-row">
               <Donut segs={segs} size={176} stroke={22} active={active} onActive={setActive}>
@@ -215,7 +206,7 @@ function Summary({ v, claimId, onTab }: { v: FinancialsViewT; claimId: string; o
               <CircleCheck className="size-5 text-emerald-600" /> No open invoice variances.
             </div>
           )}
-          <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-slate-100 pt-4 text-[13px]">
+          <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 border-t border-line pt-4 text-[13px]">
             {(
               [
                 ["Submitted", s.invoiced.submitted, "text-ink"],
@@ -258,7 +249,7 @@ function Invoices({ v, flags, onShow }: { v: FinancialsViewT; flags: FinFlagT[];
   const st = INVOICE_STATUS[inv.status];
   return (
     <div className="grid lg:grid-cols-12 *:min-w-0">
-      <ul className="space-y-2 border-b border-slate-100 p-4 lg:col-span-4 lg:border-r lg:border-b-0">
+      <ul className="space-y-2 border-b border-line p-4 lg:col-span-4 lg:border-r lg:border-b-0">
         {v.invoices.map((x, i) => {
           const on = x.document_id === inv.document_id;
           return (
@@ -269,7 +260,7 @@ function Invoices({ v, flags, onShow }: { v: FinancialsViewT; flags: FinFlagT[];
                 aria-pressed={on}
                 className={cx(
                   "press w-full rounded-xl px-3.5 py-3 text-left ring-1 transition-[box-shadow,background-color]",
-                  on ? "bg-brand-50/60 shadow-[0_0_0_3px_var(--color-brand-100)] ring-brand-300" : "bg-white ring-slate-200/80 hover:bg-slate-50",
+                  on ? "bg-accent-soft/60 ring-accent/35" : "bg-surface ring-line hover:bg-surface-2",
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -316,7 +307,7 @@ function Invoices({ v, flags, onShow }: { v: FinancialsViewT; flags: FinFlagT[];
           </div>
         </div>
 
-        <div className="mx-5 mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl bg-slate-50/80 px-4 py-2.5 text-[13px] ring-1 ring-slate-200/70">
+        <div className="mx-5 mt-3 flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl bg-surface-2 px-4 py-2.5 text-[13px] shadow-[0_0_0_1px_var(--bd)]">
           {inv.total_ok === true ? (
             <CircleCheck className="size-4 text-emerald-600" />
           ) : inv.total_ok === false ? (
@@ -424,7 +415,7 @@ function Recon({ rows, estimateLabel }: { rows: ReconRowT[]; estimateLabel: stri
     );
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-5 py-3">
         <p className="text-xs text-slate-500">
           Each invoice line is matched to a line of estimate {estimateLabel ?? "—"} by description, then quantity and unit price are compared.
         </p>
@@ -519,47 +510,42 @@ function Recon({ rows, estimateLabel }: { rows: ReconRowT[]; estimateLabel: stri
 
 const flagKey = (f: FinFlagT) => `fin-${f.category}-${f.document_id}-${f.row ?? "doc"}`;
 
-function FinFlagCard({ f, claimId, canAct, lit, i }: { f: FinFlagT; claimId: string; canAct: boolean; lit: boolean; i: number }) {
-  const m = meta(f.category);
-  const Icon = m.icon;
+function FinFlagCard({ f, claimId, canAct, lit, i, anchor = true }: { f: FinFlagT; claimId: string; canAct: boolean; lit: boolean; i: number; anchor?: boolean }) {
   const fd = f.finding;
   const isOpen = open(f);
   return (
     <li
-      id={flagKey(f)}
-      className={cx(
-        "reveal relative scroll-mt-28 overflow-hidden rounded-xl bg-white ring-1 transition-[box-shadow] duration-500",
-        lit ? "shadow-[0_0_0_3px_var(--color-brand-200)] ring-brand-400" : "ring-slate-200/80",
-        !isOpen && "bg-slate-50/70",
-      )}
+      id={anchor ? flagKey(f) : undefined}
+      className={cx("reveal scroll-mt-28 px-5 py-4 transition-colors duration-700 sm:px-6", lit && "bg-accent-soft/70")}
       style={vars({ "--i": Math.min(i, 8) })}
     >
-      <span className="absolute inset-y-0 left-0 w-1" style={{ background: isOpen ? m.color : "#e2e8f0" }} />
-      <div className="flex flex-wrap items-start gap-4 py-4 pr-5 pl-6">
-        <span
-          className="grid size-10 shrink-0 place-items-center rounded-[11px] text-white"
-          style={{ background: `linear-gradient(160deg, ${m.color}, ${m.color}cc)`, boxShadow: `0 8px 16px -10px ${m.color}` }}
-        >
-          <Icon className="size-[18px]" />
-        </span>
-        <div className="min-w-[260px] flex-1">
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+        <span aria-hidden className={cx("mt-[7px] size-[7px] shrink-0 rotate-45 rounded-[1.5px]", !isOpen ? "bg-line-2" : f.category === "total" ? "bg-danger" : "bg-warn")} />
+        <div className="min-w-[240px] flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            {f.category === "total" ? <Pill tone="red">{TOTAL.short}</Pill> : <FlagChip category={f.category} />}
-            {f.invoice && <span className="mono-id rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">{f.invoice}</span>}
-            {f.estimate_code && <span className="mono-id text-[11px] text-slate-500">estimate {f.estimate_code}</span>}
+            {f.category === "total" ? (
+              <span className="chip gap-1.5">
+                <span aria-hidden className="size-1.5 rounded-[1.5px] bg-danger" />
+                {TOTAL.short}
+              </span>
+            ) : (
+              <FlagChip category={f.category} />
+            )}
+            {f.invoice && <span className="mono-id rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-fg-2">{f.invoice}</span>}
+            {f.estimate_code && <span className="mono-id text-[11px] text-fg-3">estimate {f.estimate_code}</span>}
           </div>
-          <p className="mt-1.5 font-medium text-pretty text-ink">{f.title}</p>
-          <p className="mt-0.5 text-[13px] text-pretty text-slate-600">{f.detail}</p>
+          <p className={cx("mt-1.5 font-medium text-pretty", isOpen ? "text-fg" : "text-fg-2")}>{f.title}</p>
+          <p className="mt-0.5 text-[13px] text-pretty text-fg-2">{f.detail}</p>
           <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
             <SourceButton refs={f.refs} documentId={f.document_id} title={f.title} value={money(f.amount, true)} label="Sources" />
             {f.other && f.other_document_id && (
-              <Link to={`../documents/${f.other_document_id}`} relative="path" className="chip hover:bg-slate-200/70">
-                <FileText className="size-3" /> {f.other}
+              <Link to={`../documents/${f.other_document_id}`} relative="path" className="chip transition-colors hover:text-fg">
+                <FileText className="size-3" aria-hidden /> {f.other}
               </Link>
             )}
           </div>
           {fd?.disposition && (
-            <p className="mt-2 text-xs text-slate-500">
+            <p className="mt-2 text-xs text-fg-3">
               {fd.status === "confirmed" ? "Confirmed" : fd.status === "evidence_requested" ? "Evidence requested" : "Closed"} by {fd.disposition.by} · “{fd.disposition.reason}”
               {fd.disposition.amount ? ` · ${money(fd.disposition.amount, true)}` : ""}
             </p>
@@ -567,11 +553,13 @@ function FinFlagCard({ f, claimId, canAct, lit, i }: { f: FinFlagT; claimId: str
           {fd && canAct && <FindingActions f={fd} claimId={claimId} />}
         </div>
         <div className="ml-auto shrink-0 text-right">
-          <div className={cx("num text-xl leading-none font-semibold", isOpen ? "text-ink" : "text-slate-500")}>{money(f.amount, true)}</div>
-          <div className="mt-1 text-[11px] text-slate-500">{fd?.status === "confirmed" ? "Confirmed leakage" : "Potential leakage"}</div>
-          <div className="mt-2">
-            <Pill status={fd?.status ?? "open"}>{isOpen ? (fd?.status === "evidence_requested" ? "Evidence requested" : "Potential") : undefined}</Pill>
-          </div>
+          <div className={cx("num text-xl leading-none font-semibold", isOpen ? "text-fg" : "text-fg-3")}>{money(f.amount, true)}</div>
+          <div className="mt-1 text-[11px] text-fg-3">{fd?.status === "confirmed" ? "Confirmed leakage" : "Potential leakage"}</div>
+          {fd && fd.status !== "open" && fd.status !== "confirmed" && (
+            <div className="mt-2">
+              <Pill status={fd.status} />
+            </div>
+          )}
         </div>
       </div>
     </li>
@@ -583,9 +571,9 @@ function Leakage({ v, flags, claimId, canAct, lit }: { v: FinancialsViewT; flags
   const other = v.findings.filter((f) => !ids.has(f.id));
   const sorted = [...flags].sort((a, b) => Number(open(b)) - Number(open(a)));
   return (
-    <div className="space-y-6 p-5">
+    <div>
       {sorted.length ? (
-        <ul className="space-y-3">
+        <ul className="divide-y divide-line">
           {sorted.map((f, i) => (
             <FinFlagCard key={flagKey(f)} f={f} claimId={claimId} canAct={canAct} lit={lit === flagKey(f)} i={i} />
           ))}
@@ -596,10 +584,8 @@ function Leakage({ v, flags, claimId, canAct, lit }: { v: FinancialsViewT; flags
         </Empty>
       )}
       {other.length > 0 && (
-        <section>
-          <h3 className="flex items-center gap-2 text-[13px] font-semibold text-ink">
-            <TriangleAlert className="size-4 text-amber-500" /> Other exceptions
-          </h3>
+        <section className="border-t border-line p-5">
+          <h3 className="text-[13px] font-semibold text-fg">Other exceptions</h3>
           <div className="mt-2">
             <FindingList findings={other} claimId={claimId} canAct={canAct} />
           </div>
@@ -709,14 +695,12 @@ function Payments({ v, claimId, canAct }: { v: FinancialsViewT; claimId: string;
   return (
     <div className="grid gap-5 p-5 lg:grid-cols-2">
       <section>
-        <h3 className="flex items-center gap-2 font-semibold text-ink">
-          <ReceiptText className="size-4 text-slate-400" /> Payment records in the file
-        </h3>
+        <h3 className="font-semibold text-fg">Payment records in the file</h3>
         <p className="mt-0.5 text-xs text-slate-500">Read from correspondence. A person verifies each one before it is deducted.</p>
         {v.payment_evidence.length ? (
           <ul className="mt-3 space-y-2.5">
             {v.payment_evidence.map((p, i) => (
-              <li key={p.document_id} className="reveal rounded-xl bg-white px-4 py-3.5 ring-1 ring-slate-200/80" style={vars({ "--i": i })}>
+              <li key={p.document_id} className="reveal rounded-xl bg-surface shadow-[0_0_0_1px_var(--bd)] px-4 py-3.5" style={vars({ "--i": i })}>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="mono-id text-[13px] font-semibold text-ink">{p.payment_ref ?? "No reference read"}</span>
                   <Pill status={p.status} dot>
@@ -745,14 +729,12 @@ function Payments({ v, claimId, canAct }: { v: FinancialsViewT; claimId: string;
         )}
       </section>
       <section>
-        <h3 className="flex items-center gap-2 font-semibold text-ink">
-          <Banknote className="size-4 text-slate-400" /> Verified prior payments
-        </h3>
+        <h3 className="font-semibold text-fg">Verified prior payments</h3>
         <p className="mt-0.5 text-xs text-slate-500">Deducted in the settlement calculation.</p>
         {v.prior_payments.length ? (
-          <ul className="mt-3 overflow-hidden rounded-xl bg-white ring-1 ring-slate-200/80">
+          <ul className="mt-3 overflow-hidden rounded-xl bg-surface shadow-[0_0_0_1px_var(--bd)]">
             {v.prior_payments.map((p, i) => (
-              <li key={p.id} className={cx("reveal px-4 py-3", i > 0 && "border-t border-slate-100")} style={vars({ "--i": i })}>
+              <li key={p.id} className={cx("reveal px-4 py-3", i > 0 && "border-t border-line")} style={vars({ "--i": i })}>
                 <div className="flex items-center gap-2">
                   <span className="mono-id text-[13px] font-semibold text-ink">{p.payment_ref}</span>
                   <Pill status={p.status}>{p.status_label}</Pill>
@@ -784,19 +766,31 @@ export default function Financials() {
   const [params, setParams] = useSearchParams();
   const tab = (TABS.includes(params.get("tab") as Tab) ? params.get("tab") : "summary") as Tab;
   const [lit, setLit] = useState<string | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(() => params.has("tab"));
+  const [verify, setVerify] = useState<PaymentEvidenceT | null>(null);
   const q = useQuery({
     queryKey: ["claim", c.id, "financials"],
     queryFn: () => api.get<FinancialsViewT>(`/api/claims/${c.id}/financials`),
   });
   const v = q.data;
-  const setTab = (t: Tab) => setParams((p) => {
-    const n = new URLSearchParams(p);
-    if (t === "summary") n.delete("tab");
-    else n.set("tab", t);
-    return n;
-  }, { replace: true });
+  const setTab = (t: Tab) =>
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p);
+        if (t === "summary") n.delete("tab");
+        else n.set("tab", t);
+        return n;
+      },
+      { replace: true },
+    );
+  const openTab = (t: Tab) => {
+    setTab(t);
+    setDetailsOpen(true);
+    scrollToDetails();
+  };
   const show = (f: FinFlagT) => {
     setTab("leakage");
+    setDetailsOpen(true);
     setLit(flagKey(f));
     window.setTimeout(() => document.getElementById(flagKey(f))?.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
     window.setTimeout(() => setLit(null), 2400);
@@ -805,155 +799,175 @@ export default function Financials() {
   if (q.isPending)
     return (
       <div className="space-y-5">
-        <Skeleton className="h-12 w-[420px]" />
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-[108px]" />
-          ))}
+        <div className="space-y-2">
+          <Skeleton className="h-6 w-44" />
+          <Skeleton className="h-4 w-[30rem] max-w-full" />
         </div>
-        <Skeleton className="h-[420px]" />
+        <Skeleton className="h-56" />
+        <Skeleton className="h-[92px]" />
       </div>
     );
   if (q.error || !v) return <ErrorBox error={q.error} />;
 
   const canAct = canStage && v.can_review && !c.locked;
   const s = v.summary;
-  const openFlags = v.flags.filter(open);
+  const openFlags = v.flags.filter(open).sort((a, b) => Number(b.amount ?? 0) - Number(a.amount ?? 0));
+  const flagged = new Set(v.flags.map((f) => f.finding?.id).filter(Boolean));
+  const openOther = v.findings.filter((f) => !flagged.has(f.id) && isOpenFinding(f.status));
   const unverified = v.payment_evidence.filter((p) => p.status === "unverified");
   const inputIssues = s.issues.filter((i) => i.kind === "input");
+  const done = isDone(v.stage.status);
+  const pct = s.invoiced.under_review_pct_of_rcv;
+
+  const lead = !v.invoices.length
+    ? "No invoices on this claim yet. When invoices are uploaded and read, each line is checked against its own total, the other invoices and the current estimate."
+    : [
+        `${plural(s.invoiced.count, "invoice")} for ${money(s.invoiced.submitted)}, against an estimate of ${money(s.estimate.rcv)} RCV.`,
+        openFlags.length > 0 &&
+          `${plural(openFlags.length, "variance")} to decide, ${money(s.invoiced.under_review)} of potential leakage. It is not savings until a reviewer confirms it.`,
+        unverified.length > 0 && `${plural(unverified.length, "payment")} on file to verify.`,
+        !openFlags.length && !unverified.length && `All variances decided. Net settlement consideration ${s.settlement.net ? money(s.settlement.net) : "not worked out yet"}, before approval.`,
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+  let k = 0;
+  const needs = (
+    <>
+      {(inputIssues.length > 0 || unverified.length > 0) && (
+        <ul>
+          {inputIssues.map((x) => (
+            <NeedRow key={x.code} tone="warn" i={k++} title={x.text} />
+          ))}
+          {unverified.map((p) => (
+            <NeedRow
+              key={p.document_id}
+              tone="warn"
+              i={k++}
+              title={
+                <>
+                  Payment <span className="mono-id">{p.payment_ref ?? p.filename}</span> for {money(p.amount, true)} is not verified
+                </>
+              }
+              detail="It is on file, so it is not deducted until a person checks it against the record."
+              proof={<SourceButton refs={p.refs} documentId={p.document_id} title="Payment record" value={money(p.amount, true)} />}
+              meta={<span>{[p.sender, date(p.date)].filter(Boolean).join(" · ")}</span>}
+              actions={
+                canAct && (
+                  <Button size="sm" variant="primary" onClick={() => setVerify(p)}>
+                    <BadgeCheck className="size-3.5" /> Verify payment
+                  </Button>
+                )
+              }
+            />
+          ))}
+        </ul>
+      )}
+      {openFlags.length > 0 && (
+        <ul className="divide-y divide-line">
+          {openFlags.map((f) => (
+            <FinFlagCard key={flagKey(f)} f={f} claimId={c.id} canAct={canAct} lit={false} i={k++} anchor={false} />
+          ))}
+        </ul>
+      )}
+      {openOther.length > 0 && <FindingList inset findings={openOther} claimId={c.id} canAct={canAct} />}
+    </>
+  );
+  const needsCount = inputIssues.length + unverified.length + openFlags.length + openOther.length;
 
   return (
-    <div className="space-y-5">
-      <StageTitle
-        icon={<Receipt />}
-        title="Invoices & financial validation"
-        sub="Invoices read line by line and checked against their own totals, each other and the current estimate. A variance is potential leakage until a reviewer confirms it."
-        right={
+    <>
+      <StageScreen
+        title="Financials"
+        status={v.stage.status}
+        lead={lead}
+        needs={needs}
+        needsCount={needsCount}
+        allClear={done ? null : "Nothing here needs you. Every variance is decided and every payment on file is verified."}
+        figures={
           <>
-            <span className="chip mono-id" title="Rule set behind the checks">
-              {v.rule_version}
-            </span>
-            <Pill status={v.stage.status} dot />
+            <Figure
+              i={0}
+              label="Estimate RCV"
+              value={s.estimate.rcv ? <Amount value={money(s.estimate.rcv, true)} /> : <span className="text-fg-3">No estimate</span>}
+              sub={`Estimate ${s.estimate.label ?? "—"} · O&P ${money(s.estimate.overhead_profit)}`}
+              onClick={() => openTab("summary")}
+              title="Show the financial summary"
+            />
+            <Figure
+              i={1}
+              label="Invoiced"
+              value={<Amount value={money(s.invoiced.submitted, true)} />}
+              sub={`${plural(s.invoiced.count, "invoice")} · ${money(s.invoiced.accepted)} accepted`}
+              onClick={() => openTab("invoices")}
+              title="Show every invoice"
+            />
+            <Figure
+              i={2}
+              label="Potential leakage"
+              value={<Amount value={money(s.invoiced.under_review, true)} />}
+              sub={`${pct ? `${pct}% of RCV · ` : ""}${openFlags.length} open`}
+              onClick={() => openTab("leakage")}
+              title="Not savings until a reviewer confirms it"
+            />
+            <Figure
+              i={3}
+              label="Net consideration"
+              value={s.settlement.net ? <Amount value={money(s.settlement.net, true)} /> : <span className="text-fg-3">—</span>}
+              sub="Live, before approval"
+              onClick={() => openTab("summary")}
+              title="Show how it is worked out"
+            />
           </>
         }
-      />
-
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi
-          i={0}
-          id="fin-rcv"
-          label="Estimate RCV"
-          tone="blue"
-          icon={<Layers />}
-          value={Number(s.estimate.rcv ?? 0)}
-          final={money(s.estimate.rcv)}
-          format={(n) => money(String(n))}
-          sub={`Estimate ${s.estimate.label ?? "—"} · O&P ${money(s.estimate.overhead_profit)}`}
-        />
-        <Kpi
-          i={1}
-          id="fin-invoiced"
-          label="Invoiced"
-          tone="violet"
-          icon={<Receipt />}
-          value={Number(s.invoiced.submitted)}
-          final={money(s.invoiced.submitted)}
-          format={(n) => money(String(n))}
-          sub={`${s.invoiced.count} invoices · ${money(s.invoiced.accepted)} accepted`}
-          onClick={() => setTab("invoices")}
-        />
-        <Kpi
-          i={2}
-          id="fin-leakage"
-          label="Potential leakage"
-          tone="amber"
-          icon={<ReceiptText />}
-          value={Number(s.invoiced.under_review)}
-          final={money(s.invoiced.under_review)}
-          format={(n) => money(String(n))}
-          sub={`${s.invoiced.under_review_pct_of_rcv ? `${s.invoiced.under_review_pct_of_rcv}% of RCV · ` : ""}${openFlags.length} open`}
-          onClick={() => setTab("leakage")}
-          title="Not savings until a reviewer confirms it"
-        />
-        <Kpi
-          i={3}
-          id="fin-net"
-          label="Net settlement consideration"
-          tone="green"
-          icon={<Landmark />}
-          value={Number(s.settlement.net ?? 0)}
-          final={s.settlement.net ? money(s.settlement.net) : "—"}
-          format={(n) => money(String(n))}
-          sub="Live, before approval"
-          onClick={() => setTab("summary")}
-        />
-      </div>
-
-      {(unverified.length > 0 || inputIssues.length > 0) && (
-        <div className="card flex flex-wrap items-center gap-3 border-l-4 border-l-amber-400 px-5 py-3.5">
-          <TriangleAlert className="size-5 shrink-0 text-amber-500" />
-          <div className="min-w-0 flex-1 text-[13.5px] text-slate-700">
-            {inputIssues.map((i) => (
-              <div key={i.code}>{i.text}</div>
-            ))}
-            {unverified.map((p) => (
-              <div key={p.document_id}>
-                Payment <b className="mono-id">{p.payment_ref ?? p.filename}</b> for <b>{money(p.amount, true)}</b> is on file but not verified, so it is not
-                deducted yet.
-              </div>
-            ))}
-          </div>
-          {unverified.length > 0 && (
-            <Button size="sm" variant="secondary" onClick={() => setTab("payments")}>
-              Review payments <ArrowRight className="size-3.5" />
-            </Button>
-          )}
-        </div>
-      )}
-
-      <section className="card overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
-          <Tabs<Tab>
-            value={tab}
-            onChange={setTab}
-            tabs={[
-              { key: "invoices", label: "Invoices", count: v.invoices.length },
-              { key: "recon", label: "Invoice vs estimate", count: v.reconciliation.filter((r) => r.status !== "match").length || undefined, tone: "amber" },
-              { key: "summary", label: "Financial summary" },
-              { key: "leakage", label: "Leakage & exceptions", count: openFlags.length || undefined, tone: openFlags.length ? "amber" : undefined },
-              { key: "payments", label: "Payments", count: unverified.length || undefined, tone: unverified.length ? "amber" : undefined },
-            ]}
+        detailsSummary="The financial summary, every invoice line by line, invoice vs estimate, leakage and payments"
+        detailsOpen={detailsOpen}
+        onDetailsOpen={setDetailsOpen}
+        details={
+          <section className="card overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+              <Tabs<Tab>
+                value={tab}
+                onChange={setTab}
+                tabs={[
+                  { key: "summary", label: "Summary" },
+                  { key: "invoices", label: "Invoices", count: v.invoices.length || undefined },
+                  { key: "recon", label: "Invoice vs estimate", count: v.reconciliation.filter((r) => r.status !== "match").length || undefined },
+                  { key: "leakage", label: "Leakage", count: v.flags.length || undefined },
+                  { key: "payments", label: "Payments", count: v.payment_evidence.length || undefined },
+                ]}
+              />
+            </div>
+            <div key={tab} className="anim-fade">
+              {tab === "summary" && <Summary v={v} claimId={c.id} onTab={setTab} />}
+              {tab === "invoices" && <Invoices v={v} flags={v.flags} onShow={show} />}
+              {tab === "recon" && <Recon rows={v.reconciliation} estimateLabel={v.estimate_label} />}
+              {tab === "leakage" && <Leakage v={v} flags={v.flags} claimId={c.id} canAct={canAct} lit={lit} />}
+              {tab === "payments" && <Payments v={v} claimId={c.id} canAct={canAct} />}
+            </div>
+          </section>
+        }
+        bar={
+          <StageBar
+            claimId={c.id}
+            stage="financials"
+            status={v.stage.status}
+            completedAt={v.stage.completed_at}
+            note={v.stage.note}
+            locked={c.locked}
+            hint={
+              <span className={cx(openFlags.length || unverified.length ? "text-warn" : "text-fg-2")}>
+                {openFlags.length
+                  ? `${plural(openFlags.length, "variance")} to decide · ${money(s.invoiced.under_review, true)} potential`
+                  : unverified.length
+                    ? "Verify the payment on file before sign-off"
+                    : `All variances decided · ${money(s.invoiced.confirmed_leakage, true)} confirmed leakage`}
+              </span>
+            }
           />
-          <span className="flex items-center gap-1.5 text-xs text-slate-500">
-            <Sigma className="size-3.5" /> Amounts are exact; nothing is rounded in the browser
-          </span>
-        </div>
-        <div key={tab} className="anim-fade">
-          {tab === "summary" && <Summary v={v} claimId={c.id} onTab={setTab} />}
-          {tab === "invoices" && <Invoices v={v} flags={v.flags} onShow={show} />}
-          {tab === "recon" && <Recon rows={v.reconciliation} estimateLabel={v.estimate_label} />}
-          {tab === "leakage" && <Leakage v={v} flags={v.flags} claimId={c.id} canAct={canAct} lit={lit} />}
-          {tab === "payments" && <Payments v={v} claimId={c.id} canAct={canAct} />}
-        </div>
-      </section>
-
-      <StageBar
-        claimId={c.id}
-        stage="financials"
-        status={v.stage.status}
-        completedAt={v.stage.completed_at}
-        note={v.stage.note}
-        locked={c.locked}
-        hint={
-          <span className={cx(openFlags.length || unverified.length ? "text-amber-800" : "text-slate-600")}>
-            {openFlags.length
-              ? `${openFlags.length} variance${openFlags.length === 1 ? "" : "s"} to decide · ${money(s.invoiced.under_review, true)} potential`
-              : unverified.length
-                ? "Verify the payment on file before sign-off"
-                : `All variances decided · ${money(s.invoiced.confirmed_leakage, true)} confirmed leakage`}
-          </span>
         }
       />
-    </div>
+      <VerifyPayment ev={verify} claimId={c.id} onClose={() => setVerify(null)} />
+    </>
   );
 }

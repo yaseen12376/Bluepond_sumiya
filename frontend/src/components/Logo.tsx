@@ -17,14 +17,15 @@ export function PondMark({
   className,
 }: {
   size?: number;
-  tone?: "light" | "dark";
+  /** light: white ink for dark backgrounds; dark: ink for light ones; auto: follows the theme */
+  tone?: "light" | "dark" | "auto";
   animate?: boolean;
   live?: boolean;
   className?: string;
 }) {
   const clip = `pond-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const ink = tone === "light" ? "#ffffff" : "var(--color-ink)";
-  const water = tone === "light" ? "var(--color-brand-400)" : "var(--color-brand-600)";
+  const ink = tone === "light" ? "#ffffff" : "var(--tx)";
+  const water = tone === "light" ? "var(--color-brand-400)" : tone === "auto" ? "var(--ac)" : "var(--color-brand-600)";
   return (
     <svg
       viewBox="0 0 64 64"
@@ -59,33 +60,40 @@ export function PondMark({
   );
 }
 
-/** Mark + wordmark. `dark` = dark text for light backgrounds. */
+/** Mark + wordmark. `tone` as for PondMark (`dark` = the "dark" tone); `mark` drops the wordmark (collapsed sidebar). */
 export function Logo({
   className,
   dark,
+  tone,
   animate,
   live,
+  mark,
   size = 30,
 }: {
   className?: string;
   dark?: boolean;
+  tone?: "light" | "dark" | "auto";
   animate?: boolean;
   live?: boolean;
+  mark?: boolean;
   size?: number;
 }) {
+  const t = tone ?? (dark ? "dark" : "light");
   return (
     <div className={join("logo-hover flex items-center gap-2.5", className)} aria-label={BRAND} role="img">
-      <PondMark size={size} tone={dark ? "dark" : "light"} animate={animate} live={live} />
-      <span
-        aria-hidden
-        className={join(
-          "font-display text-[19px] leading-none font-semibold tracking-[-0.04em]",
-          dark ? "text-ink" : "text-white",
-          animate && "anim-fade",
-        )}
-      >
-        BluePond<span className={dark ? "text-brand-600" : "text-brand-300"}>.ai</span>
-      </span>
+      <PondMark size={size} tone={t} animate={animate} live={live} />
+      {!mark && (
+        <span
+          aria-hidden
+          className={join(
+            "logo-word font-display text-[19px] leading-none font-semibold tracking-[-0.04em] whitespace-nowrap transition-opacity duration-200",
+            t === "light" ? "text-white" : "text-fg",
+            animate && "anim-fade",
+          )}
+        >
+          BluePond<span className={t === "light" ? "text-brand-300" : "text-accent"}>.ai</span>
+        </span>
+      )}
     </div>
   );
 }

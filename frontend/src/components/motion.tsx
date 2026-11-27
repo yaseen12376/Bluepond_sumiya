@@ -136,8 +136,8 @@ export function Ring({
   value,
   size = 72,
   stroke = 8,
-  color = "#335ce5",
-  track = "#e8edf5",
+  color = "var(--ac)",
+  track = "var(--sf3)",
   children,
   className,
 }: {
@@ -156,19 +156,18 @@ export function Ring({
   return (
     <div className={join("relative shrink-0", className)} style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90" aria-hidden>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={track} strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} style={{ stroke: track }} />
         <circle
           cx={size / 2}
           cy={size / 2}
           r={r}
           fill="none"
-          stroke={color}
           strokeWidth={stroke}
           strokeLinecap="round"
           strokeDasharray={c}
           strokeDashoffset={mounted ? c * (1 - v) : c}
           opacity={v === 0 ? 0 : 1}
-          style={{ transition: "stroke-dashoffset 900ms var(--ease-expressive)" }}
+          style={{ stroke: color, transition: "stroke-dashoffset 900ms var(--ease-expressive)" }}
         />
       </svg>
       <div className="absolute inset-0 grid place-items-center text-center">{children}</div>
@@ -207,7 +206,7 @@ export function Donut({
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>
       <svg width={size} height={size} className="-rotate-90" role="img" aria-label={segs.map((s) => `${s.label}: ${s.value}`).join(", ")}>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#eef2f7" strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} style={{ stroke: "var(--sf3)" }} />
         {segs.map((s, i) => {
           const len = total ? (s.value / total) * c : 0;
           const dash = Math.max(0, len - gap);
@@ -221,7 +220,6 @@ export function Donut({
               cy={size / 2}
               r={r}
               fill="none"
-              stroke={s.color}
               strokeWidth={active === s.key ? stroke + 6 : stroke}
               strokeDasharray={`${mounted ? dash : 0} ${c}`}
               strokeDashoffset={off}
@@ -230,6 +228,7 @@ export function Donut({
               onMouseLeave={() => onActive?.(null)}
               className="cursor-pointer"
               style={{
+                stroke: s.color,
                 transition: `stroke-dasharray 900ms var(--ease-expressive) ${i * 90}ms, stroke-width 150ms var(--ease-snap), opacity 150ms`,
               }}
             />
@@ -263,20 +262,20 @@ export function BarList({
               className={join("group block w-full text-left", it.onClick && "cursor-pointer")}
             >
               <div className="flex items-baseline justify-between gap-3 text-sm">
-                <span className="truncate text-slate-700 group-hover:text-slate-950">{it.label}</span>
-                <span className="shrink-0 font-semibold text-slate-900 tabular">{format(it.value)}</span>
+                <span className="truncate text-fg-2 group-hover:text-fg">{it.label}</span>
+                <span className="shrink-0 font-semibold text-fg tabular">{format(it.value)}</span>
               </div>
-              <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100">
+              <div className="mt-1 h-2 overflow-hidden rounded-full bg-surface-3">
                 <div
                   className="h-full rounded-full"
                   style={{
                     width: mounted ? `${(it.value / max) * 100}%` : "0%",
-                    background: it.color ?? "#335ce5",
+                    background: it.color ?? "var(--ac)",
                     transition: `width 800ms var(--ease-expressive) ${i * 70}ms`,
                   }}
                 />
               </div>
-              {it.sub && <div className="mt-0.5 text-xs text-slate-500">{it.sub}</div>}
+              {it.sub && <div className="mt-0.5 text-xs text-fg-3">{it.sub}</div>}
             </Tag>
           </li>
         );

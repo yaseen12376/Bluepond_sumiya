@@ -1,6 +1,7 @@
 """Figure eval: photos printed inside PDFs (seed/generate_figures.py) found, captioned and analysed in context.
 
   python -m app.eval.figures [--model qwen3-vl:4b-instruct] [--rules-only] [--dir seed/out/FIGURES]
+  python -m app.eval.figures --config v5-a [--read-side 1024]   (a photo pipeline config of app.eval.triage)
 
 Rules (no model): figure detection precision and recall against truth.json (a match is IoU >= 0.5 on the right page),
 kind and caption accuracy (exact text), photo pages.
@@ -9,7 +10,9 @@ Model (one photo call per photo figure, with the context the pipeline sends, pho
   flagged / wrong captions; precision = right flags / all flags; "unclear" is counted apart;
 - subject: names at least one of the photo's keywords;
 - JSON failures, guardrail flags, observations, time per photo.
-Results: data/eval/figures_<model>/results.json. Synthetic files and openly licensed photos only.
+With --config (26 Nov 2026) each photo goes through that config's pipeline, as app.eval.triage runs it (photo-v5:
+quick look, full read when needed, close-up check), with the photo's own OCR text as the app sends it.
+Results: data/eval/figures_<model or config>/results.json. Synthetic files and openly licensed photos only.
 """
 from __future__ import annotations
 
@@ -60,9 +63,19 @@ def detect(folder: Path, truth: dict) -> tuple[dict, list[tuple[dict, dict]]]:
     return scores, [(t, f) for t, f, _ in pairs]
 
 
-def analyse(folder: Path, truth: dict, pairs: list[tuple[dict, dict]], model: str) -> tuple[dict, list[dict]]:
-    """One photo call per matched photo, with the context the pipeline would send (pipeline.photo_context)."""
+def analyse(folder: Path, truth: dict, pairs: list[tuple[dict, dict]], model: str, cfg: dict | None = None,
+            read_side: int = 1024) -> tuple[dict, list[dict]]:
+    """One photo call per matched photo, with the context the pipeline would send (pipeline.photo_context). `cfg`: a
+    photo pipeline config of app.eval.triage, run as the app runs it."""
     from app.vision.tasks.photo import analyze_photo
+
+    if cfg is not None:
+        from app.eval import triage
+
+        def analyze_photo(data, model, context=None):  # noqa: F811  (the config's pipeline in place of photo-v3)
+            printed = (triage._printed(vdoc.load_image(data, ocr=True).pages[0].lines)
+                       if cfg["pipeline"] == "v5" else None)
+            return triage.run_photo(cfg, data, context, printed, read_side)
 
     per_page: dict[tuple[str, int], int] = {}
     for _, f in pairs:
@@ -87,7 +100,11 @@ def analyse(folder: Path, truth: dict, pairs: list[tuple[dict, dict]], model: st
             print(f"  {f['file']} p{f['page']}#{f['k']}: FAILED {type(e).__name__}", flush=True)
             continue
         subject = (r["subject"] or "").lower()
-        row.update(caption_match=r["caption_match"], caption_note=r["caption_note"], subject=r["subject"],
+        # what the app tells the reviewer: photo-v3 sends a no or partly to review; photo-v5's code decides
+        # (photo_v5.caption_mismatch) and sends the photo to a look
+        flag = bool(r.get("caption_mismatch")) if r.get("pipeline") == "v5" else r["caption_match"] in FLAGS
+        row.update(caption_match=r["caption_match"], caption_note=r["caption_note"], caption_flag=flag,
+                   group=r.get("group"), subject=r["subject"],
                    image_kind=r["image_kind"], subject_hit=any(k in subject for k in t["keywords"]),
                    observations=len(r["observations"]), guardrail_flags=len(r["guardrail_flags"]),
                    latency_s=r["meta"].get("latency_s"), output_tokens=r["meta"].get("output_tokens"), review=r["review"],
@@ -102,10 +119,15 @@ def analyse(folder: Path, truth: dict, pairs: list[tuple[dict, dict]], model: st
     wrong = [r for r in captioned if r["caption_true"] is False]
     flagged = [r for r in captioned if r["caption_match"] in FLAGS]
     right_flags = [r for r in flagged if r["caption_true"] is False]
+    app_flags = [r for r in captioned if r["caption_flag"]]
     lat = [r["latency_s"] for r in ok if r["latency_s"] is not None]
     scores = {"model": model, "photos": len(rows), "json_failures": len(rows) - len(ok),
               "caption_recall": f"{len(right_flags)}/{len(wrong)}",
               "caption_precision": f"{len(right_flags)}/{len(flagged)}",
+              # the gate: wrong captions the app flags to the reviewer, and true captions it flags by mistake
+              "app_caption_recall": f"{sum(1 for r in app_flags if r['caption_true'] is False)}/{len(wrong)}",
+              "app_true_flagged": f"{sum(1 for r in app_flags if r['caption_true'])}/"
+                                  f"{sum(1 for r in captioned if r['caption_true'])}",
               "caption_unclear": sum(r["caption_match"] == "unclear" for r in captioned),
               "true_captions_confirmed": f"{sum(r['caption_match'] == 'yes' for r in captioned if r['caption_true'])}/"
                                          f"{sum(1 for r in captioned if r['caption_true'])}",
@@ -122,6 +144,8 @@ def main(argv=None) -> None:
     ap.add_argument("--model", default=settings.model_photo)
     ap.add_argument("--dir", default=str(DEFAULT_DIR))
     ap.add_argument("--rules-only", action="store_true", help="figure detection and captions only (no model calls)")
+    ap.add_argument("--config", help="a photo pipeline config of app.eval.triage (v3, v5-a ... v5-d)")
+    ap.add_argument("--read-side", type=int, default=1024, help="with --config: the full read's long side (px)")
     a = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     folder = Path(a.dir)
@@ -132,11 +156,19 @@ def main(argv=None) -> None:
     det, pairs = detect(folder, truth)
     print("detection:", json.dumps(det), flush=True)
     res: dict = {"figures_version": vfig.VERSION, "detection": det}
+    cfg = None
+    if a.config:
+        from app.eval.triage import CONFIGS
+
+        cfg = CONFIGS[a.config]
+        a.model = cfg["read"]
     if not a.rules_only:
-        with gpu_lock.hold(f"eval figures ({a.model})"):
-            res["model"], res["rows"] = analyse(folder, truth, pairs, a.model)
+        with gpu_lock.hold(f"eval figures ({a.config or a.model})"):
+            res["model"], res["rows"] = analyse(folder, truth, pairs, a.model, cfg, a.read_side)
+        res["model"]["config"] = a.config
         print("model:", json.dumps(res["model"]), flush=True)
-    out = settings.data_dir / "eval" / f"figures_{('rules' if a.rules_only else a.model).replace(':', '_')}"
+    name = "rules" if a.rules_only else (a.config + ("" if a.read_side == 1024 else f"_{a.read_side}") if a.config else a.model)
+    out = settings.data_dir / "eval" / f"figures_{name.replace(':', '_')}"
     out.mkdir(parents=True, exist_ok=True)
     (out / "results.json").write_text(json.dumps(res, indent=2, default=str), encoding="utf-8")
     print(f"-> {out}", flush=True)

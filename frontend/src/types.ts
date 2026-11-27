@@ -269,6 +269,23 @@ export interface Observation {
   confidence: number;
   /** Other labels the model gave the same spot (folded server-side so one box is drawn once). */
   also?: { damage_type: string; severity: string; description: string; confidence: number }[];
+  /** photo-v5: the close-up check of this box ("kept": confirmed; "unsure": not confirmed, counts only once a reviewer
+   * accepts the photo). Absent on photo-v3 boxes. */
+  check?: "kept" | "unsure";
+  /** photo-v5: how the steps agree about this box, in words ("seen in the full read, confirmed close up"). */
+  agreement?: string;
+  checked_by?: "close_up" | "second";
+}
+
+/** photo-v5: the photo's answer, decided by code from the steps. null when the photo is not analysed yet. */
+export type PhotoGroup = "damage" | "look" | "context";
+
+/** One step of the photo read, for "How the AI read this". */
+export interface PhotoCheckT {
+  step: "quick_look" | "full_read" | "close_up" | "second_opinion" | "copy" | string;
+  model: string | null;
+  answer: string;
+  seconds: number | null;
 }
 
 export interface PhotoMeta {
@@ -340,6 +357,8 @@ export interface PhotoSourceT {
   /** The caption printed with the photo, as the file has it (unverified); "" when there is none. */
   caption: string;
   caption_lines: string[];
+  /** The caption was the file's page heading or footer, so it is not shown as the photo's caption. */
+  heading_removed?: boolean;
   /** The photo's box on the parent page, 0-1 of the page width and height. */
   bbox: number[] | null;
 }
@@ -372,11 +391,32 @@ export interface PhotoT {
     caption_note?: string;
     /** The neutral context the model was given (page, caption, nearby lines), as sent. */
     context?: { text: string; page?: number; k?: number; of?: number; doc_type?: string | null; filename?: string; caption?: string; nearby?: string[] } | null;
+    /** photo-v5 fields (absent on photo-v3 analyses). */
+    pipeline?: "v5";
+    scene?: string;
+    /** Boxes the close-up check found no damage in: kept for the audit trail, never shown as damage. */
+    withheld?: { component: string; damage_type: string; severity: string; description: string; bbox: number[] | null; reason: string }[];
+    /** Set when this photo is a copy of one already read: its result is reused. */
+    copy_of?: string | null;
   } | null;
   confidence: number | null;
   model: string | null;
   needs_review: boolean;
   review_status: string | null;
+  /** photo-v5 (derived for photo-v3 results by the API): the answer and how it was reached. */
+  group: PhotoGroup | null;
+  area: string | null;
+  /** One plain sentence: "Visible damage: peeling on the ceiling.", "Needs a look: …", "No damage visible (…)." */
+  verdict: string | null;
+  /** The highest severity of the boxes that count. */
+  severity: string | null;
+  checks: PhotoCheckT[];
+  /** How the steps agree, in words; shown instead of the model's own confidence. */
+  agreement: string | null;
+  /** The photo shows damage its caption does not fit: the one case where the caption is shown beside the verdict. */
+  caption_mismatch: boolean | null;
+  /** Indexes of the boxes a reviewer set aside ("not damage"). */
+  dismissed: number[];
 }
 
 export interface RowT {
@@ -1171,7 +1211,19 @@ export interface SettlementViewT {
   manager_band: string;
   ruleset: string;
   me: { id: string; name: string; role: string; authority_limit: string | null };
-  can: { recommend: boolean; approve: boolean; request_payment: boolean; record_payment: boolean; close: boolean; reopen: boolean; verify_payments: boolean };
+  can: {
+    recommend: boolean;
+    approve: boolean;
+    request_payment: boolean;
+    record_payment: boolean;
+    close: boolean;
+    reopen: boolean;
+    verify_payments: boolean;
+    /** a claims manager, or the testing super admin (recorded as an override) */
+    close_without_payment: boolean;
+    /** the testing super admin: may decide any pending level; each skipped control is recorded */
+    override: boolean;
+  };
 }
 
 /* ---------- reports (PRD §12): money is exact decimal strings, durations are hours ---------- */
@@ -1354,6 +1406,34 @@ export interface InsightSummaryT {
   total_groups: number;
   raw: number;
   version: string;
+}
+
+/** One of the claim Brief's four key figures (api/brief.py). `amount` is a Decimal string; `value` is a count. */
+export interface BriefFigureT {
+  key: "reported" | "exposure" | "settlement" | "open";
+  label: string;
+  amount: string | null;
+  value: number | null;
+  refs: Ref[];
+  note: string;
+  calculation_id?: string;
+  /** The open-exceptions figure only. Invoice leakage and estimate variance are kept apart (never added up), and
+   * neither is a saving until a reviewer confirms it. */
+  blocking?: number;
+  leakage_under_review?: string;
+  leakage_confirmed?: string;
+  variance_under_review?: string;
+  variance_confirmed?: string;
+}
+
+/** GET /api/claims/{id}/brief: what the claim page opens on, and the counts its folded section shows. */
+export interface BriefT {
+  claim_id: string;
+  as_of: string;
+  figures: BriefFigureT[];
+  findings: { open: number; blocking: number; closed: number; open_by_stage: Record<string, number> };
+  ai: { waiting: number; reviewed: number };
+  documents: { total: number; photos: number; by_type: { type: string; label: string; count: number }[] };
 }
 
 /* ---------- photo evidence (photo-v4) and damage descriptions across documents (desc-v1) ---------- */

@@ -1,20 +1,24 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import { useMutation } from "@tanstack/react-query";
-import { ArrowRight, Camera, Copy, CornerDownRight, FileText, Grid2x2, Layers, Mail, Paperclip, Rows3, ScanText, Search, Sigma, SquarePen, RefreshCw, X } from "lucide-react";
+import { Camera, CornerDownRight, Ellipsis, FileText, Grid2x2, Mail, RefreshCw, Rows3, Search, SquarePen, X } from "lucide-react";
 import { api } from "../../api";
 import { useAuth } from "../../auth";
 import { useDocs, useRefreshClaim, useUpload } from "../../hooks";
 import type { DocT } from "../../types";
 import { ago, dateTime, fileSize } from "../../format";
 import { DOC_TYPES, PACKET } from "../../docTypes";
-import { Dropzone } from "../../components/Dropzone";
+import { AddFiles, Dropzone } from "../../components/Dropzone";
+import { isActive, JOB_LABEL, useJobs } from "../../components/jobs";
 import { vars } from "../../components/motion";
-import { ReviewPill } from "../../components/review";
-import { Button, Card, Confidence, cx, Empty, ErrorBox, errText, Field, IconButton, Modal, Pill, Skeleton, toast } from "../../components/ui";
+import { Button, cx, Empty, ErrorBox, errText, Field, IconButton, Menu, Modal, Skeleton, toast, Verdict } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
 
 const BUSY = new Set(["uploaded", "processing"]);
+const typeName = (k: string | null | undefined) => DOC_TYPES.find(([t]) => t === k)?.[1];
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** A file name that may wrap after "_", "." and "-" (on phones), so it splits at its parts rather than mid-word. */
+const breakable = (name: string) => name.split(/(?<=[_.-])/).flatMap((part, i) => (i ? [<wbr key={i} />, part] : [part]));
 
 /** Change a document's type. The machine classification is kept; the correction is stored and audited separately. */
 export function TypeModal({ doc, claimId, onClose }: { doc: DocT | null; claimId: string; onClose: () => void }) {
@@ -43,7 +47,7 @@ export function TypeModal({ doc, claimId, onClose }: { doc: DocT | null; claimId
       open={!!doc}
       onClose={() => !save.isPending && onClose()}
       title={split ? "Treat as one document" : "Document type"}
-      icon={<SquarePen className="size-4 text-brand-600" />}
+      icon={<SquarePen className="size-4" />}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>
@@ -63,15 +67,15 @@ export function TypeModal({ doc, claimId, onClose }: { doc: DocT | null; claimId
             if (ok) save.mutate();
           }}
         >
-          <div className="rounded-lg bg-slate-50 px-3 py-2.5 text-sm ring-1 ring-slate-200/70">
-            <div className="truncate font-medium text-slate-800">{doc.filename}</div>
+          <div className="rounded-lg bg-surface-2 px-3 py-2.5 text-sm ring-1 ring-line ring-inset">
+            <div className="truncate font-medium text-fg">{doc.filename}</div>
             {split ? (
-              <div className="mt-0.5 text-xs text-slate-500">
-                The AI found <b className="font-medium text-slate-700">{parts} documents</b> in this file. Treating it as one retires those parts (they stay in the record) and reads the whole file as the type below.
+              <div className="mt-0.5 text-xs text-fg-3">
+                The AI found <b className="font-medium text-fg-2">{parts} documents</b> in this file. Treating it as one retires those parts (they stay in the record) and reads the whole file as the type below.
               </div>
             ) : (
-              <div className="mt-0.5 text-xs text-slate-500">
-                AI read it as <b className="font-medium text-slate-700">{DOC_TYPES.find(([k]) => k === doc.machine_doc_type)?.[1] ?? "unclassified"}</b>
+              <div className="mt-0.5 text-xs text-fg-3">
+                AI read it as <b className="font-medium text-fg-2">{typeName(doc.machine_doc_type) ?? "unclassified"}</b>
                 {doc.doc_type_confidence !== null && ` (${Math.round(doc.doc_type_confidence * 100)}%)`}
                 {doc.classification?.reason && `: ${doc.classification.reason}`}
               </div>
@@ -100,87 +104,208 @@ export function TypeModal({ doc, claimId, onClose }: { doc: DocT | null; claimId
 export const partPages = (d: Pick<DocT, "page_from" | "page_to">) =>
   d.page_from == null ? "" : d.page_to && d.page_to !== d.page_from ? `pp. ${d.page_from}–${d.page_to}` : `p. ${d.page_from}`;
 
-/** A photo printed on a page of another file, filed as its own document (fig-v1). Shown through its file's chip. */
+/** A photo printed on a page of another file, filed as its own document (fig-v1). Shown through its file's line. */
 const isFigure = (d: DocT) => d.source?.channel === "figure";
 
 /** "Scan read on page 6": a scanned paper placed on a page with text, read into that page by OCR. Not shown when every
- * page is a scan (the OCR badge already says so). */
+ * page is a scan (the OCR note already says so). */
 function scanNote(d: DocT): string | null {
   const f = d.meta?.figures;
   const pages = f?.document_pages ?? [];
   if (!f?.documents || (pages.length && pages.length >= d.pages)) return null;
-  if (!pages.length) return `${f.documents} scan${f.documents === 1 ? "" : "s"} read by OCR`;
+  if (!pages.length) return `${plural(f.documents, "scan")} read by OCR`;
   return `Scan read on page${pages.length === 1 ? "" : "s"} ${pages.join(", ")}`;
 }
 
-function Badges({ d, parent, photos }: { d: DocT; parent?: DocT; photos?: { n: number; href: string } }) {
+/** What the file's one line leaves out, for its tooltip: how it was read, and when it arrived. Every fact is also on the
+ * document's own page. */
+function facts(d: DocT): string {
+  const out: string[] = [];
+  if (d.machine_doc_type && d.doc_type !== PACKET) {
+    const conf = d.doc_type_confidence == null ? "" : `, ${Math.round(d.doc_type_confidence * 100)}%`;
+    out.push(`AI read it as ${typeName(d.machine_doc_type) ?? "unclassified"}${conf}`);
+  }
+  if (d.doc_type_corrected) out.push("Type corrected by a reviewer");
   const scans = scanNote(d);
+  if (scans) out.push(scans);
+  else if (d.ocr_used) out.push("Text read by OCR");
+  if (d.kind === "sheet" && d.doc_type === "sov") out.push("Totals added up by rules");
+  if (d.status === "processed" && d.status_detail && d.doc_type !== PACKET) out.push(d.status_detail);
+  out.push(`${fileSize(d.size)}, uploaded ${dateTime(d.uploaded_at)}`);
+  return out.join(" · ");
+}
+
+/** The steps a file is read in. A step's place gives the bar its length; the step running gives it its sheen. */
+const STEP: Record<string, number> = { ingest: 1, classify: 2, extract: 3, photo: 3, second_opinion: 3 };
+const STEPS = 3;
+type Reading = { label: string; step: number; running: boolean };
+
+/** Each file's current reading step, from the claim's job list (the same request the claim header's jobs line uses). */
+function useReading(claimId: string): Map<string, Reading> {
+  const jobs = useJobs(claimId);
+  return useMemo(() => {
+    const m = new Map<string, Reading>();
+    for (const j of jobs.data ?? []) {
+      if (!j.document_id || !isActive(j)) continue;
+      const running = j.status === "running";
+      const cur = m.get(j.document_id);
+      if (cur && (cur.running || !running)) continue; // a running step wins over a queued one
+      m.set(j.document_id, { label: JOB_LABEL[j.kind] ?? "Reading", step: STEP[j.kind] ?? 1, running });
+    }
+    return m;
+  }, [jobs.data]);
+}
+
+/** A thin bar: how far along a file is (its step of three, or its photos read so far), with a sheen while work runs. */
+function ReadBar({ value, running, className }: { value: number; running: boolean; className?: string }) {
   return (
-    <div className="flex flex-wrap gap-1">
-      {photos && photos.n > 0 && (
-        <Link
-          to={photos.href}
-          className="press group/ph inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-brand-700 ring-1 ring-brand-600/20 ring-inset transition-colors hover:bg-brand-100"
-        >
-          <Camera className="size-3" /> {photos.n} photo{photos.n === 1 ? "" : "s"} found in this file
-          <ArrowRight className="size-3 transition-transform duration-200 group-hover/ph:translate-x-0.5 motion-reduce:transition-none" />
-        </Link>
-      )}
-      {scans && (
-        <Pill tone="slate">
-          <ScanText className="size-3" /> {scans}
-        </Pill>
-      )}
-      {d.kind === "email" && (
-        <Pill tone="blue">
-          <Mail className="size-3" /> Email
-        </Pill>
-      )}
-      {d.kind === "sheet" && d.doc_type === "sov" && (
-        <Pill tone="teal">
-          <Sigma className="size-3" /> Read by rules
-        </Pill>
-      )}
-      {d.is_segment && (
-        <Pill tone="slate">
-          <Layers className="size-3" /> Part of {parent ? parent.filename : "a file"}, {partPages(d)}
-        </Pill>
-      )}
-      {d.doc_type === PACKET && d.segmentation && (
-        <Pill tone="blue">
-          <Layers className="size-3" /> Split into {d.segmentation.parts.length}
-        </Pill>
-      )}
-      {d.classification_needs_review && <ReviewPill status="unreviewed" needs />}
-      {d.doc_type_corrected && <Pill tone="blue">Type corrected</Pill>}
-      {d.ocr_used && (
-        <Pill tone="slate">
-          <ScanText className="size-3" /> OCR
-        </Pill>
-      )}
-      {d.duplicate_of && (
-        <Pill tone="purple">
-          <Copy className="size-3" /> Duplicate
-        </Pill>
-      )}
+    <div aria-hidden className={cx("h-[3px] overflow-hidden bg-surface-3", className)}>
+      <div
+        className={cx("relative h-full overflow-hidden rounded-r-full bg-accent-solid transition-[width] duration-700 ease-[var(--ease-expressive)]", running && "seg-live")}
+        style={{ width: `${Math.max(6, Math.min(100, value * 100))}%` }}
+      />
     </div>
   );
 }
 
-function DocActions({ d, onType, onReprocess, canType, canRetry }: { d: DocT; onType: () => void; onReprocess: () => void; canType: boolean; canRetry: boolean }) {
+type Photos = { n: number; busy: number; href: string };
+
+/** Where a file is in its reading, for the bar and its line: null when nothing about it is being read. */
+function progressOf(d: DocT, reading: Reading | undefined, photos: Photos | undefined): { value: number; running: boolean; text: string } | null {
+  if (BUSY.has(d.status)) {
+    const r = reading ?? { label: d.status === "uploaded" ? "Queued" : "Reading", step: 1, running: d.status === "processing" };
+    return { value: (r.step - 0.5) / STEPS, running: r.running, text: `${r.running ? r.label : "Queued"} · step ${r.step} of ${STEPS}` };
+  }
+  if (photos?.busy) return { value: (photos.n - photos.busy) / photos.n, running: true, text: `Reading its photos · ${photos.n - photos.busy} of ${photos.n} done` };
+  return null;
+}
+
+/** One quiet line: what the file is and how long it is. Photos printed in it link to them. */
+/** A file's type and pages ("Invoice · 2 pages"); a part of a split packet names its pages in the packet instead. */
+const metaText = (d: DocT, parent?: DocT, pages = true) =>
+  [
+    d.doc_type === PACKET && d.segmentation ? `Split into ${plural(d.segmentation.parts.length, "document")}` : d.doc_type_label,
+    d.is_segment ? `${partPages(d)}${parent ? ` of ${parent.filename}` : ""}` : pages && d.pages > 0 ? plural(d.pages, "page") : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+function Meta({ d, parent, photos, pages = true, className }: { d: DocT; parent?: DocT; photos?: Photos; pages?: boolean; className?: string }) {
+  const tip = facts(d);
   return (
-    <div className="flex items-center gap-0.5">
-      {canType && d.status !== "duplicate" && (
-        <IconButton title={d.doc_type === PACKET ? "Treat as one document" : "Change document type"} onClick={onType}>
-          <SquarePen className="size-4" />
-        </IconButton>
+    <p className={cx("flex min-w-0 items-center gap-1.5 text-[12px] text-fg-3", className)}>
+      <span className="min-w-0 truncate" title={tip}>
+        {metaText(d, parent, pages)}
+      </span>
+      <span className="sr-only">. {tip}</span>
+      {photos && photos.n > 0 && (
+        <Link
+          to={photos.href}
+          className="press inline-flex shrink-0 items-center gap-1 rounded font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+          title="Open the photos printed in this file"
+        >
+          <span aria-hidden>·</span>
+          <Camera className="size-3" aria-hidden />
+          {plural(photos.n, "photo")}
+        </Link>
       )}
-      {canRetry && !BUSY.has(d.status) && (
-        <IconButton title="Read this document again" onClick={onReprocess}>
-          <RefreshCw className="size-4" />
-        </IconButton>
+    </p>
+  );
+}
+
+/** The one thing to know about a file, when there is one: how far its reading is, a type the AI was unsure of, a failed
+ * read, or a copy of another file. Nothing for a file read without a problem. */
+function Note({ d, progress, canType, onType }: { d: DocT; progress: ReturnType<typeof progressOf>; canType: boolean; onType: () => void }) {
+  if (progress)
+    return (
+      <p className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-accent" role="status">
+        <span className="live-dot shrink-0" aria-hidden />
+        <span className="truncate">{progress.text}</span>
+      </p>
+    );
+  if (d.status === "failed")
+    return (
+      <p className="line-clamp-2 text-[12px] text-danger" title={d.status_detail ?? undefined}>
+        Couldn't be read{d.status_detail ? `: ${d.status_detail}` : ""}
+      </p>
+    );
+  if (d.status === "duplicate")
+    return (
+      <p className="truncate text-[12px] text-fg-3" title={d.status_detail ?? undefined}>
+        {d.status_detail ?? "A copy of another file"}, so not read twice
+      </p>
+    );
+  if (d.classification_needs_review) {
+    const body = (
+      <>
+        <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warn" />
+        Type to check: the AI wasn't sure
+      </>
+    );
+    return canType ? (
+      <button
+        type="button"
+        onClick={onType}
+        className="press -mx-1 inline-flex w-fit items-center gap-1.5 rounded px-1 text-left text-[12px] font-medium text-warn hover:bg-warn-soft focus-visible:outline-2 focus-visible:outline-accent"
+      >
+        {body}
+      </button>
+    ) : (
+      <p className="inline-flex items-center gap-1.5 text-[12px] font-medium text-warn">{body}</p>
+    );
+  }
+  return null;
+}
+
+function DocActions({
+  d,
+  onType,
+  onReprocess,
+  canType,
+  canRetry,
+  compact = false,
+}: {
+  d: DocT;
+  onType: () => void;
+  onReprocess: () => void;
+  canType: boolean;
+  canRetry: boolean;
+  /** a grid card: on phones the two buttons fold into one menu so the file name keeps the card's width */
+  compact?: boolean;
+}) {
+  const typeLabel = d.doc_type === PACKET ? "Treat as one document" : "Change document type";
+  const showType = canType && d.status !== "duplicate";
+  const showRetry = canRetry && !BUSY.has(d.status);
+  if (!showType && !showRetry) return null;
+  return (
+    <>
+      {compact && (
+        <span className="sm:hidden">
+          <Menu
+            label={`Actions for ${d.filename}`}
+            trigger={<Ellipsis className="size-4" />}
+            width="w-56"
+            items={[
+              ...(showType ? [{ id: "type", label: typeLabel, icon: <SquarePen />, onSelect: onType }] : []),
+              ...(showRetry ? [{ id: "retry", label: "Read this document again", icon: <RefreshCw />, onSelect: onReprocess }] : []),
+            ]}
+            triggerClassName="press inline-flex size-8 items-center justify-center rounded-lg text-fg-3 hover:bg-surface-3 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+          />
+        </span>
       )}
-    </div>
+      <div className={cx("flex items-center gap-0.5", compact && "max-sm:hidden")}>
+        {showType && (
+          <IconButton title={typeLabel} onClick={onType}>
+            <SquarePen className="size-4" />
+          </IconButton>
+        )}
+        {showRetry && (
+          <IconButton title="Read this document again" onClick={onReprocess}>
+            <RefreshCw className="size-4" />
+          </IconButton>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -201,51 +326,66 @@ function emailOf(d: DocT, byId: Map<string, DocT>): DocT | null {
 /** One card in the file grid, or an email with every file that arrived with it. */
 type Entry = { doc: DocT } | { email: DocT; items: DocT[]; total: number };
 
-function DocCard({ d, i, href, parent, actions, photos }: { d: DocT; i: number; href: string; parent?: DocT; actions: ReactNode; photos?: { n: number; href: string } }) {
-  const busy = BUSY.has(d.status);
+type CardProps = {
+  d: DocT;
+  i: number;
+  href: string;
+  parent?: DocT;
+  actions: ReactNode;
+  photos?: Photos;
+  reading?: Reading;
+  canType: boolean;
+  onType: () => void;
+};
+
+function DocCard({ d, i, href, parent, actions, photos, reading, canType, onType }: CardProps) {
+  const progress = progressOf(d, reading, photos);
   return (
-    <li className="reveal group flex flex-col overflow-hidden rounded-xl bg-white ring-1 ring-slate-200 transition-shadow duration-200 hover:shadow-[0_12px_28px_-18px_rgb(15_26_61/0.5)]" style={vars({ "--i": Math.min(i, 10) })}>
-      <Link to={href} className="relative block aspect-[4/3] overflow-hidden bg-slate-100" aria-label={`Open ${d.filename}`}>
+    <li
+      // no overflow-hidden here: the phone menu opens below the card (the thumbnail rounds its own corners), and an
+      // open menu lifts its card above the next row
+      className="reveal group/doc flex flex-col rounded-xl bg-surface shadow-[var(--shadow-card)] transition-shadow duration-200 hover:shadow-[var(--shadow-raise)] has-[[aria-expanded=true]]:z-10"
+      style={vars({ "--i": Math.min(i, 10) })}
+    >
+      <Link to={href} tabIndex={-1} aria-hidden className="relative block aspect-[4/3] overflow-hidden rounded-t-xl bg-surface-3">
         {d.thumb ? (
-          <img src={d.thumb} alt="" loading="lazy" className="size-full object-cover object-top transition-transform duration-[600ms] group-hover:scale-[1.03]" />
+          <img
+            src={d.thumb}
+            alt=""
+            loading="lazy"
+            className={cx(
+              "size-full object-cover object-top transition-[transform,opacity,filter] duration-500 group-hover/doc:scale-[1.02]",
+              BUSY.has(d.status) && "opacity-55 saturate-50",
+            )}
+          />
         ) : (
-          <div className="grid size-full place-items-center text-slate-300">
-            <FileText className="size-10" />
+          <div className="grid size-full place-items-center text-fg-3">
+            <FileText className="size-9 opacity-60" />
           </div>
         )}
-        {busy && (
-          <div className="absolute inset-0 overflow-hidden bg-navy-950/35">
-            <div className="scan-grid absolute inset-0" />
-            <div className="scan-beam" />
-          </div>
-        )}
-        <span className="absolute top-2 left-2">
-          <Pill status={d.status} className="shadow-sm" />
-        </span>
-        {d.pages > 1 && (
-          <span className="absolute right-2 bottom-2 rounded-md bg-navy-950/75 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur">
-            {d.pages} pages
+        {d.kind === "email" && (
+          <span className="absolute top-2 left-2 inline-flex items-center gap-1 rounded-md bg-surface/95 px-1.5 py-0.5 text-[11px] font-medium text-fg-2 shadow-[var(--shadow-btn2)]">
+            <Mail className="size-3" /> Email
           </span>
         )}
+        {progress && <ReadBar value={progress.value} running={progress.running} className="absolute inset-x-0 bottom-0" />}
       </Link>
-      <div className="flex flex-1 flex-col gap-2 p-3.5">
-        <div className="min-w-0">
-          <Link to={href} className="block truncate text-sm font-medium text-slate-800 hover:text-brand-700" title={d.filename}>
-            {d.filename}
+      <div className="flex flex-1 flex-col gap-1 px-3.5 pt-2.5 pb-3">
+        <div className="flex min-h-7 items-center gap-1">
+          <Link
+            to={href}
+            className="min-w-0 flex-1 truncate rounded text-[13.5px] font-medium text-fg hover:text-accent focus-visible:outline-2 focus-visible:outline-accent max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]"
+            title={d.filename}
+          >
+            {breakable(d.filename)}
           </Link>
-          <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
-            <span className="truncate">{d.doc_type_label}</span>
-            {d.doc_type && <Confidence value={d.doc_type_confidence} />}
-          </div>
-        </div>
-        <Badges d={d} parent={parent} photos={photos} />
-        {d.status_detail && <p className="line-clamp-2 text-xs text-slate-500">{d.status_detail}</p>}
-        <div className="mt-auto flex items-center justify-between pt-1 text-[11px] text-slate-400">
-          <span title={dateTime(d.uploaded_at)}>
-            {fileSize(d.size)} · {ago(d.uploaded_at)}
+          <span className="-mr-1.5 shrink-0 opacity-0 transition-opacity duration-150 group-focus-within/doc:opacity-100 group-hover/doc:opacity-100 pointer-coarse:opacity-100">
+            {actions}
           </span>
-          {actions}
         </div>
+        {/* two columns on phones: the type and page count wrap rather than cut off */}
+        <Meta d={d} parent={parent} photos={photos} className="max-sm:[&>span:first-child]:whitespace-normal" />
+        <Note d={d} progress={progress} canType={canType} onType={onType} />
       </div>
     </li>
   );
@@ -254,34 +394,47 @@ function DocCard({ d, i, href, parent, actions, photos }: { d: DocT; i: number; 
 /** Subject, sender and what intake did with the email's parts. */
 function EmailHead({ email, href, files, hidden }: { email: DocT; href: string; files: number; hidden: number }) {
   const m = email.meta?.email;
-  const notFiled = m?.not_filed?.length ?? 0;
+  const notFiled = m?.not_filed ?? [];
   const inline = m?.inline_images_skipped ?? 0;
+  const line = [m?.from, m?.date && dateTime(m.date), plural(files, "attached file")].filter(Boolean).join(" · ");
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-1 pb-3">
-      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-white text-brand-600 shadow-sm ring-1 ring-brand-200/70">
-        <Mail className="size-4" />
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 pb-3">
+      <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface text-fg-2 shadow-[var(--shadow-btn2)]">
+        <Mail className="size-4" aria-hidden />
       </span>
-      <div className="min-w-0 flex-1 basis-80">
-        <Link to={href} className="block truncate text-sm font-semibold text-ink hover:text-brand-700" title={m?.subject || email.filename}>
+      <div className="min-w-0 flex-1 basis-72">
+        <Link to={href} className="block truncate text-[13.5px] font-semibold text-fg hover:text-accent" title={m?.subject || email.filename}>
           {m?.subject || email.filename}
         </Link>
-        <div className="truncate text-xs text-slate-500">{[m?.from, m?.date && dateTime(m.date)].filter(Boolean).join(" · ") || email.filename}</div>
+        <div className="truncate text-[12px] text-fg-3" title={inline ? `${plural(inline, "inline image")} in the message body skipped` : undefined}>
+          {line}
+        </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Pill tone="blue">
-          <Paperclip className="size-3" /> {files} attached file{files === 1 ? "" : "s"}
-        </Pill>
-        {inline > 0 && (
-          <Pill tone="slate" className="hidden sm:inline-flex">
-            {inline} inline image{inline === 1 ? "" : "s"} skipped
-          </Pill>
-        )}
-        {notFiled > 0 && <Pill tone="amber">{notFiled} not filed</Pill>}
-        {hidden > 0 && <span className="text-xs text-slate-500">{hidden} hidden by the filter</span>}
-      </div>
+      {notFiled.length > 0 && (
+        <Verdict tone="warn" title={notFiled.map((x) => `${x.filename}: ${x.reason}`).join("\n")}>
+          {notFiled.length} not filed
+        </Verdict>
+      )}
+      {hidden > 0 && <span className="text-[12px] text-fg-3">{hidden} hidden by the filter</span>}
     </div>
   );
 }
+
+/** "Read", "Queued", "Couldn't read": a list row's status in words. */
+function StatusCell({ d, progress }: { d: DocT; progress: ReturnType<typeof progressOf> }) {
+  if (progress)
+    return (
+      <div className="w-36">
+        <div className="truncate text-[12.5px] font-medium text-accent">{progress.text}</div>
+        <ReadBar value={progress.value} running={progress.running} className="mt-1.5 rounded-full" />
+      </div>
+    );
+  if (d.status === "failed") return <span className="text-[12.5px] font-medium text-danger">Couldn't read</span>;
+  if (d.status === "duplicate") return <span className="text-[12.5px] text-fg-3">Duplicate</span>;
+  return <span className="text-[12.5px] text-fg-3">Read</span>;
+}
+
+const N = ({ n }: { n: number }) => <span className="num font-semibold text-fg">{n}</span>;
 
 export default function Documents() {
   const c = useClaim();
@@ -289,6 +442,7 @@ export default function Documents() {
   const { can } = useAuth();
   const up = useUpload(c.id);
   const refresh = useRefreshClaim(c.id);
+  const reading = useReading(c.id);
   const [view, setView] = useState<"grid" | "list">("grid");
   const [q, setQ] = useState("");
   const [type, setType] = useState("");
@@ -308,17 +462,23 @@ export default function Documents() {
   // parts replaced by a re-split or "treat as one document" stay in the record but not in the file list
   const active = useMemo(() => (docs.data ?? []).filter((d) => d.status !== "retired"), [docs.data]);
   const byId = useMemo(() => new Map(active.map((d) => [d.id, d])), [active]);
-  // photos printed in a file are listed once, as a chip on that file ("10 photos found in this file"), not as cards
+  // photos printed in a file are counted on that file's line ("10 photos"), not listed as cards
   const { all, photosIn } = useMemo(() => {
-    const n = new Map<string, number>();
+    const n = new Map<string, { n: number; busy: number }>();
     const rest = active.filter((d) => {
       if (!isFigure(d) || !d.parent_id || !byId.has(d.parent_id)) return true;
-      n.set(d.parent_id, (n.get(d.parent_id) ?? 0) + 1);
+      const x = n.get(d.parent_id) ?? { n: 0, busy: 0 };
+      x.n += 1;
+      if (BUSY.has(d.status)) x.busy += 1;
+      n.set(d.parent_id, x);
       return false;
     });
     return { all: rest, photosIn: n };
   }, [active, byId]);
-  const photosOf = (d: DocT) => (photosIn.get(d.id) ? { n: photosIn.get(d.id)!, href: `/claims/${c.id}/photos?from=${d.id}` } : undefined);
+  const photosOf = (d: DocT): Photos | undefined => {
+    const x = photosIn.get(d.id);
+    return x ? { ...x, href: `/claims/${c.id}/photos?from=${d.id}` } : undefined;
+  };
   const types = useMemo(() => {
     const m = new Map<string, number>();
     all.forEach((d) => m.set(d.doc_type_label, (m.get(d.doc_type_label) ?? 0) + 1));
@@ -353,105 +513,184 @@ export default function Documents() {
     "doc" in e ? [{ d: e.doc, nested: false, grouped: false }] : e.items.map((d) => ({ d, nested: d.id !== e.email.id, grouped: true })),
   );
   const parentOf = (d: DocT) => (d.parent_id ? byId.get(d.parent_id) : undefined);
-  const actionsFor = (d: DocT) => <DocActions d={d} canType={canType} canRetry={canRetry} onType={() => setFix(d)} onReprocess={() => reprocess.mutate(d)} />;
+  const actionsFor = (d: DocT, compact = false) => (
+    <DocActions d={d} compact={compact} canType={canType} canRetry={canRetry} onType={() => setFix(d)} onReprocess={() => reprocess.mutate(d)} />
+  );
+  const cardFor = (d: DocT, i: number) => (
+    <DocCard
+      key={d.id}
+      d={d}
+      i={i}
+      href={href(d)}
+      parent={parentOf(d)}
+      actions={actionsFor(d, true)}
+      photos={photosOf(d)}
+      reading={reading.get(d.id)}
+      canType={canType}
+      onType={() => setFix(d)}
+    />
+  );
   const pages = all.reduce((n, d) => n + (d.is_segment ? 0 : d.pages), 0); // a part's pages are its file's pages
   const nDocs = all.filter((d) => d.doc_type !== PACKET).length;
+  const busyFiles = all.filter((d) => BUSY.has(d.status)).length;
+  const busyPhotos = [...photosIn.values()].reduce((n, x) => n + x.busy, 0);
+  const toCheck = all.filter((d) => d.classification_needs_review && !BUSY.has(d.status)).length;
+  const failed = all.filter((d) => d.status === "failed").length;
   const href = (d: DocT) => `/claims/${c.id}/documents/${d.id}`;
 
-  return (
-    <div className="space-y-5">
-      {canUpload && (
-        <Card
-          title="Add documents"
-          subtitle="Each file is read on this machine: pages, type, fields with their sources, and damage photos."
-          actions={up.isPending && <Pill status="processing">Uploading</Pill>}
-        >
-          <Dropzone onFiles={(f) => up.mutate(f)} disabled={up.isPending} compact={all.length > 0} />
-        </Card>
-      )}
+  if (docs.isPending)
+    return (
+      <div className="space-y-4" aria-busy="true">
+        <Skeleton className="h-6 w-80 max-w-full" />
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          {Array.from({ length: 4 }, (_, i) => (
+            <Skeleton key={i} className="h-60 rounded-xl" />
+          ))}
+        </div>
+      </div>
+    );
+  if (docs.error) return <ErrorBox error={docs.error} />;
 
-      <Card
-        title="Claim file"
-        subtitle={docs.data ? `${nDocs} document${nDocs === 1 ? "" : "s"} · ${pages} page${pages === 1 ? "" : "s"}` : "Loading…"}
-        actions={
+  if (!all.length)
+    return (
+      <div className="card p-5 sm:p-6">
+        {canUpload ? (
           <>
-            <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-slate-400" />
-              <input className="input !w-56 !py-1.5 pr-7 pl-8" placeholder="Find a file" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a file" />
-              {q && (
-                <button type="button" aria-label="Clear" onClick={() => setQ("")} className="absolute top-1/2 right-2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
-                  <X className="size-3.5" />
-                </button>
-              )}
-            </div>
-            <div className="flex rounded-lg bg-slate-100 p-0.5 ring-1 ring-slate-200/60" role="group" aria-label="Layout">
-              {(
-                [
-                  ["grid", Grid2x2, "Grid"],
-                  ["list", Rows3, "List"],
-                ] as const
-              ).map(([k, Icon, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  aria-pressed={view === k}
-                  title={label}
-                  onClick={() => setView(k)}
-                  className={cx("press grid size-7 place-items-center rounded-md", view === k ? "bg-white text-brand-700 shadow-sm" : "text-slate-500 hover:text-slate-800")}
-                >
-                  <Icon className="size-4" />
-                </button>
-              ))}
-            </div>
+            <Dropzone onFiles={(f) => up.mutate(f)} disabled={up.isPending} />
+            <p className="mx-auto mt-3 max-w-xl text-center text-[12.5px] text-pretty text-fg-3">
+              Add the FNOL, policy, adjuster report, estimates, invoices, emails, spreadsheets and photos. Each file is read on this machine, and you
+              can drop files anywhere on the claim.
+            </p>
           </>
-        }
-        flush
-      >
-        {types.length > 1 && (
-          <div className="flex gap-1.5 overflow-x-auto border-b border-slate-100 px-5 py-2.5 scroll-thin" role="group" aria-label="Filter by type">
-            {[["", all.length] as [string, number], ...types].map(([t, n]) => (
+        ) : (
+          <Empty icon={<FileText className="size-6" />} title="No documents yet">
+            Files added to this claim show here once they are uploaded.
+          </Empty>
+        )}
+      </div>
+    );
+
+  const extra = [
+    busyFiles > 0 && (
+      <span key="busy" className="text-accent">
+        <N n={busyFiles} /> being read
+      </span>
+    ),
+    busyPhotos > 0 && (
+      <span key="photos" className="text-accent">
+        <N n={busyPhotos} /> {busyPhotos === 1 ? "photo" : "photos"} being read
+      </span>
+    ),
+    toCheck > 0 && (
+      <span key="check" className="text-warn">
+        <N n={toCheck} /> {toCheck === 1 ? "type" : "types"} to check
+      </span>
+    ),
+    failed > 0 && (
+      <span key="failed" className="text-danger">
+        <N n={failed} /> couldn't be read
+      </span>
+    ),
+  ].filter(Boolean);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <p className="text-[15px] leading-snug text-fg-2">
+          <N n={nDocs} /> {nDocs === 1 ? "document" : "documents"}, <N n={pages} /> {pages === 1 ? "page" : "pages"}
+          {extra.map((x, i) => (
+            <span key={i}>
+              <span aria-hidden className="text-fg-3">
+                {" · "}
+              </span>
+              {x}
+            </span>
+          ))}
+        </p>
+        <div className="ml-auto flex items-center gap-2 max-sm:w-full">
+          <div className="relative max-sm:flex-1">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-fg-3" aria-hidden />
+            <input
+              className="input !w-52 !py-1.5 pr-7 pl-8 max-sm:!w-full"
+              placeholder="Find a file"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              aria-label="Find a file"
+            />
+            {q && (
+              <button type="button" aria-label="Clear" onClick={() => setQ("")} className="absolute top-1/2 right-2 -translate-y-1/2 rounded text-fg-3 hover:text-fg">
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
+          <div className="flex rounded-lg bg-surface-3 p-[3px] ring-1 ring-line ring-inset" role="group" aria-label="Layout">
+            {(
+              [
+                ["grid", Grid2x2, "Grid"],
+                ["list", Rows3, "List"],
+              ] as const
+            ).map(([k, Icon, label]) => (
               <button
-                key={t || "all"}
+                key={k}
                 type="button"
-                aria-pressed={type === t}
-                onClick={() => setType(t)}
+                aria-pressed={view === k}
+                title={label}
+                aria-label={label}
+                onClick={() => setView(k)}
                 className={cx(
-                  "press shrink-0 rounded-full px-3 py-1 text-xs font-medium ring-1",
-                  type === t ? "bg-navy-900 text-white ring-navy-900" : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50",
+                  "press grid size-7 place-items-center rounded-md transition-colors focus-visible:outline-2 focus-visible:outline-accent",
+                  view === k ? "bg-surface text-fg shadow-[0_0_0_1px_var(--bd),0_1px_2px_rgb(14_20_32/0.08)]" : "text-fg-3 hover:text-fg",
                 )}
               >
-                {t || "All"} <span className={cx("tabular", type === t ? "text-slate-300" : "text-slate-400")}>{n}</span>
+                <Icon className="size-4" />
               </button>
             ))}
           </div>
+          {canUpload && (
+            <AddFiles onFiles={(f) => up.mutate(f)} loading={up.isPending} title="Choose files, or drop them anywhere on the claim">
+              <span className="max-sm:sr-only">Add files</span>
+            </AddFiles>
+          )}
+        </div>
+      </div>
+
+      <div className="card overflow-hidden">
+        {types.length > 1 && (
+          <div className="flex gap-1.5 overflow-x-auto border-b border-line px-4 py-2.5 scroll-thin sm:px-5" role="group" aria-label="Filter by type">
+            {[["", all.length] as [string, number], ...types].map(([t, n]) => {
+              const on = type === t;
+              return (
+                <button
+                  key={t || "all"}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => setType(t)}
+                  className={cx(
+                    "press inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium ring-1 ring-inset transition-colors focus-visible:outline-2 focus-visible:outline-accent",
+                    on ? "bg-fg text-canvas ring-fg" : "bg-surface text-fg-2 ring-line hover:bg-surface-3 hover:text-fg",
+                  )}
+                >
+                  {t || "All"} <span className={cx("tabular", on ? "opacity-70" : "text-fg-3")}>{n}</span>
+                </button>
+              );
+            })}
+          </div>
         )}
 
-        {docs.isPending ? (
-          <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {Array.from({ length: 4 }, (_, i) => (
-              <Skeleton key={i} className="h-64" />
-            ))}
-          </div>
-        ) : docs.error ? (
-          <div className="p-5">
-            <ErrorBox error={docs.error} />
-          </div>
-        ) : !entries.length ? (
-          <Empty icon={<FileText className="size-6" />} title={all.length ? "No files match" : "No documents yet"}>
-            {all.length ? "Try another name or type." : "Drop the FNOL, policy, adjuster report, estimates, invoices, emails, spreadsheets and photos above."}
+        {!entries.length ? (
+          <Empty icon={<FileText className="size-6" />} title="No files match">
+            Try another name or type.
           </Empty>
         ) : view === "grid" ? (
-          <ul className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <ul className="grid grid-cols-2 gap-3 p-3 sm:gap-4 sm:p-5 lg:grid-cols-3 xl:grid-cols-4">
             {entries.map((e, i) =>
               "doc" in e ? (
-                <DocCard key={e.doc.id} d={e.doc} i={i} href={href(e.doc)} parent={parentOf(e.doc)} actions={actionsFor(e.doc)} photos={photosOf(e.doc)} />
+                cardFor(e.doc, i)
               ) : (
-                <li key={e.email.id} className="reveal col-span-full rounded-2xl bg-brand-50/45 p-3 ring-1 ring-brand-200/60 sm:p-4" style={vars({ "--i": Math.min(i, 10) })}>
+                <li key={e.email.id} className="reveal col-span-full rounded-xl bg-surface-2 p-3 ring-1 ring-line ring-inset sm:p-4 has-[[aria-expanded=true]]:z-10" style={vars({ "--i": Math.min(i, 10) })}>
                   <EmailHead email={e.email} href={href(e.email)} files={e.total - 1} hidden={e.total - e.items.length} />
-                  <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-label={`Files from the email ${e.email.meta?.email?.subject || e.email.filename}`}>
-                    {e.items.map((d, j) => (
-                      <DocCard key={d.id} d={d} i={i + j + 1} href={href(d)} parent={parentOf(d)} actions={actionsFor(d)} photos={photosOf(d)} />
-                    ))}
+                  <ul className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4" aria-label={`Files from the email ${e.email.meta?.email?.subject || e.email.filename}`}>
+                    {e.items.map((d, j) => cardFor(d, i + j + 1))}
                   </ul>
                 </li>
               ),
@@ -459,53 +698,68 @@ export default function Documents() {
           </ul>
         ) : (
           <div className="overflow-x-auto">
-            <table className="tbl tbl-hover">
+            <table className="tbl tbl-hover [&_td]:align-middle">
               <thead>
                 <tr>
                   <th>File</th>
-                  <th>Type</th>
-                  <th>Confidence</th>
-                  <th className="text-right">Pages</th>
-                  <th>Status</th>
-                  <th>Uploaded</th>
-                  <th />
+                  <th className="max-sm:hidden">Type</th>
+                  <th className="text-right max-sm:hidden">Pages</th>
+                  <th className="max-sm:hidden">Status</th>
+                  <th className="max-sm:hidden">Uploaded</th>
+                  <th>
+                    <span className="sr-only">Actions</span>
+                  </th>
                 </tr>
               </thead>
               <tbody>
-                {listRows.map(({ d, nested, grouped }) => (
-                  <tr key={d.id} className={cx(grouped && "bg-brand-50/35")}>
-                    <td className={cx("max-w-[320px]", grouped && "shadow-[inset_3px_0_0_var(--color-brand-300)]")}>
-                      <Link to={href(d)} className={cx("flex items-center gap-3", nested && "pl-4")}>
-                        {nested && <CornerDownRight className="-mr-1 size-3.5 shrink-0 text-brand-400" aria-label="Attached to the email above" />}
-                        <span className="size-10 shrink-0 overflow-hidden rounded-md bg-slate-100 ring-1 ring-slate-200">
-                          {d.thumb && <img src={d.thumb} alt="" loading="lazy" className="size-full object-cover object-top" />}
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block truncate font-medium text-slate-800 hover:text-brand-700">{d.filename}</span>
-                          <span className="block text-xs text-slate-500">{fileSize(d.size)}</span>
-                        </span>
-                      </Link>
-                    </td>
-                    <td>
-                      <div className="text-slate-700">{d.doc_type_label}</div>
-                      <Badges d={d} parent={d.parent_id ? byId.get(d.parent_id) : undefined} photos={photosOf(d)} />
-                    </td>
-                    <td>{d.doc_type ? <Confidence value={d.doc_type_confidence} /> : <span className="text-xs text-slate-400">—</span>}</td>
-                    <td className="text-right tabular">{d.pages}</td>
-                    <td>
-                      <Pill status={d.status} />
-                    </td>
-                    <td className="text-xs whitespace-nowrap text-slate-500">{dateTime(d.uploaded_at)}</td>
-                    <td className="text-right">
-                      <DocActions d={d} canType={canType} canRetry={canRetry} onType={() => setFix(d)} onReprocess={() => reprocess.mutate(d)} />
-                    </td>
-                  </tr>
-                ))}
+                {listRows.map(({ d, nested, grouped }) => {
+                  const photos = photosOf(d);
+                  const progress = progressOf(d, reading.get(d.id), photos);
+                  return (
+                    <tr key={d.id} className={cx(grouped && "bg-surface-2/70")}>
+                      <td className={cx("max-w-[340px]", grouped && "shadow-[inset_2px_0_0_var(--bd2)]")}>
+                        <Link to={href(d)} className={cx("flex items-center gap-3", nested && "pl-4")}>
+                          {nested && <CornerDownRight className="-mr-1 size-3.5 shrink-0 text-fg-3" aria-label="Attached to the email above" />}
+                          <span className="size-10 shrink-0 overflow-hidden rounded-md bg-surface-3 ring-1 ring-line ring-inset">
+                            {d.thumb && <img src={d.thumb} alt="" loading="lazy" className="size-full object-cover object-top" />}
+                          </span>
+                          <span className="min-w-0">
+                            <span
+                              className="block truncate font-medium text-fg hover:text-accent max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:[overflow-wrap:anywhere]"
+                              title={d.filename}
+                            >
+                              {breakable(d.filename)}
+                            </span>
+                            <span className="block text-xs text-fg-3 max-sm:hidden">{fileSize(d.size)}</span>
+                            {/* phones fold the Type and Pages columns into a line under the name */}
+                            <span className="block truncate text-xs text-fg-3 sm:hidden">{metaText(d, parentOf(d))}</span>
+                          </span>
+                        </Link>
+                        {/* and the Status column into its one note (reading, couldn't read, a copy, a type to check), under the name */}
+                        <div className={cx("mt-1.5 empty:hidden sm:hidden", nested ? "pl-[90px]" : "pl-[52px]")}>
+                          <Note d={d} progress={progress} canType={canType} onType={() => setFix(d)} />
+                        </div>
+                      </td>
+                      <td className="min-w-[180px] max-sm:hidden">
+                        <Meta d={d} pages={false} parent={parentOf(d)} photos={photos} className="!text-[13px] !text-fg-2" />
+                        {!progress && d.classification_needs_review && <Note d={d} progress={null} canType={canType} onType={() => setFix(d)} />}
+                      </td>
+                      <td className="text-right tabular max-sm:hidden">{d.pages}</td>
+                      <td className="max-sm:hidden">
+                        <StatusCell d={d} progress={progress} />
+                      </td>
+                      <td className="text-xs whitespace-nowrap text-fg-3 max-sm:hidden" title={dateTime(d.uploaded_at)}>
+                        {ago(d.uploaded_at)}
+                      </td>
+                      <td className="text-right">{actionsFor(d, true)}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
-      </Card>
+      </div>
       <TypeModal doc={fix} claimId={c.id} onClose={() => setFix(null)} />
     </div>
   );

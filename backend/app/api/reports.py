@@ -303,10 +303,14 @@ def _js(v) -> str:
 @router.get("/audit.csv")
 def audit_csv(claim_id: str | None = None, db: Session = Depends(get_db), user: User = Depends(require("audit.export"))):
     """PRD §12 audit/export report: chronological claim activity, approvals, overrides and evidence references."""
-    c = get_claim(db, claim_id) if claim_id else None
+    cid = None
+    if claim_id:  # a claim deleted permanently has no row, but its trail stays exportable
+        gone = db.get(Claim, claim_id) is None and db.scalar(
+            select(AuditEvent.id).where(AuditEvent.claim_id == claim_id).limit(1)) is not None
+        cid = claim_id if gone else get_claim(db, claim_id).id
     q = select(AuditEvent).where(AuditEvent.claim_id.is_not(None)).order_by(AuditEvent.at, AuditEvent.id)
-    if c:
-        q = q.where(AuditEvent.claim_id == c.id)
+    if cid:
+        q = q.where(AuditEvent.claim_id == cid)
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
     w.writerow(CSV_COLS)
@@ -315,9 +319,9 @@ def audit_csv(claim_id: str | None = None, db: Session = Depends(get_db), user: 
         w.writerow([report.cell(x) for x in (e.id, j(e.at), e.claim_id, e.actor_name, e.actor_role, e.action, e.entity, e.entity_id,
                                              e.reason, _js(e.before), _js(e.after))])
         n += 1
-    audit.record(db, "audit.exported", user=user, entity="audit", entity_id=c.id if c else "all",
-                 after={"claim_id": c.id if c else None, "rows": n})
+    audit.record(db, "audit.exported", user=user, entity="audit", entity_id=cid or "all",
+                 after={"claim_id": cid, "rows": n})
     db.commit()
-    name = f"audit_trail_{c.id if c else 'all_claims'}_{now().date().isoformat()}.csv"
+    name = f"audit_trail_{cid or 'all_claims'}_{now().date().isoformat()}.csv"
     return Response(codecs.BOM_UTF8 + buf.getvalue().encode("utf-8"), media_type="text/csv; charset=utf-8",  # BOM: Excel reads UTF-8
                     headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})

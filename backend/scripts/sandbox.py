@@ -7,7 +7,10 @@
 - Demo users in the COPY get the test-suite password from tests/conftest.py (never read from .env).
 - Sessions are signed with a random key kept in data/<name>/, so its cookies are worthless on the real server.
 - Serve and open it on http://127.0.0.1:<port> (not localhost) so its cookie never collides with the real app's.
-- RUN_JOBS is on: uploads are processed by the local models, one GPU job at a time.
+- RUN_JOBS is on: uploads are processed by the local models, one GPU job at a time (the machine-wide GPU lock, shared
+  with :8000).
+- OLLAMA_URL, GPU_LOCK and SCOPE_EMBED follow the launcher's environment, else backend/.env, as on :8000; the test values
+  in conftest stay out. Launch with OLLAMA_URL=http://127.0.0.1:9 for a UI-only copy that never reaches the models.
 - The GPU guard (app/services/gpu.py) runs as on any server, but closes no app unless GPU_AUTOCLOSE is set at launch.
 - If data/<name>/static/ holds a UI build (from frontend/: npx vite build --outDir ../backend/data/<name>/static), the sandbox
   serves that instead of backend/static, so a new UI can be checked while the real server keeps serving its own.
@@ -46,11 +49,16 @@ key = COPY / "session_key.txt"
 if not key.exists():
     key.write_text(secrets.token_hex(32))
 
-guard = {k: os.environ[k] for k in ("GPU_GUARD", "GPU_AUTOCLOSE") if k in os.environ}
+# conftest runs here for the test-suite passwords only. Its model and GPU switches are for tests (no real Ollama, no GPU
+# lock or guard, no embedding model): a sandbox takes those from the launcher's environment, else backend/.env, like any
+# server. Launch with OLLAMA_URL=http://127.0.0.1:9 for a UI-only copy that never reaches the models.
+SERVER = ("GPU_GUARD", "GPU_LOCK", "OLLAMA_URL", "SCOPE_EMBED")
+launcher = {k: os.environ[k] for k in (*SERVER, "GPU_AUTOCLOSE") if k in os.environ}
 spec = importlib.util.spec_from_file_location("pcr_fixture", BACKEND / "tests" / "conftest.py")
-spec.loader.exec_module(importlib.util.module_from_spec(spec))  # sets the test-suite password
-os.environ.pop("GPU_GUARD", None)  # conftest turns the GPU guard off for tests; here it runs as on any server
-os.environ.update(guard)  # GPU_AUTOCLOSE stays empty (closes no app) unless the launcher sets it
+spec.loader.exec_module(importlib.util.module_from_spec(spec))  # sets the test-suite passwords
+for k in SERVER:
+    os.environ.pop(k, None)
+os.environ.update(launcher)  # GPU_AUTOCLOSE stays empty (closes no app) unless the launcher sets it
 os.environ.update(DATABASE_URL=f"sqlite:///{(COPY / 'app.db').as_posix()}", STORAGE_DIR=str(COPY / "storage"),
                   RUN_JOBS="on", APP_SECRET=key.read_text().strip())
 if (COPY / "static" / "index.html").exists():

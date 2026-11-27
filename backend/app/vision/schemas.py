@@ -278,3 +278,42 @@ def photo_verify_schema(kinds: list[str]) -> dict:
     }
     props = {f"q{i}": shapes[k] for i, k in enumerate(kinds, 1)}
     return {"type": "object", "properties": props, "required": list(props)}
+
+
+# photo-v5 (26 Nov 2026, tasks/photo_v5.py): the quick look's scene, parts a claim file shows that photo-v3 had no word
+# for (an elevator door was filed as "electrical"), the full read judging first (damage_visible before anything else),
+# and the close-up check's two answers per crop. photo-v3 keeps COMPONENTS and PHOTO_SCHEMA unchanged
+COMPONENTS_V5 = [c for c in COMPONENTS if c != "other"] + ["elevator", "appliance", "furniture", "other"]
+SCENES = ["close_up", "room", "exterior", "document_sign", "equipment", "other"]
+PHOTO_QUICK_SCHEMA = {"type": "object", "properties": {
+    "subject": {"type": "string"}, "scene": {"type": "string", "enum": SCENES}, "damage_visible": YES_NO},
+    "required": ["subject", "scene", "damage_visible"]}
+PHOTO_V5_SCHEMA = {"type": "object", "properties": {
+    "damage_visible": YES_NO,
+    "subject": {"type": "string"},
+    "scene": {"type": "string", "enum": SCENES},
+    "caption_match": {"type": "string", "enum": ["yes", "partly", "no", "unclear", "none"]},
+    "caption_note": {"type": "string"},
+    "area": {"type": "string"},
+    "image_quality": {"type": "string", "enum": ["good", "fair", "poor"]},
+    "observations": {"type": "array", "maxItems": 6, "items": {"type": "object", "properties": {
+        "component": {"type": "string", "enum": COMPONENTS_V5},
+        "damage_type": {"type": "string", "enum": DAMAGE_TYPES},
+        "severity": {"type": "string", "enum": ["minor", "moderate", "severe"]},
+        "description": {"type": "string"},
+        "box_2d": BOX,
+        "confidence": CONF}, "required": ["component", "damage_type", "severity", "description", "box_2d", "confidence"]}},
+    "summary": {"type": "string"},
+    "limitations": {"type": "array", "maxItems": 6, "items": {"type": "string"}}},
+    "required": ["damage_visible", "subject", "scene", "caption_match", "caption_note", "area", "image_quality",
+                 "observations", "summary", "limitations"]}
+
+
+def photo_check_schema(n: int) -> dict:
+    """The close-up check: for crop i, c{i}_damage (up to 3 damage types, or none, or unclear) and c{i}_clean."""
+    props: dict = {}
+    for i in range(1, n + 1):
+        props[f"c{i}_damage"] = {"type": "array", "maxItems": 3,
+                                 "items": {"type": "string", "enum": [*DAMAGE_TYPES, "none", "unclear"]}}
+        props[f"c{i}_clean"] = YES_NO
+    return {"type": "object", "properties": props, "required": list(props)}

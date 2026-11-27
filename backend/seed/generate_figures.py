@@ -9,7 +9,9 @@ analysis should say the photo does not show what the caption says.
 The photos are the openly licensed Wikimedia Commons copies in seed/photos (see ATTRIBUTION.md there). Everything
 else (names, invoice, captions) is fictional.
 
-    python -m seed.generate_figures        writes seed/out/FIGURES/*.pdf and truth.json
+    python -m seed.generate_figures            writes seed/out/FIGURES/*.pdf and truth.json
+    python -m seed.generate_figures --triage   writes seed/out/TRIAGE/fire_report.pdf and truth.json (photo-v5: a
+                                               page heading over photos; needs python -m seed.fetch_photos --set triage)
 """
 from __future__ import annotations
 
@@ -215,7 +217,96 @@ def build(out: Path = OUT) -> dict:
     return truth
 
 
+# ---------------------------------------------------------------- the triage fire report (photo-v5)
+TRIAGE_PHOTOS = HERE / "photos_triage"  # python -m seed.fetch_photos --set triage
+TRIAGE_OUT = HERE / "out" / "TRIAGE"
+HEADING = "Fire Report"
+FIRE_INTRO = ("Site inspection of the fire loss at the Harbor View Apartments, 2056 Harbor Street, on 14 February 2026. "
+              "The fire started in unit 3B on the third floor. Fire and smoke damage were found in unit 3B, in the roof "
+              "space above it and in the third-floor hallway. Water used to put the fire out came through the ceiling "
+              "of unit 2B below. The photos in this report were taken during the walk-through.")
+FIRE_NOTE = ("Smoke damage was reported on the third-floor landing next to the electrical room. The panel was "
+             "photographed for the electrician before the power was turned back on.")
+
+
+def _fit(box: fitz.Rect, name: str) -> tuple[fitz.Rect, bytes]:
+    """The photo scaled into the box with its proportions kept (centred), as a JPEG of at most 1400 px."""
+    im = Image.open(TRIAGE_PHOTOS / name).convert("RGB")
+    im.thumbnail((1400, 1400), Image.LANCZOS)
+    s = min(box.width / im.width, box.height / im.height)
+    w, h = im.width * s, im.height * s
+    x0, y0 = box.x0 + (box.width - w) / 2, box.y0
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=88)
+    return fitz.Rect(x0, y0, x0 + w, y0 + h), buf.getvalue()
+
+
+def build_fire_report(out: Path = TRIAGE_OUT) -> dict:
+    """fire_report.pdf (5 pages), from the triage photos: the page heading "Fire Report" printed at the same spot on
+    every page, right above a context photo that has no caption of its own (CLM-90009, 26 Nov 2026: the heading was
+    read as that photo's caption), a footer on every page, text above a context photo that names damage the photo
+    does not show, damage photos with true captions, and one context photo printed twice (a copy). truth.json: each
+    photo, the caption it should get once the heading is set aside ("" = none), and whether it shows damage."""
+    labels = {x["file"]: x for x in json.loads((TRIAGE_PHOTOS / "labels.json").read_text(encoding="utf-8"))}
+    out.mkdir(parents=True, exist_ok=True)
+    f = "fire_report.pdf"
+    truth: dict = {"files": {f: {"doc_type": "adjuster_report", "pages": 5}}, "heading": HEADING, "figures": []}
+    first: dict[str, tuple[int, int]] = {}
+    doc = fitz.open()
+
+    def page() -> fitz.Page:
+        pg = doc.new_page(width=W, height=H)
+        pg.insert_text(((W - fitz.get_text_length(HEADING, fontsize=14)) / 2, 46), HEADING, fontsize=14)
+        return pg
+
+    def photo(pg: fitz.Page, box: fitz.Rect, name: str, caption: str = "") -> fitz.Rect:
+        r, data = _fit(box, name)
+        pg.insert_image(r, stream=data, keep_proportion=False)
+        if caption:
+            _text(pg, r.x0, r.y1 + 13, caption, 9, r.width)
+        k = 1 + sum(1 for x in truth["figures"] if x["page"] == doc.page_count)
+        truth["figures"].append({"file": f, "page": doc.page_count, "k": k, "bbox": _rect_norm(r), "photo": name,
+                                 "caption": caption, "damage": labels[name]["damage"], "types": labels[name]["types"],
+                                 "under_heading": r.y0 < 70, "copy_of": first.get(name)})
+        first.setdefault(name, (doc.page_count, k))
+        return r
+
+    pg = page()  # p1: the building front right under the heading, the report's intro text further down
+    photo(pg, fitz.Rect(106, 62, 506, 352), "clean_doors_2056.jpg")
+    y = _text(pg, 40, 452, FIRE_INTRO)
+    _text(pg, 40, y + 16, BODY)
+    pg = page()  # p2: the elevator door right under the heading; a damage photo with its caption below
+    photo(pg, fitz.Rect(156, 62, 456, 352), "clean_elevator_door.jpg")
+    photo(pg, fitz.Rect(106, 430, 506, 690), "damage_burnt_interior.jpg",
+          "Photo 2: Unit 3B living room, charred walls and ceiling")
+    pg = page()  # p3: the elevator buttons right under the heading; the burnt roof with its caption
+    photo(pg, fitz.Rect(156, 62, 456, 352), "clean_elevator_buttons.jpg")
+    photo(pg, fitz.Rect(106, 430, 506, 690), "damage_fire_roof.jpg", "Photo 4: Roof over unit 3B, burnt roof and rafters")
+    pg = page()  # p4: text naming smoke damage just above the panel photo; the elevator door again (a copy)
+    _text(pg, 40, 92, FIRE_NOTE)
+    photo(pg, fitz.Rect(156, 135, 456, 400), "clean_breaker_panel.jpg", "Photo 5: Electrical panel, third floor")
+    photo(pg, fitz.Rect(156, 470, 456, 700), "clean_elevator_door.jpg", "Photo 6: Elevator, third-floor landing")
+    pg = page()  # p5: a damage photo right under the heading that has its own caption below
+    photo(pg, fitz.Rect(106, 62, 506, 352), "damage_ceiling_tile_stain.jpg",
+          "Photo 7: Unit 2B ceiling below the fire, water stain on the tiles")
+    _text(pg, 40, 470, "Prepared by the field adjuster on 15 February 2026. Measurements are approximate.", 10)
+    pg.insert_image(fitz.Rect(40, 500, 170, 540), stream=_signature())
+    for i, p in enumerate(doc, 1):
+        p.insert_text((W / 2 - 30, 770), f"Page {i} of {doc.page_count}", fontsize=9)
+    doc.save(out / f)
+    (out / "truth.json").write_text(json.dumps(truth, indent=2), encoding="utf-8")
+    return truth
+
+
 def main() -> None:
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--triage", action="store_true", help="the photo-v5 fire report (needs seed/photos_triage)")
+    if ap.parse_args().triage:
+        t = build_fire_report()
+        print(f"{len(t['figures'])} photos in {', '.join(t['files'])} -> {TRIAGE_OUT}")
+        return
     t = build()
     print(f"{len(t['figures'])} figures in {len(t['files'])} files -> {OUT}")
 

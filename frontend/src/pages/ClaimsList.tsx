@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArrowDownUp, FilePlus, RotateCcw, Search, TriangleExclamationPoint as TriangleAlert, X } from "lucide-react";
+import { Archive, ArrowDownUp, FilePlus, RotateCcw, Search, Trash, X } from "lucide-react";
 import { api } from "../api";
 import { useAuth } from "../auth";
 import type { ClaimCard, RemovedClaimT } from "../types";
-import { dateTime } from "../format";
-import { ClaimTable, STAGE_LABEL } from "../components/ClaimTable";
-import { Button, Card, cx, Empty, ErrorBox, errText, PageHeader, Pill, Skeleton, STATUS_TONE, toast, TONE_HEX } from "../components/ui";
+import { dateTime, titleCase } from "../format";
+import { ClaimTable, isOpenClaim, needsOf, STAGE_LABEL } from "../components/ClaimTable";
+import { DeleteClaimModal } from "../components/DeleteClaim";
+import { Button, Card, cx, Empty, ErrorBox, errText, PageHeader, Pill, Skeleton, toast } from "../components/ui";
 
 const STATUS_ORDER = [
   "new",
@@ -65,7 +66,7 @@ export default function ClaimsList() {
     refetchInterval: 60_000,
   });
 
-  const { base, rows, counts } = useMemo(() => {
+  const { rows, counts, openN } = useMemo(() => {
     const term = q.trim().toLowerCase();
     const base = (all.data ?? []).filter(
       (c) =>
@@ -74,13 +75,12 @@ export default function ClaimsList() {
     );
     const counts: Record<string, number> = {};
     base.forEach((c) => (counts[c.status] = (counts[c.status] ?? 0) + 1));
-    const open = (c: ClaimCard) => c.status !== "settled" && c.status !== "closed";
     const rows = base
-      .filter((c) => !status || c.status === status)
-      .filter((c) => !attention || (open(c) && (c.open_exceptions > 0 || c.items_to_review > 0)))
-      .filter((c) => !stage || (open(c) && (c.current_stage ?? "intake") === stage))
+      .filter((c) => !status || (status === "open" ? isOpenClaim(c) : c.status === status))
+      .filter((c) => !attention || needsOf(c))
+      .filter((c) => !stage || (isOpenClaim(c) && (c.current_stage ?? "intake") === stage))
       .sort(SORTS[sort].fn);
-    return { base, rows, counts };
+    return { rows, counts, openN: base.filter(isOpenClaim).length };
   }, [all.data, q, status, attention, stage, sort]);
   const removedRows = useMemo(() => {
     const term = q.trim().toLowerCase();
@@ -92,15 +92,24 @@ export default function ClaimsList() {
 
   const statuses = STATUS_ORDER.filter((s) => counts[s] || s === status);
   const total = all.data?.length ?? 0;
-  const openCount = (all.data ?? []).filter((c) => c.status !== "settled" && c.status !== "closed").length;
+  const openCount = (all.data ?? []).filter(isOpenClaim).length;
+  const waiting = (all.data ?? []).filter((c) => needsOf(c)).length;
+  const filtered = !!(status || attention || stage || q);
 
   return (
     <div className="space-y-5">
       <PageHeader
-        title="Claim Workbench"
-        sub={all.data ? `${total} claims · ${openCount} open` : "Loading claims…"}
+        title={removedView ? "Removed claims" : "Claims"}
+        sub={
+          removedView
+            ? "Taken off the list, kept with their documents and audit trail, and restorable"
+            : all.data
+              ? `${openCount} open · ${total} in all`
+              : "Loading claims…"
+        }
         actions={
-          can("claim.create") && (
+          can("claim.create") &&
+          !removedView && (
             <Button onClick={() => nav("/intake")}>
               <FilePlus className="size-4" /> New claim
             </Button>
@@ -108,12 +117,13 @@ export default function ClaimsList() {
         }
       />
       <Card flush>
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-3">
-          <div className="relative min-w-[220px] flex-1 sm:max-w-sm">
-            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-slate-400" />
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3">
+          <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-fg-3" aria-hidden />
             <input
-              className="input pr-8 pl-9"
-              placeholder="Search claim, insured, policy, address"
+              className="input !py-1.5 pr-8 pl-9"
+              placeholder="Search claims"
+              title="Claim number, insured, policy, address, carrier or loss type"
               value={text}
               onChange={(e) => setText(e.target.value)}
               aria-label="Search claims"
@@ -123,90 +133,100 @@ export default function ClaimsList() {
                 type="button"
                 onClick={() => setText("")}
                 aria-label="Clear search"
-                className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700"
+                className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-fg-3 hover:text-fg"
               >
                 <X className="size-4" />
               </button>
             )}
           </div>
           {!removedView && (
-            <button
-              type="button"
-              aria-pressed={attention}
-              onClick={() => set({ attention: attention ? null : "1" })}
-              className={cx(
-                "press inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium ring-1",
-                attention ? "bg-amber-50 text-amber-800 ring-amber-300" : "bg-white text-slate-600 ring-slate-300 hover:bg-slate-50",
-              )}
-            >
-              <TriangleAlert className="size-4" /> Needs attention
-            </button>
-          )}
-          {(removedCount > 0 || removedView) && (
-            <button
-              type="button"
-              aria-pressed={removedView}
-              onClick={() => set({ removed: removedView ? null : "1", status: null })}
-              title={removedView ? "Back to the workbench" : "Claims taken off the workbench: kept, and restorable"}
-              aria-label={removedView ? "Close removed claims" : `Removed claims (${removedCount})`}
-              className={cx(
-                "press anim-pop inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium ring-1",
-                removedView ? "bg-navy-900 text-white ring-navy-900" : "bg-white text-slate-600 ring-slate-300 hover:bg-slate-50",
-              )}
-            >
-              <Archive className="size-4" /> Removed
-              <span className={cx("tabular", removedView ? "text-slate-300" : "text-slate-400")}>{removedCount}</span>
-              {removedView && <X className="size-3.5 text-slate-300" />}
-            </button>
+            <>
+              <select
+                aria-label="Filter by status"
+                className="input !w-auto !py-1.5"
+                value={status}
+                onChange={(e) => set({ status: e.target.value || null })}
+              >
+                <option value="">All claims ({counts ? Object.values(counts).reduce((a, b) => a + b, 0) : 0})</option>
+                <option value="open">Open ({openN})</option>
+                {statuses.map((s) => (
+                  <option key={s} value={s}>
+                    {titleCase(s)} ({counts[s] ?? 0})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                aria-pressed={attention}
+                onClick={() => set({ attention: attention ? null : "1" })}
+                title="Open claims with exceptions or AI items for a person to check"
+                className={cx(
+                  "press inline-flex h-[34px] items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium ring-1 ring-inset transition-colors",
+                  attention ? "bg-warn-soft text-warn ring-warn/30" : "bg-surface text-fg-2 ring-line hover:bg-surface-3 hover:text-fg",
+                )}
+              >
+                <span aria-hidden className={cx("size-2 rounded-full", attention ? "bg-warn" : "bg-warn/70")} />
+                Needs you
+                <span className={cx("tabular", attention ? "text-warn" : "text-fg-3")}>{waiting}</span>
+              </button>
+            </>
           )}
           {stage && !removedView && (
-            <span className="anim-pop inline-flex items-center gap-1 rounded-lg bg-brand-50 py-1.5 pr-1.5 pl-3 text-sm font-medium text-brand-800 ring-1 ring-brand-200">
-              Stage: {STAGE_LABEL[stage] ?? stage}
-              <button type="button" aria-label="Clear stage filter" onClick={() => set({ stage: null })} className="rounded p-0.5 hover:bg-brand-100">
+            <span className="anim-pop inline-flex h-[34px] items-center gap-1 rounded-lg bg-accent-soft pr-1.5 pl-3 text-[13px] font-medium text-accent">
+              {STAGE_LABEL[stage] ?? stage}
+              <button type="button" aria-label="Clear the stage filter" onClick={() => set({ stage: null })} className="rounded p-0.5 hover:bg-surface/60">
                 <X className="size-3.5" />
               </button>
             </span>
           )}
-          {!removedView && (
-            <label className="ml-auto inline-flex items-center gap-2 text-sm text-slate-500">
-              <ArrowDownUp className="size-4" />
-              <select aria-label="Sort claims" className="input !w-auto !py-1.5" value={sort} onChange={(e) => set({ sort: e.target.value === "updated" ? null : e.target.value })}>
-                {Object.entries(SORTS).map(([key, s]) => (
-                  <option key={key} value={key}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-        {!removedView && (
-          <div className="flex gap-1.5 overflow-x-auto border-b border-slate-100 px-4 py-2.5 scroll-thin" role="group" aria-label="Filter by status">
-            <StatusChip label="All" count={base.length} on={!status} onClick={() => set({ status: null })} />
-            {statuses.map((s) => (
-              <StatusChip
-                key={s}
-                label={s.replace(/_/g, " ").replace(/\b\w/g, (m) => m.toUpperCase())}
-                count={counts[s] ?? 0}
-                color={TONE_HEX[STATUS_TONE[s] ?? "slate"]}
-                on={status === s}
-                onClick={() => set({ status: status === s ? null : s })}
-              />
-            ))}
+          <div className="ml-auto flex items-center gap-2">
+            {(removedCount > 0 || removedView) && (
+              <button
+                type="button"
+                aria-pressed={removedView}
+                onClick={() => set({ removed: removedView ? null : "1", status: null, attention: null, stage: null })}
+                title={removedView ? "Back to the claims" : "Claims taken off the list: kept, and restorable"}
+                className={cx(
+                  "press inline-flex h-[34px] items-center gap-1.5 rounded-lg px-3 text-[13px] font-medium ring-1 ring-inset transition-colors",
+                  removedView ? "bg-fg text-canvas ring-fg" : "bg-surface text-fg-2 ring-line hover:bg-surface-3 hover:text-fg",
+                )}
+              >
+                <Archive className="size-4" aria-hidden /> Removed
+                <span className={cx("tabular", removedView ? "opacity-70" : "text-fg-3")}>{removedCount}</span>
+                {removedView && <X className="size-3.5 opacity-70" aria-hidden />}
+              </button>
+            )}
+            {!removedView && (
+              <label className="inline-flex items-center gap-1.5 text-fg-3">
+                <ArrowDownUp className="size-4" aria-hidden />
+                <select
+                  aria-label="Sort claims"
+                  className="input !w-auto !py-1.5"
+                  value={sort}
+                  onChange={(e) => set({ sort: e.target.value === "updated" ? null : e.target.value })}
+                >
+                  {Object.entries(SORTS).map(([key, s]) => (
+                    <option key={key} value={key}>
+                      {s.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
-        )}
+        </div>
         {removedView ? (
           removed.error ? (
             <div className="p-4">
               <ErrorBox error={removed.error} />
             </div>
           ) : (
-            <RemovedTable claims={removedRows} loading={removed.isPending} canRestore={can("claim.remove")} />
+            <RemovedTable claims={removedRows} loading={removed.isPending} canRestore={can("claim.remove")} canDelete={can("claim.purge")} />
           )
         ) : all.isPending ? (
           <div className="space-y-2 p-4">
             {Array.from({ length: 6 }, (_, i) => (
-              <Skeleton key={i} className="h-10" />
+              <Skeleton key={i} className="h-11" />
             ))}
           </div>
         ) : all.error ? (
@@ -216,27 +236,43 @@ export default function ClaimsList() {
         ) : (
           <ClaimTable claims={rows} emptyText={total ? "No claims match these filters" : "No claims yet"} />
         )}
-        {removedView
-          ? removedRows.length > 0 && (
-              <div className="border-t border-slate-100 px-4 py-2.5 text-xs text-slate-500">
-                {removedRows.length} removed {removedRows.length === 1 ? "claim" : "claims"}, kept with their documents and audit trail
-              </div>
-            )
-          : all.data &&
-            rows.length > 0 && (
-              <div className="border-t border-slate-100 px-4 py-2.5 text-xs text-slate-500">
-                Showing {rows.length} of {total} claims
-              </div>
-            )}
+        {!removedView && all.data && rows.length > 0 && filtered && (
+          <div className="flex items-center justify-between gap-3 border-t border-line px-4 py-2.5 text-[12px] text-fg-3">
+            <span>
+              Showing {rows.length} of {total} claims
+            </span>
+            <button
+              type="button"
+              className="link text-[12px]"
+              onClick={() => {
+                setText("");
+                set({ q: null, status: null, attention: null, stage: null });
+              }}
+            >
+              Clear filters
+            </button>
+          </div>
+        )}
       </Card>
     </div>
   );
 }
 
 /** The Removed list: claims taken off the workbench, kept with all their data, each with Restore. */
-function RemovedTable({ claims, loading, canRestore }: { claims: RemovedClaimT[]; loading: boolean; canRestore: boolean }) {
+function RemovedTable({
+  claims,
+  loading,
+  canRestore,
+  canDelete,
+}: {
+  claims: RemovedClaimT[];
+  loading: boolean;
+  canRestore: boolean;
+  canDelete: boolean;
+}) {
   const qc = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const restore = async (id: string) => {
     setBusy(id);
     try {
@@ -282,55 +318,45 @@ function RemovedTable({ claims, loading, canRestore }: { claims: RemovedClaimT[]
           {claims.map((c) => (
             <tr key={c.id}>
               <td className="whitespace-nowrap">
-                <Link to={`/claims/${c.id}`} className="font-display font-semibold text-slate-700 hover:text-brand-700 hover:underline">
+                <Link to={`/claims/${c.id}`} className="mono-id font-medium text-fg hover:text-accent hover:underline">
                   {c.id}
                 </Link>
-                <div className="max-w-[260px] truncate text-xs text-slate-500">{c.insured_name ?? "Insured not recorded"}</div>
+                <div className="max-w-[260px] truncate text-xs text-fg-3">{c.insured_name ?? "Insured not recorded"}</div>
               </td>
               <td>
                 <Pill status={c.status}>{c.status_label}</Pill>
               </td>
-              <td className="text-right text-slate-700 tabular">{c.documents}</td>
+              <td className="text-right text-fg-2 tabular">{c.documents}</td>
               <td className="whitespace-nowrap">
-                <div className="text-sm text-slate-700 tabular">{dateTime(c.removed_at)}</div>
-                <div className="text-xs text-slate-500">{c.removed_by ?? "Unknown"}</div>
+                <div className="text-sm text-fg-2 tabular">{dateTime(c.removed_at)}</div>
+                <div className="text-xs text-fg-3">{c.removed_by ?? "Unknown"}</div>
               </td>
               <td className="max-w-[320px] min-w-[160px]">
                 {c.removed_reason ? (
-                  <span className="line-clamp-2 text-sm text-slate-600">{c.removed_reason}</span>
+                  <span className="line-clamp-2 text-sm text-fg-2">{c.removed_reason}</span>
                 ) : (
-                  <span className="text-sm text-slate-400">No reason given</span>
+                  <span className="text-sm text-fg-3">No reason given</span>
                 )}
               </td>
               <td className="text-right whitespace-nowrap">
-                {canRestore && (
-                  <Button size="sm" variant="secondary" loading={busy === c.id} disabled={!!busy && busy !== c.id} onClick={() => void restore(c.id)}>
-                    {busy !== c.id && <RotateCcw className="size-3.5" />} Restore
-                  </Button>
-                )}
+                <div className="inline-flex items-center gap-1.5">
+                  {canRestore && (
+                    <Button size="sm" variant="secondary" loading={busy === c.id} disabled={!!busy && busy !== c.id} onClick={() => void restore(c.id)}>
+                      {busy !== c.id && <RotateCcw className="size-3.5" />} Restore
+                    </Button>
+                  )}
+                  {canDelete && (
+                    <Button size="sm" variant="ghost" className="text-danger hover:bg-danger-soft hover:text-danger" disabled={!!busy} onClick={() => setDeleting(c.id)}>
+                      <Trash className="size-3.5" /> Delete
+                    </Button>
+                  )}
+                </div>
               </td>
             </tr>
           ))}
         </tbody>
       </table>
+      <DeleteClaimModal claimId={deleting ?? ""} open={!!deleting} onClose={() => setDeleting(null)} />
     </div>
-  );
-}
-
-function StatusChip({ label, count, on, onClick, color }: { label: string; count: number; on: boolean; onClick: () => void; color?: string }) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      onClick={onClick}
-      className={cx(
-        "press inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium ring-1",
-        on ? "bg-navy-900 text-white ring-navy-900" : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50 hover:text-slate-900",
-      )}
-    >
-      {color && <span className="size-2 rounded-full" style={{ background: color }} />}
-      {label}
-      <span className={cx("tabular", on ? "text-slate-300" : "text-slate-400")}>{count}</span>
-    </button>
   );
 }

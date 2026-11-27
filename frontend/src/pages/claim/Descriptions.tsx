@@ -1,12 +1,12 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { Link } from "react-router";
-import { Camera, FileStack, GitCompareArrows, ScrollText, TextSearch } from "lucide-react";
+import { Link, Navigate } from "react-router";
+import { Camera, GitCompareArrows } from "lucide-react";
 import { useDescriptions } from "../../hooks";
 import type { DescCardT, DescDifferenceT, DescStatementT, PhotoVerdict } from "../../types";
 import { SourceButton } from "../../components/Evidence";
 import { VerdictPill } from "../../components/PhotoClaims";
 import { Skeleton, vars } from "../../components/motion";
-import { Card, cx, Empty, ErrorBox, Notice, Pill, SectionHeader, Stat, Tabs } from "../../components/ui";
+import { Card, cx, Empty, ErrorBox, Pill } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
 
 const KIND: Record<DescDifferenceT["kind"], string> = {
@@ -352,91 +352,77 @@ function TopicCard({ card, i, claimId }: { card: DescCardT; i: number; claimId: 
   );
 }
 
-type Show = "differs" | "all";
-
-export default function Descriptions() {
-  const c = useClaim();
-  const q = useDescriptions(c.id);
+/** Descriptions (v2, inside the Photos tab): what each document says about each area and part, side by side, the areas
+ * where they differ first. Read by rules from the stored text: no model, nothing rewritten. */
+export function DescriptionsView({ claimId, aside }: { claimId: string; aside?: ReactNode }) {
+  const q = useDescriptions(claimId);
   const cards = q.data?.cards ?? [];
   const differing = cards.filter((x) => x.result === "differs");
-  const [pick, setPick] = useState<Show | null>(null);
-  const show: Show = pick ?? (differing.length ? "differs" : "all");
-  const list = show === "differs" ? differing : cards;
+  const [all, setAll] = useState(false);
+  const list = all || !differing.length ? cards : differing;
   const st = q.data?.stats;
+  const consistent = cards.length - differing.length;
 
   return (
-    <div className="space-y-5">
-      <SectionHeader
-        title="Damage descriptions"
-        sub="What each document says about each area and part, side by side. Read by rules from the stored text: no model, nothing rewritten."
-      />
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        {q.isPending ? (
+          <Skeleton className="h-6 w-[24rem] max-w-full" />
+        ) : (
+          <p className="text-[15px] leading-snug text-fg-2">
+            {cards.length ? (
+              <>
+                <span className="num font-semibold text-fg">{cards.length}</span> area{cards.length === 1 ? "" : "s"} described in more than one place:{" "}
+                {differing.length ? (
+                  <>
+                    <span className="num font-semibold text-fg">{differing.length}</span> where the documents differ.
+                  </>
+                ) : (
+                  "the documents agree on all of them."
+                )}
+              </>
+            ) : (
+              "Nothing to compare yet."
+            )}
+          </p>
+        )}
+        {aside && <div className="ml-auto">{aside}</div>}
+      </div>
       {q.isPending ? (
-        <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {Array.from({ length: 4 }, (_, i) => (
-              <Skeleton key={i} className="h-[68px]" />
-            ))}
-          </div>
-          <Skeleton className="h-72" />
-        </>
+        <Skeleton className="h-72 rounded-xl" />
       ) : q.error ? (
         <ErrorBox error={q.error} />
+      ) : !cards.length ? (
+        <div className="card">
+          <Empty icon={<GitCompareArrows className="size-6" />} title="Nothing to compare yet">
+            A comparison appears when two documents describe the same area and part, or when a photo check doubts what a text says
+            about it.
+          </Empty>
+        </div>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Compared" hint="areas and parts" value={st?.cards ?? 0} icon={<FileStack className="size-4" />} tone="blue" />
-            <Stat
-              label="Differing"
-              value={st?.differing ?? 0}
-              icon={<GitCompareArrows className="size-4" />}
-              tone={st?.differing ? "amber" : "green"}
-            />
-            <Stat label="Statements" value={st?.mentions ?? 0} icon={<ScrollText className="size-4" />} tone="indigo" />
-            <Stat
-              label="No area named"
-              value={st?.no_area ?? 0}
-              hint="Not compared"
-              icon={<TextSearch className="size-4" />}
-              tone="slate"
-            />
-          </div>
-          <Notice tone="info">
+          <p className="max-w-[78ch] text-[12.5px] text-fg-3">
             Documents are written at different times and for different purposes, so a difference is a question for a person, not an
-            error. Photo results come from the photo checks: what a photo shows against what a text says.
-          </Notice>
-          {!cards.length ? (
-            <div className="card">
-              <Empty icon={<GitCompareArrows className="size-6" />} title="Nothing to compare yet">
-                A card appears when two documents describe the same area and part, or when a photo check doubts what a text says about it.
-              </Empty>
-            </div>
-          ) : (
-            <>
-              <Tabs<Show>
-                value={show}
-                onChange={setPick}
-                tabs={[
-                  { key: "differs", label: "With differences", count: differing.length, tone: differing.length ? "amber" : undefined },
-                  { key: "all", label: "All", count: cards.length },
-                ]}
-              />
-              {list.length ? (
-                <div className="space-y-4">
-                  {list.map((card, i) => (
-                    <TopicCard key={card.key} card={card} i={i} claimId={c.id} />
-                  ))}
-                </div>
-              ) : (
-                <div className="card">
-                  <Empty icon={<GitCompareArrows className="size-6" />} title="No differences">
-                    The documents agree on every area and part they both describe.
-                  </Empty>
-                </div>
-              )}
-            </>
+            error. Read by rules from the stored text{st?.no_area ? `; ${st.no_area} statement${st.no_area === 1 ? " names" : "s name"} no area and ${st.no_area === 1 ? "is" : "are"} not compared` : ""}.
+          </p>
+          <div className="space-y-4">
+            {list.map((card, i) => (
+              <TopicCard key={card.key} card={card} i={i} claimId={claimId} />
+            ))}
+          </div>
+          {differing.length > 0 && consistent > 0 && (
+            <button type="button" onClick={() => setAll((v) => !v)} className="link text-[13px]">
+              {all ? "Show only the areas that differ" : `Show the ${consistent} area${consistent === 1 ? "" : "s"} where they agree`}
+            </button>
           )}
         </>
       )}
     </div>
   );
+}
+
+/** The old Descriptions tab: now a view of the Photos tab. */
+export default function Descriptions() {
+  const c = useClaim();
+  return <Navigate to={`/claims/${c.id}/photos?view=descriptions`} replace />;
 }

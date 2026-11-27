@@ -13,12 +13,14 @@ export interface DecisionOption {
   reason: boolean;
 }
 
+/* The chosen segment is raised (a surface with a hairline), its colour only in the text and a dot: no filled, glowing pill. */
+const RAISED = "bg-surface shadow-[0_0_0_1px_var(--bd2),0_1px_2px_rgb(16_24_40/0.08)]";
 const TONE_ON: Partial<Record<Tone, string>> = {
-  green: "bg-emerald-600 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.2),0_4px_10px_-4px_rgb(5_150_105/0.6)]",
-  red: "bg-red-600 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.2),0_4px_10px_-4px_rgb(220_38_38/0.6)]",
-  amber: "bg-amber-500 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25),0_4px_10px_-4px_rgb(245_158_11/0.6)]",
-  slate: "bg-slate-600 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.15),0_4px_10px_-4px_rgb(71_85_105/0.6)]",
-  blue: "bg-brand-600 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.2),0_4px_10px_-4px_rgb(51_92_229/0.6)]",
+  green: cx(RAISED, "text-ok"),
+  red: cx(RAISED, "text-danger"),
+  amber: cx(RAISED, "text-warn"),
+  slate: cx(RAISED, "text-fg"),
+  blue: cx(RAISED, "text-accent"),
 };
 
 /**
@@ -60,7 +62,7 @@ export function DecisionControl({
       <div
         role="radiogroup"
         aria-label={`Decision for ${itemLabel}`}
-        className={cx("inline-flex rounded-[10px] bg-slate-100/90 p-0.5 ring-1 ring-slate-200/70 ring-inset", !canDecide && "opacity-70")}
+        className={cx("inline-flex rounded-[10px] bg-surface-3 p-0.5 ring-1 ring-line ring-inset", !canDecide && "opacity-70")}
       >
         {options.map((o) => {
           const on = current?.decision === o.value;
@@ -74,11 +76,12 @@ export function DecisionControl({
               title={canDecide ? (o.reason ? `${o.label} (asks for a rationale)` : o.label) : "Your role can view but not decide"}
               onClick={() => pick(o)}
               className={cx(
-                "press rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-200",
-                on ? TONE_ON[o.tone] ?? TONE_ON.blue : "text-slate-600 hover:bg-white hover:text-slate-900 disabled:hover:bg-transparent",
+                "press inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-[background-color,color,box-shadow] duration-200",
+                on ? (TONE_ON[o.tone] ?? TONE_ON.blue) : "text-fg-2 hover:bg-surface/70 hover:text-fg disabled:hover:bg-transparent",
                 !canDecide && "cursor-not-allowed",
               )}
             >
+              {on && <span aria-hidden className="size-1.5 rounded-full bg-current" />}
               {o.label}
             </button>
           );
@@ -144,23 +147,20 @@ export function DecisionControl({
 /* ---------- comparison outcome ---------- */
 
 const OUTCOME: Record<ComparisonT["outcome"], { icon: typeof CircleCheck; cls: string; tone: Tone }> = {
-  match: { icon: CircleCheck, cls: "text-emerald-600 bg-emerald-50 ring-emerald-600/15", tone: "green" },
-  expanded: { icon: CircleMinus, cls: "text-amber-600 bg-amber-50 ring-amber-600/20", tone: "amber" },
-  missing: { icon: CircleMinus, cls: "text-amber-600 bg-amber-50 ring-amber-600/20", tone: "amber" },
-  unclear: { icon: CircleDashed, cls: "text-amber-600 bg-amber-50 ring-amber-600/20", tone: "amber" },
-  contradiction: { icon: CircleX, cls: "text-red-600 bg-red-50 ring-red-600/15", tone: "red" },
-  unavailable: { icon: CircleDashed, cls: "text-slate-400 bg-slate-50 ring-slate-400/20", tone: "slate" },
+  match: { icon: CircleCheck, cls: "text-ok", tone: "green" },
+  expanded: { icon: CircleMinus, cls: "text-warn", tone: "amber" },
+  missing: { icon: CircleMinus, cls: "text-warn", tone: "amber" },
+  unclear: { icon: CircleDashed, cls: "text-warn", tone: "amber" },
+  contradiction: { icon: CircleX, cls: "text-danger", tone: "red" },
+  unavailable: { icon: CircleDashed, cls: "text-fg-3", tone: "slate" },
 };
 
 export const outcomeTone = (o: ComparisonT["outcome"]): Tone => OUTCOME[o]?.tone ?? "slate";
 
+/** The outcome as a plain coloured icon (no tinted tile); its label is shown next to it. */
 export function OutcomeIcon({ outcome, className }: { outcome: ComparisonT["outcome"]; className?: string }) {
   const o = OUTCOME[outcome] ?? OUTCOME.unavailable;
-  return (
-    <span className={cx("grid size-8 shrink-0 place-items-center rounded-[10px] ring-1 ring-inset", o.cls, className)}>
-      <o.icon className="size-[17px]" />
-    </span>
-  );
+  return <o.icon aria-hidden className={cx("mt-px size-[18px] shrink-0", o.cls, className)} />;
 }
 
 /* ---------- variance band ---------- */
@@ -208,7 +208,7 @@ export function StageTitle({ icon, title, sub, right }: { icon: ReactNode; title
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
       <div className="flex min-w-0 items-center gap-3">
-        <span className="grid size-11 shrink-0 place-items-center rounded-[13px] bg-gradient-to-br from-brand-400 to-brand-700 text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25),0_8px_18px_-8px_rgb(51_92_229/0.7)] [&_svg]:size-5">
+        <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-surface text-fg-2 shadow-[var(--shadow-card)] [&_svg]:size-5">
           {icon}
         </span>
         <div className="min-w-0">

@@ -142,10 +142,11 @@ def summary(db: Session, c, fn: dict, vals: list, comp: list) -> dict:
     photos = db.scalars(select(AIOutput).where(AIOutput.claim_id == c.id, AIOutput.output_type == "image_observation",
                                                AIOutput.review_status != "superseded")).all()
     if photos:
+        from app.services import photos as photo_svc
+
         counts: dict[str, int] = {}
-        for p in photos:
-            for o in p.content.get("observations", []):
-                counts[o["damage_type"]] = counts.get(o["damage_type"], 0) + 1
+        for _, _, o in photo_svc.kept_outputs(db, photos):  # kept boxes of photos not rejected, none dismissed
+            counts[o["damage_type"]] = counts.get(o["damage_type"], 0) + 1
         top = ", ".join(f"{k.replace('_', ' ')} ({n})" for k, n in sorted(counts.items(), key=lambda x: -x[1])[:4])
         out.append({"text": f"{len(photos)} photo(s) analysed; visible damage includes {top or 'no clear damage'}. "
                             "Photo analysis describes visible conditions only.",
@@ -206,11 +207,48 @@ def review_output(output_id: str, body: Review, db: Session = Depends(get_db), u
     return {"review_status": o.review_status}
 
 
+class Dismiss(BaseModel):
+    reason: str | None = None
+
+
+@router.post("/outputs/{output_id}/observations/{n}/dismiss")
+def dismiss_observation(output_id: str, n: int, body: Dismiss, db: Session = Depends(get_db),
+                        user: User = Depends(current_user)):
+    """A reviewer sets one box of a photo aside ("not damage"): a Correction and an audit event. The machine output is
+    never edited; the rules stop using the box (services/photos.kept)."""
+    from app.services import photos as photo_svc
+
+    o = db.get(AIOutput, output_id)
+    if not o or o.output_type != "image_observation":
+        raise HTTPException(404, "Photo output not found")
+    if not can(user, STAGE_PERM.get(o.stage_key or "adjuster", "adjuster.review")):
+        raise HTTPException(403, "Your role cannot review this item")
+    if get_claim(db, o.claim_id).locked:
+        raise HTTPException(423, "Claim is closed and locked")
+    if not (body.reason or "").strip():
+        raise HTTPException(400, "A reason is required to dismiss a box")
+    if not 0 <= n < len((o.content or {}).get("observations") or []):
+        raise HTTPException(404, "No such box on this photo")
+    done = photo_svc.dismiss(db, o, n, body.reason.strip(), user)
+    if done:
+        enqueue(db, "crosscheck", o.claim_id, message="Re-running rules after review")
+        workflow.refresh(db, o.claim_id)
+    db.commit()
+    return {"dismissed": done, "observation": n}
+
+
 @router.get("/claims/{claim_id}/photos")
 def photos(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Each photo of the claim with its analysis. Per photo (photo-v5, 26 Nov 2026): group (damage, look, context; None
+    when not analysed), area, verdict, severity, checks (one entry per step: step, model, answer, seconds), agreement,
+    caption_mismatch (show the caption beside the verdict only when true) and the boxes a reviewer dismissed. photo-v3
+    results get the same fields, derived (services/photos.derive)."""
+    from app.services import photos as photo_svc
+
     docs = db.scalars(select(Document).where(Document.claim_id == claim_id).order_by(Document.uploaded_at)).all()
     outs = {o.document_id: o for o in db.scalars(select(AIOutput).where(
         AIOutput.claim_id == claim_id, AIOutput.output_type == "image_observation", AIOutput.review_status != "superseded"))}
+    gone = photo_svc.dismissed(db, [o.id for o in outs.values()])
     by_id = {d.id: d for d in docs}
     res = []
     for d in docs:
@@ -221,16 +259,19 @@ def photos(claim_id: str, db: Session = Depends(get_db), user: User = Depends(cu
         src = None
         if s.get("channel") == "figure":  # a photo printed on a page of another file of the claim
             p = by_id.get(s.get("parent_id"))
+            cap, cap_lines, heading = photo_svc.shown_caption(db, s)  # a page heading is never shown as its caption
             src = {"parent_id": s.get("parent_id"), "parent_filename": p.filename if p else None, "page": s.get("page"),
-                   "k": s.get("k"), "of": s.get("of"), "caption": s.get("caption") or "",
-                   "caption_lines": s.get("caption_lines") or [], "bbox": s.get("bbox")}
+                   "k": s.get("k"), "of": s.get("of"), "caption": cap, "caption_lines": cap_lines,
+                   "heading_removed": heading, "bbox": s.get("bbox")}
         res.append({"document_id": d.id, "filename": d.filename, "status": d.status,
                     "image": f"/files/documents/{d.id}/pages/1", "thumb": f"/files/documents/{d.id}/thumb/1",
                     "source": src,
                     "meta": d.meta, "output_id": o.id if o else None, "analysis": o.content if o else None,
                     "confidence": o.confidence if o else None, "model": (o.model_metadata or {}).get("model") if o else None,
                     "needs_review": bool(o and o.needs_review and o.review_status == "unreviewed"),
-                    "review_status": o.review_status if o else None})
+                    "review_status": o.review_status if o else None,
+                    **photo_svc.derive(o.content if o else None, o.model_metadata if o else None),
+                    "dismissed": sorted(gone.get(o.id, set())) if o else []})
     return res
 
 

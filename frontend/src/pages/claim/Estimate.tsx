@@ -3,34 +3,32 @@ import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   ArrowRight,
-  Calculator,
   CircleCheck,
   CircleMinus,
   ChevronRight,
   CircleX,
   Copy,
   ExternalLink,
+  FileText,
   GitCompareArrows,
   Landmark,
-  Layers,
   ListChecks,
-  Scale,
   Tag,
 } from "lucide-react";
 import { api } from "../../api";
 import type { DeltaChangeT, DeltaT, EstFlagT, EstimateVersionT, EstimateViewT, PricedLineT, PriceRecordT, PublicPricesT, ScopeRowT } from "../../types";
-import { date, money, titleCase } from "../../format";
+import { date, money, plural, titleCase } from "../../format";
 import { SourceButton } from "../../components/Evidence";
 import { FindingActions, isOpenFinding } from "../../components/review";
-import { StageBar, useCanStage } from "../../components/StageControls";
-import { StageTitle } from "../../components/decisions";
+import { isDone, StageBar, useCanStage } from "../../components/StageControls";
+import { NeedRow, OutOf, scrollToDetails, StageScreen } from "../../components/StageScreen";
 import { Amt, CategoryBreakdown, FLAG, FlagChip, ReadMethod, Signed } from "../../components/finance";
 import { vars } from "../../components/motion";
-import { btnClass, Card, cx, Empty, ErrorBox, Kpi, Notice, Pill, Skeleton, Tabs } from "../../components/ui";
+import { Amount, btnClass, cx, Empty, ErrorBox, Figure, Notice, Pill, Skeleton, Tabs } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
 
-type Tab = "lines" | "discrepancies" | "duplicates" | "scope" | "prices" | "changes";
-const TABS: Tab[] = ["lines", "discrepancies", "duplicates", "scope", "prices", "changes"];
+type Tab = "lines" | "discrepancies" | "duplicates" | "scope" | "prices" | "changes" | "totals";
+const TABS: Tab[] = ["lines", "discrepancies", "duplicates", "scope", "prices", "changes", "totals"];
 const COLORS = Object.fromEntries(Object.entries(FLAG).map(([k, v]) => [k, v.color]));
 const qty = (v: string | null) => (v === null ? "—" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 }));
 const flagId = (f: EstFlagT) => `flag-${f.category}-${f.code ?? f.line.row}`;
@@ -99,41 +97,39 @@ function VersionBar({
 }
 
 function Reconciliation({ v }: { v: EstimateViewT }) {
-  const ok = v.reconciliation.filter((c) => c.ok).length;
   return (
-    <Card
-      title="Totals reconciliation"
-      subtitle={`Printed totals against the line items, within ${money(v.tolerances.total, true)} (${v.rule_version})`}
-      icon={<Scale className="size-4 text-slate-400" />}
-      actions={<Pill tone={ok === v.reconciliation.length ? "green" : "amber"}>{`${ok} of ${v.reconciliation.length} reconcile`}</Pill>}
-      className="h-full"
-      flush
-    >
-      <ul className="divide-y divide-slate-100/90">
+    <div>
+      <div className="px-5 pt-4 pb-1">
+        <h3 className="text-[13.5px] font-semibold text-fg">Printed totals against the lines</h3>
+        <p className="mt-0.5 text-xs text-fg-3">
+          Within {money(v.tolerances.total, true)}. How this was found: rule set {v.rule_version}.
+        </p>
+      </div>
+      <ul className="divide-y divide-line">
         {v.reconciliation.map((c, i) => (
           <li key={c.code} className="reveal flex items-start gap-3 px-5 py-2.5" style={vars({ "--i": i })}>
             {c.ok === true ? (
-              <CircleCheck className="mt-0.5 size-4 shrink-0 text-emerald-600" />
+              <CircleCheck role="img" aria-label="Reconciles" className="mt-0.5 size-4 shrink-0 text-ok" />
             ) : c.ok === false ? (
-              <CircleX className="mt-0.5 size-4 shrink-0 text-red-500" />
+              <CircleX role="img" aria-label="Does not reconcile" className="mt-0.5 size-4 shrink-0 text-danger" />
             ) : (
-              <CircleMinus className="mt-0.5 size-4 shrink-0 text-slate-400" />
+              <CircleMinus role="img" aria-label="Not printed" className="mt-0.5 size-4 shrink-0 text-fg-3" />
             )}
             <div className="min-w-0 flex-1">
-              <div className="text-[13.5px] font-medium text-ink">{c.label}</div>
-              <div className="mt-0.5 text-xs text-slate-500">{c.basis}</div>
+              <div className="text-[13.5px] font-medium text-fg">{c.label}</div>
+              <div className="mt-0.5 text-xs text-fg-3">{c.basis}</div>
             </div>
             {c.printed !== null && (
               <div className="shrink-0 text-right text-xs">
                 <Amt v={c.printed} strong className="text-[13px]" />
-                {c.ok === false && <div className="text-red-600">computed {money(c.computed, true)}</div>}
+                {c.ok === false && <div className="text-danger">computed {money(c.computed, true)}</div>}
               </div>
             )}
             {c.refs.length > 0 && <SourceButton refs={c.refs} title={c.label} value={money(c.printed, true)} />}
           </li>
         ))}
       </ul>
-    </Card>
+    </div>
   );
 }
 
@@ -150,11 +146,11 @@ function LineFlags({ flags, onShow }: { flags: EstFlagT[]; onShow: (f: EstFlagT)
 
 function changeText(c: DeltaChangeT | undefined): { text: string; tone: string } | null {
   if (!c) return null;
-  if (c.kind === "added") return { text: "New line", tone: "bg-sky-50 text-sky-700" };
-  if (c.kind === "quantity") return { text: `${qty(c.before?.qty ?? null)} → ${qty(c.after?.qty ?? null)} ${c.after?.unit ?? ""}`, tone: "bg-amber-50 text-amber-800" };
+  if (c.kind === "added") return { text: "New line", tone: "text-accent" };
+  if (c.kind === "quantity") return { text: `${qty(c.before?.qty ?? null)} → ${qty(c.after?.qty ?? null)} ${c.after?.unit ?? ""}`, tone: "text-warn" };
   if (c.kind === "rate")
-    return { text: `${money(c.before?.unit_price, true)} → ${money(c.after?.unit_price, true)}`, tone: "bg-violet-50 text-violet-700" };
-  return { text: `Changed: ${c.fields.join(", ")}`, tone: "bg-slate-100 text-slate-600" };
+    return { text: `${money(c.before?.unit_price, true)} → ${money(c.after?.unit_price, true)}`, tone: "text-warn" };
+  return { text: `Changed: ${c.fields.join(", ")}`, tone: "text-fg-2" };
 }
 
 function LinesTable({
@@ -215,7 +211,7 @@ function LinesTable({
                 <td className="text-right">
                   <Amt v={l.acv} className="text-slate-700" />
                 </td>
-                {delta && <td>{ch ? <span className={cx("chip whitespace-nowrap", ch.tone)}>{ch.text}</span> : <span className="text-slate-300">—</span>}</td>}
+                {delta && <td>{ch ? <span className={cx("num text-[12px] font-medium whitespace-nowrap", ch.tone)}>{ch.text}</span> : <span className="text-slate-300">—</span>}</td>}
                 <td className="text-right">
                   <LineFlags flags={fl} onShow={onShow} />
                 </td>
@@ -281,45 +277,31 @@ function LinesTable({
   );
 }
 
-function FlagCard({ f, claimId, canAct, lit, i }: { f: EstFlagT; claimId: string; canAct: boolean; lit: boolean; i: number }) {
-  const meta = FLAG[f.category];
-  const Icon = meta.icon;
+function FlagCard({ f, claimId, canAct, lit, i, anchor = true }: { f: EstFlagT; claimId: string; canAct: boolean; lit: boolean; i: number; anchor?: boolean }) {
   const fd = f.finding;
   const lineRefs = new Set(f.line.refs.map((r) => JSON.stringify(r)));
   const otherRefs = f.refs.filter((r) => !lineRefs.has(JSON.stringify(r)));
   const open = isOpenFinding(fd?.status ?? "open");
   return (
     <li
-      id={flagId(f)}
-      className={cx(
-        "reveal relative scroll-mt-28 overflow-hidden rounded-xl bg-white ring-1 transition-[box-shadow] duration-500",
-        lit ? "shadow-[0_0_0_3px_var(--color-brand-200)] ring-brand-400" : "ring-slate-200/80",
-        !open && "bg-slate-50/70",
-      )}
+      id={anchor ? flagId(f) : undefined}
+      className={cx("reveal scroll-mt-28 px-5 py-4 transition-colors duration-700 sm:px-6", lit && "bg-accent-soft/70")}
       style={vars({ "--i": Math.min(i, 8) })}
     >
-      <span className="absolute inset-y-0 left-0 w-1" style={{ background: open ? meta.color : "#e2e8f0" }} />
-      <div className="flex flex-wrap items-start gap-4 py-4 pr-5 pl-6">
-        <span
-          className="grid size-10 shrink-0 place-items-center rounded-[11px] text-white"
-          style={{ background: `linear-gradient(160deg, ${meta.color}, ${meta.color}cc)`, boxShadow: `0 8px 16px -10px ${meta.color}` }}
-        >
-          <Icon className="size-[18px]" />
-        </span>
-        <div className="min-w-[260px] flex-1">
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+        <span aria-hidden className={cx("mt-[7px] size-[7px] shrink-0 rotate-45 rounded-[1.5px]", open ? "bg-warn" : "bg-line-2")} />
+        <div className="min-w-[240px] flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <FlagChip category={f.category} />
-            <span className="mono-id rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">{f.code}</span>
-            <span className="font-medium text-ink">{f.line.description}</span>
+            <span className="mono-id rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-fg-2">{f.code}</span>
+            <span className={cx("font-medium", open ? "text-fg" : "text-fg-2")}>{f.line.description}</span>
           </div>
-          <p className="mt-1 text-[13px] text-slate-600">{f.title}</p>
+          <p className="mt-1 text-[13px] text-pretty text-fg-2">{f.title}</p>
           {f.repeats && f.repeats.length > 0 && (
-            <div className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-slate-500">
-              <span>
-                Also on {f.repeats.length} other line{f.repeats.length > 1 ? "s" : ""}, one decision for all:
-              </span>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-fg-3">
+              <span>Also on {plural(f.repeats.length, "other line")}, one decision for all:</span>
               {f.repeats.map((x) => (
-                <span key={x.output_id} className="mono-id rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
+                <span key={x.output_id} className="mono-id rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-fg-2">
                   {x.code ?? x.row}
                 </span>
               ))}
@@ -328,26 +310,24 @@ function FlagCard({ f, claimId, canAct, lit, i }: { f: EstFlagT; claimId: string
           <dl className="mt-3 grid gap-x-6 gap-y-2.5 text-[13px] sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1.3fr)]">
             <div>
               <dt className="eyebrow">Submitted</dt>
-              <dd className="num mt-0.5 text-ink">{f.submitted}</dd>
+              <dd className="num mt-0.5 text-fg">{f.submitted}</dd>
             </div>
             <div>
               <dt className="eyebrow">Reference</dt>
-              <dd className="num mt-0.5 text-ink">{f.reference ?? "—"}</dd>
+              <dd className="num mt-0.5 text-fg">{f.reference ?? "—"}</dd>
             </div>
             <div>
               <dt className="eyebrow">Compared with</dt>
-              <dd className="mt-0.5 text-pretty text-slate-600">{f.source}</dd>
+              <dd className="mt-0.5 text-pretty text-fg-2">{f.source}</dd>
             </div>
           </dl>
-          <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            <span className="chip">
-              <Scale className="size-3" /> {f.rule}
-            </span>
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-fg-3">
+            <span className="chip">{f.rule}</span>
             <SourceButton refs={f.line.refs} documentId={f.line.document_id} title={`${f.code} on the estimate`} value={f.submitted} label="Estimate line" />
             {otherRefs.length > 0 && <SourceButton refs={otherRefs} title={f.source} value={f.reference} label="Comparison source" />}
           </div>
           {fd?.disposition && (
-            <p className="mt-2 text-xs text-slate-500">
+            <p className="mt-2 text-xs text-fg-3">
               {titleCase(fd.status)} by {fd.disposition.by} · “{fd.disposition.reason}”
               {fd.disposition.amount ? ` · ${money(fd.disposition.amount, true)}` : ""}
             </p>
@@ -355,8 +335,8 @@ function FlagCard({ f, claimId, canAct, lit, i }: { f: EstFlagT; claimId: string
           {fd && canAct && <FindingActions f={fd} claimId={claimId} />}
         </div>
         <div className="ml-auto shrink-0 text-right">
-          <div className={cx("num text-xl leading-none font-semibold", open ? "text-ink" : "text-slate-500")}>{money(f.acv_impact, true)}</div>
-          <div className="mt-1 text-[11px] text-slate-500">ACV impact · {money(f.rcv_impact, true)} RCV</div>
+          <div className={cx("num text-xl leading-none font-semibold", open ? "text-fg" : "text-fg-3")}>{money(f.acv_impact, true)}</div>
+          <div className="mt-1 text-[11px] text-fg-3">ACV impact · {money(f.rcv_impact, true)} RCV</div>
           <div className="mt-2">
             <Pill status={fd?.status ?? "open"}>{fd?.status === "confirmed" ? "Confirmed adjustment" : open ? "Potential" : titleCase(fd?.status)}</Pill>
           </div>
@@ -374,7 +354,7 @@ function Discrepancies({ flags, claimId, canAct, lit }: { flags: EstFlagT[]; cla
       </Empty>
     );
   return (
-    <ul className="space-y-3 p-5">
+    <ul className="divide-y divide-line">
       {flags.map((f, i) => (
         <FlagCard key={flagId(f)} f={f} claimId={claimId} canAct={canAct} lit={lit === flagId(f)} i={i} />
       ))}
@@ -384,10 +364,10 @@ function Discrepancies({ flags, claimId, canAct, lit }: { flags: EstFlagT[]; cla
 
 function LineMini({ l, label }: { l: PricedLineT; label: string }) {
   return (
-    <div className="min-w-0 flex-1 rounded-xl bg-slate-50/80 p-4 ring-1 ring-slate-200/70">
+    <div className="min-w-0 flex-1 rounded-xl bg-surface-2 p-4 shadow-[0_0_0_1px_var(--bd)]">
       <div className="eyebrow">{label}</div>
       <div className="mt-1.5 flex items-center gap-2">
-        <span className="mono-id rounded-md bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200">{l.code}</span>
+        <span className="mono-id rounded-md bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-2 ring-1 ring-line ring-inset">{l.code}</span>
         <span className="truncate font-medium text-ink" title={l.description ?? undefined}>
           {l.description}
         </span>
@@ -418,9 +398,7 @@ function Duplicates({ flags, claimId, canAct }: { flags: EstFlagT[]; claimId: st
         <li key={flagId(f)} className="reveal" style={vars({ "--i": i })}>
           <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-center">
             {f.other && <LineMini l={f.other} label="Earlier line" />}
-            <span className="grid size-8 shrink-0 place-items-center self-center rounded-full bg-sky-50 text-sky-600 ring-1 ring-sky-200">
-              <Copy className="size-4" />
-            </span>
+            <Copy aria-hidden className="size-4 shrink-0 self-center text-fg-3" />
             <LineMini l={f.line} label="May repeat it" />
           </div>
           <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-500">
@@ -514,7 +492,6 @@ const STATE_NAME: Record<string, string> = {
   VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
 };
 const stateName = (s: string | null | undefined) => (s ? (STATE_NAME[s] ?? s) : "this state");
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Why a line's public records may or may not flag it, in a few words. */
 function recordsNote(p: PublicPricesT, lossState: string | null, months: number): string {
@@ -616,7 +593,7 @@ function Prices({ v }: { v: EstimateViewT }) {
                 const p = b.public;
                 const over = b.within === false && b.reference ? (Number(b.unit_price) / Number(b.reference) - 1) * 100 : null;
                 return (
-                  <tr key={`${b.code}-${i}`} className={cx("reveal align-top", b.within === false && "bg-violet-50/40")} style={vars({ "--i": Math.min(i, 14) })}>
+                  <tr key={`${b.code}-${i}`} className={cx("reveal align-top", b.within === false && "bg-warn-soft/40")} style={vars({ "--i": Math.min(i, 14) })}>
                     <td>
                       <span className="mono-id rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">{b.code}</span>
                     </td>
@@ -754,7 +731,7 @@ const KIND: Record<DeltaChangeT["kind"], { label: string; tone: "sky" | "slate" 
   added: { label: "Added", tone: "sky" },
   removed: { label: "Removed", tone: "slate" },
   quantity: { label: "Quantity", tone: "amber" },
-  rate: { label: "Rate", tone: "purple" },
+  rate: { label: "Rate", tone: "amber" },
   changed: { label: "Changed", tone: "slate" },
 };
 
@@ -837,6 +814,7 @@ export default function Estimate() {
   const [params, setParams] = useSearchParams();
   const tab = (TABS.includes(params.get("tab") as Tab) ? params.get("tab") : "lines") as Tab;
   const [lit, setLit] = useState<string | null>(null);
+  const [detailsOpen, setDetailsOpen] = useState(() => params.has("tab"));
   const q = useQuery({
     queryKey: ["claim", c.id, "estimate"],
     queryFn: () => api.get<EstimateViewT>(`/api/claims/${c.id}/estimate`),
@@ -876,159 +854,233 @@ export default function Estimate() {
       },
       { replace: true },
     );
+  const openTab = (k: Tab) => {
+    set({ tab: k === "lines" ? null : k });
+    setDetailsOpen(true);
+    scrollToDetails();
+  };
 
   if (q.isPending)
     return (
       <div className="space-y-5">
-        <Skeleton className="h-12 w-[420px]" />
-        <Skeleton className="h-16" />
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {[0, 1, 2, 3].map((i) => (
-            <Skeleton key={i} className="h-[108px]" />
-          ))}
+        <div className="space-y-2">
+          <Skeleton className="h-6 w-44" />
+          <Skeleton className="h-4 w-[30rem] max-w-full" />
         </div>
-        <Skeleton className="h-96" />
+        <Skeleton className="h-56" />
+        <Skeleton className="h-[92px]" />
       </div>
     );
   if (q.error || !v) return <ErrorBox error={q.error} />;
   const canAct = canStage && v.can_review && !c.locked;
   const show = (f: EstFlagT) => {
     set({ tab: f.category === "duplicate" ? "duplicates" : "discrepancies" });
+    setDetailsOpen(true);
     setLit(flagId(f));
   };
+  const isOpen = (f: EstFlagT) => isOpenFinding(f.finding?.status ?? "open");
   const dups = v.flags.filter((f) => f.category === "duplicate");
   const others = v.flags.filter((f) => f.category !== "duplicate");
-  const openFlags = v.flags.filter((f) => isOpenFinding(f.finding?.status ?? "open")).length;
+  const openOthers = others.filter(isOpen);
+  const openDups = dups.filter(isOpen);
+  const openFlags = openOthers.length + openDups.length;
+  const failing = v.reconciliation.filter((x) => x.ok === false);
+  const reconciled = v.reconciliation.filter((x) => x.ok === true).length;
   const scopeOut = v.scope.filter((r) => r.status !== "in_scope" && r.status !== "general").length;
   const h = version?.header;
   const t = v.summary.total;
+  const done = isDone(v.stage.status);
+  const flaggedLines = version ? version.lines.filter((l) => flagsByCode.has(l.code ?? "")).length : 0;
+
+  const lead = !version
+    ? "No estimate on this claim yet. When a repair estimate is uploaded and read, its line items, totals and version changes appear here."
+    : [
+        `${version.label}${version.current ? "" : " (an earlier version)"}: ${h?.acv?.value ? `${money(h.acv.value)} ACV` : "no ACV printed"} on ${plural(version.lines.length, "line")}.`,
+        failing.length > 0 && `${plural(failing.length, "printed total")} ${failing.length === 1 ? "does" : "do"} not match the lines.`,
+        openFlags
+          ? `${plural(openFlags, "flag")} to decide, ${money(t.under_review)} of potential variance. It is not savings until a reviewer confirms it.`
+          : `All flags decided, ${money(t.confirmed)} confirmed for the settlement.${done ? "" : " Ready to sign off."}`,
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+  let k = 0;
+  const needs = !version ? (
+    <ul>
+      <NeedRow
+        tone="accent"
+        title="No estimate yet"
+        detail="Upload the repair estimate in Documents. When it is read, its line items are checked against the adjuster's scope, a price reference and any earlier version."
+        actions={
+          <Link to={`/claims/${c.id}/documents`} className={btnClass("secondary", "sm")}>
+            Open documents
+          </Link>
+        }
+      />
+    </ul>
+  ) : (
+    <>
+      {failing.length > 0 && (
+        <ul>
+          {failing.map((x) => (
+            <NeedRow
+              key={x.code}
+              tone="danger"
+              i={k++}
+              title={`${x.label} does not match the lines`}
+              detail={`Printed ${money(x.printed, true)}, computed from the lines ${money(x.computed, true)}. ${x.basis}`}
+              proof={x.refs.length > 0 ? <SourceButton refs={x.refs} title={x.label} value={money(x.printed, true)} /> : null}
+            />
+          ))}
+        </ul>
+      )}
+      {openOthers.length > 0 && (
+        <ul className="divide-y divide-line">
+          {openOthers.map((f) => (
+            <FlagCard key={flagId(f)} f={f} claimId={c.id} canAct={canAct} lit={false} i={k++} anchor={false} />
+          ))}
+        </ul>
+      )}
+      {openDups.length > 0 && (
+        <div>
+          <div className="px-5 pt-3.5 text-[12.5px] font-medium text-fg-2 sm:px-6">Lines that may repeat each other</div>
+          <Duplicates flags={openDups} claimId={c.id} canAct={canAct} />
+        </div>
+      )}
+    </>
+  );
+  const needsCount = !version ? 1 : failing.length + openFlags;
 
   return (
-    <div className="space-y-5">
-      <StageTitle
-        icon={<Calculator />}
-        title="Estimate analysis"
-        sub="Line items read from the estimate, checked against the adjuster's scope, a price reference and the earlier version. A flag is a potential variance until you confirm it."
-        right={
+    <StageScreen
+      title="Estimate"
+      status={v.stage.status}
+      lead={lead}
+      aside={
+        version && (
+          <Link to={`/claims/${c.id}/documents/${version.document_id}`} className={btnClass("secondary", "sm")}>
+            <FileText className="size-3.5" aria-hidden /> Estimate
+          </Link>
+        )
+      }
+      needs={needs}
+      needsCount={needsCount}
+      allClear={done ? null : `Nothing here needs you. Every flag is decided and the totals match the lines.`}
+      figures={
+        version && (
           <>
-            <span className="chip mono-id" title="Rule set behind the checks">
-              {v.rule_version}
-            </span>
-            <Pill status={v.stage.status} dot />
-          </>
-        }
-      />
-
-      {!version ? (
-        <div className="card">
-          <Empty
-            icon={<Calculator className="size-6" />}
-            title="No estimate on this claim yet"
-            action={
-              <Link to={`/claims/${c.id}/documents`} className={btnClass("secondary")}>
-                Go to Documents
-              </Link>
-            }
-          >
-            When a repair estimate is uploaded and read, its line items, totals and version changes appear here.
-          </Empty>
-        </div>
-      ) : (
-        <>
-          <VersionBar
-            v={v}
-            version={version}
-            compare={delta ? compareLabel : ""}
-            claimId={c.id}
-            onVersion={(l) => set({ v: l === current?.label ? null : l, cmp: null })}
-            onCompare={(l) => set({ cmp: l })}
-          />
-
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Kpi i={0} id={`est-rcv-${version.label}`} label="RCV" tone="blue" icon={<Layers />} value={Number(h?.rcv?.value ?? 0)} final={money(h?.rcv?.value)} format={(n) => money(n)} sub="Replacement cost value" />
-            <Kpi i={1} id={`est-dep-${version.label}`} label="Depreciation" tone="violet" icon={<GitCompareArrows />} value={Number(h?.depreciation?.value ?? 0)} final={money(h?.depreciation?.value)} format={(n) => money(n)} sub="Recoverable on completed repair" />
-            <Kpi i={2} id={`est-acv-${version.label}`} label="ACV" tone="green" icon={<Scale />} value={Number(h?.acv?.value ?? 0)} final={money(h?.acv?.value)} format={(n) => money(n)} sub="Actual cash value" />
-            <Kpi
-              i={3}
-              id="est-variance"
+            <Figure
+              i={0}
+              label="ACV"
+              value={h?.acv?.value ? <Amount value={money(h.acv.value, true)} /> : <span className="text-fg-3">Not printed</span>}
+              sub={h?.rcv?.value ? `RCV ${money(h.rcv.value)} less ${money(h?.depreciation?.value)} depreciation` : undefined}
+              onClick={() => openTab("totals")}
+              title="Show the totals check"
+            />
+            <Figure
+              i={1}
               label="Potential variance"
-              tone="amber"
-              icon={<ListChecks />}
-              value={Number(t.under_review)}
-              final={money(t.under_review)}
-              format={(n) => money(n)}
-              sub={`${openFlags} open · ${money(t.confirmed)} confirmed`}
-              onClick={() => set({ tab: "discrepancies" })}
+              value={<Amount value={money(t.under_review, true)} />}
+              sub={`${plural(openFlags, "flag")} open · ${money(t.confirmed)} confirmed`}
+              onClick={() => openTab("discrepancies")}
               title="ACV impact of open flags. Not savings until a reviewer confirms them."
             />
-          </div>
-
-          <div className="grid items-stretch gap-4 lg:grid-cols-12 *:min-w-0">
-            <div className="lg:col-span-7">
-              <Reconciliation v={v} />
-            </div>
-            <div className="lg:col-span-5">
-              <Card
-                title="Variance by category"
-                subtitle="ACV impact on the current version. Only confirmed amounts reach the settlement."
-                icon={<ListChecks className="size-4 text-slate-400" />}
-                className="h-full"
-              >
-                <CategoryBreakdown
-                  rows={v.summary.by_category}
-                  colors={COLORS}
-                  empty="No flags on the current version"
-                  onPick={(k) => set({ tab: k === "duplicate" ? "duplicates" : k === "out_of_scope" ? "scope" : "discrepancies" })}
+            <Figure
+              i={2}
+              label="Line items"
+              value={version.lines.length}
+              sub={flaggedLines ? `${flaggedLines} flagged` : version.current ? "None flagged" : "Checks run on the current version"}
+              onClick={() => openTab("lines")}
+              title="Show every line"
+            />
+            <Figure
+              i={3}
+              label="Totals reconcile"
+              value={<OutOf n={reconciled} of={v.reconciliation.length} />}
+              sub={failing.length ? `${failing.length} do not` : v.reconciliation.length ? "Printed totals match the lines" : "No printed totals"}
+              onClick={() => openTab("totals")}
+              title="Show the totals check"
+            />
+          </>
+        )
+      }
+      detailsSummary={version ? "Every line, every flag, the scope and price checks, version changes and the totals" : undefined}
+      detailsOpen={detailsOpen}
+      onDetailsOpen={setDetailsOpen}
+      details={
+        version ? (
+          <>
+            <VersionBar
+              v={v}
+              version={version}
+              compare={delta ? compareLabel : ""}
+              claimId={c.id}
+              onVersion={(l) => set({ v: l === current?.label ? null : l, cmp: null })}
+              onCompare={(l) => set({ cmp: l })}
+            />
+            <section className="card overflow-hidden">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
+                <Tabs<Tab>
+                  value={tab}
+                  onChange={(key) => set({ tab: key === "lines" ? null : key })}
+                  tabs={[
+                    { key: "lines", label: "Line items", count: version.lines.length },
+                    { key: "discrepancies", label: "Discrepancies", count: others.length || undefined },
+                    { key: "duplicates", label: "Duplicates", count: dups.length || undefined },
+                    { key: "scope", label: "Scope", count: scopeOut || undefined },
+                    { key: "prices", label: "Prices" },
+                    { key: "changes", label: v.deltas.length ? `Changes ${v.deltas.at(-1)?.from} → ${v.deltas.at(-1)?.to}` : "Changes" },
+                    { key: "totals", label: "Totals" },
+                  ]}
                 />
-              </Card>
-            </div>
-          </div>
-
-          <section className="card overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
-              <Tabs<Tab>
-                value={tab}
-                onChange={(k) => set({ tab: k === "lines" ? null : k })}
-                tabs={[
-                  { key: "lines", label: "Line items", count: version.lines.length },
-                  { key: "discrepancies", label: "Discrepancies", count: others.length, tone: others.some((f) => isOpenFinding(f.finding?.status ?? "open")) ? "amber" : undefined },
-                  { key: "duplicates", label: "Duplicate items", count: dups.length, tone: dups.some((f) => isOpenFinding(f.finding?.status ?? "open")) ? "amber" : undefined },
-                  { key: "scope", label: "Scope check", count: scopeOut || undefined, tone: scopeOut ? "red" : undefined },
-                  { key: "prices", label: "Price reference" },
-                  { key: "changes", label: v.deltas.length ? `Changes ${v.deltas.at(-1)?.from} → ${v.deltas.at(-1)?.to}` : "Changes" },
-                ]}
-              />
-              {!version.current && tab !== "lines" && tab !== "changes" && (
-                <span className="text-xs text-amber-700">Checks run on the current version ({current?.label})</span>
-              )}
-            </div>
-            <div key={tab} className="anim-fade">
-              {tab === "lines" && <LinesTable version={version} flagsByCode={flagsByCode} delta={delta} onShow={show} />}
-              {tab === "discrepancies" && <Discrepancies flags={others} claimId={c.id} canAct={canAct} lit={lit} />}
-              {tab === "duplicates" && <Duplicates flags={dups} claimId={c.id} canAct={canAct} />}
-              {tab === "scope" && <ScopeCheck rows={v.scope} />}
-              {tab === "prices" && <Prices v={v} />}
-              {tab === "changes" && <Changes deltas={v.deltas} />}
-            </div>
-          </section>
-        </>
-      )}
-
-      <StageBar
-        claimId={c.id}
-        stage="estimate"
-        status={v.stage.status}
-        completedAt={v.stage.completed_at}
-        note={v.stage.note}
-        locked={c.locked}
-        hint={
-          <span className={cx(openFlags ? "text-amber-800" : "text-slate-600")}>
-            {openFlags
-              ? `${openFlags} flag${openFlags === 1 ? "" : "s"} to decide · ${money(t.under_review, true)} potential`
-              : `All flags decided · ${money(t.confirmed, true)} confirmed for the settlement`}
-          </span>
-        }
-      />
-    </div>
+                {!version.current && tab !== "lines" && tab !== "changes" && <span className="text-xs text-warn">Checks run on the current version ({current?.label})</span>}
+              </div>
+              <div key={tab} className="anim-fade">
+                {tab === "lines" && <LinesTable version={version} flagsByCode={flagsByCode} delta={delta} onShow={show} />}
+                {tab === "discrepancies" && <Discrepancies flags={others} claimId={c.id} canAct={canAct} lit={lit} />}
+                {tab === "duplicates" && <Duplicates flags={dups} claimId={c.id} canAct={canAct} />}
+                {tab === "scope" && <ScopeCheck rows={v.scope} />}
+                {tab === "prices" && <Prices v={v} />}
+                {tab === "changes" && <Changes deltas={v.deltas} />}
+                {tab === "totals" && (
+                  <div className="grid divide-line lg:grid-cols-12 lg:divide-x max-lg:divide-y">
+                    <div className="lg:col-span-7">
+                      <Reconciliation v={v} />
+                    </div>
+                    <div className="p-5 lg:col-span-5">
+                      <h3 className="text-[13.5px] font-semibold text-fg">Variance by category</h3>
+                      <p className="mt-0.5 mb-4 text-xs text-fg-3">ACV impact on the current version. Only confirmed amounts reach the settlement.</p>
+                      <CategoryBreakdown
+                        rows={v.summary.by_category}
+                        colors={COLORS}
+                        empty="No flags on the current version"
+                        onPick={(key) => set({ tab: key === "duplicate" ? "duplicates" : key === "out_of_scope" ? "scope" : "discrepancies" })}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </section>
+          </>
+        ) : null
+      }
+      bar={
+        <StageBar
+          claimId={c.id}
+          stage="estimate"
+          status={v.stage.status}
+          completedAt={v.stage.completed_at}
+          note={v.stage.note}
+          locked={c.locked}
+          hint={
+            <span className={cx(openFlags ? "text-warn" : "text-fg-2")}>
+              {openFlags
+                ? `${plural(openFlags, "flag")} to decide · ${money(t.under_review, true)} potential`
+                : `All flags decided · ${money(t.confirmed, true)} confirmed for the settlement`}
+            </span>
+          }
+        />
+      }
+    />
   );
 }

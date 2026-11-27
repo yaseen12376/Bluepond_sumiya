@@ -1,16 +1,17 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, BookOpenText, CheckCheck, CalendarCheck2, CalendarX2, Droplets, FileText, Flag, ShieldCheck, Sparkles, UserRoundCheck } from "lucide-react";
+import { BookOpenText, CalendarCheck2, CalendarX2, CheckCheck, Droplets, FileText } from "lucide-react";
 import { api } from "../../api";
 import type { ClauseT, CoverageItemT, CoverageViewT, FieldT } from "../../types";
-import { date, money, titleCase } from "../../format";
+import { andList, date, money, plural, titleCase } from "../../format";
 import { SourceButton } from "../../components/Evidence";
-import { FieldTable, FindingList } from "../../components/review";
-import { StageBar, useCanStage } from "../../components/StageControls";
-import { DecisionControl, type DecisionOption, StageTitle } from "../../components/decisions";
+import { FieldTable, FindingList, isOpenFinding } from "../../components/review";
+import { isDone, StageBar, useCanStage } from "../../components/StageControls";
+import { DecisionControl, type DecisionOption } from "../../components/decisions";
+import { NeedBlock, NeedRow, OutOf, scrollToDetails, StageScreen } from "../../components/StageScreen";
 import { vars } from "../../components/motion";
-import { btnClass, Button, Card, cx, Empty, ErrorBox, Kpi, Pill, Progress, ReasonModal, Skeleton, Tabs, type Tone } from "../../components/ui";
+import { Amount, btnClass, Button, Card, cx, Empty, ErrorBox, Figure, Pill, Progress, ReasonModal, Skeleton, Tabs, type Tone } from "../../components/ui";
 import { useAcceptProposals, useDocs } from "../../hooks";
 import { SovLinks } from "../../components/intake";
 import { useClaim } from "./ClaimLayout";
@@ -23,12 +24,6 @@ const OPTIONS: DecisionOption[] = [
   { value: "not_applicable", label: "N/A", tone: "slate", reason: true },
 ];
 const STATUS_TONE: Record<string, Tone> = { covered: "green", not_covered: "red", needs_review: "amber", not_applicable: "slate" };
-const STATUS_LABEL: Record<string, string> = {
-  covered: "Covered",
-  not_covered: "Not covered",
-  needs_review: "Needs review",
-  not_applicable: "Not applicable",
-};
 
 const POLICY: { key: string; label: string; kind?: "money" }[] = [
   { key: "policy_number", label: "Policy number" },
@@ -49,16 +44,9 @@ const RELEVANCE: Record<string, { label: string; tone: Tone }> = {
   not_indicated: { label: "Not indicated", tone: "slate" },
 };
 
-/** Short names for the compact table; the full policy wording is the cell's tooltip. */
-const SHORT_CATEGORY: Record<string, string> = {
-  building: "Building",
-  contents: "Contents",
-  fungus: "Fungus sub-limit",
-  business_income: "Business income",
-  split: "Building + contents",
-};
-
-type TabKey = "summary" | "validation" | "clauses" | "source";
+/* Old keys stay valid (summary, validation, source) so earlier links still open the right place. */
+type TabKey = "summary" | "validation" | "clauses" | "source" | "findings";
+const TABS: TabKey[] = ["summary", "validation", "clauses", "source", "findings"];
 
 /** Display only: drop a repeated "ENDORSEMENT WD-01 -" prefix and soften ALL-CAPS policy headings to sentence case. */
 function clauseTitle(ref: string, title: string): string {
@@ -87,239 +75,107 @@ function PolicySummary({ v, claimId }: { v: CoverageViewT; claimId: string }) {
   ];
   return (
     <Card
-      title="Policy summary"
-      icon={<FileText className="size-4 text-slate-400" />}
-      subtitle={v.policy_document ? `${v.policy_document.filename} · ${v.policy_document.pages} pages` : undefined}
+      title="Policy"
+      subtitle={v.policy_document ? `${v.policy_document.filename} · ${plural(v.policy_document.pages, "page")}` : undefined}
+      actions={
+        v.policy_document && (
+          <Link to={`/claims/${claimId}/documents/${v.policy_document.id}`} className="link inline-flex items-center gap-1.5 text-[13px]">
+            <BookOpenText className="size-3.5" aria-hidden /> Open
+          </Link>
+        )
+      }
       className="h-full"
       flush
     >
-      <dl className="divide-y divide-slate-100/90">
+      <dl className="divide-y divide-line">
         {rows.map((r, i) => (
           <div key={r.key} className="reveal grid grid-cols-[124px_minmax(0,1fr)_auto] items-center gap-3 px-5 py-2.5" style={vars({ "--i": i })}>
-            <dt className="text-[13px] text-slate-500">{r.label}</dt>
-            <dd className={cx("min-w-0 truncate text-[13.5px] text-ink", r.kind === "money" && "num font-semibold")} title={r.value ?? undefined}>
-              {r.value ?? <span className="font-normal text-slate-400">Not found</span>}
+            <dt className="text-[13px] text-fg-3">{r.label}</dt>
+            <dd className={cx("min-w-0 truncate text-[13.5px] text-fg", r.kind === "money" && "num font-semibold")} title={r.value ?? undefined}>
+              {r.value ?? <span className="font-normal text-fg-3">Not found</span>}
             </dd>
             <dd>{r.f && <SourceButton refs={r.f.refs} documentId={r.f.document_id} title={r.label} value={r.value} />}</dd>
           </div>
         ))}
       </dl>
-      {v.policy_document && (
-        <div className="border-t border-slate-100 px-5 py-3">
-          <Link
-            to={`/claims/${claimId}/documents/${v.policy_document.id}`}
-            className="inline-flex items-center gap-1.5 text-[13px] font-medium text-brand-700 hover:text-brand-800"
-          >
-            <BookOpenText className="size-4" /> View policy document
-          </Link>
-        </div>
-      )}
     </Card>
   );
 }
 
-/** Proposal, or the person's decision once there is one. */
-function StatusCell({ item }: { item: CoverageItemT }) {
-  const d = item.decision?.decision;
-  const s = d ?? item.proposal.status;
-  return (
-    <span className="inline-flex flex-col items-end gap-0.5">
-      <Pill tone={STATUS_TONE[s] ?? "slate"} dot>
-        {STATUS_LABEL[s] ?? titleCase(s)}
-      </Pill>
-      <span className="text-[10.5px] text-slate-400">{d ? `decided by ${item.decision!.by}` : "rule proposal"}</span>
-    </span>
-  );
-}
-
-function ValidationPreview({ v, onOpen }: { v: CoverageViewT; onOpen: () => void }) {
-  return (
-    <Card
-      title="Coverage validation"
-      icon={<ShieldCheck className="size-4 text-slate-400" />}
-      subtitle={`${v.decided} of ${v.items.length} decided`}
-      actions={
-        <button type="button" onClick={onOpen} className={btnClass("secondary", "sm")}>
-          Decide items <ArrowRight className="size-3.5" />
-        </button>
-      }
-      className="h-full"
-      flush
-    >
-      <div className="max-h-[440px] overflow-y-auto">
-        <table className="tbl w-full">
-          <thead className="sticky top-0 z-10 bg-white">
-            <tr>
-              <th>Damaged item</th>
-              <th>Coverage</th>
-              <th className="text-right">Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {v.items.map((i, k) => (
-              <tr key={i.subject} className="reveal" style={vars({ "--i": Math.min(k, 12) })}>
-                <td>
-                  <div className="font-medium text-ink">{i.label ?? "Unnamed item"}</div>
-                  <div className="line-clamp-1 text-[11px] text-slate-500" title={i.location ?? undefined}>
-                    {[i.item_id, i.location].filter(Boolean).join(" · ") || titleCase(i.source)}
-                  </div>
-                </td>
-                <td className="whitespace-nowrap text-slate-600" title={i.category_label}>
-                  {SHORT_CATEGORY[i.category] ?? i.category_label}
-                </td>
-                <td className="text-right">
-                  <StatusCell item={i} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
-  );
-}
-
-function Proposal({ v }: { v: CoverageViewT }) {
-  const F = new Map(v.fields.map((f) => [f.name, f]));
-  const n = (k: string) => v.counts[k] ?? 0;
-  const ded = F.get("deductible")?.value;
-  const parts = [
-    `${n("covered")} of ${v.items.length} items are proposed covered under the active policy` +
-      (ded ? `, subject to the ${money(ded)} deductible and policy limits.` : ", subject to the policy limits."),
-    n("needs_review") && `${n("needs_review")} need a reviewer's decision.`,
-    n("not_covered") && `${n("not_covered")} proposed not covered.`,
-    n("not_applicable") && `${n("not_applicable")} not applicable.`,
-  ].filter(Boolean);
-  const warn = n("needs_review") > 0 || n("not_covered") > 0 || v.term.inside === false;
-  return (
-    <div
-      className={cx(
-        "reveal flex gap-3.5 rounded-[14px] p-4 ring-1 ring-inset",
-        warn ? "bg-gradient-to-br from-amber-50 to-white ring-amber-600/15" : "bg-gradient-to-br from-emerald-50 to-white ring-emerald-600/15",
-      )}
-      style={vars({ "--i": 4 })}
-    >
-      <span
-        className={cx(
-          "grid size-9 shrink-0 place-items-center rounded-[10px] text-white",
-          warn ? "bg-gradient-to-br from-amber-400 to-orange-600" : "bg-gradient-to-br from-emerald-400 to-emerald-600",
-        )}
-      >
-        <Sparkles className="size-[17px]" />
-      </span>
-      <div className="min-w-0">
-        <div className="flex flex-wrap items-center gap-2 text-[13.5px] font-semibold text-ink">
-          Rule proposal <span className="chip mono-id font-normal">{v.rule_version}</span>
-        </div>
-        <p className="mt-1 text-[13px] text-pretty text-slate-700">{parts.join(" ")}</p>
-        <p className="mt-1 text-[11.5px] text-slate-500">A proposal, not a decision. Each item is decided by a person, with a rationale.</p>
-      </div>
-    </div>
-  );
-}
-
+/** The loss date against the policy term, and the cause of loss as read: two plain rows, each with its source. */
 function CauseTerm({ v }: { v: CoverageViewT }) {
   const t = v.term;
-  const tags = [
-    v.cause.sudden && "Sudden discharge",
-    v.cause.water && "Water",
-    v.cause.gradual && "Gradual",
-    v.cause.flood && "Flood",
-  ].filter(Boolean) as string[];
+  const tags = [v.cause.sudden && "Sudden discharge", v.cause.water && "Water", v.cause.gradual && "Gradual", v.cause.flood && "Flood"].filter(Boolean) as string[];
+  const TermIcon = t.inside === false ? CalendarX2 : CalendarCheck2;
   return (
-    <div className="grid gap-3 sm:grid-cols-2">
-      <div className="reveal card flex gap-3 p-4" style={vars({ "--i": 2 })}>
-        <span
-          className={cx(
-            "grid size-9 shrink-0 place-items-center rounded-[10px] ring-1 ring-inset",
-            t.inside === false ? "bg-red-50 text-red-600 ring-red-600/15" : t.inside ? "bg-emerald-50 text-emerald-600 ring-emerald-600/15" : "bg-slate-50 text-slate-400 ring-slate-400/20",
-          )}
-        >
-          {t.inside === false ? <CalendarX2 className="size-[18px]" /> : <CalendarCheck2 className="size-[18px]" />}
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="text-[13.5px] font-medium text-ink">
-            {t.inside === null ? "Policy term not checked" : t.inside ? "Loss date inside the policy term" : "Loss date outside the policy term"}
+    <Card title="Loss" className="h-full" flush>
+      <dl className="divide-y divide-line">
+        <div className="reveal flex items-start gap-3 px-5 py-3.5" style={vars({ "--i": 1 })}>
+          <TermIcon aria-hidden className={cx("mt-0.5 size-[18px] shrink-0", t.inside === false ? "text-danger" : t.inside ? "text-ok" : "text-fg-3")} />
+          <div className="min-w-0 flex-1">
+            <dt className="text-[13.5px] font-medium text-fg">
+              {t.inside === null ? "Policy term not checked" : t.inside ? "Loss date inside the policy term" : "Loss date outside the policy term"}
+            </dt>
+            <dd className="mt-0.5 text-xs text-fg-3">
+              Loss {date(t.loss_date)} · term {date(t.start)} – {date(t.end)}
+            </dd>
           </div>
-          <div className="mt-0.5 text-xs text-slate-500">
-            Loss {date(t.loss_date)} · term {date(t.start)} – {date(t.end)}
-          </div>
-          {t.refs.length > 0 && <SourceButton refs={t.refs} title="Policy term" className="mt-1.5" />}
+          {t.refs.length > 0 && <SourceButton refs={t.refs} title="Policy term" />}
         </div>
-      </div>
-      <div className="reveal card flex gap-3 p-4" style={vars({ "--i": 3 })}>
-        <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-brand-50 text-brand-600 ring-1 ring-brand-600/15 ring-inset">
-          <Droplets className="size-[18px]" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="line-clamp-2 text-[13.5px] font-medium text-ink" title={v.cause.text ?? undefined}>
-            {v.cause.text ?? "Cause of loss not read yet"}
+        <div className="reveal flex items-start gap-3 px-5 py-3.5" style={vars({ "--i": 2 })}>
+          <Droplets aria-hidden className="mt-0.5 size-[18px] shrink-0 text-fg-3" />
+          <div className="min-w-0 flex-1">
+            <dt className="line-clamp-2 text-[13.5px] font-medium text-fg" title={v.cause.text ?? undefined}>
+              {v.cause.text ?? "Cause of loss not read yet"}
+            </dt>
+            <dd className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-fg-3">
+              {v.cause.by && <span>per {v.cause.by === "adjuster" ? "the adjuster" : v.cause.by}</span>}
+              {tags.map((x) => (
+                <span key={x} className="chip">
+                  {x}
+                </span>
+              ))}
+            </dd>
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-1">
-            {v.cause.by && <span className="text-xs text-slate-500">per {v.cause.by === "adjuster" ? "the adjuster" : v.cause.by}</span>}
-            {tags.map((x) => (
-              <span key={x} className="chip">
-                {x}
-              </span>
-            ))}
-            {v.cause.refs.length > 0 && <SourceButton refs={v.cause.refs} title="Cause of loss" value={v.cause.text} />}
-          </div>
+          {v.cause.refs.length > 0 && <SourceButton refs={v.cause.refs} title="Cause of loss" value={v.cause.text} />}
         </div>
-      </div>
-    </div>
+      </dl>
+    </Card>
   );
 }
 
 const SETTLED = new Set(["covered", "not_covered", "not_applicable"]); // "needs review" proposals are decided one by one
 
-function ValidationTable({ v, claimId, canAct }: { v: CoverageViewT; claimId: string; canAct: boolean }) {
-  const pct = v.items.length ? Math.round((v.decided / v.items.length) * 100) : 0;
-  const ready = v.items.filter((i) => !i.decision && SETTLED.has(i.proposal.status));
-  const left = v.items.filter((i) => !i.decision).length - ready.length;
-  const [bulk, setBulk] = useState(false);
+/** Accept the rule proposals the rules could settle, with one rationale; each still becomes its own decision. */
+function AcceptProposals({ ready, left, claimId }: { ready: CoverageItemT[]; left: number; claimId: string }) {
+  const [open, setOpen] = useState(false);
   const acc = useAcceptProposals(claimId);
+  if (!ready.length) return null;
   return (
-    <Card
-      title="Coverage validation"
-      subtitle="The rule set proposes; you decide each item. Every decision needs a rationale and is kept in the audit trail."
-      icon={<ShieldCheck className="size-4 text-slate-400" />}
-      actions={
-        <div className="flex flex-wrap items-center gap-3">
-          {canAct && ready.length > 0 && (
-            <Button variant="subtle" size="sm" onClick={() => setBulk(true)}>
-              <CheckCheck className="size-3.5" /> Accept {ready.length} proposal{ready.length === 1 ? "" : "s"}
-            </Button>
-          )}
-          <div className="flex w-44 flex-col gap-1">
-            <span className="text-right text-xs text-slate-500 tabular">
-              {v.decided} of {v.items.length} decided
-            </span>
-            <Progress value={pct} tone={pct === 100 ? "bg-emerald-500" : "bg-brand-500"} />
-          </div>
-        </div>
-      }
-      flush
-    >
+    <>
+      <Button variant="subtle" size="sm" onClick={() => setOpen(true)}>
+        <CheckCheck className="size-3.5" /> Accept {plural(ready.length, "proposal")}
+      </Button>
       <ReasonModal
-        open={bulk}
-        title={`Accept ${ready.length} rule proposal${ready.length === 1 ? "" : "s"}`}
+        open={open}
+        title={`Accept ${plural(ready.length, "rule proposal")}`}
         confirmLabel={`Accept ${ready.length}`}
         busy={acc.isPending}
         error={acc.error}
         onClose={() => {
-          setBulk(false);
+          setOpen(false);
           acc.reset();
         }}
-        onSubmit={(reason) => acc.mutate({ subjects: ready.map((i) => i.subject), rationale: reason }, { onSuccess: () => setBulk(false) })}
+        onSubmit={(reason) => acc.mutate({ subjects: ready.map((i) => i.subject), rationale: reason }, { onSuccess: () => setOpen(false) })}
         description={
           <>
             <p>Each item below becomes your decision, with this rationale, as its own entry in the audit trail.</p>
-            <ul className="mt-3 max-h-56 divide-y divide-slate-100 overflow-y-auto rounded-lg ring-1 ring-slate-200">
+            <ul className="mt-3 max-h-56 divide-y divide-line overflow-y-auto rounded-lg shadow-[0_0_0_1px_var(--bd)]">
               {ready.map((i) => (
                 <li key={i.subject} className="flex items-center justify-between gap-3 px-3 py-2">
                   <span className="min-w-0">
-                    <span className="block truncate text-sm font-medium text-slate-800">{i.label}</span>
-                    <span className="block truncate text-xs text-slate-500" title={i.proposal.rationale}>
+                    <span className="block truncate text-sm font-medium text-fg">{i.label}</span>
+                    <span className="block truncate text-xs text-fg-3" title={i.proposal.rationale}>
                       {i.proposal.rationale}
                     </span>
                   </span>
@@ -328,111 +184,97 @@ function ValidationTable({ v, claimId, canAct }: { v: CoverageViewT; claimId: st
               ))}
             </ul>
             {left > 0 && (
-              <p className="mt-2 text-xs text-amber-800">
-                {left} item{left === 1 ? "" : "s"} the rules could not settle stay{left === 1 ? "s" : ""} for you to decide one by one.
+              <p className="mt-2 text-xs text-warn">
+                {plural(left, "item")} the rules could not settle stay{left === 1 ? "s" : ""} for you to decide one by one.
               </p>
             )}
           </>
         }
       />
-      {!v.items.length ? (
-        <Empty icon={<ShieldCheck className="size-6" />} title="Nothing to validate yet">
-          Items appear once the adjuster's inventory and the policy are read.
-        </Empty>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="tbl tbl-hover w-full">
-            <thead>
-              <tr>
-                <th>Item</th>
-                <th>Coverage</th>
-                <th>Rule proposal</th>
-                <th className="text-right">Decision</th>
-              </tr>
-            </thead>
-            <tbody>
-              {v.items.map((i, k) => {
-                const label = [i.item_id, i.label].filter(Boolean).join(" ") || i.subject;
-                return (
-                  <tr key={i.subject} className="reveal align-top" style={vars({ "--i": Math.min(k, 12) })}>
-                    <td className="min-w-[220px]">
-                      <div className="flex items-start gap-2.5">
-                        {i.item_id ? (
-                          <span className="mono-id mt-px shrink-0 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600">
-                            {i.item_id}
-                          </span>
-                        ) : (
-                          <span className="mt-px shrink-0 rounded-md bg-brand-50 px-1.5 py-0.5 text-[11px] font-medium text-brand-700">
-                            {titleCase(i.source)}
-                          </span>
-                        )}
-                        <div className="min-w-0">
-                          <div className="font-medium text-ink">{i.label ?? "Unnamed item"}</div>
-                          <div className="mt-0.5 line-clamp-2 text-xs text-slate-500" title={[i.location, i.detail].filter(Boolean).join(" · ")}>
-                            {[i.location, i.detail].filter(Boolean).join(" · ") || "—"}
-                          </div>
-                          {i.evidence_refs.length > 0 && (
-                            <SourceButton refs={i.evidence_refs} title={label} value={i.label} label="Evidence" className="mt-1" />
-                          )}
-                        </div>
+    </>
+  );
+}
+
+function ItemsTable({ items, claimId, canAct }: { items: CoverageItemT[]; claimId: string; canAct: boolean }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="tbl tbl-hover w-full">
+        <thead>
+          <tr>
+            <th>Item</th>
+            <th>Coverage</th>
+            <th>Rule proposal</th>
+            <th className="text-right">Decision</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((i, k) => {
+            const label = [i.item_id, i.label].filter(Boolean).join(" ") || i.subject;
+            return (
+              <tr key={i.subject} className="reveal align-top" style={vars({ "--i": Math.min(k, 12) })}>
+                <td className="min-w-[220px]">
+                  <div className="flex items-start gap-2.5">
+                    <span className="mono-id mt-px shrink-0 rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-fg-2">
+                      {i.item_id || titleCase(i.source)}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="font-medium text-fg">{i.label ?? "Unnamed item"}</div>
+                      <div className="mt-0.5 line-clamp-2 text-xs text-fg-3" title={[i.location, i.detail].filter(Boolean).join(" · ")}>
+                        {[i.location, i.detail].filter(Boolean).join(" · ") || "—"}
                       </div>
-                    </td>
-                    <td className="min-w-[150px]">
-                      <div className="text-slate-700">{i.category_label}</div>
-                      {i.limit && (
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-                          {i.limit.label}
-                          {i.limit.amount && <span className="num font-medium text-slate-700">{money(i.limit.amount)}</span>}
-                          {i.limit.refs.length > 0 && <SourceButton refs={i.limit.refs} title={i.limit.label} value={money(i.limit.amount)} />}
-                        </div>
-                      )}
-                    </td>
-                    <td className="max-w-[340px] min-w-[220px]">
-                      <Pill tone={STATUS_TONE[i.proposal.status] ?? "slate"}>{i.proposal.label}</Pill>
-                      <p className="mt-1 line-clamp-3 text-xs text-pretty text-slate-600" title={i.proposal.rationale}>
-                        {i.proposal.rationale}
-                      </p>
-                      {i.proposal.refs.length > 0 && (
-                        <SourceButton refs={i.proposal.refs} title={`Proposal: ${label}`} value={i.proposal.label} className="mt-1" />
-                      )}
-                    </td>
-                    <td className="text-right">
-                      <DecisionControl
-                        claimId={claimId}
-                        stage="coverage"
-                        subject={i.subject}
-                        options={OPTIONS}
-                        current={i.decision}
-                        canDecide={canAct}
-                        itemLabel={label}
-                        proposal={`${i.proposal.label}. ${i.proposal.rationale}`}
-                      />
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Card>
+                      {i.evidence_refs.length > 0 && <SourceButton refs={i.evidence_refs} title={label} value={i.label} label="Evidence" className="mt-1" />}
+                    </div>
+                  </div>
+                </td>
+                <td className="min-w-[150px]">
+                  <div className="text-fg-2">{i.category_label}</div>
+                  {i.limit && (
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-fg-3">
+                      {i.limit.label}
+                      {i.limit.amount && <span className="num font-medium text-fg-2">{money(i.limit.amount)}</span>}
+                      {i.limit.refs.length > 0 && <SourceButton refs={i.limit.refs} title={i.limit.label} value={money(i.limit.amount)} />}
+                    </div>
+                  )}
+                </td>
+                <td className="max-w-[340px] min-w-[220px]">
+                  <Pill tone={STATUS_TONE[i.proposal.status] ?? "slate"}>{i.proposal.label}</Pill>
+                  <p className="mt-1 line-clamp-3 text-xs text-pretty text-fg-2" title={i.proposal.rationale}>
+                    {i.proposal.rationale}
+                  </p>
+                  {i.proposal.refs.length > 0 && <SourceButton refs={i.proposal.refs} title={`Proposal: ${label}`} value={i.proposal.label} className="mt-1" />}
+                </td>
+                <td className="text-right">
+                  <DecisionControl
+                    claimId={claimId}
+                    stage="coverage"
+                    subject={i.subject}
+                    options={OPTIONS}
+                    current={i.decision}
+                    canDecide={canAct}
+                    itemLabel={label}
+                    proposal={`${i.proposal.label}. ${i.proposal.rationale}`}
+                  />
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
 function ClauseCard({ c, i }: { c: ClauseT; i: number }) {
   const rel = RELEVANCE[c.relevance] ?? { label: titleCase(c.relevance), tone: "slate" as Tone };
   return (
-    <article
-      className={cx("reveal card flex flex-col p-4", c.relevance === "potential" && "ring-1 ring-amber-500/25", c.relevance === "supports" && "ring-1 ring-emerald-500/20")}
-      style={vars({ "--i": Math.min(i, 10) })}
-    >
+    <article className="reveal card flex flex-col p-4" style={vars({ "--i": Math.min(i, 10) })}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mono-id rounded-md bg-navy-900 px-1.5 py-0.5 text-[11px] font-medium text-white">{c.ref}</span>
-            <span className="chip">{titleCase(c.type)}</span>
+            <span className="mono-id rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-fg-2 ring-1 ring-line ring-inset">{c.ref}</span>
+            <span className="text-[11.5px] text-fg-3">{titleCase(c.type)}</span>
           </div>
-          <h3 className="mt-2 text-[14px] leading-snug font-semibold text-ink" title={c.title}>
+          <h3 className="mt-2 text-[14px] leading-snug font-semibold text-fg" title={c.title}>
             {clauseTitle(c.ref, c.title)}
           </h3>
         </div>
@@ -440,12 +282,12 @@ function ClauseCard({ c, i }: { c: ClauseT; i: number }) {
           {rel.label}
         </Pill>
       </div>
-      {c.note && <p className="mt-2 text-[13px] text-pretty text-slate-600">{c.note}</p>}
+      {c.note && <p className="mt-2 text-[13px] text-pretty text-fg-2">{c.note}</p>}
       {c.parts.length > 0 && (
-        <ul className="mt-3 space-y-1.5 border-t border-slate-100 pt-3">
+        <ul className="mt-3 space-y-1.5 border-t border-line pt-3">
           {c.parts.map((p) => (
-            <li key={p.output_id} className="text-xs text-slate-500">
-              {p.title && <span className="font-medium text-slate-700">{p.title}: </span>}
+            <li key={p.output_id} className="text-xs text-fg-3">
+              {p.title && <span className="font-medium text-fg-2">{p.title}: </span>}
               {p.summary}
             </li>
           ))}
@@ -462,8 +304,14 @@ export default function Coverage() {
   const c = useClaim();
   const canStage = useCanStage("coverage");
   const [params, setParams] = useSearchParams();
-  const tab = (["summary", "validation", "clauses", "source"].includes(params.get("tab") ?? "") ? params.get("tab") : "summary") as TabKey;
+  const tab = (TABS.includes(params.get("tab") as TabKey) ? params.get("tab") : "summary") as TabKey;
   const setTab = (t: TabKey) => setParams(t === "summary" ? {} : { tab: t }, { replace: true });
+  const [detailsOpen, setDetailsOpen] = useState(() => params.has("tab"));
+  const openTab = (t: TabKey) => {
+    setTab(t);
+    setDetailsOpen(true);
+    scrollToDetails();
+  };
   const q = useQuery({
     queryKey: ["claim", c.id, "coverage"],
     queryFn: () => api.get<CoverageViewT>(`/api/claims/${c.id}/coverage`),
@@ -472,182 +320,246 @@ export default function Coverage() {
   if (q.isPending)
     return (
       <div className="space-y-5">
-        <Skeleton className="h-12 w-[420px]" />
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {[0, 1, 2, 3].map((k) => (
-            <Skeleton key={k} className="h-[108px]" />
-          ))}
+        <div className="space-y-2">
+          <Skeleton className="h-6 w-48" />
+          <Skeleton className="h-4 w-[30rem] max-w-full" />
         </div>
-        <Skeleton className="h-96" />
+        <Skeleton className="h-56" />
+        <Skeleton className="h-[92px]" />
       </div>
     );
   if (q.error || !q.data) return <ErrorBox error={q.error} />;
   const v = q.data;
   const canAct = canStage && v.can_decide && !c.locked;
   const n = (k: string) => v.counts[k] ?? 0;
-  const undecided = v.items.length - v.decided;
-  const open = v.findings.filter((f) => f.status === "open").length;
+  const F = new Map(v.fields.map((f) => [f.name, f]));
+  const ded = F.get("deductible")?.value;
+  const building = F.get("limit_building")?.value;
+  const undecided = v.items.filter((i) => !i.decision);
+  // the ones the rules could not settle first, then the proposals a person only has to confirm
+  const toDecide = [...undecided].sort((a, b) => Number(SETTLED.has(a.proposal.status)) - Number(SETTLED.has(b.proposal.status)));
+  const ready = undecided.filter((i) => SETTLED.has(i.proposal.status));
+  const openFindings = v.findings.filter((f) => isOpenFinding(f.status));
+  const toCheck = v.fields.filter((f) => f.needs_review && f.review_status === "unreviewed");
   const relevant = v.clauses.filter((x) => x.relevance !== "not_indicated").length;
+  const outside = v.term.inside === false;
+  const done = isDone(v.stage.status);
+  const pct = v.items.length ? Math.round((v.decided / v.items.length) * 100) : 0;
+
+  const open = [
+    undecided.length > 0 && `${plural(undecided.length, "item")} to decide`,
+    openFindings.length > 0 && `${plural(openFindings.length, "finding")} open`,
+    toCheck.length > 0 && `${plural(toCheck.length, "policy field")} to check`,
+  ].filter(Boolean) as string[];
+  const lead = !v.policy_document
+    ? "No policy on this claim yet. Once it is uploaded and read, its limits, deductible and clauses appear here with their sources."
+    : !v.items.length
+      ? "Nothing to decide yet. Items appear once the adjuster's inventory and the policy are read."
+      : [
+          outside && `The loss date (${date(v.term.loss_date)}) is outside the policy term.`,
+          `${n("covered")} of ${plural(v.items.length, "item")} proposed covered${ded ? `, subject to the ${money(ded)} deductible` : ""}.`,
+          open.length ? `${andList(open)}.` : done ? "Every item is decided." : "Every item is decided. Ready to sign off.",
+        ]
+          .filter(Boolean)
+          .join(" ");
+
+  let k = 0;
+  const needs = (
+    <>
+      {outside && (
+        <ul>
+          <NeedRow
+            tone="danger"
+            i={k++}
+            title="Loss date is outside the policy term"
+            detail={`Loss ${date(v.term.loss_date)} · term ${date(v.term.start)} – ${date(v.term.end)}. Decide each item with this in mind.`}
+            proof={v.term.refs.length > 0 ? <SourceButton refs={v.term.refs} title="Policy term" /> : null}
+          />
+        </ul>
+      )}
+      {toDecide.length > 0 && (
+        <NeedBlock
+          title={`${plural(toDecide.length, "item")} to decide`}
+          i={k++}
+          actions={canAct && <AcceptProposals ready={ready} left={undecided.length - ready.length} claimId={c.id} />}
+        >
+          <ItemsTable items={toDecide} claimId={c.id} canAct={canAct} />
+        </NeedBlock>
+      )}
+      {openFindings.length > 0 && <FindingList inset findings={openFindings} claimId={c.id} canAct={canAct} />}
+      {toCheck.length > 0 && (
+        <NeedBlock title={`${plural(toCheck.length, "policy field")} to check`} i={k++}>
+          <FieldTable fields={toCheck} claimId={c.id} canReview={canAct} />
+        </NeedBlock>
+      )}
+    </>
+  );
+  const needsCount = (outside ? 1 : 0) + toDecide.length + openFindings.length + toCheck.length;
 
   return (
-    <div className="space-y-5">
-      <StageTitle
-        icon={<ShieldCheck />}
-        title="Policy & coverage review"
-        sub="Policy terms read from the policy, each cited. The rule set proposes coverage for each item; you decide."
-        right={
+    <StageScreen
+      title="Coverage"
+      status={v.stage.status}
+      lead={lead}
+      aside={
+        v.policy_document && (
+          <Link to={`/claims/${c.id}/documents/${v.policy_document.id}`} className={btnClass("secondary", "sm")}>
+            <BookOpenText className="size-3.5" aria-hidden /> Policy
+          </Link>
+        )
+      }
+      before={<SovLinks docs={docs.data ?? []} claimId={c.id} />}
+      needs={v.policy_document ? needs : <NoPolicy claimId={c.id} />}
+      needsCount={v.policy_document ? needsCount : 1}
+      allClear={done ? null : `Nothing here needs you. All ${plural(v.items.length, "item")} decided.`}
+      figures={
+        v.policy_document && (
           <>
-            {v.policy_document && (
-              <Link to={`/claims/${c.id}/documents/${v.policy_document.id}`} className={btnClass("secondary", "sm")}>
-                <BookOpenText className="size-3.5" /> Policy
-              </Link>
-            )}
-            <Pill status={v.stage.status} dot />
-          </>
-        }
-      />
-
-      <SovLinks docs={docs.data ?? []} claimId={c.id} />
-
-      {!v.policy_document ? (
-        <div className="card">
-          <Empty
-            icon={<FileText className="size-6" />}
-            title="No policy on this claim yet"
-            action={
-              <Link to={`/claims/${c.id}/documents`} className={btnClass("secondary")}>
-                Go to Documents
-              </Link>
-            }
-          >
-            When the policy is uploaded and read, its limits, deductible and clauses appear here with their sources.
-          </Empty>
-        </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Kpi i={0} id="cov-covered" label="Proposed covered" tone="green" value={n("covered")} sub={`of ${v.items.length} items`} icon={<ShieldCheck />} />
-            <Kpi
-              i={1}
-              id="cov-review"
-              label="Flagged for review"
-              tone="amber"
-              value={n("needs_review") + n("not_covered")}
-              sub={n("not_covered") ? `${n("not_covered")} proposed not covered` : "Rules could not settle these"}
-              icon={<Flag />}
-              onClick={() => setTab("validation")}
-            />
-            <Kpi
-              i={2}
-              id="cov-decided"
-              label="Decided by a reviewer"
-              tone="blue"
-              value={v.decided}
-              sub={undecided ? `${undecided} to go` : "All decided"}
-              icon={<UserRoundCheck />}
-              onClick={() => setTab("validation")}
-            />
-            <Kpi
-              i={3}
-              id="cov-clauses"
-              label="Clauses in play"
-              tone="violet"
-              value={relevant}
-              sub={`of ${v.clauses.length} read from the policy`}
-              icon={<BookOpenText />}
-              onClick={() => setTab("clauses")}
-            />
-          </div>
-
-          <Tabs<TabKey>
-            value={tab}
-            onChange={setTab}
-            tabs={[
-              { key: "summary", label: "Policy summary" },
-              { key: "validation", label: "Coverage validation", count: undecided || undefined, tone: undecided ? "amber" : undefined },
-              { key: "clauses", label: "Exclusions & endorsements", count: v.clauses.length || undefined },
-              { key: "source", label: "Source document" },
-            ]}
-          />
-
-          {tab === "summary" && (
-            <div className="space-y-4">
-              <CauseTerm v={v} />
-              <div className="grid items-stretch gap-4 lg:grid-cols-12 *:min-w-0">
-                <div className="lg:col-span-5">
-                  <PolicySummary v={v} claimId={c.id} />
-                </div>
-                <div className="flex flex-col gap-4 lg:col-span-7">
-                  <ValidationPreview v={v} onOpen={() => setTab("validation")} />
-                </div>
-              </div>
-              <Proposal v={v} />
-              <Card
-                title="Findings"
-                subtitle="Rules flag, a person decides"
-                icon={<Flag className="size-4 text-slate-400" />}
-                actions={<Pill tone={open ? "amber" : "green"}>{open ? `${open} open` : "None open"}</Pill>}
-                flush
-              >
-                <div className="p-5">
-                  <FindingList findings={v.findings} claimId={c.id} canAct={canAct} />
-                </div>
-              </Card>
-            </div>
-          )}
-
-          {tab === "validation" && <ValidationTable v={v} claimId={c.id} canAct={canAct} />}
-
-          {tab === "clauses" &&
-            (v.clauses.length ? (
-              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {v.clauses.map((cl, i) => (
-                  <ClauseCard key={cl.ref} c={cl} i={i} />
-                ))}
-              </div>
-            ) : (
-              <div className="card">
-                <Empty icon={<BookOpenText className="size-6" />} title="No clauses read from the policy">
-                  Exclusions and endorsements appear here once the policy wording is read.
-                </Empty>
-              </div>
-            ))}
-
-          {tab === "source" && (
-            <Card
-              title={v.policy_document.filename}
-              icon={<FileText className="size-4 text-slate-400" />}
-              subtitle="Fields read from the policy. Check, accept or correct each one; corrections are kept next to the machine reading."
-              actions={
-                <Link to={`/claims/${c.id}/documents/${v.policy_document.id}`} className={btnClass("secondary", "sm")}>
-                  Open document
-                </Link>
+            <Figure
+              i={0}
+              label="Proposed covered"
+              value={<OutOf n={n("covered")} of={v.items.length} />}
+              sub={
+                n("not_covered")
+                  ? `${n("not_covered")} proposed not covered`
+                  : n("needs_review")
+                    ? `${n("needs_review")} the rules could not settle`
+                    : v.items.length
+                      ? "The rules settled every item"
+                      : "No items yet"
               }
-              flush
-            >
-              <FieldTable fields={v.fields} claimId={c.id} canReview={canAct} />
-            </Card>
-          )}
-        </>
-      )}
+              onClick={() => openTab("validation")}
+              title="Show every item and its proposal"
+            />
+            <Figure
+              i={1}
+              label="Decided"
+              value={<OutOf n={v.decided} of={v.items.length} />}
+              sub={undecided.length ? `${undecided.length} to go` : v.items.length ? "All decided" : "Nothing to decide"}
+              extra={<Progress value={pct} tone={pct === 100 ? "bg-ok" : "bg-accent-solid"} className="mt-2.5" />}
+              onClick={() => openTab("validation")}
+              title="Show every item and its decision"
+            />
+            <Figure
+              i={2}
+              label="Deductible"
+              value={ded ? <Amount value={money(ded, true)} /> : <span className="text-fg-3">Not found</span>}
+              sub={building ? `Building limit ${money(building)}` : undefined}
+              onClick={() => openTab("summary")}
+              title="Show the policy terms"
+            />
+            <Figure
+              i={3}
+              label="Clauses in play"
+              value={<OutOf n={relevant} of={v.clauses.length} />}
+              sub="Exclusions and endorsements that may apply"
+              onClick={() => openTab("clauses")}
+              title="Show the clauses read from the policy"
+            />
+          </>
+        )
+      }
+      detailsSummary={v.policy_document ? "The policy terms, every item, the clauses, the fields read and every finding" : undefined}
+      detailsOpen={detailsOpen}
+      onDetailsOpen={setDetailsOpen}
+      details={
+        v.policy_document ? (
+          <>
+            <Tabs<TabKey>
+              value={tab}
+              onChange={setTab}
+              tabs={[
+                { key: "summary", label: "Policy and loss" },
+                { key: "validation", label: "All items", count: v.items.length || undefined },
+                { key: "clauses", label: "Clauses", count: v.clauses.length || undefined },
+                { key: "source", label: "Fields read" },
+                { key: "findings", label: "Findings", count: v.findings.length || undefined },
+              ]}
+            />
+            <div key={tab} className="anim-fade">
+              {tab === "summary" && (
+                <div className="grid items-stretch gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] *:min-w-0">
+                  <PolicySummary v={v} claimId={c.id} />
+                  <CauseTerm v={v} />
+                </div>
+              )}
+              {tab === "validation" && (
+                <Card
+                  title="All items"
+                  subtitle={`Rule set ${v.rule_version} proposes; a person decides each item, with a rationale kept in the audit trail.`}
+                  actions={canAct && <AcceptProposals ready={ready} left={undecided.length - ready.length} claimId={c.id} />}
+                  flush
+                >
+                  {!v.items.length ? (
+                    <Empty title="Nothing to validate yet">Items appear once the adjuster's inventory and the policy are read.</Empty>
+                  ) : (
+                    <ItemsTable items={v.items} claimId={c.id} canAct={canAct} />
+                  )}
+                </Card>
+              )}
+              {tab === "clauses" &&
+                (v.clauses.length ? (
+                  <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {v.clauses.map((cl, i) => (
+                      <ClauseCard key={cl.ref} c={cl} i={i} />
+                    ))}
+                  </div>
+                ) : (
+                  <div className="card">
+                    <Empty title="No clauses read from the policy">Exclusions and endorsements appear here once the policy wording is read.</Empty>
+                  </div>
+                ))}
+              {tab === "source" && (
+                <Card title="Fields read from the policy" subtitle="Check, accept or correct each one. Corrections are kept next to the machine reading." flush>
+                  <FieldTable fields={v.fields} claimId={c.id} canReview={canAct} />
+                </Card>
+              )}
+              {tab === "findings" && (
+                <Card title="Findings" subtitle="Rules flag, a person decides">
+                  <FindingList findings={v.findings} claimId={c.id} canAct={canAct} />
+                </Card>
+              )}
+            </div>
+          </>
+        ) : null
+      }
+      bar={
+        <StageBar
+          claimId={c.id}
+          stage="coverage"
+          status={v.stage.status}
+          completedAt={v.stage.completed_at}
+          note={v.stage.note}
+          locked={c.locked}
+          hint={
+            <span className={cx(undecided.length || openFindings.length ? "text-warn" : "text-fg-2")}>
+              {undecided.length || openFindings.length
+                ? [undecided.length && `${plural(undecided.length, "item")} to decide`, openFindings.length && `${plural(openFindings.length, "finding")} open`]
+                    .filter(Boolean)
+                    .join(" · ")
+                : "All items decided. Decisions save as you go."}
+            </span>
+          }
+        />
+      }
+    />
+  );
+}
 
-      <StageBar
-        claimId={c.id}
-        stage="coverage"
-        status={v.stage.status}
-        completedAt={v.stage.completed_at}
-        note={v.stage.note}
-        locked={c.locked}
-        hint={
-          <span className={cx(undecided || open ? "text-amber-800" : "text-slate-600")}>
-            {undecided || open
-              ? [undecided && `${undecided} item${undecided === 1 ? "" : "s"} to decide`, open && `${open} finding${open === 1 ? "" : "s"} open`]
-                  .filter(Boolean)
-                  .join(" · ")
-              : "All items decided. Decisions save as you go."}
-          </span>
+/** Shown in Needs you while the claim has no policy: the one thing to do is upload it. */
+function NoPolicy({ claimId }: { claimId: string }) {
+  return (
+    <ul>
+      <NeedRow
+        tone="accent"
+        title="No policy on this claim yet"
+        detail="Upload the policy in Documents. When it is read, its limits, deductible and clauses appear here, each with its source."
+        actions={
+          <Link to={`/claims/${claimId}/documents`} className={btnClass("secondary", "sm")}>
+            <FileText className="size-3.5" aria-hidden /> Open documents
+          </Link>
         }
       />
-    </div>
+    </ul>
   );
 }

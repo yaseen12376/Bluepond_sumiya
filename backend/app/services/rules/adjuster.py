@@ -32,6 +32,9 @@ VOCAB = [
     ("roof", r"roof"),
     ("furniture", r"furniture|\bdesks?\b|chairs?"),
     ("equipment", r"equipment|appliance|machine"),
+    # photo-v5 parts (26 Nov 2026): an appliance still counts as equipment, so photo-v3's "equipment" keeps matching
+    ("appliance", r"appliance|refrigerator|fridge|freezer|washer|dryer|dishwasher|oven|stove|microwave"),
+    ("elevator", r"elevator|\blifts?\b"),
 ]
 SUDDEN = r"burst|sudden|ruptur|broke|fail|accidental|discharge"
 GRADUAL = r"long[- ]term|continuous|repeated|seep|gradual|wear and tear|deteriorat"
@@ -203,14 +206,17 @@ doc_fields = facts.doc_fields
 
 # ---------------------------------------------------------------- inventory, photos and gaps (ADJ-02/03/06, AC-034)
 def photo_observations(db: Session, claim_id: str) -> list[dict]:
+    """The boxes the photo analysis kept (services/photos.kept): none from a photo a reviewer rejected ("No damage
+    here"), photo-v5's unsure boxes only once a reviewer accepted the photo, never a box a reviewer dismissed."""
+    from app.services import photos
+
     docs = {d.id: d for d in db.scalars(select(Document).where(Document.claim_id == claim_id, Document.kind == "image"))}
     out = []
-    for o in db.scalars(select(AIOutput).where(AIOutput.claim_id == claim_id, AIOutput.output_type == "image_observation",
-                                               AIOutput.review_status != "superseded")):
+    outs = db.scalars(select(AIOutput).where(AIOutput.claim_id == claim_id, AIOutput.output_type == "image_observation",
+                                             AIOutput.review_status != "superseded")).all()
+    for o, i, ob in photos.kept_outputs(db, outs):
         d = docs.get(o.document_id)
-        if not d:
-            continue
-        for i, ob in enumerate(o.content.get("observations", [])):
+        if d:
             labels = [ob.get("damage_type") or ""] + [a.get("damage_type") or "" for a in ob.get("also") or []]
             out.append({"document_id": d.id, "filename": d.filename, "thumb": f"/files/documents/{d.id}/thumb/1",
                         "observation": i, "component": ob.get("component"), "damage_type": ob.get("damage_type"),

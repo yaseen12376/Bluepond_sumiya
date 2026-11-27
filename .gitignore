@@ -18,3 +18,5 @@ graphify-out/.graphify_*
 graphify-out/cache/
 # Full-size third-party photo originals (resized demo copies live in backend/seed/photos)
 backend/seed/photos_src/
+# Third-party test photos for the photo triage eval (python -m seed.fetch_photos --set triage)
+backend/seed/photos_triage/

@@ -1,250 +1,111 @@
-import { Suspense, useState, type ReactNode } from "react";
+import { Suspense, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, ArrowLeft, ArrowRight, ChevronDown, ChevronRight, CloudUpload, FileSearch, Info, Lock, RotateCcw, Send, Sparkles, Trash } from "lucide-react";
+import {
+  Archive,
+  ArrowLeft,
+  ArrowRight,
+  Ellipsis,
+  FileSearch,
+  Lock,
+  RotateCcw,
+  ListChecks,
+  Send,
+  Trash,
+  TriangleExclamationPoint as TriangleAlert,
+} from "lucide-react";
 import { api, ApiError } from "../../api";
 import { useAuth } from "../../auth";
 import { useDocs, useRefreshClaim, useUpload } from "../../hooks";
-import type { ClaimDetail, InsightCardT, InsightSummaryT } from "../../types";
-import { date, money, STAGE_ROUTES } from "../../format";
-import { EvidenceProvider, SourceButton } from "../../components/Evidence";
+import type { ClaimDetail } from "../../types";
+import { date, STAGE_ROUTES, titleCase } from "../../format";
+import { DeleteClaimModal } from "../../components/DeleteClaim";
+import { EvidenceProvider } from "../../components/Evidence";
+import { InsightsDrawer, useInsights, useInsightSummary } from "../../components/insights";
 import { JOB_LABEL, JobsBanner, useJobs } from "../../components/jobs";
 import { StageTracker } from "../../components/StageTracker";
-import { LossType, STAGE_LABEL } from "../../components/ClaimTable";
-import { Dropzone } from "../../components/Dropzone";
-import { OriginChip } from "../../components/review";
-import { vars } from "../../components/motion";
+import { AddFiles, DropOverlay, useDropAnywhere } from "../../components/Dropzone";
 import {
   btnClass,
   Button,
-  cx,
-  Drawer,
   Empty,
   ErrorBoundary,
   ErrorBox,
   errText,
-  IconButton,
-  Modal,
-  Notice,
-  Pill,
+  Loading,
+  Menu,
   ReasonModal,
   Skeleton,
-  Spinner,
-  STATUS_TONE,
   Tabs,
   toast,
-  TONE_HEX,
-  Loading,
+  Verdict,
+  type MenuItemT,
+  type VerdictTone,
 } from "../../components/ui";
 
-export type ClaimCtx = { claim: ClaimDetail };
+export type ClaimCtx = { claim: ClaimDetail; showAllInsights: () => void };
 /** The claim loaded by ClaimLayout, for its child routes. */
 export function useClaim(): ClaimDetail {
   return useOutletContext<ClaimCtx>().claim;
 }
-
-type TabKey = "overview" | "documents" | "photos" | "descriptions" | "stage";
-
-function Meta({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <span className="inline-flex items-center gap-1.5">
-      <span className="text-slate-500">{label}</span>
-      <span className="font-medium text-slate-800">{children}</span>
-    </span>
-  );
+/** Opens the drawer with every open item; the Brief shows the top few. */
+export function useShowAllInsights(): () => void {
+  return useOutletContext<ClaimCtx>().showAllInsights;
 }
+
+type TabKey = "brief" | "documents" | "photos" | "stage";
+
+const STATUS_TONE: Record<string, VerdictTone> = {
+  new: "neutral",
+  intake_processing: "accent",
+  in_review: "accent",
+  pending_information: "warn",
+  pending_approval: "accent",
+  approved: "ok",
+  payment_processing: "accent",
+  settled: "ok",
+  closed: "neutral",
+  on_hold: "warn",
+};
+
+/** "Review Estimate Flags" → "Review estimate flags": the workflow's action names, in the app's sentence case. */
+const sentence = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
+
+// the Bottom line is written by a job of its own (services/insights.py); the jobs line names it
+JOB_LABEL.bottom_line ??= "Writing the Bottom line";
 
 function ClaimSkeleton() {
   return (
     <div className="space-y-4" aria-busy="true">
-      <Skeleton className="h-5 w-48" />
-      <Skeleton className="h-36" />
-      <Skeleton className="h-24" />
+      <Skeleton className="h-[136px] rounded-2xl" />
+      <Skeleton className="h-8 w-72" />
       <div className="grid gap-5 *:min-w-0 xl:grid-cols-[minmax(0,1fr)_380px]">
-        <Skeleton className="h-80" />
-        <Skeleton className="h-80" />
+        <div className="space-y-5">
+          <Skeleton className="h-28 rounded-2xl" />
+          <Skeleton className="h-72 rounded-2xl" />
+        </div>
+        <div className="space-y-5">
+          <Skeleton className="h-52 rounded-2xl" />
+          <Skeleton className="h-40 rounded-2xl" />
+        </div>
       </div>
     </div>
   );
 }
 
-// the Bottom line is written by a job of its own (services/insights.py); the jobs banner names it
-JOB_LABEL.bottom_line ??= "Writing the insights summary";
-
-/** The 2-3 sentence summary over the cards: the local model's once it passes the numbers check, a template until then. */
-function BottomLine({ summary }: { summary?: InsightSummaryT }) {
-  if (!summary) return <Skeleton className="h-24 rounded-2xl" />;
-  const b = summary.bottom_line;
+/** The claim's next workflow step as the header's one call to action (none while the AI works, or when it is the page
+ * you are on). */
+function NextStep({ c, path }: { c: ClaimDetail; path: string }) {
+  const na = c.next_action;
+  if (na.kind === "done" || na.kind === "wait" || !na.stage) return null;
+  const to = `/claims/${c.id}/${STAGE_ROUTES[na.stage] ?? ""}`;
+  if (path === to) return null;
   return (
-    <section
-      aria-label="Bottom line"
-      className="reveal rounded-2xl p-px shadow-sm"
-      style={{ background: "linear-gradient(135deg, rgb(139 92 246 / 0.45), rgb(37 99 235 / 0.3) 55%, rgb(14 165 233 / 0.35))" }}
-    >
-      <div className="rounded-[15px] bg-gradient-to-br from-white to-violet-50/60 px-4 py-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <h4 className="flex items-center gap-1.5 font-display text-sm font-semibold text-ink">
-            <Sparkles className="size-4 text-violet-600" /> Bottom line
-          </h4>
-          <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
-            {b.source === "ai" ? (
-              <>
-                <OriginChip origin="ai" /> {b.model ?? "Local model"}, from the cards below
-              </>
-            ) : b.pending ? (
-              <>
-                <span className="live-dot text-violet-500" />
-                {b.job === "running" ? "The local model is writing it" : "Queued for the local model"}
-              </>
-            ) : (
-              "From the cards below"
-            )}
-          </span>
-        </div>
-        <p className="mt-2 text-[13.5px] leading-relaxed text-slate-700" aria-live="polite">
-          {b.text}
-        </p>
-      </div>
-    </section>
-  );
-}
-
-function InsightCard({ c, i, claimId, onClose }: { c: InsightCardT; i: number; claimId: string; onClose: () => void }) {
-  const to =
-    c.page === "photos"
-      ? `/claims/${claimId}/photos${c.refs[0] ? `?photo=${c.refs[0].document_id}` : ""}`
-      : `/claims/${claimId}/${STAGE_ROUTES[c.stage] ?? ""}`;
-  return (
-    <li
-      className="reveal group relative overflow-hidden rounded-xl bg-white p-3.5 pl-[18px] ring-1 ring-slate-200 transition-[box-shadow,transform] duration-200 hover:-translate-y-px hover:shadow-md hover:ring-slate-300"
-      style={vars({ "--i": i })}
-    >
-      <span aria-hidden className="anim-grow-y absolute inset-y-0 left-0 w-1" style={{ background: TONE_HEX[STATUS_TONE[c.severity] ?? "slate"] }} />
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px] text-slate-500">
-            <Pill status={c.severity} />
-            <span>{STAGE_LABEL[c.stage] ?? c.stage}</span>
-            {c.count > 1 && <span className="tabular">· {c.count} items</span>}
-          </div>
-          <h5 className="mt-1.5 text-sm leading-snug font-semibold text-ink">{c.headline}</h5>
-        </div>
-        {c.amount && (
-          <div className="shrink-0 text-right">
-            <div className="num text-sm font-semibold text-ink">{money(c.amount, true)}</div>
-            <div className="text-[10.5px] text-slate-500">{c.amount_label}</div>
-          </div>
-        )}
-      </div>
-      <p className="mt-1.5 text-xs leading-relaxed break-words text-slate-600">{c.evidence}</p>
-      <p className="mt-2 flex items-start gap-1.5 text-xs font-medium text-slate-700">
-        <ArrowRight className="mt-px size-3.5 shrink-0 text-brand-600 transition-transform duration-200 group-hover:translate-x-0.5" />
-        {c.next_step}
-      </p>
-      <div className="mt-2.5 flex flex-wrap items-center gap-2">
-        <SourceButton refs={c.refs} title={c.headline} />
-        <Link to={to} onClick={onClose} className="link text-xs">
-          {c.page === "photos" ? "Open photos" : "Open stage"}
-        </Link>
-        <span className="ml-auto">
-          <OriginChip origin={c.origin} />
-        </span>
-      </div>
-    </li>
-  );
-}
-
-function InsightsDrawer({
-  open,
-  onClose,
-  claimId,
-  cards,
-  summary,
-}: {
-  open: boolean;
-  onClose: () => void;
-  claimId: string;
-  cards: InsightCardT[];
-  summary?: InsightSummaryT;
-}) {
-  const [all, setAll] = useState(false);
-  const top = cards.filter((c) => c.top);
-  const more = cards.length - top.length;
-  const shown = all ? cards : top;
-  const raw = summary?.raw ?? 0;
-  return (
-    <Drawer
-      open={open}
-      onClose={onClose}
-      width="max-w-lg"
-      title={
-        <span className="flex items-center gap-2">
-          <Sparkles className="size-4 text-violet-600" /> AI Insights
-        </span>
-      }
-      subtitle={
-        // wraps on a phone instead of the drawer's usual one-line ellipsis: the ranking basis is part of the message
-        <span className="whitespace-normal">
-          {cards.length
-            ? `${cards.length} group${cards.length === 1 ? "" : "s"}${raw > cards.length ? ` from ${raw} open items` : ""}, ranked by severity and money at stake`
-            : "Nothing open right now"}
-        </span>
-      }
-    >
-      <div className="space-y-5 p-5">
-        {cards.length > 0 && <BottomLine summary={summary} />}
-        <Notice tone="info">Insights are prompts for review. Rules check, people decide. Nothing here changes the claim on its own.</Notice>
-        {!cards.length && (
-          <Empty icon={<Sparkles className="size-6" />} title="Nothing open">
-            No open findings or notable photo observations on this claim right now.
-          </Empty>
-        )}
-        {cards.length > 0 && (
-          <ol className="space-y-2.5" aria-label="Insights, most important first">
-            {shown.map((c, i) => (
-              <InsightCard key={c.id} c={c} i={i} claimId={claimId} onClose={onClose} />
-            ))}
-          </ol>
-        )}
-        {more > 0 && (
-          <button
-            type="button"
-            onClick={() => setAll((v) => !v)}
-            aria-expanded={all}
-            className="press flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 py-2 text-xs font-medium text-slate-600 hover:border-slate-400 hover:bg-slate-50 hover:text-slate-800"
-          >
-            {all ? "Show the top ones only" : `${more} more`}
-            <ChevronDown className={cx("size-3.5 transition-transform duration-200", all && "rotate-180")} />
-          </button>
-        )}
-        {!!summary?.notes.length && cards.length > 0 && (
-          <ul className="space-y-1.5 border-t border-slate-100 pt-4 text-[11.5px] leading-relaxed text-slate-500">
-            {summary.notes.map((n) => (
-              <li key={n} className="flex items-start gap-1.5">
-                <Info className="mt-0.5 size-3.5 shrink-0 text-slate-400" /> {n}
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </Drawer>
-  );
-}
-
-function UploadModal({ open, onClose, claimId }: { open: boolean; onClose: () => void; claimId: string }) {
-  const up = useUpload(claimId);
-  return (
-    <Modal open={open} onClose={() => !up.isPending && onClose()} title="Upload documents" icon={<CloudUpload className="size-4 text-brand-600" />}>
-      <Dropzone onFiles={(f) => up.mutate(f, { onSuccess: onClose })} disabled={up.isPending} />
-      {up.isPending && (
-        <div className="mt-3 flex items-center gap-2 text-sm text-slate-600">
-          <Spinner /> Uploading and queuing for the local read…
-        </div>
-      )}
-      <p className="mt-3 text-xs text-slate-500">
-        A file identical to one already on the claim is recorded, but not read twice.
-      </p>
-    </Modal>
+    <Link to={to} title={na.detail ?? undefined} className={btnClass(na.kind === "blocked" ? "danger" : "primary")}>
+      {na.kind === "blocked" && <TriangleAlert className="size-4" aria-hidden />}
+      {sentence(na.label)}
+      <ArrowRight className="size-4" aria-hidden />
+    </Link>
   );
 }
 
@@ -302,23 +163,24 @@ export default function ClaimLayout() {
   });
   useJobs(id, true);
   const docs = useDocs(id);
-  const insights = useQuery({
-    queryKey: ["claim", id, "insights"],
-    queryFn: () => api.get<InsightCardT[]>(`/api/claims/${id}/insights`),
-    enabled: !!claim.data,
-  });
+  const insights = useInsights(id, !!claim.data);
   const [showInsights, setShowInsights] = useState(false);
-  // asked for only while the drawer is open: asking queues the local model's Bottom line once per set of facts
-  const summary = useQuery({
-    queryKey: ["claim", id, "insights", "summary"],
-    queryFn: () => api.get<InsightSummaryT>(`/api/claims/${id}/insights/summary`),
-    enabled: showInsights && !!claim.data,
-    refetchInterval: (q) => (q.state.data?.bottom_line.pending ? 4000 : false),
-  });
-  const [showUpload, setShowUpload] = useState(false);
+  // the drawer's notes come with the Bottom line; the Brief asks for it anyway, so this is usually cached
+  const summary = useInsightSummary(id, showInsights && !!claim.data);
+  // files are added by the header's Upload (the system file picker) or by dropping them anywhere on a claim's pages;
+  // a file identical to one already on the claim is recorded, but not read twice (the toast says so)
+  const up = useUpload(id);
+  const dropping = useDropAnywhere(
+    (f) => {
+      toast(`Uploading ${f.length} file${f.length === 1 ? "" : "s"}…`, "info");
+      up.mutate(f);
+    },
+    !!claim.data && can("document.upload") && !claim.data.locked,
+  );
   const [submitting, setSubmitting] = useState(false);
   const qc = useQueryClient();
   const [showRemove, setShowRemove] = useState(false);
+  const [showDelete, setShowDelete] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [removeError, setRemoveError] = useState<unknown>(null);
 
@@ -336,7 +198,7 @@ export default function ClaimLayout() {
           </Link>
         }
       >
-        Check the claim number, or find it in the workbench.
+        Check the claim number, or find it in the claims list.
       </Empty>
     ) : (
       <ErrorBox error={claim.error} />
@@ -345,17 +207,21 @@ export default function ClaimLayout() {
 
   const c = claim.data;
   const base = `/claims/${c.id}`;
-  const rest = decodeURIComponent(loc.pathname).slice(base.length).replace(/^\/+|\/+$/g, "");
-  const tab: TabKey = !rest ? "overview" : rest.startsWith("documents") ? "documents" : rest.startsWith("photos")
-          ? "photos"
-          : rest.startsWith("descriptions")
-            ? "descriptions"
-            : "stage";
-  const stageKey = tab === "stage" ? Object.keys(STAGE_ROUTES).find((k) => STAGE_ROUTES[k] === rest) : undefined;
-  const crumb = tab === "documents" ? "Documents" : tab === "photos" ? "Photos" : tab === "descriptions" ? "Descriptions" : stageKey ? STAGE_LABEL[stageKey] : null;
+  const path = decodeURIComponent(loc.pathname).replace(/\/+$/, "");
+  const rest = path.slice(base.length).replace(/^\/+/, "");
+  const tab: TabKey = !rest
+    ? "brief"
+    : rest.startsWith("documents")
+      ? "documents"
+      : rest.startsWith("photos") || rest.startsWith("descriptions")
+        ? "photos"
+        : "stage";
   const photoCount = (docs.data ?? []).filter((d) => d.doc_type === "photo").length;
-  const openInsights = insights.data?.length ?? 0;
+  const openGroups = insights.data?.length ?? 0;
   const canUpload = can("document.upload") && !c.locked;
+  const canSubmit = c.status === "new" && can("document.upload");
+  const lossKind = c.loss_type ? sentence(titleCase(c.loss_type)) : null;
+  const lossLine = [lossKind, c.loss_date ? `Loss on ${date(c.loss_date)}` : null].filter(Boolean).join(" · ");
 
   const submit = async () => {
     setSubmitting(true);
@@ -388,49 +254,69 @@ export default function ClaimLayout() {
     }
   };
 
+  const actions: MenuItemT[] = [
+    {
+      id: "all",
+      label: "All open items",
+      icon: <ListChecks />,
+      hint: openGroups ? `${openGroups} group${openGroups === 1 ? "" : "s"}, ranked` : "Nothing open",
+      onSelect: () => setShowInsights(true),
+    },
+  ];
+  if (can("claim.remove") || can("claim.purge")) actions.push({ divider: true, id: "d1" });
+  if (can("claim.remove"))
+    actions.push({ id: "remove", label: "Remove claim", icon: <Archive />, hint: "Restorable from Removed", onSelect: () => setShowRemove(true) });
+  if (can("claim.purge"))
+    actions.push({
+      id: "delete",
+      label: "Delete permanently",
+      icon: <Trash />,
+      hint: "Erases its data; cannot be undone",
+      danger: true,
+      onSelect: () => setShowDelete(true),
+    });
+
   return (
     <EvidenceProvider claimId={c.id}>
       <div className="space-y-4">
-        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-sm text-slate-500">
-          <Link to="/claims" className="inline-flex items-center gap-1 rounded hover:text-slate-800">
-            <ArrowLeft className="size-4" /> Claims
-          </Link>
-          <ChevronRight className="size-3.5 shrink-0 text-slate-300" />
-          <Link to={base} className={cx("rounded", crumb ? "hover:text-slate-800" : "font-medium text-slate-800")} aria-current={crumb ? undefined : "page"}>
-            {c.id}
-          </Link>
-          {crumb && (
-            <>
-              <ChevronRight className="size-3.5 shrink-0 text-slate-300" />
-              <span className="truncate font-medium text-slate-800" aria-current="page">
-                {crumb}
-              </span>
-            </>
-          )}
-        </nav>
-
-        <header className="card px-5 py-5 sm:px-6">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="font-display text-[30px] leading-none font-semibold tracking-[-0.02em] text-ink">{c.id}</h1>
-                <Pill status={c.status} dot>
-                  {c.status_label}
-                </Pill>
-                {c.priority === "high" && <Pill tone="red">High priority</Pill>}
+        <header className="reveal rounded-[14px] bg-surface shadow-[var(--shadow-card)]">
+          <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-5 pt-5 pb-4 sm:px-6">
+            {/* phones give the name the whole row; the actions wrap below it */}
+            <div className="min-w-0 flex-1 max-sm:basis-full">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+                <h1 className="min-w-0 font-display text-[25px] leading-[1.15] font-semibold tracking-[-0.03em] text-balance text-fg">
+                  {c.insured_name ?? "Insured not recorded"}
+                </h1>
+                <Verdict tone={STATUS_TONE[c.status] ?? "neutral"}>{c.status_label}</Verdict>
+                {c.priority === "high" && <Verdict tone="danger">High priority</Verdict>}
                 {c.locked && (
-                  <Pill tone="slate">
-                    <Lock className="size-3" /> Locked
-                  </Pill>
+                  <Verdict tone="neutral" icon={<Lock />}>
+                    Locked
+                  </Verdict>
                 )}
               </div>
-              <div className="mt-2 truncate text-base font-medium text-slate-700">{c.insured_name ?? "Insured not recorded"}</div>
-              {c.property_address && <div className="truncate text-sm text-slate-500">{c.property_address}</div>}
+              <p className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-fg-3">
+                {/* each separator travels with its item, so a wrap never leaves a dot alone on a line */}
+                <span className="mono-id text-fg-2">{c.id}</span>
+                {lossLine && (
+                  <span className="flex gap-2">
+                    <span aria-hidden>·</span>
+                    {lossLine}
+                  </span>
+                )}
+                {c.property_address && (
+                  <span className="flex min-w-0 gap-2 max-sm:basis-full">
+                    <span aria-hidden className="max-sm:hidden">
+                      ·
+                    </span>
+                    <span className="min-w-0 truncate">{c.property_address}</span>
+                  </span>
+                )}
+              </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {c.status === "new" && can("document.upload") && (
+              {canSubmit ? (
                 <Button
-                  variant="success"
                   loading={submitting}
                   disabled={!c.documents}
                   title={c.documents ? undefined : "Add at least one document first"}
@@ -438,62 +324,46 @@ export default function ClaimLayout() {
                 >
                   <Send className="size-4" /> Submit for processing
                 </Button>
+              ) : (
+                <NextStep c={c} path={path} />
               )}
-              <Button variant="secondary" onClick={() => setShowInsights(true)}>
-                <Sparkles className="size-4 text-violet-600" /> AI Insights
-                {openInsights > 0 && (
-                  <span className="rounded-full bg-violet-100 px-1.5 text-[11px] font-semibold text-violet-700 tabular">{openInsights}</span>
-                )}
-              </Button>
-              {canUpload && (
-                <Button onClick={() => setShowUpload(true)}>
-                  <CloudUpload className="size-4" /> Upload
-                </Button>
+              {/* the Documents tab has its own Add files beside the list */}
+              {canUpload && tab !== "documents" && (
+                <AddFiles onFiles={(f) => up.mutate(f)} loading={up.isPending} title="Choose files, or drop them anywhere on the claim">
+                  <span className="max-sm:sr-only">Upload</span>
+                </AddFiles>
               )}
-              {can("claim.remove") && (
-                <IconButton
-                  title="Remove claim"
-                  className="size-9 rounded-[10px] text-slate-400 hover:bg-red-50 hover:text-red-600"
-                  onClick={() => setShowRemove(true)}
-                >
-                  <Trash className="size-4" />
-                </IconButton>
-              )}
+              <Menu
+                label="Claim actions"
+                trigger={<Ellipsis className="size-4" />}
+                items={actions}
+                width="w-64"
+                triggerClassName="press inline-flex size-9 items-center justify-center rounded-lg bg-surface text-fg-2 shadow-[var(--shadow-btn2)] hover:bg-surface-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+              />
             </div>
           </div>
-          <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-100 pt-3.5 text-sm [&>span+span]:border-l [&>span+span]:border-slate-200 [&>span+span]:pl-4">
-            <Meta label="Policy">{c.policy_number ?? "—"}</Meta>
-            <Meta label="Loss type">
-              <LossType value={c.loss_type} />
-            </Meta>
-            <Meta label="Loss date">{date(c.loss_date)}</Meta>
-            <Meta label="Reported">{date(c.reported_date)}</Meta>
-            <Meta label="Claim amount">
-              <span className="num">{money(c.reported_amount)}</span>
-            </Meta>
-            {c.carrier && <Meta label="Carrier">{c.carrier}</Meta>}
+          <div className="px-5 pt-1 pb-4 sm:px-6">
+            <StageTracker claim={c} />
           </div>
         </header>
 
-        <StageTracker claim={c} />
         <JobsBanner claimId={c.id} />
 
         <Tabs<TabKey>
           variant="underline"
           value={tab}
-          onChange={(k) => nav(k === "overview" ? base : `${base}/${k}`)}
+          onChange={(k) => nav(k === "brief" ? base : `${base}/${k}`)}
           tabs={[
-            { key: "overview", label: "Overview" },
+            { key: "brief", label: "Brief" },
             { key: "documents", label: "Documents", count: docs.data?.length ?? c.documents },
             { key: "photos", label: "Photos", count: photoCount },
-            { key: "descriptions", label: "Descriptions" },
           ]}
         />
 
-        <div key={rest || "overview"} className="page-enter">
-          <ErrorBoundary>
+        <div key={rest || "brief"} className="page-enter">
+          <ErrorBoundary resetKey={rest}>
             <Suspense fallback={<Loading />}>
-              <Outlet context={{ claim: c } satisfies ClaimCtx} />
+              <Outlet context={{ claim: c, showAllInsights: () => setShowInsights(true) } satisfies ClaimCtx} />
             </Suspense>
           </ErrorBoundary>
         </div>
@@ -505,14 +375,15 @@ export default function ClaimLayout() {
         claimId={c.id}
         cards={insights.data ?? []}
         summary={summary.data}
+        locked={c.locked}
       />
-      <UploadModal open={showUpload} onClose={() => setShowUpload(false)} claimId={c.id} />
+      <DropOverlay show={dropping} title={`Drop to add to ${c.id}`} hint="Each file is read on this machine." />
       <ReasonModal
         open={showRemove}
         title={`Remove ${c.id}?`}
         description={
           <>
-            It leaves the claims list, the dashboard, search and reports, and its queued steps are put on hold. Nothing is
+            It leaves the claims list, the home page, search and reports, and its queued steps are put on hold. Nothing is
             deleted: its documents, AI results and audit trail stay, and you can restore it from <b>Removed</b> in the claims
             list.
           </>
@@ -528,6 +399,7 @@ export default function ClaimLayout() {
         }}
         onSubmit={(reason) => void remove(reason)}
       />
+      <DeleteClaimModal claimId={c.id} open={showDelete} onClose={() => setShowDelete(false)} onDeleted={() => nav("/claims")} />
     </EvidenceProvider>
   );
 }

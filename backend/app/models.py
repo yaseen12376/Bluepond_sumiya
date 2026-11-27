@@ -15,7 +15,9 @@ ROLES = {
     "claims_handler": "Claims Handler", "claims_adjuster": "Claims Adjuster", "claims_examiner": "Claims Examiner",
     "finance_reviewer": "Finance Reviewer", "claims_manager": "Claims Manager / Approver",
     "administrator": "Administrator", "auditor": "Auditor / Read-only Reviewer",
+    "super_admin": "Super admin",  # testing only: every permission (services/auth.can), settings.superadmin
 }
+SUPER = "super_admin"
 STAGES = [  # (key, label) - the 8-step tracker
     ("intake", "Claim Intake"), ("initial_review", "Initial Review"), ("coverage", "Policy & Coverage"),
     ("adjuster", "Adjuster Findings"), ("estimate", "Estimate Analysis"), ("financials", "Invoices & Financials"),

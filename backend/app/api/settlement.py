@@ -36,7 +36,7 @@ from app.models import (
 from app.money import usd
 from app.services import audit, pricing, report, workflow
 from app.services import settlement as stl
-from app.services.auth import can, current_user, require
+from app.services.auth import can, current_user, is_super, require
 from app.services.rules import estimate as est_rules
 from app.services.rules import financial as fin_rules
 from app.services.rules import finding_id
@@ -376,7 +376,15 @@ def settlement_state(db: Session, c: Claim, user: User) -> dict:
             "can": {"recommend": can(user, "settlement.recommend"), "approve": can(user, "settlement.approve"),
                     "request_payment": can(user, "settlement.recommend") or can(user, "payment.record"),
                     "record_payment": can(user, "payment.record"), "close": can(user, "claim.close"),
-                    "reopen": can(user, "claim.reopen"), "verify_payments": can(user, "financial.review")}}
+                    "reopen": can(user, "claim.reopen"), "verify_payments": can(user, "financial.review"),
+                    "close_without_payment": close_without_payment(user),
+                    # the testing super admin may decide any pending level; the skipped controls are recorded
+                    "override": is_super(user)}}
+
+
+def close_without_payment(user: User) -> bool:
+    """A claims manager approves closing without a settlement payment (or the testing super admin, recorded)."""
+    return user.role == "claims_manager" or is_super(user)
 
 
 @router.get("/claims/{claim_id}/settlement")
@@ -488,8 +496,12 @@ def decide(claim_id: str, level: int, body: ApprovalIn, db: Session = Depends(ge
     a = next((x for x in chain if x.level == level), None)
     if a is None or a.status != "pending":
         raise HTTPException(409, f"Level {level} is not the pending approval")
+    sup = is_super(user)
+    skipped: list[str] = []  # controls the super admin went past (testing): recorded on the approval and in the audit trail
     if user.id == calc.created_by or any(x.user_id == user.id for x in chain if x.level != level):
-        raise HTTPException(403, "Segregation of duties: you already acted on this recommendation, so another approver must decide")
+        if not sup:
+            raise HTTPException(403, "Segregation of duties: you already acted on this recommendation, so another approver must decide")
+        skipped.append("segregation of duties")
     if body.action not in ("approve", "reject", "request_info"):
         raise HTTPException(400, "Unknown action")
     comment = (body.comment or "").strip()
@@ -504,14 +516,18 @@ def decide(claim_id: str, level: int, body: ApprovalIn, db: Session = Depends(ge
                                      "the examiner must recalculate and resubmit")
         need = stl.required_authority(level, len(chain), net)
         if need is not None and (user.authority_limit or D0) < need:
-            raise HTTPException(403, f"{usd(net)} is above your authority limit of {usd(user.authority_limit or D0)}")
+            if not sup:
+                raise HTTPException(403, f"{usd(net)} is above your authority limit of {usd(user.authority_limit or D0)}")
+            skipped.append("authority limit")
         routed = stl.candidates(db, calc, chain, level)
         if user.id not in {u.id for u in routed}:
-            raise HTTPException(403, f"Under {settings.ruleset} this level is routed to {' or '.join(u.name for u in routed) or 'another approver'}, "
-                                     "so that someone with enough authority is left for the final approval")
+            if not sup:
+                raise HTTPException(403, f"Under {settings.ruleset} this level is routed to {' or '.join(u.name for u in routed) or 'another approver'}, "
+                                         "so that someone with enough authority is left for the final approval")
+            skipped.append("routing")
     before = {"level": level, "status": a.status, "calculation_status": calc.status}
     a.user_id, a.comment, a.decided_at = user.id, comment or None, now()
-    a.authority_rule = stl.authority_rule(level, len(chain), net, user)
+    a.authority_rule = stl.override_rule(skipped) if skipped else stl.authority_rule(level, len(chain), net, user)
     if body.action == "approve":
         a.status, a.amount = "approved", net
         if final:
@@ -527,7 +543,9 @@ def decide(claim_id: str, level: int, body: ApprovalIn, db: Session = Depends(ge
         a.status, calc.status = "info_requested", "returned"
     audit.record(db, f"approval.{body.action}", user=user, claim_id=claim_id, entity="approval", entity_id=f"{calc.id}:L{level}",
                  before=before, after={"level": level, "status": a.status, "amount": j(a.amount), "calculation_status": calc.status,
-                                       "authority_rule": a.authority_rule, "final": final}, reason=comment or None)
+                                       "authority_rule": a.authority_rule, "final": final,
+                                       **({"override": "super_admin", "skipped_controls": skipped} if skipped else {})},
+                 reason=comment or None)
     workflow.refresh(db, claim_id)
     db.commit()
     return settlement_state(db, c, user)
@@ -670,7 +688,7 @@ def close_claim(claim_id: str, body: CloseIn, db: Session = Depends(get_db), use
         if item["ok"]:
             continue
         if item["key"] == "payment" and npr:
-            if user.role != "claims_manager":
+            if not close_without_payment(user):
                 problems.append("Only a claims manager can approve closing without a payment")
             elif len(npr) < 10:
                 problems.append("The non-payment reason needs at least 10 characters")
@@ -689,7 +707,9 @@ def close_claim(claim_id: str, body: CloseIn, db: Session = Depends(get_db), use
                  before={"status": v["status"]}, after={"status": "closed", "locked": True, "pack": report.rel(pack),
                                                        "sha256": report.sha256(pack), "report": cl["report"]["path"],
                                                        "non_payment_reason": npr or None,
-                                                       "acknowledged": [x["finding_id"] for x in cl["non_blocking"]]},
+                                                       "acknowledged": [x["finding_id"] for x in cl["non_blocking"]],
+                                                       **({"override": "super_admin"} if npr and is_super(user)
+                                                          and user.role != "claims_manager" else {})},
                  reason=(body.reason or "").strip() or None)
     db.commit()
     return settlement_state(db, c, user)

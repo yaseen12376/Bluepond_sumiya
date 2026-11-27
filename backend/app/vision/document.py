@@ -271,14 +271,44 @@ def _figures(pg, png: bytes, words, i: int, lines: list[Line], source: str, meta
             lines, kept = _figure_ocr(pg, words, read, i)
             source = "ocr"
             meta.update({"ocr": "figure", "text_words_kept": kept})
-    fig.attach_captions(figs, fig.word_items(words, W, H, figs) if words else fig.line_items(lines, figs), lines, H / W)
+    items = fig.word_items(words, W, H, figs) if words else fig.line_items(lines, figs)
+    fig.attach_captions(figs, items, lines, H / W)
     if any(f.within is not None for f in figs):
         from app.vision import scan_figures as sf
 
         sf.attach_captions(figs, sf.caption_items(pg, figs, words, raw), lines, H / W)
     meta["figures"] = [f.to_dict() for f in figs]
     meta["figures_version"] = fig.VERSION
+    meta["_captions"] = (figs, items, H / W)  # for _headings_aside, once every page is read; never stored
     return lines, source
+
+
+def _headings_aside(pages: list[Page]) -> None:
+    """photo-v5 (26 Nov 2026): a row printed at the same place on 3 or more pages (a page heading or footer) is never a
+    photo's caption or the text printed above it. On CLM-90009 the heading "Fire Report" was the caption of each photo
+    printed under it. Captions are attached page by page (_figures); this sees every page, so it runs after them."""
+    from app.vision import figures as fig
+
+    held = [(p, p.meta.pop("_captions")) for p in pages if p.meta and "_captions" in p.meta]
+    if not held:
+        return
+    rows = fig.running_rows([[(l.text, l.bbox) for l in p.lines] for p in pages])
+    if not rows:
+        return
+    for p, (figs, items, aspect) in held:
+        run = [l for l in p.lines if fig.is_running(l.text, l.bbox, rows)]
+        if not run:
+            continue
+        p.meta["running_rows"] = [l.text for l in run]
+        boxes = [(l.bbox[0] - 0.003, l.bbox[1] - 0.003, l.bbox[2] + 0.003, l.bbox[3] + 0.003) for l in run]
+        keep = [it for it in items if not any(fig.inside((it[0] + it[2]) / 2, (it[1] + it[3]) / 2, b) for b in boxes)]
+        if len(keep) == len(items):
+            continue
+        for f in figs:
+            if f.kind == "photo" and f.within is None:
+                f.caption, f.caption_lines, f.nearby = "", [], []
+        fig.attach_captions(figs, keep, p.lines, aspect)
+        p.meta["figures"] = [f.to_dict() for f in figs]
 
 
 def load_pdf(path: Path, ocr: bool = True, force_ocr: bool = False) -> DocContent:
@@ -317,6 +347,7 @@ def load_pdf(path: Path, ocr: bool = True, force_ocr: bool = False) -> DocConten
             pages.append(Page(i, pix.width, pix.height, png, "ocr", lines, meta=meta))
         else:
             pages.append(Page(i, pix.width, pix.height, png, "none", []))
+    _headings_aside(pages)
     return DocContent("pdf", pages, path=Path(path))
 
 

@@ -10,13 +10,10 @@ import {
   CircleCheck,
   CircleDot,
   CircleX,
-  ClipboardCheck,
   FileArchive,
   FileDown,
-  Gavel,
   Hourglass,
-  Landmark,
-  ListChecks,
+  LoaderCircle,
   Lock,
   Scale,
   Send,
@@ -25,16 +22,15 @@ import {
   Undo2,
   Unlock,
   UserRoundCheck,
-  TriangleExclamationPoint as TriangleAlert,
 } from "lucide-react";
 import { api, ApiError } from "../../api";
 import type { ApprovalT, CalcStepT, ExceptionT, PaymentT, SettlementViewT } from "../../types";
-import { date, dateTime, money, todayIso } from "../../format";
+import { date, dateTime, money, plural, todayIso } from "../../format";
 import { useRefreshClaim } from "../../hooks";
 import { SourceButton } from "../../components/Evidence";
-import { StageTitle } from "../../components/decisions";
+import { NeedRow, StageScreen } from "../../components/StageScreen";
 import { vars } from "../../components/motion";
-import { btnClass, Button, Card, cx, ErrorBox, Field, Modal, Pill, Skeleton, toast, type Tone } from "../../components/ui";
+import { Amount, btnClass, Button, Card, cx, ErrorBox, Field, Modal, Pill, Skeleton, toast, type Tone } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
 
 /* ---------- shared ---------- */
@@ -70,7 +66,6 @@ function Problems({ error }: { error: unknown }) {
 }
 
 const less = (v: string | null | undefined) => (v === null || v === undefined ? "—" : /^-?0*(\.0*)?$/.test(v) ? money("0", true) : `(${money(v, true)})`);
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
 
 /* ---------- hero: where the claim stands ---------- */
 
@@ -80,65 +75,55 @@ function Hero({ v }: { v: SettlementViewT }) {
   const confirmed = v.payments.find((p) => p.status === "confirmed");
   const processing = v.payments.find((p) => p.status === "requested" || p.status === "sent");
   const steps = [
-    { key: "calc", label: "Calculated", done: !!calc, icon: Calculator },
-    { key: "submitted", label: "Submitted", done: !!calc && calc.status !== "draft", icon: Send },
-    { key: "approved", label: "Approved", done: calc?.status === "approved", icon: Stamp },
-    { key: "paid", label: processing && !confirmed ? "Payment processing" : "Payment confirmed", done: !!confirmed, busy: !!processing && !confirmed, icon: Banknote },
-    { key: "closed", label: "Closed", done: v.locked, icon: Lock },
+    { key: "calc", label: "Calculated", done: !!calc },
+    { key: "submitted", label: "Submitted", done: !!calc && calc.status !== "draft" },
+    { key: "approved", label: "Approved", done: calc?.status === "approved" },
+    { key: "paid", label: processing && !confirmed ? "Payment processing" : "Paid", done: !!confirmed, busy: !!processing && !confirmed },
+    { key: "closed", label: "Closed", done: v.locked },
   ];
-  const at = steps.findIndex((s) => !s.done);
+  const at = steps.findIndex((x) => !x.done);
   return (
-    <section className="card relative overflow-hidden">
-      <div className="pointer-events-none absolute -top-24 -right-24 size-72 rounded-full bg-[radial-gradient(closest-side,rgb(51_92_229/0.10),transparent)]" />
-      <div className="relative grid gap-6 px-6 py-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)] lg:items-center">
+    <section className="card reveal overflow-hidden">
+      <div className="grid gap-6 px-6 py-5 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)] lg:items-center">
         <div>
-          <div className="eyebrow">{calc ? (calc.status === "approved" ? "Approved net settlement" : "Recommended net settlement") : "Net settlement (live preview)"}</div>
+          <div className="text-[12.5px] font-medium text-fg-2">
+            {calc ? (calc.status === "approved" ? "Approved net settlement" : "Recommended net settlement") : "Net settlement, live preview"}
+          </div>
           <div className="mt-1.5 flex flex-wrap items-baseline gap-3">
-            <span className="num text-[38px] leading-none font-semibold tracking-tight text-ink">{result ? money(result.net, true) : "—"}</span>
-            {calc && (
+            <span className="num text-[36px] leading-none font-semibold tracking-[-0.02em] text-fg">{result ? <Amount value={money(result.net, true)} /> : "—"}</span>
+            {/* the steps on the right already show draft, submitted and approved; the pill only adds what they cannot */}
+            {calc && (calc.stale || !["draft", "submitted", "approved"].includes(calc.status)) && (
               <Pill status={calc.stale ? "warning" : calc.status} dot>
                 {calc.stale ? "Inputs changed" : calc.status_label}
               </Pill>
             )}
           </div>
           {result && (
-            <p className="mt-2 text-[13px] text-slate-600">
+            <p className="mt-2 text-[13px] text-fg-2">
               RCV {money(result.gross, true)} · ACV {money(result.acv, true)} · deductible {money(result.deductible, true)}
             </p>
           )}
-          <p className="mt-1 text-xs text-slate-500">
-            {result?.method ?? "Demo methodology, pending carrier approval"} · {v.ruleset}
-          </p>
         </div>
-        <ol className="flex items-start">
-          {steps.map((s, i) => {
-            const Icon = s.icon;
+        <ol className="flex items-start" aria-label="Where the settlement stands">
+          {steps.map((x, i) => {
             const current = i === at;
             return (
-              <li key={s.key} className="reveal relative flex flex-1 flex-col items-center text-center" style={vars({ "--i": i })}>
-                {i > 0 && (
-                  <span
-                    className={cx("absolute top-[17px] right-1/2 h-0.5 w-full -translate-y-1/2", steps[i - 1].done ? "bg-emerald-400" : "bg-slate-200")}
-                    aria-hidden
-                  />
-                )}
-                <span
-                  className={cx(
-                    "relative z-10 grid size-[34px] place-items-center rounded-full ring-4 ring-white transition-colors",
-                    s.done
-                      ? "bg-emerald-500 text-white shadow-[0_6px_14px_-6px_rgb(16_185_129/0.7)]"
-                      : s.busy
-                        ? "bg-indigo-500 text-white"
-                        : current
-                          ? "bg-brand-600 text-white shadow-[0_6px_14px_-6px_rgb(51_92_229/0.7)]"
-                          : "bg-slate-100 text-slate-400",
+              <li key={x.key} className="reveal relative flex flex-1 flex-col items-center text-center" style={vars({ "--i": i })}>
+                {i > 0 && <span aria-hidden className={cx("absolute top-[9px] right-1/2 h-px w-full", steps[i - 1].done ? "bg-ok/60" : "bg-line-2")} />}
+                <span aria-hidden className="relative z-10 grid size-[18px] place-items-center rounded-full bg-surface">
+                  {x.done ? (
+                    <CircleCheck className="size-[18px] text-ok" />
+                  ) : x.busy ? (
+                    <LoaderCircle className="size-4 animate-spin text-accent" />
+                  ) : current ? (
+                    <CircleDot className="size-[18px] text-accent" />
+                  ) : (
+                    <Circle className="size-[18px] text-line-2" />
                   )}
-                >
-                  {s.done ? <CircleCheck className="size-[18px]" /> : <Icon className="size-4" />}
-                  {(current || s.busy) && !s.done && <span className="absolute inset-0 animate-ping rounded-full bg-current opacity-20" />}
                 </span>
-                <span className={cx("mt-2 px-1 text-[12px] leading-tight", s.done ? "font-medium text-ink" : current || s.busy ? "font-medium text-brand-700" : "text-slate-400")}>
-                  {s.label}
+                <span className={cx("mt-2 px-1 text-[12px] leading-tight", x.done ? "text-fg" : current || x.busy ? "font-medium text-accent" : "text-fg-3")}>
+                  {x.label}
+                  <span className="sr-only">{x.done ? " (done)" : current ? " (next)" : ""}</span>
                 </span>
               </li>
             );
@@ -158,23 +143,16 @@ function StepRow({ s, claimId, i }: { s: CalcStepT; claimId: string; i: number }
   return (
     <li
       className={cx(
-        "reveal grid grid-cols-[28px_minmax(0,1fr)_auto_44px] items-start gap-x-3 px-5 py-3",
-        sub && "bg-slate-50/70",
-        net && "mx-3 my-2 rounded-xl bg-[linear-gradient(90deg,#fef3c7,#fef9e7)] px-4 py-3.5 ring-1 ring-amber-200/80",
+        "reveal grid grid-cols-[22px_minmax(0,1fr)_auto_44px] items-start gap-x-3 px-5 py-3",
+        sub && "bg-surface-2/70",
+        net && "border-t border-line-2 bg-surface-2 py-3.5",
       )}
       style={vars({ "--i": i })}
     >
-      <span
-        className={cx(
-          "num mt-px grid size-6 place-items-center rounded-full text-[11px] font-semibold",
-          net ? "bg-amber-500 text-white" : sub ? "bg-slate-700 text-white" : info ? "bg-slate-100 text-slate-400" : "bg-slate-100 text-slate-600",
-        )}
-      >
-        {s.n}
-      </span>
+      <span className={cx("num pt-px text-[12px]", net || sub ? "font-semibold text-fg" : "text-fg-3")}>{s.n}</span>
       <div className="min-w-0">
-        <div className={cx("text-[13.5px]", net || sub ? "font-semibold text-ink" : info ? "text-slate-500" : "text-slate-700")}>{s.label}</div>
-        <div className="mt-0.5 text-xs text-pretty text-slate-500">
+        <div className={cx("text-[13.5px]", net || sub ? "font-semibold text-fg" : info ? "text-fg-3" : "text-fg-2")}>{s.label}</div>
+        <div className="mt-0.5 text-xs text-pretty text-fg-3">
           {s.basis}
           {s.link && (
             <>
@@ -187,10 +165,10 @@ function StepRow({ s, claimId, i }: { s: CalcStepT; claimId: string; i: number }
         </div>
       </div>
       <div className="text-right">
-        <div className={cx("num whitespace-nowrap", net ? "text-lg font-semibold text-ink" : sub || s.op === "=" ? "font-semibold text-ink" : info ? "text-slate-400" : "text-slate-600")}>
+        <div className={cx("num whitespace-nowrap", net ? "text-lg font-semibold text-fg" : sub || s.op === "=" ? "font-semibold text-fg" : info ? "text-fg-3" : "text-fg-2")}>
           {info ? "—" : s.op === "-" ? less(s.amount) : money(s.amount, true)}
         </div>
-        {s.op === "-" && s.running && <div className="num mt-0.5 text-[11px] text-slate-400">= {money(s.running, true)}</div>}
+        {s.op === "-" && s.running && <div className="num mt-0.5 text-[11px] text-fg-3">= {money(s.running, true)}</div>}
       </div>
       <span className="text-right">{s.refs.length > 0 && <SourceButton refs={s.refs} title={s.label} value={info ? null : money(s.amount, true)} />}</span>
     </li>
@@ -202,13 +180,12 @@ function Recommendation({ v, claimId, onSubmit, onDecide }: { v: SettlementViewT
   const calc = v.calculation;
   const steps = calc ? calc.steps : v.live.steps;
   const pending = calc?.approvals.find((a) => a.status === "pending");
-  const mine = !!pending && v.can.approve && pending.candidates.some((x) => x.id === v.me.id);
+  const mine = !!pending && v.can.approve && (v.can.override || pending.candidates.some((x) => x.id === v.me.id));
   const needsCalc = !calc || calc.stale || calc.status === "rejected" || calc.status === "returned";
-  const inputIssues = v.live.issues.filter((i) => i.kind === "input");
   const active = v.payments.some((p) => ["requested", "sent", "confirmed"].includes(p.status));
   return (
     <Card
-      title="Settlement recommendation"
+      title="How the amount is worked out"
       subtitle={
         calc ? (
           <>
@@ -218,34 +195,17 @@ function Recommendation({ v, claimId, onSubmit, onDecide }: { v: SettlementViewT
           "Live preview from the current inputs. Calculate to store it with its inputs and steps."
         )
       }
-      icon={<Calculator className="size-4 text-slate-400" />}
       className="h-full"
       flush
     >
-      {calc?.stale && (
-        <div className="mx-5 mt-4 flex items-start gap-2.5 rounded-xl bg-amber-50 px-4 py-3 text-[13px] text-amber-900 ring-1 ring-amber-200">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-500" />
-          <span>
-            The inputs changed after this calculation (live net {money(v.live.result?.net, true)}). It cannot be approved or paid: recalculate
-            {calc.status === "submitted" || calc.status === "approved" ? " and submit again; approvals start over" : ""}.
-          </span>
-        </div>
-      )}
-      {inputIssues.length > 0 && !calc && (
-        <div className="mx-5 mt-4 rounded-xl bg-amber-50 px-4 py-3 text-[13px] text-amber-900 ring-1 ring-amber-200">
-          {inputIssues.map((i) => (
-            <div key={i.code}>{i.text}</div>
-          ))}
-        </div>
-      )}
       <ol className="py-2">
         {steps.map((s, i) => (
           <StepRow key={s.key} s={s} claimId={claimId} i={i} />
         ))}
       </ol>
-      <div className="space-y-3 border-t border-slate-100 px-5 py-4">
+      <div className="space-y-3 border-t border-line px-5 py-4">
         {v.live.not_deducted.count > 0 && (
-          <p className="flex items-start gap-2 text-xs text-slate-500">
+          <p className="flex items-start gap-2 text-xs text-fg-3">
             <Scale className="mt-px size-3.5 shrink-0" />
             <span>
               {plural(v.live.not_deducted.count, "open flag")} ({money(v.live.not_deducted.amount, true)}) not deducted: potential variances count only once a reviewer
@@ -253,7 +213,8 @@ function Recommendation({ v, claimId, onSubmit, onDecide }: { v: SettlementViewT
             </span>
           </p>
         )}
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-fg-3">
+          <span>How this was found: {(calc?.result ?? v.live.result)?.method ?? "demo methodology, pending carrier approval"}</span>
           <span className="chip mono-id">{(calc?.inputs ?? v.live.inputs).ruleset}</span>
           <span className="chip">{(calc?.inputs ?? v.live.inputs).rounding ?? "Half up to 0.01"}</span>
           <span className="chip mono-id" title="Fingerprint of the material inputs. Any change makes the stored calculation stale.">
@@ -291,8 +252,8 @@ function Recommendation({ v, claimId, onSubmit, onDecide }: { v: SettlementViewT
               </>
             )}
             {pending && !mine && (
-              <span className="text-xs text-slate-500">
-                <Hourglass className="mr-1 inline size-3.5" />
+              <span className="text-xs text-fg-3">
+                <Hourglass className="mr-1 inline size-3.5" aria-hidden />
                 Waiting for {pending.label.toLowerCase()}
                 {pending.candidates.length ? ` by ${pending.candidates.map((x) => x.name).join(" or ")}` : ""}
               </span>
@@ -310,18 +271,18 @@ function Recommendation({ v, claimId, onSubmit, onDecide }: { v: SettlementViewT
 type Decision = { level: number; label: string; action: "approve" | "reject" | "request_info" };
 
 const APPROVAL_ICON: Record<ApprovalT["status"], { icon: typeof Circle; cls: string }> = {
-  approved: { icon: CircleCheck, cls: "bg-emerald-500 text-white shadow-[0_6px_14px_-6px_rgb(16_185_129/0.7)]" },
-  pending: { icon: CircleDot, cls: "bg-brand-600 text-white shadow-[0_6px_14px_-6px_rgb(51_92_229/0.7)]" },
-  not_started: { icon: Circle, cls: "bg-slate-100 text-slate-400" },
-  rejected: { icon: CircleX, cls: "bg-red-500 text-white" },
-  info_requested: { icon: Undo2, cls: "bg-orange-500 text-white" },
+  approved: { icon: CircleCheck, cls: "text-ok" },
+  pending: { icon: CircleDot, cls: "text-accent" },
+  not_started: { icon: Circle, cls: "text-line-2" },
+  rejected: { icon: CircleX, cls: "text-danger" },
+  info_requested: { icon: Undo2, cls: "text-warn" },
 };
 
 function Approvals({ v }: { v: SettlementViewT }) {
   const calc = v.calculation;
   const chain = calc && calc.approvals.length ? calc.approvals : null;
   return (
-    <Card title="Approval workflow" subtitle={`Authority routing under ${v.ruleset}`} icon={<Gavel className="size-4 text-slate-400" />} className="h-full">
+    <Card title="Approvals" subtitle={`Authority routing under ${v.ruleset}`} className="h-full">
       {chain ? (
         <ol className="relative space-y-5">
           {chain.map((a, i) => {
@@ -329,15 +290,14 @@ function Approvals({ v }: { v: SettlementViewT }) {
             return (
               <li key={a.level} className="reveal relative flex gap-3.5" style={vars({ "--i": i })}>
                 {i < chain.length - 1 && (
-                  <span className={cx("absolute top-9 bottom-[-18px] left-[15px] w-0.5", a.status === "approved" ? "bg-emerald-300" : "bg-slate-200")} aria-hidden />
+                  <span className={cx("absolute top-6 bottom-[-18px] left-[9px] w-px", a.status === "approved" ? "bg-ok/60" : "bg-line-2")} aria-hidden />
                 )}
-                <span className={cx("relative z-10 grid size-8 shrink-0 place-items-center rounded-full", I.cls)}>
-                  <I.icon className="size-4" />
-                  {a.status === "pending" && <span className="absolute inset-0 animate-ping rounded-full bg-brand-500 opacity-25" />}
+                <span className="relative z-10 mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-surface">
+                  <I.icon role="img" aria-label={a.status_label} className={cx("size-5", I.cls)} />
                 </span>
                 <div className="min-w-0 flex-1 pt-0.5">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium text-ink">{a.label}</span>
+                    <span className="font-medium text-fg">{a.label}</span>
                     <Pill tone={APPROVAL_TONE[a.status] ?? "slate"}>{a.status_label}</Pill>
                   </div>
                   {a.by ? (
@@ -352,7 +312,7 @@ function Approvals({ v }: { v: SettlementViewT }) {
                   ) : (
                     <p className="mt-0.5 text-[13px] text-slate-400">Not started</p>
                   )}
-                  {a.comment && <p className="mt-1.5 rounded-lg bg-slate-50 px-3 py-2 text-[13px] text-pretty text-slate-700 ring-1 ring-slate-200/70">“{a.comment}”</p>}
+                  {a.comment && <p className="mt-1.5 rounded-lg bg-surface-2 px-3 py-2 text-[13px] text-pretty text-fg-2 shadow-[0_0_0_1px_var(--bd)]">“{a.comment}”</p>}
                   {(a.authority_rule || a.required_authority) && (
                     <p className="mt-1.5 flex items-start gap-1.5 text-[11.5px] text-pretty text-slate-500">
                       <ShieldCheck className="mt-px size-3.5 shrink-0" />
@@ -373,7 +333,7 @@ function Approvals({ v }: { v: SettlementViewT }) {
               ["3", "Final approval", `Added when the net is above ${money(v.manager_band)}: an approver whose authority covers the amount.`],
             ].map(([n, t, d], i) => (
               <li key={n} className="reveal flex gap-3" style={vars({ "--i": i })}>
-                <span className="num grid size-7 shrink-0 place-items-center rounded-full bg-slate-100 text-xs font-semibold text-slate-500">{n}</span>
+                <span className="num w-4 shrink-0 pt-px text-[12px] text-fg-3">{n}</span>
                 <div>
                   <div className="font-medium text-ink">{t}</div>
                   <div className="text-xs text-pretty text-slate-500">{d}</div>
@@ -381,7 +341,7 @@ function Approvals({ v }: { v: SettlementViewT }) {
               </li>
             ))}
           </ol>
-          <div className="rounded-xl bg-slate-50 px-4 py-3 ring-1 ring-slate-200/70">
+          <div className="rounded-xl bg-surface-2 px-4 py-3 shadow-[0_0_0_1px_var(--bd)]">
             <div className="eyebrow">Approvers on file</div>
             <ul className="mt-1.5 space-y-1 text-[13px]">
               {v.approvers.map((a) => (
@@ -396,7 +356,7 @@ function Approvals({ v }: { v: SettlementViewT }) {
           </div>
         </div>
       )}
-      <p className="mt-4 flex items-start gap-1.5 border-t border-slate-100 pt-3 text-[11.5px] text-slate-500">
+      <p className="mt-4 flex items-start gap-1.5 border-t border-line pt-3 text-[11.5px] text-fg-3">
         <UserRoundCheck className="mt-px size-3.5 shrink-0" />
         Segregation of duties: the recommender cannot approve, and nobody approves two levels. Any change to the inputs voids the approvals.
       </p>
@@ -410,29 +370,24 @@ function Closure({ v, claimId, onClose, onReopen }: { v: SettlementViewT; claimI
   const act = useAct(claimId);
   const cl = v.closure;
   const rep = cl.report;
-  const manager = v.me.role === "claims_manager";
+  const manager = v.can.close_without_payment;
   const closable = cl.checklist.every((x) => x.ok || (x.key === "payment" && manager));
   return (
     <Card
-      title="Claim closure"
+      title="Closure"
       subtitle={v.locked ? `Closed ${dateTime(cl.closed_at)} and locked` : "All checks pass before the claim can be closed"}
-      icon={<ClipboardCheck className="size-4 text-slate-400" />}
       className="h-full"
     >
       <ul className="space-y-3">
         {cl.checklist.map((x, i) => (
           <li key={x.key} className="reveal flex items-start gap-3" style={vars({ "--i": i })}>
             {x.ok ? (
-              <span className="grid size-6 shrink-0 place-items-center rounded-full bg-emerald-500 text-white shadow-[0_4px_10px_-4px_rgb(16_185_129/0.7)]">
-                <CircleCheck className="size-4" />
-              </span>
+              <CircleCheck role="img" aria-label="Passes" className="mt-px size-[18px] shrink-0 text-ok" />
             ) : (
-              <span className="grid size-6 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-400 ring-1 ring-slate-200">
-                <Circle className="size-3.5" />
-              </span>
+              <Circle role="img" aria-label="Not yet" className="mt-px size-[18px] shrink-0 text-line-2" />
             )}
             <div className="min-w-0">
-              <div className={cx("text-[13.5px]", x.ok ? "font-medium text-ink" : "text-slate-700")}>{x.label}</div>
+              <div className={cx("text-[13.5px]", x.ok ? "font-medium text-fg" : "text-fg-2")}>{x.label}</div>
               <div className="text-xs text-pretty text-slate-500">
                 {/* The server's detail carries UTC (it also goes into the PDF and the pack); show local time like the rest of the screen. */}
                 {x.key === "report" && rep
@@ -445,13 +400,13 @@ function Closure({ v, claimId, onClose, onReopen }: { v: SettlementViewT; claimI
         ))}
       </ul>
 
-      <div className="mt-5 space-y-2.5 border-t border-slate-100 pt-4">
+      <div className="mt-5 space-y-2.5 border-t border-line pt-4">
         {rep && (
           <a href={`/api/claims/${claimId}/report`} className={cx(btnClass("secondary", "sm"), "w-full justify-between")} download>
             <span className="flex items-center gap-2">
               <FileDown className="size-4" /> Final report (PDF)
             </span>
-            <span className={cx("text-[11px]", rep.current ? "text-emerald-700" : "text-amber-700")}>{rep.current ? "current" : "out of date"}</span>
+            <span className={cx("text-[11px]", rep.current ? "text-ok" : "text-warn")}>{rep.current ? "current" : "out of date"}</span>
           </a>
         )}
         {cl.pack && (
@@ -506,7 +461,7 @@ function Closure({ v, claimId, onClose, onReopen }: { v: SettlementViewT; claimI
 
 const PAY_STEPS = ["requested", "sent", "confirmed"] as const;
 // Payment states get their own colours: "confirmed" means paid here, not a confirmed finding (red elsewhere)
-const PAY_TONE: Record<string, Tone> = { requested: "blue", sent: "indigo", confirmed: "green", failed: "red", cancelled: "slate" };
+const PAY_TONE: Record<string, Tone> = { requested: "blue", sent: "sky", confirmed: "green", failed: "red", cancelled: "slate" };
 const APPROVAL_TONE: Record<string, Tone> = { not_started: "slate", pending: "amber", approved: "green", rejected: "red", info_requested: "orange" };
 
 function PaymentCard({ v, claimId, onRequest, onStatus }: { v: SettlementViewT; claimId: string; onRequest: () => void; onStatus: (p: PaymentT, s: PayStatus) => void }) {
@@ -518,7 +473,6 @@ function PaymentCard({ v, claimId, onRequest, onStatus }: { v: SettlementViewT; 
     <Card
       title="Payment"
       subtitle="Payment processing is not settled: the claim settles only when finance confirms the payment."
-      icon={<Banknote className="size-4 text-slate-400" />}
       actions={
         canRequest ? (
           <Button size="sm" variant="primary" onClick={onRequest} disabled={evidence.length > 0} title={evidence.length ? "Verify the payment records on file first" : undefined}>
@@ -528,7 +482,7 @@ function PaymentCard({ v, claimId, onRequest, onStatus }: { v: SettlementViewT; 
       }
     >
       {evidence.length > 0 && calc?.status === "approved" && (
-        <p className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900 ring-1 ring-amber-200">
+        <p className="mb-3 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-fg ring-1 ring-warn/20 ring-inset">
           Verify the payment record on file first.{" "}
           <Link to={`/claims/${claimId}/financials?tab=payments`} className="link">
             Open payments
@@ -541,7 +495,7 @@ function PaymentCard({ v, claimId, onRequest, onStatus }: { v: SettlementViewT; 
             const at = PAY_STEPS.indexOf(p.status as (typeof PAY_STEPS)[number]);
             const failed = p.status === "failed" || p.status === "cancelled";
             return (
-              <li key={p.id} className={cx("reveal rounded-xl px-4 py-3.5 ring-1", failed ? "bg-slate-50/70 ring-slate-200/70" : "bg-white ring-slate-200/80")} style={vars({ "--i": i })}>
+              <li key={p.id} className={cx("reveal rounded-xl px-4 py-3.5", failed ? "bg-surface-2 shadow-[0_0_0_1px_var(--bd)]" : "bg-surface shadow-[0_0_0_1px_var(--bd)]")} style={vars({ "--i": i })}>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="mono-id text-[13px] font-semibold text-ink">{p.payment_ref}</span>
                   <Pill tone={PAY_TONE[p.status] ?? "slate"} dot>
@@ -563,23 +517,23 @@ function PaymentCard({ v, claimId, onRequest, onStatus }: { v: SettlementViewT; 
                             k <= at ? "font-medium text-ink" : "text-slate-400",
                           )}
                         >
-                          <span className={cx("size-2 rounded-full", k < at || p.status === "confirmed" ? "bg-emerald-500" : k === at ? "bg-indigo-500" : "bg-slate-200")} />
+                          <span className={cx("size-2 rounded-full", k < at || p.status === "confirmed" ? "bg-ok" : k === at ? "bg-accent" : "bg-line-2")} />
                           {s === "requested" ? "Requested" : s === "sent" ? "Sent to platform" : "Confirmed paid"}
                         </span>
-                        {k < PAY_STEPS.length - 1 && <span className={cx("mx-2 h-px flex-1", k < at ? "bg-emerald-300" : "bg-slate-200")} />}
+                        {k < PAY_STEPS.length - 1 && <span className={cx("mx-2 h-px flex-1", k < at ? "bg-ok/60" : "bg-line-2")} />}
                       </div>
                     ))}
                   </div>
                 )}
                 {p.status === "confirmed" && (
-                  <p className="mt-2 text-xs text-emerald-800">
+                  <p className="mt-2 text-xs text-ok">
                     Paid {date(p.paid_on)} · confirmed by {p.confirmed_by ?? "—"} {dateTime(p.confirmed_at)}
                     {p.note ? ` · “${p.note}”` : ""}
                   </p>
                 )}
                 {failed && p.note && <p className="mt-2 text-xs text-slate-500">“{p.note}”</p>}
                 {!v.locked && v.can.record_payment && (p.status === "requested" || p.status === "sent") && (
-                  <div className="mt-3 flex flex-wrap gap-2 border-t border-slate-100 pt-3">
+                  <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
                     {p.status === "requested" && (
                       <Button size="sm" variant="secondary" onClick={() => onStatus(p, "sent")}>
                         <Send className="size-3.5" /> Mark sent
@@ -603,8 +557,8 @@ function PaymentCard({ v, claimId, onRequest, onStatus }: { v: SettlementViewT; 
           })}
         </ul>
       ) : (
-        <div className="flex items-center gap-3 rounded-xl bg-slate-50 px-4 py-4 text-[13px] text-slate-600 ring-1 ring-slate-200/70">
-          <Banknote className="size-5 shrink-0 text-slate-400" />
+        <div className="flex items-center gap-3 rounded-xl bg-surface-2 px-4 py-4 text-[13px] text-fg-2 shadow-[0_0_0_1px_var(--bd)]">
+          <Banknote className="size-5 shrink-0 text-fg-3" aria-hidden />
           {calc?.status === "approved" ? "Approved. Request the payment to send it to finance." : "A payment can be requested after final approval."}
         </div>
       )}
@@ -620,9 +574,9 @@ function PaymentCard({ v, claimId, onRequest, onStatus }: { v: SettlementViewT; 
 /* ---------- exceptions ---------- */
 
 const TREAT: Record<ExceptionT["treatment"], { title: string; note: string; tone: string; dot: string }> = {
-  blocks: { title: "Blocks submission", note: "High or blocker: decide it in its stage", tone: "text-red-700", dot: "bg-red-500" },
-  acknowledge: { title: "Acknowledge at submission", note: "Medium: stays on record, not deducted", tone: "text-amber-800", dot: "bg-amber-500" },
-  waivable: { title: "Waivable", note: "Low or information only", tone: "text-slate-600", dot: "bg-slate-400" },
+  blocks: { title: "Blocks submission", note: "High or blocker: decide it in its stage", tone: "text-danger", dot: "bg-danger" },
+  acknowledge: { title: "Acknowledge at submission", note: "Medium: stays on record, not deducted", tone: "text-warn", dot: "bg-warn" },
+  waivable: { title: "Waivable", note: "Low or information only", tone: "text-fg-2", dot: "bg-fg-3" },
 };
 
 function Exceptions({ v, claimId }: { v: SettlementViewT; claimId: string }) {
@@ -631,9 +585,8 @@ function Exceptions({ v, claimId }: { v: SettlementViewT; claimId: string }) {
   const groups = (["blocks", "acknowledge", "waivable"] as const).map((k) => ({ k, items: ex.filter((e) => e.treatment === k) })).filter((g) => g.items.length);
   return (
     <Card
-      title="Open exceptions"
+      title="Open exceptions across the stages"
       subtitle={ex.length ? `${plural(ex.length, "open item")} across the stages` : "Nothing open"}
-      icon={<ListChecks className="size-4 text-slate-400" />}
     >
       {groups.length ? (
         <div className="grid items-start gap-5 md:grid-cols-3">
@@ -644,19 +597,19 @@ function Exceptions({ v, claimId }: { v: SettlementViewT; claimId: string }) {
               <section key={g.k} className="min-w-0">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                   <h4 className={cx("flex items-center gap-2 text-[13px] font-semibold", t.tone)}>
-                    <span className={cx("size-2 rounded-full", t.dot)} /> {t.title}
+                    <span aria-hidden className={cx("size-[7px] rotate-45 rounded-[1.5px]", t.dot)} /> {t.title}
                     <span className="num text-xs font-normal text-slate-400">{g.items.length}</span>
                   </h4>
                   <span className="text-[11px] text-slate-400">{t.note}</span>
                 </div>
-                <ul className="mt-1.5 divide-y divide-slate-100 rounded-xl ring-1 ring-slate-200/80">
+                <ul className="mt-1.5 divide-y divide-line rounded-xl shadow-[0_0_0_1px_var(--bd)]">
                   {shown.map((e) => (
                     <li key={e.finding_id} className="flex items-center gap-3 px-3.5 py-2">
                       <span className="min-w-0 flex-1 truncate text-[13px] text-slate-700" title={e.title}>
                         {e.title}
                       </span>
                       {e.amount && <span className="num text-xs text-slate-500">{money(e.amount, true)}</span>}
-                      <Link to={`/claims/${claimId}/${e.stage.replace("_", "-")}`} className="shrink-0 text-[11.5px] text-brand-700 hover:underline">
+                      <Link to={`/claims/${claimId}/${e.stage.replace("_", "-")}`} className="link shrink-0 text-[11.5px]">
                         {e.stage_label}
                       </Link>
                     </li>
@@ -673,7 +626,7 @@ function Exceptions({ v, claimId }: { v: SettlementViewT; claimId: string }) {
         </div>
       ) : (
         <div className="flex items-center gap-3 py-2 text-sm text-slate-600">
-          <CircleCheck className="size-5 text-emerald-600" /> No open exceptions.
+          <CircleCheck className="size-5 text-ok" aria-hidden /> No open exceptions.
         </div>
       )}
     </Card>
@@ -682,41 +635,11 @@ function Exceptions({ v, claimId }: { v: SettlementViewT; claimId: string }) {
 
 /* ---------- readiness + history ---------- */
 
-function Readiness({ v, claimId }: { v: SettlementViewT; claimId: string }) {
-  const issues = v.live.issues;
-  if (!issues.length || v.locked || (v.calculation && v.calculation.status !== "draft")) return null;
-  return (
-    <section className="card border-l-4 border-l-amber-400 px-5 py-4">
-      <h3 className="flex items-center gap-2 text-[14px] font-semibold text-ink">
-        <TriangleAlert className="size-4 text-amber-500" /> Before the recommendation can be submitted
-      </h3>
-      <ul className="mt-2 grid gap-x-6 gap-y-1.5 text-[13px] sm:grid-cols-2">
-        {issues.map((i) => (
-          <li key={i.code} className="flex items-start gap-2 text-slate-700">
-            <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-amber-500" />
-            <span>
-              {i.text}
-              {i.link && (
-                <>
-                  {" "}
-                  <Link to={`/claims/${claimId}/${i.link}`} className="link inline-flex items-center gap-0.5">
-                    Open <ArrowRight className="size-3" />
-                  </Link>
-                </>
-              )}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 function History({ v }: { v: SettlementViewT }) {
   if (!v.history.length) return null;
   return (
-    <Card title="Earlier recommendations" subtitle="Kept for the audit trail; superseded calculations are never edited" icon={<Landmark className="size-4 text-slate-400" />}>
-      <ul className="divide-y divide-slate-100">
+    <Card title="Earlier recommendations" subtitle="Kept for the audit trail; superseded calculations are never edited">
+      <ul className="divide-y divide-line">
         {v.history.map((h) => (
           <li key={h.id} className="flex flex-wrap items-start gap-x-4 gap-y-1 py-2.5 text-[13px]">
             <span className="mono-id text-slate-600">{h.id}</span>
@@ -1021,7 +944,7 @@ function CloseModal({ v, claimId, open, onClose }: { v: SettlementViewT; claimId
   const cl = v.closure;
   const failing = cl.checklist.filter((x) => !x.ok);
   const payMissing = failing.some((x) => x.key === "payment");
-  const manager = v.me.role === "claims_manager";
+  const manager = v.can.close_without_payment;
   const otherFailing = failing.filter((x) => x.key !== "payment");
   const ok = !otherFailing.length && (!payMissing || (manager && npr.trim().length >= 10)) && (!cl.non_blocking.length || ack);
   return (
@@ -1132,6 +1055,214 @@ function ReopenModal({ claimId, open, onClose }: { claimId: string; open: boolea
   );
 }
 
+/* ---------- the next action ---------- */
+
+type Next = "calculate" | "submit" | "decide" | "request" | "record" | "report" | "close";
+
+const pendingOf = (v: SettlementViewT) => v.calculation?.approvals.find((a) => a.status === "pending");
+const isMine = (v: SettlementViewT) => {
+  const p = pendingOf(v);
+  return !!p && v.can.approve && (v.can.override || p.candidates.some((x) => x.id === v.me.id));
+};
+
+/** What this person can move forward now, if anything (the same conditions as the buttons in the cards). */
+function nextStep(v: SettlementViewT): Next | null {
+  if (v.locked) return null;
+  const calc = v.calculation;
+  const needsCalc = !calc || calc.stale || calc.status === "rejected" || calc.status === "returned";
+  const active = v.payments.some((p) => ["requested", "sent", "confirmed"].includes(p.status));
+  const moving = v.payments.some((p) => p.status === "requested" || p.status === "sent");
+  const manager = v.can.close_without_payment;
+  const passes = (skip: string[]) => v.closure.checklist.every((x) => x.ok || skip.includes(x.key) || (x.key === "payment" && manager));
+  if (v.can.recommend && needsCalc && !active) return "calculate";
+  if (v.can.recommend && calc?.status === "draft" && !calc.stale) return "submit";
+  if (isMine(v) && !calc?.stale) return "decide";
+  if (v.can.request_payment && calc?.status === "approved" && !calc.stale && !active) return "request";
+  if (v.can.record_payment && moving) return "record";
+  if (v.can.close && passes([])) return "close";
+  if (v.can.close && passes(["report"])) return "report";
+  return null;
+}
+
+function NextStep({
+  v,
+  claimId,
+  kind,
+  i,
+  onSubmit,
+  onDecide,
+  onRequest,
+  onStatus,
+  onClose,
+  payee,
+}: {
+  v: SettlementViewT;
+  claimId: string;
+  kind: Next;
+  i: number;
+  onSubmit: () => void;
+  onDecide: (d: Decision) => void;
+  onRequest: () => void;
+  onStatus: (p: PaymentT, s: PayStatus) => void;
+  onClose: () => void;
+  payee: string | null;
+}) {
+  const act = useAct(claimId);
+  const calc = v.calculation;
+  const net = (calc && !calc.stale ? calc.result : v.live.result)?.net;
+  const pending = pendingOf(v);
+  const moving = v.payments.find((p) => p.status === "requested" || p.status === "sent");
+  const evidence = v.payment_evidence.filter((p) => p.status === "unverified");
+  const acks = v.live.exceptions.filter((e) => e.treatment === "acknowledge").length;
+  const problems = act.error != null ? <Problems error={act.error} /> : null;
+  if (kind === "calculate")
+    return (
+      <NeedRow
+        tone="accent"
+        i={i}
+        title={calc ? "Recalculate the recommendation" : "Calculate the recommendation"}
+        detail={
+          calc?.stale
+            ? `The inputs changed after it was calculated (live net ${money(v.live.result?.net, true)}). It cannot be approved or paid until it is recalculated${calc.status === "submitted" || calc.status === "approved" ? " and submitted again; approvals start over" : ""}.`
+            : calc
+              ? `It was ${calc.status_label.toLowerCase()}. A new calculation is stored with its inputs and steps, then submitted again.`
+              : "It is stored with its inputs and every step, so it can be submitted for approval."
+        }
+        actions={
+          <Button size="sm" variant="primary" loading={act.isPending} disabled={!v.live.result} onClick={() => act.mutate({ path: "settlement/calculate", ok: "Recommendation calculated and stored" })}>
+            <Calculator className="size-3.5" /> {calc ? "Recalculate" : "Calculate"}
+          </Button>
+        }
+      >
+        {problems}
+      </NeedRow>
+    );
+  if (kind === "submit")
+    return (
+      <NeedRow
+        tone="accent"
+        i={i}
+        title="Submit the recommendation for approval"
+        detail={`${money(net, true)} net.${acks ? ` ${plural(acks, "exception")} to acknowledge when you submit.` : ""} You cannot approve your own recommendation.`}
+        actions={
+          <Button size="sm" variant="primary" onClick={onSubmit}>
+            <Send className="size-3.5" /> Submit for approval
+          </Button>
+        }
+      />
+    );
+  if (kind === "decide" && pending && calc)
+    return (
+      <NeedRow
+        tone="accent"
+        i={i}
+        title={`Your decision: ${pending.label.toLowerCase()}`}
+        detail={`${money(net, true)} net, recommended by ${calc.created_by ?? "—"} ${date(calc.created_at)}. The steps are under All details.`}
+        actions={
+          <>
+            <Button size="sm" variant="success" onClick={() => onDecide({ level: pending.level, label: pending.label, action: "approve" })}>
+              <BadgeCheck className="size-3.5" /> Approve
+            </Button>
+            <Button size="sm" variant="danger" onClick={() => onDecide({ level: pending.level, label: pending.label, action: "reject" })}>
+              <CircleX className="size-3.5" /> Reject
+            </Button>
+            <Button size="sm" variant="secondary" onClick={() => onDecide({ level: pending.level, label: pending.label, action: "request_info" })}>
+              Request information
+            </Button>
+          </>
+        }
+      />
+    );
+  if (kind === "request")
+    return (
+      <NeedRow
+        tone="accent"
+        i={i}
+        title="Request the payment"
+        detail={`${money(net, true)} to ${payee ?? "the insured"}. The claim settles only when finance confirms the payment.`}
+        meta={
+          evidence.length > 0 && (
+            <span className="text-warn">
+              Verify the payment record on file first.{" "}
+              <Link to={`/claims/${claimId}/financials?tab=payments`} className="link">
+                Open payments
+              </Link>
+            </span>
+          )
+        }
+        actions={
+          <Button size="sm" variant="primary" onClick={onRequest} disabled={evidence.length > 0}>
+            <Send className="size-3.5" /> Request payment
+          </Button>
+        }
+      />
+    );
+  if (kind === "record" && moving)
+    return (
+      <NeedRow
+        tone="accent"
+        i={i}
+        title={
+          <>
+            Record the payment <span className="mono-id">{moving.payment_ref}</span>
+          </>
+        }
+        detail={`${money(moving.amount, true)} to ${moving.payee ?? "—"} · ${moving.status_label.toLowerCase()}, requested by ${moving.requested_by ?? "—"} ${dateTime(moving.requested_at)}.`}
+        actions={
+          <>
+            {moving.status === "requested" && (
+              <Button size="sm" variant="secondary" onClick={() => onStatus(moving, "sent")}>
+                <Send className="size-3.5" /> Mark sent
+              </Button>
+            )}
+            <Button size="sm" variant="success" onClick={() => onStatus(moving, "confirmed")}>
+              <BadgeCheck className="size-3.5" /> Confirm paid
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => onStatus(moving, "failed")}>
+              Mark failed
+            </Button>
+            {moving.status === "requested" && (
+              <Button size="sm" variant="ghost" onClick={() => onStatus(moving, "cancelled")}>
+                Cancel
+              </Button>
+            )}
+          </>
+        }
+      />
+    );
+  if (kind === "report")
+    return (
+      <NeedRow
+        tone="accent"
+        i={i}
+        title="Generate the final report"
+        detail="The last closure check. The report is recorded in the audit trail, then the claim can be closed."
+        actions={
+          <Button size="sm" variant="secondary" loading={act.isPending} onClick={() => act.mutate({ path: "report", ok: "Final report generated and recorded in the audit trail" })}>
+            <FileDown className="size-3.5" /> Generate report
+          </Button>
+        }
+      >
+        {problems}
+      </NeedRow>
+    );
+  if (kind === "close")
+    return (
+      <NeedRow
+        tone="accent"
+        i={i}
+        title="Close the claim"
+        detail="Every closure check passes. Closing locks the claim: every value becomes read-only, and only a manager can reopen it."
+        actions={
+          <Button size="sm" variant="dark" onClick={onClose}>
+            <Lock className="size-3.5" /> Close claim
+          </Button>
+        }
+      />
+    );
+  return null;
+}
+
 /* ---------- page ---------- */
 
 export default function Settlement() {
@@ -1146,68 +1277,160 @@ export default function Settlement() {
   const [payStatus, setPayStatus] = useState<{ p: PaymentT; s: PayStatus } | null>(null);
   const [closing, setClosing] = useState(false);
   const [reopening, setReopening] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const v = q.data;
 
   if (q.isPending)
     return (
       <div className="space-y-5">
-        <Skeleton className="h-12 w-[420px]" />
-        <Skeleton className="h-[132px]" />
-        <div className="grid gap-4 lg:grid-cols-12">
-          <Skeleton className="h-[520px] lg:col-span-5" />
-          <Skeleton className="h-[520px] lg:col-span-4" />
-          <Skeleton className="h-[520px] lg:col-span-3" />
+        <div className="space-y-2">
+          <Skeleton className="h-6 w-44" />
+          <Skeleton className="h-4 w-[30rem] max-w-full" />
         </div>
+        <Skeleton className="h-[132px]" />
+        <Skeleton className="h-44" />
       </div>
     );
   if (q.error || !v) return <ErrorBox error={q.error} />;
 
+  const calc = v.calculation;
+  const net = (calc && !calc.stale ? calc.result : v.live.result)?.net;
+  const pending = pendingOf(v);
+  const confirmed = v.payments.find((p) => p.status === "confirmed");
+  const processing = v.payments.find((p) => p.status === "requested" || p.status === "sent");
+  const blocking = v.live.exceptions.filter((e) => e.treatment === "blocks");
+  // the readiness list, without its own "N exceptions block" line: those are listed one by one below it
+  const issues = !v.locked && calc?.status !== "approved" ? v.live.issues.filter((x) => x.code !== "exceptions") : [];
+  const next = nextStep(v);
+  const waitingOn = pending && !isMine(v) ? `${pending.label.toLowerCase()}${pending.candidates.length ? ` by ${pending.candidates.map((x) => x.name).join(" or ")}` : ""}` : null;
+
+  const lead = v.locked
+    ? `Closed ${dateTime(v.closure.closed_at)} and locked. Every value is read-only.`
+    : !calc
+      ? v.live.result
+        ? `Live preview: ${money(net)} net. Calculate the recommendation to store it with its inputs and steps.`
+        : "The settlement cannot be worked out yet. What is missing is listed below."
+      : calc.stale
+        ? `The inputs changed after the ${money(calc.result.net)} recommendation. It has to be recalculated before it can be approved or paid.`
+        : calc.status === "draft"
+          ? `Recommended net settlement ${money(net)}. Next, submit it for approval.`
+          : calc.status === "submitted"
+            ? `Recommended net settlement ${money(net)}, waiting for ${pending ? pending.label.toLowerCase() : "approval"}.`
+            : calc.status === "approved"
+              ? confirmed
+                ? `Approved and paid ${date(confirmed.paid_on)}. The claim closes once the closure checks pass.`
+                : processing
+                  ? `Approved. The payment of ${money(processing.amount)} is being processed.`
+                  : `Approved: ${money(net)} net. Next, request the payment.`
+              : `The recommendation was ${calc.status_label.toLowerCase()}. Recalculate and submit it again.`;
+
+  let k = 0;
+  const needs = (
+    <>
+      {issues.length > 0 && (
+        <ul>
+          {issues.map((x) => (
+            <NeedRow
+              key={x.code}
+              tone="warn"
+              i={k++}
+              title={x.text}
+              actions={
+                x.link && (
+                  <Link to={`/claims/${c.id}/${x.link}`} className={btnClass("secondary", "sm")}>
+                    Open <ArrowRight className="size-3.5" />
+                  </Link>
+                )
+              }
+            />
+          ))}
+        </ul>
+      )}
+      {!v.locked && blocking.length > 0 && (
+        <ul>
+          {blocking.map((e) => (
+            <NeedRow
+              key={e.finding_id}
+              tone="danger"
+              i={k++}
+              title={e.title}
+              detail={`Blocks approval. Decide it in ${e.stage_label}.`}
+              meta={e.amount ? <span className="num">{money(e.amount, true)}</span> : null}
+              actions={
+                <Link to={`/claims/${c.id}/${e.stage.replace("_", "-")}`} className={btnClass("secondary", "sm")}>
+                  {e.stage_label} <ArrowRight className="size-3.5" />
+                </Link>
+              }
+            />
+          ))}
+        </ul>
+      )}
+      {next && (
+        <ul>
+          <NextStep
+            v={v}
+            claimId={c.id}
+            kind={next}
+            i={k++}
+            payee={c.insured_name}
+            onSubmit={() => setSubmit(true)}
+            onDecide={setDecide}
+            onRequest={() => setPay(true)}
+            onStatus={(p, s) => setPayStatus({ p, s })}
+            onClose={() => setClosing(true)}
+          />
+        </ul>
+      )}
+    </>
+  );
+  const needsCount = issues.length + (v.locked ? 0 : blocking.length) + (next ? 1 : 0);
+
   return (
-    <div className="space-y-5">
-      <StageTitle
-        icon={<Landmark />}
-        title="Settlement, approval & closure"
-        sub="The recommendation is derived step by step from cited inputs. People approve it under the authority rules, finance confirms the payment, and the claim closes with a complete pack."
-        right={
+    <>
+      <StageScreen
+        title="Settlement"
+        status={v.stage.status}
+        lead={lead}
+        before={<Hero v={v} />}
+        needs={needs}
+        needsCount={needsCount}
+        allClear={
+          v.locked
+            ? null
+            : waitingOn
+              ? `Nothing here needs you. Waiting for ${waitingOn}.`
+              : "Nothing here needs you right now."
+        }
+        after={<Approvals v={v} />}
+        detailsSummary="How the amount is worked out, the payment, closure, every open exception and earlier recommendations"
+        detailsOpen={detailsOpen}
+        onDetailsOpen={setDetailsOpen}
+        details={
           <>
-            <span className="chip mono-id" title="Rule set behind the calculation and the routing">
-              {v.ruleset}
-            </span>
-            <Pill status={v.stage.status} dot />
+            <div className="grid items-stretch gap-4 lg:grid-cols-12">
+              <div className="min-w-0 lg:col-span-7">
+                <Recommendation v={v} claimId={c.id} onSubmit={() => setSubmit(true)} onDecide={setDecide} />
+              </div>
+              <div className="flex min-w-0 flex-col gap-4 lg:col-span-5">
+                <PaymentCard v={v} claimId={c.id} onRequest={() => setPay(true)} onStatus={(p, s) => setPayStatus({ p, s })} />
+                <Closure v={v} claimId={c.id} onClose={() => setClosing(true)} onReopen={() => setReopening(true)} />
+              </div>
+            </div>
+            <Exceptions v={v} claimId={c.id} />
+            <History v={v} />
           </>
         }
+        bar={
+          v.locked && v.can.reopen ? (
+            <p className="flex items-center justify-center gap-2 text-xs text-fg-3">
+              <Lock className="size-3.5" aria-hidden /> Need to change something?
+              <button type="button" className="link" onClick={() => setReopening(true)}>
+                Reopen the claim
+              </button>
+            </p>
+          ) : undefined
+        }
       />
-
-      <Hero v={v} />
-      <Readiness v={v} claimId={c.id} />
-
-      <div className="grid items-stretch gap-4 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-7">
-          <Recommendation v={v} claimId={c.id} onSubmit={() => setSubmit(true)} onDecide={setDecide} />
-        </div>
-        <div className="min-w-0 lg:col-span-5">
-          <Approvals v={v} />
-        </div>
-      </div>
-
-      <div className="grid items-stretch gap-4 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-7">
-          <PaymentCard v={v} claimId={c.id} onRequest={() => setPay(true)} onStatus={(p, s) => setPayStatus({ p, s })} />
-        </div>
-        <div className="min-w-0 lg:col-span-5">
-          <Closure v={v} claimId={c.id} onClose={() => setClosing(true)} onReopen={() => setReopening(true)} />
-        </div>
-      </div>
-
-      <Exceptions v={v} claimId={c.id} />
-
-      <History v={v} />
-
-      {v.locked && (
-        <p className="flex items-center justify-center gap-2 text-xs text-slate-500">
-          <Lock className="size-3.5" /> This claim is closed and locked. Every value above is read-only.
-        </p>
-      )}
 
       <SubmitModal v={v} claimId={c.id} open={submit} onClose={() => setSubmit(false)} />
       <DecideModal v={v} claimId={c.id} d={decide} onClose={() => setDecide(null)} />
@@ -1215,7 +1438,6 @@ export default function Settlement() {
       <PayStatusModal claimId={c.id} target={payStatus} onClose={() => setPayStatus(null)} />
       <CloseModal v={v} claimId={c.id} open={closing} onClose={() => setClosing(false)} />
       <ReopenModal claimId={c.id} open={reopening} onClose={() => setReopening(false)} />
-    </div>
+    </>
   );
 }
-

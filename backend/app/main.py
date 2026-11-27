@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import auth, claims, documents, evidence, reports, review, settlement, stages, system
+from app.api import auth, brief, claims, documents, evidence, reports, review, settlement, stages, system
 from app.config import settings
 from app.db import init_db
 from app.services import gpu
@@ -51,9 +51,23 @@ def hold_removed_claims() -> int:
     return n
 
 
+def ensure_super_admin() -> str:
+    """Create, update or turn off the testing super admin (services/auth.ensure_super_admin, SUPERADMIN in .env)."""
+    from app.db import SessionLocal
+    from app.services.auth import ensure_super_admin as ensure
+
+    with SessionLocal() as db:
+        state = ensure(db)
+        db.commit()
+    if state not in ("off", "ready"):
+        logging.getLogger("app.auth").warning("Super admin: %s", state)
+    return state
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    ensure_super_admin()
     hold_removed_claims()
     runner.after_job = workflow.refresh
     if settings.run_jobs:
@@ -65,7 +79,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 for r in (auth.router, claims.router, documents.router, review.router, stages.router, settlement.router, reports.router,
-          system.router, evidence.router):
+          system.router, evidence.router, brief.router):
     app.include_router(r)
 
 

@@ -77,6 +77,12 @@ class Settings:
     app_name = "Property Claim Review & Settlement"
     app_secret = os.environ.get("APP_SECRET", "dev-secret-change-me")
     demo_password = os.environ.get("DEMO_PASSWORD", "demo")
+    # super admin for testing (26 Nov 2026): the account "superadmin" holds every permission, skips the settlement
+    # controls (each skip is recorded as an override on the approval and in the audit trail) and can delete a claim
+    # permanently. Created or updated at startup (main.ensure_super_admin); SUPERADMIN=off sets it inactive at the next
+    # start. Reachable wherever the app is, the public tunnel included: turn it off before sharing the link
+    superadmin = _on("SUPERADMIN", "off")
+    superadmin_password = os.environ.get("SUPERADMIN_PASSWORD", "")
     ollama_url = _ollama_url()
     model_extract = os.environ.get("MODEL_EXTRACT", "qwen3.5:9b")
     model_fast = os.environ.get("MODEL_FAST", "qwen3.5:4b")
@@ -113,6 +119,13 @@ class Settings:
     # v3 stays the default until v4 passes its eval gate (app.eval.photo_claims: false claims accepted <= 10%, true
     # claims confirmed >= 90%, <= 10 s a photo)
     photo_check = os.environ.get("PHOTO_CHECK", "v3").strip().lower()
+    # photo-v5 (26 Nov 2026, tasks/photo_v5.py, docs/photo_v5.md): a quick look first, a full read only when it is
+    # needed, every box checked close up, a second opinion on unsure boxes, the code settling each photo (damage, needs a
+    # look, context). v3 stays the default until v5 passes its gates (app.eval.triage)
+    photo_pipeline = os.environ.get("PHOTO_PIPELINE", "v3").strip().lower()
+    photo_quick_model = os.environ.get("PHOTO_QUICK_MODEL", "").strip()  # empty: MODEL_PHOTO
+    photo_second_model = os.environ.get("PHOTO_SECOND_MODEL", "").strip()  # empty: no second opinion
+    photo_read_side = _int("PHOTO_READ_SIDE", 1024)  # long side (px) of the full read's image
     ruleset = "RS-DEMO-1"
     # the claims the made-up demo price list (services/pricing.py ITEMS) may check: the seeded demo claim. Every other
     # claim's unit prices are checked against applicable public records only, and a line no applicable record covers is

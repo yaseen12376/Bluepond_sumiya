@@ -1,5 +1,4 @@
 import { Link, useLocation } from "react-router";
-import { Check, Lock } from "lucide-react";
 import type { ClaimDetail, StageT } from "../types";
 import { STAGE_ROUTES, titleCase } from "../format";
 import { cx } from "./ui";
@@ -18,91 +17,102 @@ const SHORT: Record<string, string> = {
   waived: "Waived",
 };
 
+/** Short stage names for the stage bar; each stage page carries its full name. */
+export const STAGE_SHORT: Record<string, string> = {
+  intake: "Intake",
+  initial_review: "Initial review",
+  coverage: "Coverage",
+  adjuster: "Adjuster",
+  estimate: "Estimate",
+  financials: "Financials",
+  settlement: "Settlement",
+  closure: "Closure",
+};
+
 /** Gate stages (settlement, closure) report "blocked" while earlier stages are open: that is a wait, not a fault. */
 export const isWaiting = (s: Pick<StageT, "status" | "note">) => s.status === "blocked" && (s.note ?? "").startsWith("Waiting for");
 
 /** Status word for a stage, with gate waits shown calmly instead of as errors. */
 export const stageWord = (s: StageT) => (isWaiting(s) ? "Waiting" : (SHORT[s.status] ?? titleCase(s.status)));
 
-function circle(s: StageT, current: boolean): string {
-  if (s.status === "completed") return "bg-emerald-500 text-white ring-emerald-500";
-  if (s.status === "waived") return "bg-violet-500 text-white ring-violet-500";
-  if (isWaiting(s)) return "bg-slate-50 text-slate-400 ring-slate-300";
-  if (s.status === "blocked" || s.status === "failed") return "bg-red-500 text-white ring-red-500";
-  if (current) return "bg-brand-600 text-white ring-brand-600 pulse-ring";
-  if (s.status === "needs_review") return "bg-amber-400 text-white ring-amber-400";
-  if (s.status === "in_progress" || s.status === "queued") return "bg-white text-brand-700 ring-brand-500";
-  return "bg-white text-slate-400 ring-slate-300";
+function look(s: StageT): { bar: string; word: string; live?: boolean } {
+  if (s.status === "completed") return { bar: "bg-ok", word: "text-fg-3" };
+  if (s.status === "waived") return { bar: "bar-waived", word: "text-fg-3" };
+  if (isWaiting(s)) return { bar: "bg-line-2", word: "text-fg-3" };
+  if (s.status === "blocked" || s.status === "failed") return { bar: "bg-danger", word: "text-danger" };
+  if (s.status === "needs_review") return { bar: "bg-warn", word: "text-warn" };
+  if (s.status === "in_progress" || s.status === "queued") return { bar: "bg-accent", word: "text-accent", live: true };
+  return { bar: "bg-line-2", word: "text-fg-3" };
 }
 
-function statusColor(s: StageT): string {
-  if (s.status === "completed") return "text-emerald-600";
-  if (isWaiting(s)) return "text-slate-500";
-  if (s.status === "blocked" || s.status === "failed") return "text-red-600";
-  if (s.status === "needs_review") return "text-amber-700";
-  if (s.status === "in_progress" || s.status === "queued") return "text-brand-600";
-  return "text-slate-400";
-}
+const openText = (s: StageT) => (s.open_items > 0 && !DONE.has(s.status) ? ` · ${s.open_items} open` : "");
 
+/**
+ * The claim's eight stages as one slim bar: a segment per stage in its state's colour; a click opens the stage. Wide
+ * screens name every segment; narrower ones name the stage you are on (else the claim's current stage) under the bar.
+ */
 export function StageTracker({ claim }: { claim: ClaimDetail }) {
   const loc = useLocation();
+  const path = decodeURIComponent(loc.pathname);
+  const hrefOf = (s: StageT) => `/claims/${claim.id}/${STAGE_ROUTES[s.key] ?? ""}`;
+  // closure shares the settlement page, so only settlement lights up there; intake's page is Documents
+  const isHere = (s: StageT) =>
+    s.key !== "closure" && (path === hrefOf(s) || (s.key === "intake" && path.startsWith(`/claims/${claim.id}/documents`)));
+  const here = claim.stages.find(isHere);
+  const focus = here ?? claim.stages.find((s) => s.key === claim.current_stage);
+  const done = claim.stages.filter((s) => DONE.has(s.status)).length;
   return (
-    <nav aria-label="Claim stages" className="overflow-x-auto rounded-xl bg-white px-2 pt-4 pb-3 shadow-sm ring-1 ring-slate-200/80 scroll-thin">
-      <ol className="flex min-w-[820px]">
+    <nav aria-label="Claim stages">
+      <ol className="grid grid-cols-8 gap-1 sm:gap-1.5">
         {claim.stages.map((s, i) => {
-          const href = `/claims/${claim.id}/${STAGE_ROUTES[s.key] ?? ""}`;
-          const here =
-            loc.pathname === href || (s.key === "intake" && loc.pathname.startsWith(`/claims/${claim.id}/documents`));
-          const current = claim.current_stage === s.key;
-          const prevDone = i > 0 && DONE.has(claim.stages[i - 1].status);
+          const l = look(s);
+          const on = here?.key === s.key;
+          const current = claim.current_stage === s.key && !DONE.has(s.status);
+          const word = stageWord(s);
           return (
-            <li key={s.key} className="relative flex flex-1 flex-col items-center px-1 text-center">
-              {i > 0 && (
-                <span aria-hidden className="absolute top-4 right-1/2 h-0.5 w-full -translate-y-1/2 overflow-hidden rounded-full bg-slate-200">
-                  {prevDone && <span className="anim-grow-x block h-full bg-emerald-400" style={vars({ "--i": i })} />}
-                </span>
-              )}
+            <li key={s.key} className="min-w-0">
               <Link
-                to={href}
-                className="group relative z-10 flex flex-col items-center"
-                aria-current={here ? "page" : undefined}
+                to={hrefOf(s)}
+                aria-current={on ? "page" : current ? "step" : undefined}
+                aria-label={`${s.label}: ${word}${openText(s).replace(" · ", ", ")}`}
                 title={s.note ?? undefined}
+                className="group block rounded-md py-1 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
                 <span
                   className={cx(
-                    "flex size-8 items-center justify-center rounded-full text-sm font-semibold ring-2 transition group-hover:scale-105",
-                    circle(s, current),
+                    "relative block overflow-hidden rounded-full bg-line transition-[height] duration-200 ease-out-soft",
+                    on ? "h-2" : "h-1.5 group-hover:h-2",
                   )}
                 >
-                  {DONE.has(s.status) ? (
-                    <Check className="size-4" strokeWidth={3} />
-                  ) : isWaiting(s) ? (
-                    <Lock className="size-3.5" aria-label="Waiting for earlier stages" />
-                  ) : (
-                    i + 1
-                  )}
+                  <span className={cx("anim-grow-x absolute inset-0 rounded-full", l.bar, l.live && "seg-live")} style={vars({ "--i": i })} />
                 </span>
-                {s.open_items > 0 && !DONE.has(s.status) && (
-                  <span
-                    className={cx(
-                      "absolute -top-1.5 left-1/2 ml-2.5 min-w-4 rounded-full px-1 text-[10px] leading-4 font-bold text-white",
-                      s.blocker ? "bg-red-500" : "bg-amber-500",
-                    )}
-                    title={`${s.open_items} open item(s)`}
-                  >
-                    {s.open_items}
+                <span className="mt-2 hidden items-center gap-1.5 lg:flex">
+                  <span className={cx("truncate text-[12px]", on ? "font-semibold text-fg" : "font-medium text-fg-2 group-hover:text-fg")}>
+                    {STAGE_SHORT[s.key] ?? s.label}
                   </span>
-                )}
-                <span className={cx("mt-1.5 max-w-[112px] text-xs leading-tight font-medium", here ? "text-brand-700" : "text-slate-700")}>
-                  {s.label}
+                  {current && <span aria-hidden title="Current stage" className="size-1.5 shrink-0 rounded-full bg-accent" />}
                 </span>
-                <span className={cx("mt-0.5 text-[11px]", statusColor(s))}>{stageWord(s)}</span>
-                {here && <span className="mt-1 h-0.5 w-10 rounded bg-brand-600" />}
+                <span className={cx("hidden truncate text-[11.5px] lg:block", l.word)}>
+                  {word}
+                  {openText(s)}
+                </span>
               </Link>
             </li>
           );
         })}
       </ol>
+      {focus && (
+        <p className="mt-2 flex min-w-0 items-center gap-1.5 text-[12.5px] lg:hidden">
+          <span className="shrink-0 text-fg-3 tabular">
+            {done} of {claim.stages.length} done ·
+          </span>
+          <span className="truncate font-medium text-fg">{STAGE_SHORT[focus.key] ?? focus.label}</span>
+          <span className={cx("shrink-0", look(focus).word)}>
+            · {stageWord(focus)}
+            {openText(focus)}
+          </span>
+        </p>
+      )}
     </nav>
   );
 }

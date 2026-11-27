@@ -1,66 +1,166 @@
 # Design notes (frontend)
 
-Target: `docs/reference/reference_board.jpeg` (9 screens). The reference fixes the layout, the navy sidebar, the pastel KPI tiles and the table style. Everything below fills in what it leaves open.
+Design system v2, 26–27 Nov 2026: **look A, "refined depth"**, a calm light theme with a **Midnight** dark theme.
+
+It answers the note from the client presentation: users were shown too much. Every screen now shows the answer, what needs a decision, and the proof for it. Everything else is folded away. The user also asked that it not look AI-made or generic: no glows, gradient text, sparkle icons or decorative blur.
+
+The 9-screen board in `docs/reference/` still says what each screen is for, but no longer how it looks.
+
+## Rules for every screen
+
+1. **Answer first:** one line on where things stand and the decision it needs.
+2. **Only open items in full**, under **Needs you**. Passed checks become one line, for example "Nothing needs you here · 12 checks passed".
+3. **One proof chip per statement** (`ProofChip`), with "+N" for more. The chip opens the cited region first, then the page.
+4. **The how lives one click down:** model names, confidence, versions and GPU detail go in **How this was found**, **How the AI read this** or **Admin › System**, never on the face of a screen.
+5. **Nothing twice:** one claim title, one stage bar, one next step.
+6. **At most 4 key figures** a screen (`Figures` / `Figure`).
+
+## Screen shapes
+
+- **Shell** (`Layout.tsx`):
+  - A light sidebar (Home, Claims, New claim, Reports, Admin). It collapses to an icon rail whose tooltips keep the names, and becomes a drawer on a phone.
+  - The header holds the title or breadcrumb, ⌘K search (`CommandPalette`) and the AI status chip. The chip says two words ("AI ready", "AI offline", "AI paused"), its popover has one sentence, and any raw error goes in the tooltip. Then the theme switch and the avatar menu.
+- **Claim** (`ClaimLayout.tsx`):
+  - A compact header: insured, status, priority, then id · loss line · address.
+  - The one next step (`NextStep`) and a ⋯ menu: upload, remove, and delete for the super admin.
+  - The 8-segment stage bar (`StageTracker`). Waived stages are hatched (`.bar-waived`).
+  - Tabs: Brief · Documents · Photos. The AI-steps banner is one slim line (`jobs.tsx`).
+- **Stage pages** (`StageScreen.tsx`), in order:
+  - title and status;
+  - `lead`, one line;
+  - **Needs you** (`NeedRow`, `NeedBlock`), or the all-clear line;
+  - up to 4 figures;
+  - **All details**, folded (`scrollToDetails` opens it and scrolls to it);
+  - the sign-off bar (`StageControls`).
+- **Brief** (`Overview.tsx`), in order:
+  - Bottom line;
+  - Needs your decision (the top insight cards);
+  - key figures;
+  - damage photos;
+  - Everything else, folded.
+- **Photos** (`Photos.tsx`, `PhotoViewer.tsx`):
+  - Three groups: Damage (by area), Needs a look, and Context (folded).
+  - The viewer shows the verdict, severity and one proof chip, and the caption only when it matters.
+  - Its actions are Looks right · No damage here · Edit, then **How the AI read this**.
 
 ## Tokens (`src/index.css`)
-- **Colour:**
-  - Midnight navy 950–600 `#060b1f #0a1230 #0f1a42 #162356 #1f2f6e` for the sidebar and dark surfaces.
-  - **Pond blue** `brand-50…900` (500 `#4a76f6`, 600 `#335ce5`) is the one brand accent.
-  - Paper `#f5f6fa` (page), ink `#0a1230` (text).
-  - Marker `#fcd34d` is used only for evidence highlights and the login underline.
-- **Type:** all bundled locally with @fontsource.
-  - Geist Variable for UI and display: page titles, claim IDs, KPI numbers and money.
-  - Geist Mono for ids and line refs (`.mono-id`).
-  - Instrument Serif italic for a few editorial accents (`.serif-accent`: the login headline, empty states, the sidebar motto).
-  - `.num` is the display face with tabular figures and tight tracking.
-- **Elevation:** `--shadow-card`, `--shadow-raise` and `--shadow-pop` are a hairline, a contact shadow and a soft drop, tinted with the navy ink rather than black.
-- **Motion:**
-  - Carbon durations `--d-1…6` = 70/110/150/240/400/700 ms.
-  - Easings: `--ease-enter`, `--ease-exit`, `--ease-standard`, `--ease-expressive`, `--ease-snap`.
-  - Spring approximations `--ease-spring` and `--ease-spring-soft`, written with CSS `linear()`: a small overshoot and no wobble.
-- **Surfaces:**
-  - `.midnight` sidebar and `.glass` header.
-  - `.grain` noise on the brand panel.
-  - `.spotlight` cards light up under the cursor. A delegated pointermove listener in `main.tsx` sets `--mx`/`--my`.
+
+**Colour comes in two layers:**
+1. **Semantic tokens** on `:root`, redefined under `:root[data-theme="dark"]`:
+
+   | Tokens | Role |
+   |---|---|
+   | `--bg`, `--sf`, `--sf2`, `--sf3` | canvas and surfaces |
+   | `--tx`, `--t2`, `--t3` | text |
+   | `--bd`, `--bd2` | lines |
+   | `--ac`, `--acx`, `--acs`, `--acf` | accent, its solid fill, its soft fill, and text on it |
+   | `--am` / `--ams` | needs you (warn) |
+   | `--gn` / `--gns` | ok |
+   | `--rd` / `--rds` | danger |
+   | `--hl` | evidence highlight |
+
+   `@theme inline` turns them into utilities: `bg-canvas`, `bg-surface(-2/-3)`, `text-fg(-2/-3)`, `border-line(-2)`, `text-accent`, `bg-accent-soft`, `bg-accent-solid`, `text-on-accent`, `text-warn`, `bg-warn-soft`, `text-ok`, `text-danger` and so on. New and rewritten screens use these.
+2. **The Tailwind palettes the older screens use** (slate, brand, amber, emerald, red and so on) are remapped step by step in Midnight: 50 becomes a deep tinted background and 900 becomes light text. So a class written for the light theme reads correctly in the dark one. `bg-white` becomes the dark surface; `text-white` stays white, because it sits on solid colours.
+
+**Key values:**
+
+| | Light | Midnight |
+|---|---|---|
+| Canvas | `#f2f4f7` | `#0a0d13` |
+| Surface | `#ffffff` | `#121823` |
+| Text | `#0c1322` | `#e9edf3` |
+| Accent | `#2d5be3` | `#86a0ff` (solid fill `#4f6ef0`) |
+
+Severity of visible damage: minor `#d4a017`, moderate `#e8862a`, severe `#d64533` (`--sev-*`).
+
+**Type:**
+- Geist Variable for the UI, display text, money and KPI numbers.
+- Geist Mono for ids and line refs (`.mono-id`).
+- `.num` and `.tabular` give tabular figures.
+- Both fonts are bundled with @fontsource, so nothing loads from the web.
+
+**Elevation ("refined depth"):**
+- `--shadow-card`, `--shadow-raise` and `--shadow-pop` each combine a hairline ring, a contact shadow and a soft ambient drop, tinted with the ink, with one light source from above. In Midnight they add a faint inner top highlight instead. No glows.
+- `--shadow-btn` gives the one solid action a crisp edge and a lit top. `--shadow-btn2` sets quiet buttons on a hairline.
+
+**Surfaces:**
+- `.card`.
+- `.glass`, only for the sticky header and the action bar: the page shows through faintly.
+- `.tbl` tables: the outer cells line up with the card's padding, and `.tbl-hover` marks the hovered row with an accent edge.
+
+## Theme
+
+- `data-theme` sits on `<html>`. `index.html` sets it before the first paint, from the stored choice (localStorage `pcr-theme`) or else the system's.
+- `theme.tsx` provides `useTheme` and `ThemeToggle` (the sun and the moon trade places). The switch cross-fades with a view transition (`.theme-vt`).
+
+## Building blocks
+
+- **`components/ui.tsx`:**
+  - Button (primary, secondary, ghost, danger), IconButton, Card, Pill, Tabs, Kpi, Figures and Figure, Amount, Notice, Field, Modal, Drawer, ReasonModal, Toaster, Empty, Avatar.
+  - Disclosure (grid rows 0fr → 1fr), Verdict and Tooltip.
+  - Menu: a popover, not portalled, shifted back inside the viewport when it would spill over an edge.
+- **`components/Evidence.tsx`:** `ProofChip` and `SourceButton` open the proof panel. The panel shows the cited region first, then the page with its highlight, the cited text, and How this was found.
+- **`components/motion.tsx`:** `usePresence`, `CountUp`, `Skeleton`, `Ring`, `Donut`, `BarList`, `vars()` and `useHotkey`.
+- **`components/StageScreen.tsx`:** `StageScreen`, `NeedRow`, `NeedBlock` and `OutOf`.
 
 ## Brand
+
 - The **Pond monogram** (`components/Logo.tsx`, `public/favicon.svg`) is a geometric "b" whose bowl holds water like a level gauge. It sits on a 64-unit grid with one 7-unit stroke.
-- `animate` draws the stem, then the bowl, then the water rises. `live` keeps the surface drifting (login page only).
+- `animate` draws the stem, then the bowl, then the water rises, once each time the page loads (sign-in and the sidebar). `live` keeps the surface drifting (login page only).
 
-## Signature move: evidence markup
-- Cited lines get a highlighter sweep (`.hl-box`, scaleX, multiply blend) when a source is opened.
-- Photo damage boxes draw themselves (`.mk-rect`, SVG `pathLength=1` stroke-dashoffset), then their badges pop.
-- While a photo or document is being read, a scan beam runs over it (`.scan-grid` + `.scan-beam`).
+## Motion
 
-## Motion rules
-- **One orchestrated moment per page:** a KPI count-up, the stage connector fill, the markup draw-in, or the highlighter sweep. Everything else responds to input.
-- **Staggered reveals:** `.reveal` with `--i` (via `vars()`).
+CSS and React's `<ViewTransition>`; no animation library.
+
+- **Tokens:**
+  - Carbon durations `--d-1…6` = 70/110/150/240/400/700 ms.
+  - Easings `--ease-enter`, `-exit`, `-standard`, `-expressive`, `-snap` and `-out-soft`.
+  - Springs `--ease-spring` and `--ease-spring-soft`, written with `linear()`: a small overshoot and no wobble.
+- **One orchestrated moment per page:** a count-up, the stage bar's fill, boxes drawing, or the highlighter sweep. Everything else responds to input.
+- **Staggered rise:** `.reveal` with `--i` (via `vars()`), 45 ms a step.
 - **Press and exit:**
   - `.press` scales to 0.97 on `:active`. Never animate from scale 0.
   - Exits are faster than entrances (`usePresence`, `data-state`).
-- **Count-up is decorative:** the settled text is always the API's exact Decimal string, formatted. There is no client-side money arithmetic. `Number()` is only for chart geometry such as donut arcs and bar widths.
-- **Reduced motion:** `prefers-reduced-motion` disables all of it.
-- **Positioning:** page transitions are a keyed `.page-enter`, which uses a transform. So page-level bars use `sticky`, never `fixed` (see `ActionBar`).
+- **Evidence:**
+  - Cited lines get a highlighter sweep and a pulse (`.hl-box`).
+  - Photo boxes draw themselves (`.mk-rect`); boxes the checks could not confirm are dashed (`.mk-rect-unsure`).
+  - The sidebar's active pill glides (`.glide`).
+- **Photo morph:** a shared-element morph runs from a photo's thumbnail to the viewer (`::view-transition-group(.morph)`).
+- **Count-up is decorative:** the settled text is always the API's exact Decimal string, formatted. There is no client-side money arithmetic. `Number()` is only for geometry such as donut arcs and bar widths.
+- **Reduced motion:** `prefers-reduced-motion` turns all of it off, view transitions included.
+- **Positioning:** page transitions use a transform, so page-level bars are `sticky`, never `fixed`.
 
 ## Status colour
+
 - `STATUS_TONE` in `components/ui.tsx` maps a status word to a tone. One word can mean different things in different places: "confirmed" is a confirmed *finding* (red), while a confirmed *payment* is good news.
 - Screens with their own lifecycle pass `tone` explicitly. For example, `PAY_TONE` and `APPROVAL_TONE` in `Settlement.tsx` make paid and approved green.
-- Money states: unverified is amber, verified green, requested blue, sent indigo, submitted purple, and returned or info-requested orange.
+- **Needs you is amber** everywhere: the sidebar badge, list dots, the Needs you blocks.
 
 ## Layout notes
-- **Phone widths:** every multi-column grid container gets `*:min-w-0` (for example `grid gap-4 *:min-w-0 lg:grid-cols-12`).
-  - Grid children default to `min-width: auto`. On a phone, the single column then grows to the widest table, `truncate` row or `whitespace-nowrap` label inside it, and the page scrolls sideways.
-  - Tables sit in `overflow-x-auto` wrappers and scroll inside their card instead.
-- **Panels:** cards that sit in grids of changing width use container queries (`@container` + `@[34rem]:flex-row`) rather than viewport breakpoints. Example: the Financials summary and its leakage donut.
-- **Settlement page:**
-  - Row 1: the recommendation (7 cols) beside the approvals (5).
-  - Row 2: payment (7) beside closure (5).
-  - Then full-width exceptions (3 groups) and the history.
+
+- **Phone width (390 px):**
+  - The sidebar becomes a drawer.
+  - Every multi-column grid container gets `*:min-w-0`, so one wide row can't widen the page.
+  - Secondary table columns hide below `sm` and fold into the first cell (`max-sm:hidden` on the column, a `sm:hidden` line in the cell). Examples: Admin's users and danger zone, the Documents list.
+  - Row actions fold into a ⋯ menu (Documents).
+  - Long file names break after `_`, `.` and `-` (`<wbr>`).
+- **Tables:**
+  - Tables sit in `overflow-x-auto` wrappers.
+  - `.tbl` cells are `align-top`; tables of one-line rows add `[&_td]:align-middle`.
+- **Popovers:** a card that holds a menu must not clip it (no `overflow-hidden`). It raises itself while the menu is open (`has-[[aria-expanded=true]]:z-10`).
 - **Errors:** an `ErrorBoundary` around each outlet keeps the shell alive when one screen throws. It offers Reload, and it resets when the section changes.
 
+## Accessibility
+
+- Every icon-only control has a name. Where a control shows a label, its accessible name starts with that label (WCAG 2.5.3), for example the logo link "BluePond.ai home".
+- Focus shows a 2 px accent outline; inputs get the `--focus` ring.
+- On 27 Nov a DOM sweep of the settlement page, with the sidebar open and as a rail, found no unnamed controls.
+
 ## References
+
+- SAP Fiori, explainable AI (answer first, explanation on demand): https://www.sap.com/design-system/fiori-design-web/v1-151/foundations/ai-and-joule-design/guidelines/explainable-ai-building-explanations
+- Progressive disclosure for transparency (Springer & Whittaker): https://arxiv.org/abs/1811.02164
+- Calm density in the style of Linear: https://www.saasui.design/b2b-saas-ui-design
 - Carbon motion: https://carbondesignsystem.com/elements/motion/overview/
 - Emil Kowalski, practical animation tips: https://emilkowal.ski/ui/7-practical-animation-tips
-- Emil Kowalski, agents with taste: https://emilkowal.ski/ui/agents-with-taste
 - Guidewire Jutro app anatomy (insurance workbench structure): https://docs.guidewire.com/jutro/documentation/10.11/jutro-app-anatomy
-- Tractable photo-estimate AI (damage-photo UX): https://insuranceaitools.pages.dev/tools/tractable/

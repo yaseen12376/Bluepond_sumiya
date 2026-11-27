@@ -1,6 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "react-router";
-import { Copy, Focus, Quote, RefreshCw, ScanSearch } from "lucide-react";
+import { Copy, Focus, Quote, RefreshCw } from "lucide-react";
 import { api } from "../api";
 import { usePhotoEvidence, useRefreshClaim } from "../hooks";
 import type { PhotoClaimT, PhotoEvidenceT, PhotoVerdict, Ref } from "../types";
@@ -70,16 +70,16 @@ function ClaimRow({ c, i, lit, onLight }: { c: PhotoClaimT; i: number; lit: bool
       onBlur={off}
       style={vars({ "--i": Math.min(i, 8) })}
       className={cx(
-        "reveal rounded-xl p-3 ring-1 transition-[box-shadow,background-color] duration-200 outline-none focus-visible:ring-2 focus-visible:ring-brand-400",
-        lit ? "bg-brand-50/70 ring-brand-200" : "bg-white ring-slate-200 hover:ring-slate-300",
+        "reveal rounded-lg px-3 py-2.5 transition-[box-shadow,background-color] duration-200 outline-none focus-visible:shadow-[0_0_0_2px_var(--ac)]",
+        lit ? "bg-accent-soft shadow-[0_0_0_1px_color-mix(in_oklab,var(--ac)_30%,transparent)]" : "bg-surface shadow-[0_0_0_1px_var(--bd)] hover:shadow-[0_0_0_1px_var(--bd2)]",
       )}
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
+        <div className="min-w-0 text-[12px] font-medium text-fg-2">
           {c.component_label ?? "Damage"}
           {c.box && (
-            <span className="ml-1.5 inline-flex items-center gap-0.5 font-medium tracking-normal text-brand-600 normal-case" title="Hover to see the region on the photo">
-              <Focus className="size-3" aria-hidden /> on photo
+            <span className="ml-1.5 inline-flex items-center gap-0.5 font-normal text-fg-3" title="Hover to see the region on the photo">
+              <Focus className="size-3" aria-hidden /> on the photo
             </span>
           )}
         </div>
@@ -87,19 +87,19 @@ function ClaimRow({ c, i, lit, onLight }: { c: PhotoClaimT; i: number; lit: bool
       </div>
       <dl className="mt-1.5 space-y-1.5 text-sm">
         <div>
-          <dt className="text-xs text-slate-500">Text says</dt>
-          <dd className="font-medium text-ink">{c.asserted_text}</dd>
+          <dt className="text-[11.5px] text-fg-3">Text says</dt>
+          <dd className="font-medium text-fg">{c.asserted_text}</dd>
           {c.quote && (
-            <dd className="mt-0.5 flex items-start gap-1 text-xs text-slate-500 italic">
+            <dd className="mt-0.5 flex items-start gap-1 text-xs text-fg-3 italic">
               <Quote className="mt-0.5 size-3 shrink-0 opacity-60" aria-hidden />
               <span className="line-clamp-2">{c.quote}</span>
             </dd>
           )}
         </div>
         <div>
-          <dt className="text-xs text-slate-500">Photo shows</dt>
-          <dd className="text-slate-800">{c.observed || "—"}</dd>
-          {c.why && <dd className="mt-0.5 text-xs text-slate-500">{c.why}</dd>}
+          <dt className="text-[11.5px] text-fg-3">Photo shows</dt>
+          <dd className="text-fg">{c.observed || "—"}</dd>
+          {c.why && <dd className="mt-0.5 text-xs text-fg-2">{c.why}</dd>}
         </div>
       </dl>
       <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -148,34 +148,29 @@ export function PhotoClaims({
   const canCheck = v4 && p.texts.length > 0 && !p.job && (p.check !== "full" || p.stale);
 
   return (
-    <section aria-labelledby={`pc-${documentId}`} className="space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 id={`pc-${documentId}`} className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-          <ScanSearch className="size-4 text-brand-600" aria-hidden /> Text says · Photo shows
-        </h4>
-        <Counts p={p} />
-      </div>
+    <section aria-label="What the texts say against this photo" className="space-y-2.5">
+      <Counts p={p} />
 
       {p.job ? (
-        <div className="flex items-center gap-2 rounded-lg bg-brand-50/70 px-3 py-2 text-xs text-brand-900 ring-1 ring-brand-100">
+        <div className="flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-xs text-fg-2 shadow-[0_0_0_1px_var(--bd)]">
           <Spinner /> {p.job === "running" ? "Checking this photo against its texts" : "Waiting in the job lane for a check"}
         </div>
       ) : !p.texts.length ? (
-        <p className="text-xs text-slate-500">No text on this claim describes this photo yet, so there is nothing to check it against.</p>
+        <p className="text-[12.5px] text-fg-3">No text on this claim describes this photo yet, so there is nothing to check it against.</p>
       ) : p.stale ? (
-        <p className="text-xs text-amber-800">The texts that describe this photo changed since its check.</p>
+        <p className="text-[12.5px] text-warn">The texts that describe this photo changed since its check.</p>
       ) : p.check !== "full" && !v4 ? (
-        <p className="text-xs text-slate-500">
+        <p className="text-[12.5px] text-fg-3">
           {p.texts.length === 1 ? "One text describes" : `${p.texts.length} texts describe`} this photo. Checking each of their claims
           against the photo is not switched on yet.
         </p>
       ) : p.check !== "full" ? (
-        <p className="text-xs text-slate-500">
+        <p className="text-[12.5px] text-fg-3">
           {p.check === "tag" ? "A quick tag so far." : "Checked against its caption only (an older check)."} A full check reads each claim of
           its {p.texts.length === 1 ? "text" : `${p.texts.length} texts`} against the photo.
         </p>
       ) : !claims.length ? (
-        <p className="text-xs text-slate-500">Its texts make no claim the photo could show (no part, damage, extent or count named).</p>
+        <p className="text-[12.5px] text-fg-3">Its texts make no claim the photo could show (no part, damage, extent or count named).</p>
       ) : null}
 
       {canCheck && (
@@ -194,8 +189,8 @@ export function PhotoClaims({
       )}
 
       {(copies.length > 0 || thisIsCopy) && (
-        <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600 ring-1 ring-slate-200/70">
-          <div className="mb-1 flex items-center gap-1 font-semibold text-slate-700">
+        <div className="rounded-lg bg-surface-2 px-3 py-2 text-xs text-fg-2 shadow-[0_0_0_1px_var(--bd)]">
+          <div className="mb-1 flex items-center gap-1 font-medium text-fg">
             <Copy className="size-3.5" aria-hidden /> {thisIsCopy ? "Same photo as" : "Also printed in"}
           </div>
           <ul className="space-y-0.5">
@@ -209,7 +204,7 @@ export function PhotoClaims({
               <li key={c.document_id} className="flex min-w-0 items-center gap-1.5">
                 <span className="truncate">{c.where?.filename ?? c.filename}</span>
                 {c.where?.page ? <span className="shrink-0 tabular">p. {c.where.page}</span> : null}
-                <span className="shrink-0 text-slate-400">· {c.how === "same" ? "same picture" : "tighter crop"}</span>
+                <span className="shrink-0 text-fg-3">· {c.how === "same" ? "same picture" : "tighter crop"}</span>
                 {c.where?.document_id && (
                   <Link to={`/claims/${claimId}/documents/${c.where.document_id}?page=${c.where.page ?? 1}`} className="link ml-auto shrink-0">
                     Open

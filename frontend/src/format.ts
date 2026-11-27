@@ -129,3 +129,9 @@ export const ACTION_VERB: Record<string, string> = {
   "claim.reopened": "reopened the claim",
   "ingest.failed": "could not read",
 };
+
+/** "1 field", "3 fields" (pass the plural when it is not word + "s"). */
+export const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
+
+/** ["a", "b", "c"] -> "a, b and c". */
+export const andList = (parts: string[]) => (parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`);

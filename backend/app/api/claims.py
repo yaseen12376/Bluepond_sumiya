@@ -88,6 +88,27 @@ def restore_claim(claim_id: str, body: RemoveIn, db: Session = Depends(get_db), 
     return res
 
 
+class PurgeIn(BaseModel):
+    confirm: str  # the claim number typed again
+    reason: str | None = None
+
+
+@router.post("/claims/{claim_id}/purge")
+def purge_claim(claim_id: str, body: PurgeIn, db: Session = Depends(get_db), user: User = Depends(require("claim.purge"))):
+    """Delete the claim permanently (the testing super admin only): its rows and files go, the audit trail stays and the
+    number is not reused. Live and removed claims alike; the claim number must be typed again."""
+    c = db.get(Claim, claim_id)
+    if not c:
+        raise HTTPException(404, f"Claim {claim_id} not found")
+    if (body.confirm or "").strip().upper() != c.id.upper():
+        raise HTTPException(400, f"Type the claim number {c.id} to confirm")
+    res = removal.purge(db, c, user, body.reason)
+    db.commit()
+    files = res.pop("files")
+    res["files_removed"] = removal.drop_files(files)
+    return res
+
+
 class ClaimIn(BaseModel):
     id: str | None = None
     policy_number: str | None = None
@@ -108,18 +129,25 @@ class ClaimIn(BaseModel):
 EDITABLE = set(ClaimIn.model_fields) - {"id"}
 
 
+def _had_trail(db: Session, cid: str) -> bool:
+    """True when the audit trail has rows for this claim number (a claim deleted permanently keeps them)."""
+    return db.scalar(select(AuditEvent.id).where(AuditEvent.claim_id == cid).limit(1)) is not None
+
+
 @router.post("/claims")
 def create_claim(body: ClaimIn, db: Session = Depends(get_db), user: User = Depends(require("claim.create"))):
     cid = (body.id or "").strip().upper()
     if not cid:
         n = db.scalar(select(func.count()).select_from(Claim)) or 0
         cid = f"CLM-{90001 + n}"
-        while db.get(Claim, cid):
+        while db.get(Claim, cid) or _had_trail(db, cid):  # a deleted claim's number stays with its audit trail
             n += 1
             cid = f"CLM-{90001 + n}"
     if (old := db.get(Claim, cid)) is not None:
         raise HTTPException(409, f"Claim {cid} was removed. Restore it from the Removed list in Claims, or use another number."
                             if old.removed_at else f"Claim {cid} already exists")
+    if _had_trail(db, cid):
+        raise HTTPException(409, f"Claim {cid} was deleted permanently and its audit trail keeps the number. Use another number.")
     data = body.model_dump(exclude={"id"})
     c = Claim(id=cid, status="new", assigned_to=user.id, created_by=user.id, **data)
     db.add(c)

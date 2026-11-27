@@ -101,25 +101,25 @@ export function StageBar({
   return (
     <>
       <ActionBar>
-        <div className="mr-auto flex min-w-0 items-center gap-2 text-sm text-slate-600">
+        <div className="mr-auto flex min-w-0 items-center gap-2 text-sm text-fg-2">
           {done ? (
             <>
-              <CircleCheck className="size-4 shrink-0 text-emerald-600" />
-              <span className="font-medium text-slate-800">{status === "waived" ? "Signed off with override" : "Signed off"}</span>
-              <span className="hidden text-slate-500 sm:inline">{dateTime(completedAt)}</span>
-              {note && <span className="hidden truncate text-xs text-slate-500 md:inline">· {note}</span>}
+              <CircleCheck className="size-4 shrink-0 text-ok" aria-hidden />
+              <span className="font-medium text-fg">{status === "waived" ? "Signed off with override" : "Signed off"}</span>
+              <span className="hidden text-fg-3 sm:inline">{dateTime(completedAt)}</span>
+              {note && <span className="hidden truncate text-xs text-fg-3 md:inline">· {note}</span>}
             </>
           ) : (
             hint
           )}
         </div>
         {!can ? (
-          <span className="flex items-center gap-1.5 text-xs text-slate-500">
-            <Lock className="size-3.5" /> Your role can view this stage but not sign it off
+          <span className="flex items-center gap-1.5 text-xs text-fg-3">
+            <Lock className="size-3.5" aria-hidden /> Your role can view this stage but not sign it off
           </span>
         ) : locked ? (
-          <span className="flex items-center gap-1.5 text-xs text-slate-500">
-            <Lock className="size-3.5" /> Claim is closed and locked
+          <span className="flex items-center gap-1.5 text-xs text-fg-3">
+            <Lock className="size-3.5" aria-hidden /> Claim is closed and locked
           </span>
         ) : done ? (
           <Button variant="secondary" onClick={() => setReopen(true)}>
@@ -141,7 +141,7 @@ export function StageBar({
         open={!!problems}
         onClose={() => !busy && setProblems(null)}
         title={`${label} is not ready to sign off`}
-        icon={<TriangleAlert className="size-4 text-amber-500" />}
+        icon={<TriangleAlert className="size-4 text-warn" />}
         footer={
           <>
             <Button variant="secondary" onClick={() => setProblems(null)}>
@@ -155,8 +155,8 @@ export function StageBar({
       >
         <ul className="space-y-2">
           {problems?.map((p) => (
-            <li key={p} className="flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900 ring-1 ring-amber-200">
-              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-amber-500" />
+            <li key={p} className="flex items-start gap-3 rounded-lg bg-warn-soft px-3 py-2 text-sm text-fg">
+              <span aria-hidden className="mt-[7px] size-[7px] shrink-0 rotate-45 rounded-[1.5px] bg-warn" />
               {p}
             </li>
           ))}

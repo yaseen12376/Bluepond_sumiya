@@ -7,9 +7,11 @@ import io
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from sqlalchemy import select
 
 from app.db import SessionLocal, init_db
-from app.services.jobs import HANDLERS, runner
+from app.models import Job
+from app.services.jobs import HANDLERS, HELD, runner
 from app.vision.providers import ollama
 from app.vision.tasks import photo
 from seed import seed as seedmod
@@ -121,6 +123,11 @@ def test_photo_upload_ingests(client):
             HANDLERS[job.kind](db, job)
             job.status = "done"
             db.commit()
+        # The photo read is not this test's business. Hold its queued gpu job: the test modules share one database,
+        # and a later module's drain (test_segment) would run it under a fake model that cannot answer a photo prompt.
+        for j in db.scalars(select(Job).where(Job.claim_id == cid, Job.status == "queued")):
+            j.status = HELD
+        db.commit()
     d = client.get(f"/api/documents/{doc_id}").json()
     assert d["status"] != "failed" and d["kind"] == "image" and d["pages"] == 1
     assert isinstance(d["meta"]["quality"]["blurry"], bool) and d["meta"]["phash"]

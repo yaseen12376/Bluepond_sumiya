@@ -376,6 +376,57 @@ def attach_captions(figs: list[Figure], items, lines, aspect: float = 1.0) -> No
         f.nearby = [_text(items, [run])[:160] for run, _ in _band_runs(f, items, band, aspect)[-2:]]
 
 
+# ---------------------------------------------------------------- page headings and footers (photo-v5, 26 Nov 2026)
+RUNNING_PAGES = 3  # a row printed at the same place on this many pages is a page heading or footer, never a caption
+RUNNING_Y = 0.012  # "the same place": its middle within this share of the page height
+
+
+def _row_key(text: str) -> str:
+    return re.sub(r"\d+", "#", " ".join(str(text or "").lower().split()))
+
+
+def running_rows(pages) -> list[tuple[str, float]]:
+    """Rows printed at the same place on RUNNING_PAGES or more pages: page headings and footers, as (key, y middle).
+    `pages`: per page, (text, 0-1 box) of each row. Numbers are ignored ("Page 2 of 9"); a row that reads like a caption
+    ("Photo 3: ...") is never one, and neither is a row of fewer than 3 letters."""
+    seen: dict[str, list[tuple[int, float]]] = {}
+    for i, rows in enumerate(pages):
+        for text, b in rows:
+            if not b or CAPTION_RX.match(text or ""):
+                continue
+            k = _row_key(text)
+            if len(re.sub(r"[\W#_]", "", k)) < 3:
+                continue
+            seen.setdefault(k, []).append((i, (b[1] + b[3]) / 2))
+    out = []
+    for k, hits in seen.items():
+        for _, y in hits:
+            if len({i for i, yy in hits if abs(yy - y) <= RUNNING_Y}) >= RUNNING_PAGES:
+                out.append((k, y))
+                break
+    return out
+
+
+def is_running(text: str, bbox, rows) -> bool:
+    """This row (0-1 box) is one of `rows` (running_rows): the same words at the same height."""
+    k, y = _row_key(text), (bbox[1] + bbox[3]) / 2
+    return any(k == rk and abs(y - ry) <= RUNNING_Y for rk, ry in rows)
+
+
+def without_running(text: str, rows) -> str:
+    """The text without a page heading or footer (running_rows) at its start or end; "" when it is one."""
+    words = (text or "").split()
+    for rk, _ in rows:
+        n = len(rk.split())
+        if _row_key(text) == rk:
+            return ""
+        if len(words) > n and _row_key(" ".join(words[:n])) == rk:
+            return " ".join(words[n:]).lstrip(" -:|")
+        if len(words) > n and _row_key(" ".join(words[-n:])) == rk:
+            return " ".join(words[:-n]).rstrip(" -:|")
+    return text
+
+
 # ---------------------------------------------------------------- pages and crops
 def photo_page(p) -> bool:
     """A page that is (nearly) all photos: its content is analysed as photos, not read for fields."""

@@ -202,6 +202,11 @@ def authority_rule(level: int, n_levels: int, net: Decimal, approver: User | Non
     return f"{settings.ruleset} {band}: final authority {lim} covers {usd(net)}; segregation of duties applied"
 
 
+def override_rule(skipped: list[str]) -> str:
+    """The rule text on an approval the testing super admin decided past one or more controls (api/settlement.decide)."""
+    return f"Super admin override (testing): {', '.join(skipped)} not applied"
+
+
 def approvers(db: Session) -> list[User]:
     return list(db.scalars(select(User).where(User.role == "claims_manager", User.active.is_(True)).order_by(User.authority_limit)))
 

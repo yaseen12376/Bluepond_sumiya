@@ -70,6 +70,42 @@ export function useReview(claimId: string) {
   });
 }
 
+/** Set one box of a photo aside ("not damage"). Stored as a correction with an audit event; the AI output itself is
+ * never edited, and the rules stop using the box. */
+export function useDismissBox(claimId: string) {
+  const refresh = useRefreshClaim(claimId);
+  return useMutation({
+    mutationFn: (v: { outputId: string; n: number; reason: string }) =>
+      api.post<{ dismissed: boolean; observation: number }>(`/api/outputs/${v.outputId}/observations/${v.n}/dismiss`, { reason: v.reason }),
+    onSuccess: (d) => {
+      refresh();
+      toast(d.dismissed ? `Area ${d.observation + 1} set aside. The AI reading stays in the history.` : "That area was already set aside", d.dismissed ? "ok" : "info");
+    },
+  });
+}
+
+/** "Looks right" for several photos at once (the damage group's bulk action): one accept per photo, in order. */
+export function useAcceptPhotos(claimId: string) {
+  const refresh = useRefreshClaim(claimId);
+  return useMutation({
+    mutationFn: async (ids: string[]) => {
+      let done = 0;
+      try {
+        for (const id of ids) {
+          await api.post(`/api/outputs/${id}/review`, { action: "accept" });
+          done++;
+        }
+      } catch (e) {
+        throw new Error(`${done} of ${ids.length} saved, then: ${errText(e)}`);
+      }
+      return done;
+    },
+    onSuccess: (n) => toast(`${n} photo${n === 1 ? "" : "s"} marked as looking right`),
+    onError: (e) => toast(errText(e), "error"),
+    onSettled: () => refresh(),
+  });
+}
+
 export function useDisposition(claimId: string) {
   const refresh = useRefreshClaim(claimId);
   return useMutation({

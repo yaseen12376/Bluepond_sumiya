@@ -13,11 +13,20 @@ import { isTyping, useHotkey, vars } from "../../components/motion";
 import { ReviewActions } from "../../components/review";
 import { copyText, EmailCard, SovCard } from "../../components/intake";
 import { useCanStage } from "../../components/StageControls";
-import { btnClass, Button, Card, Confidence, cx, Empty, ErrorBox, IconButton, KV, Pill, Skeleton } from "../../components/ui";
+import { btnClass, Button, Card, Confidence, cx, Disclosure, Empty, ErrorBox, IconButton, KV, Pill, Skeleton } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
 import { partPages, TypeModal } from "./Documents";
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+
+/** A file's reading state in words, when it is not simply "read". */
+const READ_STATUS: Record<string, string> = {
+  uploaded: "Queued to be read",
+  processing: "Being read",
+  failed: "Couldn't be read",
+  duplicate: "Duplicate",
+  retired: "Replaced",
+};
 
 export default function DocumentView() {
   const c = useClaim();
@@ -136,16 +145,16 @@ export default function DocumentView() {
               onClick={() => setPage(p.number)}
               aria-current={p.number === page ? "page" : undefined}
               className={cx(
-                "press relative block w-full overflow-hidden rounded-lg bg-white ring-2 transition-shadow",
-                p.number === page ? "ring-brand-500" : "ring-slate-200 hover:ring-slate-300",
+                "press relative block w-full overflow-hidden rounded-lg bg-[#fff] ring-2 transition-shadow",
+                p.number === page ? "ring-accent" : "ring-line hover:ring-line-2",
               )}
             >
               <img src={`/files/documents/${d.id}/thumb/${p.number}`} alt="" loading="lazy" className="block w-full" />
-              <span className="block border-t border-slate-100 py-0.5 text-center text-[11px] text-slate-500 tabular">{p.number}</span>
+              <span className="block border-t border-line bg-surface py-0.5 text-center text-[11px] text-fg-3 tabular">{p.number}</span>
               {(activePages.has(p.number) || matchPages.has(p.number)) && (
                 <span className="absolute top-1 right-1 flex gap-0.5">
-                  {activePages.has(p.number) && <span className="size-2 rounded-full bg-amber-400 ring-2 ring-white" title="Cited by the selected field" />}
-                  {matchPages.has(p.number) && <span className="size-2 rounded-full bg-sky-400 ring-2 ring-white" title="Search matches" />}
+                  {activePages.has(p.number) && <span className="size-2 rounded-full bg-warn ring-2 ring-surface" title="Cited by the selected field" />}
+                  {matchPages.has(p.number) && <span className="size-2 rounded-full bg-accent ring-2 ring-surface" title="Search matches" />}
                 </span>
               )}
             </button>
@@ -154,69 +163,72 @@ export default function DocumentView() {
       </nav>
 
       <section className="min-w-0 space-y-3">
-        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200">
-          <Link to={`/claims/${c.id}/documents`} className="inline-flex items-center gap-1 text-sm text-slate-500 hover:text-slate-800">
-            <ArrowLeft className="size-4" /> Documents
+        <div className="flex flex-wrap items-center gap-2 rounded-xl bg-surface px-3 py-2 shadow-[var(--shadow-card)]">
+          <Link to={`/claims/${c.id}/documents`} className="inline-flex items-center gap-1 rounded text-sm text-fg-3 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">
+            <ArrowLeft className="size-4" /> <span className="max-sm:sr-only">Documents</span>
           </Link>
-          <span className="h-5 w-px bg-slate-200" aria-hidden />
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-slate-800" title={d.filename}>
+          <span className="h-5 w-px bg-line" aria-hidden />
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-fg" title={d.filename}>
             {d.filename}
           </span>
           <div className="flex items-center gap-0.5">
             <IconButton title="Previous page" disabled={page <= lo} onClick={() => setPage(page - 1)}>
               <ChevronLeft className="size-4" />
             </IconButton>
-            <span className="min-w-16 text-center text-xs text-slate-600 tabular">
+            <span className="min-w-16 text-center text-xs text-fg-2 tabular">
               {d.is_segment ? `p. ${page} · ${page - lo + 1} of ${total}` : `Page ${page} / ${total || 1}`}
             </span>
             <IconButton title="Next page" disabled={page >= hi} onClick={() => setPage(page + 1)}>
               <ChevronRight className="size-4" />
             </IconButton>
           </div>
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-slate-400" />
-            <input
-              className="input !w-48 !py-1 pr-14 pl-8 text-xs"
-              placeholder="Find in document"
-              value={term}
-              onChange={(e) => setTerm(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  goHit(hit + (e.shiftKey ? -1 : 1));
-                } else if (e.key === "Escape") setTerm("");
-              }}
-              aria-label="Find in document"
-            />
-            {term && (
-              <span className="absolute top-1/2 right-2 flex -translate-y-1/2 items-center gap-1 text-[11px] text-slate-400 tabular">
-                {matches.length ? `${hit + 1}/${matches.length}` : term.trim().length < 2 ? "" : "0"}
-                <button type="button" aria-label="Clear search" onClick={() => setTerm("")} className="hover:text-slate-700">
-                  <X className="size-3.5" />
-                </button>
-              </span>
-            )}
+          {/* find and zoom stay together; on phones they take their own row */}
+          <div className="flex items-center gap-1 max-sm:basis-full">
+            <div className="relative max-sm:flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-3" />
+              <input
+                className="input !w-48 !py-1 pr-14 pl-8 text-xs max-sm:!w-full"
+                placeholder="Find in document"
+                value={term}
+                onChange={(e) => setTerm(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    goHit(hit + (e.shiftKey ? -1 : 1));
+                  } else if (e.key === "Escape") setTerm("");
+                }}
+                aria-label="Find in document"
+              />
+              {term && (
+                <span className="absolute top-1/2 right-2 flex -translate-y-1/2 items-center gap-1 text-[11px] text-fg-3 tabular">
+                  {matches.length ? `${hit + 1}/${matches.length}` : term.trim().length < 2 ? "" : "0"}
+                  <button type="button" aria-label="Clear search" onClick={() => setTerm("")} className="hover:text-fg">
+                    <X className="size-3.5" />
+                  </button>
+                </span>
+              )}
+            </div>
+            <IconButton title={showLines ? "Hide text lines" : "Show text lines"} aria-pressed={showLines} onClick={() => setShowLines((v) => !v)} className={showLines ? "bg-accent-soft text-accent" : ""}>
+              <Rows3 className="size-4" />
+            </IconButton>
+            <IconButton title="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>
+              <ZoomOut className="size-4" />
+            </IconButton>
+            <button type="button" onClick={() => setZoom(1)} className="w-11 rounded text-center text-xs text-fg-3 tabular hover:text-fg" title="Fit width">
+              {Math.round(zoom * 100)}%
+            </button>
+            <IconButton title="Zoom in" disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, z + 0.25))}>
+              <ZoomIn className="size-4" />
+            </IconButton>
           </div>
-          <IconButton title={showLines ? "Hide text lines" : "Show text lines"} aria-pressed={showLines} onClick={() => setShowLines((v) => !v)} className={showLines ? "bg-brand-50 text-brand-700" : ""}>
-            <Rows3 className="size-4" />
-          </IconButton>
-          <IconButton title="Zoom out" disabled={zoom <= 0.5} onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))}>
-            <ZoomOut className="size-4" />
-          </IconButton>
-          <button type="button" onClick={() => setZoom(1)} className="w-11 text-center text-xs text-slate-500 tabular hover:text-slate-800" title="Fit width">
-            {Math.round(zoom * 100)}%
-          </button>
-          <IconButton title="Zoom in" disabled={zoom >= 3} onClick={() => setZoom((z) => Math.min(3, z + 0.25))}>
-            <ZoomIn className="size-4" />
-          </IconButton>
         </div>
 
-        <div className="relative max-h-[calc(100vh-13rem)] min-h-[420px] overflow-auto rounded-xl bg-slate-200/70 p-4 scroll-thin">
+        <div className="relative max-h-[calc(100vh-13rem)] min-h-[420px] overflow-auto rounded-xl bg-surface-3 p-4 ring-1 ring-line ring-inset scroll-thin">
           {!pg ? (
             <Empty title={d.status === "failed" ? "This document could not be read" : "Pages are still being rendered"}>{d.status_detail}</Empty>
           ) : (
             <div
-              className="relative mx-auto bg-white shadow-[0_10px_34px_-14px_rgb(15_26_61/0.45)]"
+              className="relative mx-auto bg-[#fff] shadow-[var(--shadow-raise)]"
               style={{ width: `${zoom * 100}%`, maxWidth: zoom === 1 ? 980 : undefined, aspectRatio: `${pg.width} / ${pg.height}` }}
             >
               <img src={pg.image} alt={`Page ${page} of ${d.filename}`} className="absolute inset-0 block size-full" onLoad={() => setLoaded(pg.image)} />
@@ -228,7 +240,7 @@ export default function DocumentView() {
                       <div
                         key={l.id}
                         title={`${l.id}: ${l.text}`}
-                        className="absolute rounded-sm border border-sky-400/60 bg-sky-300/10 hover:bg-sky-300/35"
+                        className="absolute rounded-sm border border-[rgb(56_189_248/0.6)] bg-[rgb(125_211_252/0.1)] hover:bg-[rgb(125_211_252/0.35)]"
                         style={boxStyle(l.bbox)}
                       />
                     ))}
@@ -237,7 +249,7 @@ export default function DocumentView() {
                       key={`m-${page}-${m.line.id}-${term}`}
                       ref={m.i === hit && firstActive < 0 ? focusEl : undefined}
                       title={m.line.text}
-                      className={cx("hl-box find", m.i === hit && "ring-2 ring-sky-500")}
+                      className={cx("hl-box find", m.i === hit && "ring-2 ring-[#0ea5e9]")}
                       style={{ ...boxStyle(m.line.bbox, 0.003), ...vars({ "--i": Math.min(j, 6) }) }}
                     />
                   ))}
@@ -254,7 +266,7 @@ export default function DocumentView() {
             </div>
           )}
         </div>
-        <p className="text-xs text-slate-400">
+        <p className="text-xs text-fg-3">
           ← → turn pages · Enter in the search box jumps to the next match ·{" "}
           {pg?.source === "ocr" ? "text from OCR" : d.has_copy ? "text from the reading copy" : "text from the PDF text layer"}
         </p>
@@ -273,62 +285,64 @@ export default function DocumentView() {
             )
           }
         >
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-display text-lg leading-tight font-semibold text-ink">{d.doc_type_label}</span>
-            {d.doc_type && <Confidence value={d.doc_type_confidence} />}
-          </div>
-          {d.classification?.reason && <p className="mt-1 text-xs leading-relaxed text-slate-500">{d.classification.reason}</p>}
-          {d.doc_type_corrected && <p className="mt-1 text-xs text-brand-700">Type set by a reviewer. The AI's original reading is kept.</p>}
+          <div className="font-display text-lg leading-tight font-semibold text-fg">{d.doc_type_label}</div>
+          <p className="mt-0.5 text-[12.5px] text-fg-3">
+            {[
+              d.is_segment ? `${partPages(d)} of the file` : `${d.pages} page${d.pages === 1 ? "" : "s"}`,
+              d.status === "processed" ? null : (READ_STATUS[d.status] ?? titleCase(d.status)),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          {d.doc_type_corrected && <p className="mt-1.5 text-xs text-accent">Type set by a reviewer. The AI's original reading is kept.</p>}
           {d.classification_output_id && d.classification_needs_review && (
-            <div className="mt-3 flex items-center justify-between gap-2 rounded-lg bg-amber-50 px-3 py-2 ring-1 ring-amber-200">
-              <span className="text-xs text-amber-900">Type is below the confidence bar</span>
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-warn-soft px-3 py-2 ring-1 ring-warn/25 ring-inset">
+              <span className="text-xs font-medium text-warn">The AI wasn't sure of the type</span>
               <ReviewActions outputId={d.classification_output_id} claimId={c.id} status="unreviewed" label="Document type" value={d.doc_type_label} allowCorrect={false} />
             </div>
           )}
-          <dl className="mt-3 divide-y divide-slate-100">
-            <KV label="Status">
-              <Pill status={d.status} />
-            </KV>
-            <KV label="Pages">{d.is_segment ? `${d.pages} (${partPages(d)} of the file)` : d.pages}</KV>
-            {d.is_segment && d.parent && (
-              <KV label="Part of">
-                <Link to={`/claims/${c.id}/documents/${d.parent.id}`} className="link">
-                  {d.parent.filename}
-                </Link>
-              </KV>
-            )}
-            {d.parent && !d.is_segment && d.source?.channel === "figure" && (
-              // a photo cut from a page of another file (fig-v1): it points back to that page, not to an email
-              <KV label={`From PDF p. ${Number(d.source.page) || 1}`}>
-                <Link to={`/claims/${c.id}/documents/${d.parent.id}?page=${Number(d.source.page) || 1}`} className="link break-all">
-                  {d.parent.filename}
-                </Link>
-              </KV>
-            )}
-            {d.parent && !d.is_segment && d.source?.channel !== "figure" && (
-              <KV label="From email">
-                <Link to={`/claims/${c.id}/documents/${d.parent.id}`} className="link break-all">
-                  {d.parent.filename}
-                </Link>
-              </KV>
-            )}
-            <KV label="Text">{d.has_copy ? copyText(d) : d.ocr_used ? "OCR (scanned)" : "PDF text layer"}</KV>
-            {!d.is_segment && <KV label="Size">{fileSize(d.size)}</KV>}
-            <KV label="Uploaded">{dateTime(d.uploaded_at)}</KV>
-            {d.duplicate_of && <KV label="Duplicate of">{d.status_detail ?? d.duplicate_of}</KV>}
-          </dl>
+          {(d.parent || d.duplicate_of) && (
+            <dl className="mt-2 divide-y divide-line">
+              {d.is_segment && d.parent && (
+                <KV label="Part of">
+                  <Link to={`/claims/${c.id}/documents/${d.parent.id}`} className="link break-all">
+                    {d.parent.filename}
+                  </Link>
+                </KV>
+              )}
+              {d.parent && !d.is_segment && d.source?.channel === "figure" && (
+                // a photo cut from a page of another file (fig-v1): it points back to that page, not to an email
+                <KV label={`From PDF p. ${Number(d.source.page) || 1}`}>
+                  <Link to={`/claims/${c.id}/documents/${d.parent.id}?page=${Number(d.source.page) || 1}`} className="link break-all">
+                    {d.parent.filename}
+                  </Link>
+                </KV>
+              )}
+              {d.parent && !d.is_segment && d.source?.channel !== "figure" && (
+                <KV label="From email">
+                  <Link to={`/claims/${c.id}/documents/${d.parent.id}`} className="link break-all">
+                    {d.parent.filename}
+                  </Link>
+                </KV>
+              )}
+              {d.duplicate_of && <KV label="Duplicate of">{d.status_detail ?? d.duplicate_of}</KV>}
+            </dl>
+          )}
           {d.doc_type === PACKET && d.children && (
             <div className="mt-3">
-              <div className="text-xs font-medium text-slate-500">Documents found in this file</div>
-              <ul className="mt-1.5 divide-y divide-slate-100 rounded-lg ring-1 ring-slate-200">
+              <div className="text-xs font-medium text-fg-3">Documents found in this file</div>
+              <ul className="mt-1.5 divide-y divide-line rounded-lg ring-1 ring-line ring-inset">
                 {d.children
                   .filter((k) => k.status !== "retired")
                   .map((k) => (
                     <li key={k.id}>
-                      <Link to={`/claims/${c.id}/documents/${k.id}`} className="flex items-center gap-2 px-3 py-2 text-sm hover:bg-slate-50">
-                        <span className="min-w-0 flex-1 truncate text-slate-800">{DOC_TYPES.find(([t]) => t === k.doc_type)?.[1] ?? "Unclassified"}</span>
+                      <Link
+                        to={`/claims/${c.id}/documents/${k.id}`}
+                        className="flex items-center gap-2 px-3 py-2 text-sm first:rounded-t-lg last:rounded-b-lg hover:bg-surface-2"
+                      >
+                        <span className="min-w-0 flex-1 truncate text-fg">{DOC_TYPES.find(([t]) => t === k.doc_type)?.[1] ?? "Unclassified"}</span>
                         <span className="chip shrink-0 tabular">{partPages(k)}</span>
-                        {k.status === "duplicate" && <Pill tone="purple">Repeat</Pill>}
+                        {k.status === "duplicate" && <Pill tone="amber">Repeat</Pill>}
                       </Link>
                     </li>
                   ))}
@@ -354,6 +368,25 @@ export default function DocumentView() {
               <Download className="size-3.5" /> {d.is_segment ? "Download the whole file" : "Download original"}
             </a>
           )}
+          <Disclosure plain title="How this was read" className="mt-3 border-t border-line pt-1" bodyClassName="pt-0 pb-1">
+            <dl className="divide-y divide-line">
+              {d.machine_doc_type && d.doc_type !== PACKET && (
+                <KV label="AI's reading">
+                  <span className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                    {DOC_TYPES.find(([t]) => t === d.machine_doc_type)?.[1] ?? "Unclassified"}
+                    <Confidence value={d.doc_type_confidence} />
+                  </span>
+                </KV>
+              )}
+              {d.classification?.reason && <p className="py-2 text-xs leading-relaxed text-fg-3">{d.classification.reason}</p>}
+              <KV label="Text">{d.has_copy ? copyText(d) : d.ocr_used ? "OCR (scanned)" : "PDF text layer"}</KV>
+              <KV label="Status">
+                <Pill status={d.status} />
+              </KV>
+              {!d.is_segment && <KV label="Size">{fileSize(d.size)}</KV>}
+              <KV label="Uploaded">{dateTime(d.uploaded_at)}</KV>
+            </dl>
+          </Disclosure>
         </Card>
 
         {d.kind === "email" && <EmailCard d={d} claimId={c.id} />}
@@ -382,9 +415,9 @@ export default function DocumentView() {
                 ))}
               </div>
             ) : !fields.length ? (
-              <p className="px-5 py-4 text-sm text-slate-500">No fields extracted from this document yet.</p>
+              <p className="px-5 py-4 text-sm text-fg-3">No fields extracted from this document yet.</p>
             ) : (
-              <ul className="max-h-[52vh] divide-y divide-slate-100 overflow-y-auto scroll-thin">
+              <ul className="max-h-[52vh] divide-y divide-line overflow-y-auto scroll-thin">
                 {fields.map((f) => {
                   const v = fmtValue(f.value, f.kind, f.name);
                   const on = active === f.output_id;
@@ -395,16 +428,16 @@ export default function DocumentView() {
                         onClick={() => pick(f)}
                         aria-pressed={on}
                         className={cx(
-                          "flex w-full items-start gap-3 px-5 py-2.5 text-left text-sm transition-colors hover:bg-slate-50",
-                          on && "bg-amber-50/80 shadow-[inset_3px_0_0_#f59e0b] hover:bg-amber-50",
+                          "flex w-full items-start gap-3 px-5 py-2.5 text-left text-sm transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
+                          on && "bg-warn-soft shadow-[inset_3px_0_0_var(--am)] hover:bg-warn-soft",
                         )}
                       >
                         <span className="min-w-0 flex-1">
-                          <span className="block text-xs text-slate-500">{f.label || titleCase(f.name)}</span>
-                          <span className={cx("block truncate font-medium", v ? "text-slate-800" : "text-slate-400")}>{v || "Not found"}</span>
-                          {f.corrected_value !== null && <span className="block text-[11px] text-brand-700">Corrected by a reviewer</span>}
+                          <span className="block text-xs text-fg-3">{f.label || titleCase(f.name)}</span>
+                          <span className={cx("block truncate font-medium", v ? "text-fg" : "text-fg-3")}>{v || "Not found"}</span>
+                          {f.corrected_value !== null && <span className="block text-[11px] text-accent">Corrected by a reviewer</span>}
                         </span>
-                        {f.needs_review && f.review_status === "unreviewed" && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-amber-400" title="Needs review" />}
+                        {f.needs_review && f.review_status === "unreviewed" && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-warn" title="Needs review" />}
                         {f.page && <span className="chip shrink-0">{cellLabel(f.refs) ?? `p.${f.page}`}</span>}
                       </button>
                     </li>

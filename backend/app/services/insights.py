@@ -251,12 +251,15 @@ def _refs(groups, cap: int = 6) -> list[dict]:
 
 
 def _observations(db: Session, claim_id: str) -> list[tuple[AIOutput, int, dict]]:
-    """Moderate and severe observations on active photos that nobody has reviewed yet."""
+    """Moderate and severe observations on active photos that nobody has reviewed yet: kept boxes only
+    (services/photos.kept), so photo-v5's unsure and dismissed boxes never make the card."""
+    from app.services import photos
+
     q = (select(AIOutput, Document).join(Document, AIOutput.document_id == Document.id)
          .where(AIOutput.claim_id == claim_id, AIOutput.output_type == "image_observation",
                 AIOutput.review_status == "unreviewed").order_by(AIOutput.created_at))
-    return [(o, i, ob) for o, d in db.execute(q) if is_active(d)
-            for i, ob in enumerate((o.content or {}).get("observations") or []) if ob.get("severity") in ("moderate", "severe")]
+    outs = [o for o, d in db.execute(q) if is_active(d)]
+    return [(o, i, ob) for o, i, ob in photos.kept_outputs(db, outs) if ob.get("severity") in ("moderate", "severe")]
 
 
 def _obs_card(obs: list[tuple[AIOutput, int, dict]]) -> dict:
@@ -313,10 +316,11 @@ def build(db: Session, claim: Claim) -> dict:
 def raw_count(db: Session, claim_id: str, open_findings: int) -> int:
     """What the flat list showed before grouping (before insights-v1): every open finding plus every moderate or severe
     observation of a photo analysis still in force."""
+    from app.services import photos
+
     outs = db.scalars(select(AIOutput).where(AIOutput.claim_id == claim_id, AIOutput.output_type == "image_observation",
-                                             AIOutput.review_status != "superseded"))
-    return open_findings + sum(1 for o in outs for ob in (o.content or {}).get("observations") or []
-                               if ob.get("severity") in ("moderate", "severe"))
+                                             AIOutput.review_status != "superseded")).all()
+    return open_findings + sum(1 for _, _, ob in photos.kept_outputs(db, outs) if ob.get("severity") in ("moderate", "severe"))
 
 
 # ---------------------------------------------------------------- Bottom line

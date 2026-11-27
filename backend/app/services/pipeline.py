@@ -503,6 +503,10 @@ def photo_job(db: Session, job: Job) -> None:
         return
     data = storage.abs_path(doc.storage_path).read_bytes()
     ctx = photo_context(db, doc)
+    if settings.photo_pipeline == "v5":  # quick look, full read when needed, close-up check (services/photos.py)
+        from app.services import photos
+
+        return photos.photo_job(db, job, doc, data, ctx)
     if settings.photo_check == "v4":  # each claim of the texts that describe the photo (services/evidence.py)
         from app.services import evidence
 
@@ -539,9 +543,12 @@ def photo_context(db: Session, doc: Document) -> dict:
         holder = next((k for k in children(db, parent) if k.is_segment and k.status != "retired"
                        and k.page_from <= page <= (k.page_to or k.page_from)), parent)
     t = holder.effective_type if holder is not None else None
-    return {"where": "figure", "doc_type": None if t in (None, PACKET, "photo") else t,  # "photo": a file of photos says nothing more
-            "filename": parent.filename if parent is not None else None, "page": page, "k": s.get("k"),
-            "of": s.get("of") or 1, "caption": s.get("caption") or "", "nearby": s.get("nearby") or []}
+    ctx = {"where": "figure", "doc_type": None if t in (None, PACKET, "photo") else t,  # "photo": a file of photos says nothing more
+           "filename": parent.filename if parent is not None else None, "page": page, "k": s.get("k"),
+           "of": s.get("of") or 1, "caption": s.get("caption") or "", "nearby": s.get("nearby") or []}
+    from app.services import photos
+
+    return photos.strip_headings(db, doc, ctx)  # a figure filed before load_pdf set page headings aside
 
 
 def photo_refs(doc: Document, obs: list[dict]) -> list[dict]:

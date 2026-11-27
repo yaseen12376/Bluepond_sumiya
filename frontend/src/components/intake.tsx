@@ -223,19 +223,17 @@ export function SovLinks({ docs, claimId }: { docs: DocT[]; claimId: string }) {
           <Link
             key={d.id}
             to={`/claims/${claimId}/documents/${d.id}`}
-            className="reveal group card flex items-center gap-3 px-4 py-3 transition-shadow duration-200 hover:shadow-[0_12px_28px_-18px_rgb(15_26_61/0.5)]"
+            className="reveal group card flex items-center gap-3 px-4 py-3 transition-[box-shadow,transform] duration-200 hover:-translate-y-px hover:shadow-[var(--shadow-raise)]"
             style={vars({ "--i": i })}
           >
-            <span className="grid size-9 shrink-0 place-items-center rounded-[10px] bg-teal-50 text-teal-700 ring-1 ring-teal-600/15 ring-inset">
-              <Sigma className="size-4" />
-            </span>
+            <Sigma className="size-[18px] shrink-0 text-fg-3" aria-hidden />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-semibold text-ink">Statement of values</span>
-              <span className="block truncate text-xs text-slate-500" title={line}>
+              <span className="block truncate text-sm font-semibold text-fg">Statement of values</span>
+              <span className="block truncate text-xs text-fg-3" title={line}>
                 {line}
               </span>
             </span>
-            <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-brand-700">
+            <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-accent">
               Open <ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
             </span>
           </Link>

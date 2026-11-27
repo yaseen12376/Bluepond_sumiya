@@ -1,4 +1,5 @@
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -11,4 +12,11 @@ os.environ["GPU_GUARD"] = "off"  # tests never read the card or close an app (te
 os.environ["GPU_AUTOCLOSE"] = ""  # and nothing is ever on the close-automatically list unless a test sets it
 os.environ["OLLAMA_URL"] = "http://127.0.0.1:9"  # never the real Ollama: a call that slips past its fake fails at once, not on the shared GPU
 os.environ["DEMO_PASSWORD"] = "test-pass"
+# the testing super admin, with a test password (never the one in backend/.env); sandboxes load these too
+os.environ["SUPERADMIN"] = "on"
+os.environ["SUPERADMIN_PASSWORD"] = "test-super"
 os.environ["SCOPE_EMBED"] = "off"  # rules match by codes and words only: no embedding model in tests (test_rule_precision fakes one)
+# Photos: the code's default pipeline (v3) whatever backend/.env switches on; photo-v5 tests set v5 themselves. Under
+# pytest only: scripts/sandbox*.py run this file for the test password, and a sandbox follows backend/.env like :8000.
+if "pytest" in sys.modules:
+    os.environ.update(PHOTO_PIPELINE="v3", PHOTO_QUICK_MODEL="", PHOTO_SECOND_MODEL="", PHOTO_READ_SIDE="")

@@ -1,94 +1,66 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router";
 import {
   Camera,
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CircleCheck,
+  CircleDashed,
   ExternalLink,
   Eye,
   EyeOff,
-  FileText,
-  Focus,
   MapPin,
-  ScanSearch,
-  ShieldCheck,
-  Sparkles,
+  Pencil,
+  RotateCcw,
   TriangleExclamationPoint as TriangleAlert,
   ZoomOut,
 } from "lucide-react";
-import type { CaptionMatch, PhotoSourceT, PhotoT } from "../types";
+import type { Observation, PhotoCheckT, PhotoGroup, PhotoT } from "../types";
 import { titleCase } from "../format";
+import { useDismissBox, usePhotoEvidence, useReview } from "../hooks";
 import { isActive, useJobs } from "./jobs";
-import { isTyping, useHotkey, vars } from "./motion";
-import { boxStyle } from "./Evidence";
+import { isTyping, prefersReducedMotion, useHotkey, vars } from "./motion";
+import { boxStyle, ProofChip } from "./Evidence";
 import { PhotoClaims } from "./PhotoClaims";
-import { ReviewActions, ReviewPill } from "./review";
-import { Confidence, cx, Empty, KV, Notice, Pill, Spinner, type Tone } from "./ui";
+import { Button, cx, Disclosure, Empty, KV, Notice, Pill, ReasonModal, Spinner, Verdict } from "./ui";
 
-const MATCH: Record<CaptionMatch, { tone: Tone; label: string }> = {
-  yes: { tone: "green", label: "Caption matches" },
-  partly: { tone: "amber", label: "Caption partly matches" },
-  no: { tone: "amber", label: "Caption doesn't match" },
-  unclear: { tone: "slate", label: "Caption check unclear" },
-  none: { tone: "slate", label: "No caption" },
-};
-const KIND: Record<string, string> = { damage_photo: "Damage photo", document: "Document", diagram: "Diagram", other: "Other image" };
+/* ---------- what a photo shows, as the rules see it ---------- */
 
-/** Where a photo printed in a file was found (its page, its place on the page, the caption printed with it), and
- * whether the model sees what the caption says. The caption is the file's own, unverified words: a mismatch is a
- * prompt for review, never a finding. */
-function PhotoSource({ claimId, src, a }: { claimId: string; src: PhotoSourceT; a: PhotoT["analysis"] }) {
-  const m = a?.caption_match;
-  const flag = m === "no" || m === "partly";
-  return (
-    <div className={cx("rounded-xl p-3 ring-1 transition-colors duration-300", flag ? "bg-amber-50/60 ring-amber-200/80" : "bg-slate-50/70 ring-slate-200/80")}>
-      <Link
-        to={`/claims/${claimId}/documents/${src.parent_id}?page=${src.page}`}
-        className="group/src flex min-w-0 items-center gap-1.5 text-sm font-medium text-brand-700 hover:text-brand-800"
-        title="Open the page this photo is printed on"
-      >
-        <FileText className="size-4 shrink-0" />
-        <span className="truncate">
-          From {src.parent_filename ?? "another file of this claim"} · page {src.page}
-        </span>
-        <ExternalLink className="size-3.5 shrink-0 opacity-60 transition-transform duration-200 group-hover/src:translate-x-0.5 motion-reduce:transition-none" />
-      </Link>
-      <div className="mt-0.5 text-xs text-slate-500">
-        Photo {src.k} of {src.of} on this page
-      </div>
-      {src.caption ? (
-        <figure className="mt-2.5">
-          <figcaption className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Caption in the file</figcaption>
-          <blockquote className="mt-0.5 text-sm text-slate-800">“{src.caption}”</blockquote>
-        </figure>
-      ) : (
-        <p className="mt-2 text-xs text-slate-500">No caption is printed with this photo.</p>
-      )}
-      {m && m !== "none" && (
-        <div className="mt-2.5 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <Pill tone={MATCH[m].tone} dot>
-              {MATCH[m].label}
-            </Pill>
-            {flag && <span className="text-xs font-medium text-amber-800">Needs review</span>}
-          </div>
-          {a?.caption_note && <p className="text-xs text-slate-600">{a.caption_note}</p>}
-        </div>
-      )}
-    </div>
-  );
-}
-
-export const SEV_COLOR: Record<string, string> = { minor: "#eab308", moderate: "#f97316", severe: "#ef4444" };
-export const sevColor = (s: string) => SEV_COLOR[s] ?? "#38bdf8";
+export const SEV_COLOR: Record<string, string> = { minor: "#d4a017", moderate: "#e8862a", severe: "#d64533" };
+export const sevColor = (s: string | null | undefined) => SEV_COLOR[s ?? ""] ?? "#8891a1";
 const SEV_RANK: Record<string, number> = { severe: 3, moderate: 2, minor: 1 };
 
+/** The boxes that count, as services/photos.kept has it: none on a photo a reviewer said shows no damage; a box the
+ * close-up check could not confirm only once a reviewer accepted the photo; never a box a reviewer set aside. */
+export function countedBoxes(p: PhotoT): [number, Observation][] {
+  if (p.review_status === "rejected" || p.review_status === "superseded") return [];
+  const accepted = p.review_status === "accepted" || p.review_status === "corrected";
+  const gone = new Set(p.dismissed ?? []);
+  return (p.analysis?.observations ?? [])
+    .map((o, i) => [i, o] as [number, Observation])
+    .filter(([i, o]) => !gone.has(i) && (o.check !== "unsure" || accepted));
+}
+
+/** The worst severity among the boxes that count. */
 export function worstSeverity(p: PhotoT): string | null {
   let w: string | null = null;
-  for (const o of p.analysis?.observations ?? []) if ((SEV_RANK[o.severity] ?? 0) > (SEV_RANK[w ?? ""] ?? 0)) w = o.severity;
+  for (const [, o] of countedBoxes(p)) if ((SEV_RANK[o.severity] ?? 0) > (SEV_RANK[w ?? ""] ?? 0)) w = o.severity;
   return w;
+}
+
+export type ShownGroup = PhotoGroup | "reading" | "failed";
+
+/** Where a photo sits on the Photos page now: the AI's group (photo-v5, derived by the API for photo-v3), then what a
+ * person decided. "No damage here" moves a photo to context; "Looks right" on a photo that needed a look moves it to
+ * damage when it has areas that count; a damage photo whose areas were all set aside is context. */
+export function shownGroup(p: PhotoT): ShownGroup {
+  if (!p.analysis) return p.status === "failed" ? "failed" : "reading";
+  if (p.review_status === "rejected") return "context";
+  const g: PhotoGroup = p.group ?? (p.analysis.observations.length ? "damage" : "context");
+  const counted = countedBoxes(p).length;
+  if (g === "look" && (p.review_status === "accepted" || p.review_status === "corrected")) return counted ? "damage" : "context";
+  if (g === "damage" && !counted) return "context";
+  return g;
 }
 
 export const SIGNAL_TITLE: Record<string, string> = {
@@ -101,27 +73,119 @@ export const SIGNAL_TITLE: Record<string, string> = {
   too_dark: "Underexposed image",
 };
 
+const STEP: Record<string, string> = {
+  quick_look: "Quick look",
+  full_read: "Full read",
+  close_up: "Close-up check",
+  second_opinion: "Second opinion",
+  copy: "Copy of a photo already read",
+};
+
 /** EXIF times are local camera time: show them as written, without a timezone shift. */
 const exifTime = (v: string) => v.replace("T", " ").slice(0, 16);
+const sentence = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+/** A long file name, shortened in the middle so its start and extension stay readable. */
+const shortName = (n: string) => (n.length > 30 ? `${n.slice(0, 20)}…${n.slice(-8)}` : n);
 
-function ToolbarButton({ title, onClick, disabled, children, on }: { title: string; onClick: () => void; disabled?: boolean; children: ReactNode; on?: boolean }) {
+/** The verdict sentence without the group word the pill already says ("Visible damage: …", "Needs a look: …"). */
+function verdictBody(v: string): string {
+  const m = /^(visible damage|needs a look):\s*/i.exec(v);
+  return m ? sentence(v.slice(m[0].length)) : v;
+}
+
+const boxWords = (o: Observation): string | null =>
+  o.check === "unsure" ? "Not confirmed close up" : o.checked_by === "second" ? "Confirmed by a second model" : o.check === "kept" ? "Confirmed close up" : null;
+
+/* ---------- small parts ---------- */
+
+/** The AI's answer for a photo, in the page's three words. */
+export function GroupVerdict({ p, className }: { p: PhotoT; className?: string }) {
+  const g = p.group ?? (p.analysis ? (p.analysis.observations.length ? "damage" : "context") : null);
+  if (!g) return null;
+  if (g === "damage") {
+    const sev = worstSeverity(p) ?? p.severity;
+    return (
+      <Verdict tone="neutral" className={className} icon={<span className="block size-2 rounded-full" style={{ background: sevColor(sev) }} />}>
+        Damage{sev ? ` · ${sev}` : ""}
+      </Verdict>
+    );
+  }
+  if (g === "look")
+    return (
+      <Verdict tone="warn" className={className}>
+        Needs a look
+      </Verdict>
+    );
   return (
-    <button
-      type="button"
-      title={title}
-      aria-label={title}
-      aria-pressed={on}
-      disabled={disabled}
-      onClick={onClick}
-      className={cx(
-        "press grid size-8 place-items-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white disabled:opacity-30",
-        on && "bg-white/10 text-white",
-      )}
+    <Verdict tone="neutral" className={className}>
+      No damage
+    </Verdict>
+  );
+}
+
+/** What a person decided about the photo (the AI's answer stays next to it). */
+function DecisionPill({ p }: { p: PhotoT }) {
+  const s = p.review_status ?? "unreviewed";
+  if (s === "accepted")
+    return (
+      <Pill tone="green">
+        <Check className="size-3" aria-hidden /> Looks right
+      </Pill>
+    );
+  if (s === "rejected") return <Pill tone="slate">No damage, per reviewer</Pill>;
+  if (s === "corrected") return <Pill tone="blue">Edited</Pill>;
+  if (p.needs_review)
+    return (
+      <Pill tone="amber" dot>
+        Needs review
+      </Pill>
+    );
+  return null;
+}
+
+function AreaBadge({ n, sev, unsure, off }: { n: number; sev: string; unsure?: boolean; off?: boolean }) {
+  const col = off ? "#8891a1" : sevColor(sev);
+  return (
+    <span
+      aria-hidden
+      className="grid size-[22px] shrink-0 place-items-center rounded-full text-[11px] font-semibold tabular-nums"
+      style={unsure || off ? { boxShadow: `inset 0 0 0 1.5px ${col}`, color: col } : { background: col, color: "#fff" }}
     >
+      {n}
+    </span>
+  );
+}
+
+function StageButton({ title, onClick, disabled, children, on }: { title: string; onClick: () => void; disabled?: boolean; children: ReactNode; on?: boolean }) {
+  return (
+    <button type="button" title={title} aria-label={title} aria-pressed={on} disabled={disabled} onClick={onClick} className="stage-btn press grid size-8 place-items-center rounded-lg disabled:opacity-30">
       {children}
     </button>
   );
 }
+
+function Steps({ checks }: { checks: PhotoCheckT[] }) {
+  if (!checks.length) return null;
+  return (
+    <ol className="relative space-y-3 before:absolute before:top-2 before:bottom-2 before:left-[3px] before:w-px before:bg-line">
+      {checks.map((c, i) => (
+        <li key={`${c.step}-${i}`} className="relative grid grid-cols-[7px_minmax(0,1fr)_auto] gap-x-3">
+          <span aria-hidden className="mt-[7px] size-[7px] rounded-full bg-surface shadow-[inset_0_0_0_1.5px_var(--t3)]" />
+          <div className="min-w-0">
+            <div className="text-[13px] font-medium text-fg">{STEP[c.step] ?? sentence(c.step.replace(/_/g, " "))}</div>
+            <div className="text-[12.5px] text-fg-2">{sentence(c.answer)}</div>
+            {c.model && <div className="mt-0.5 truncate font-mono text-[11px] text-fg-3">{c.model}</div>}
+          </div>
+          <span className="num pt-0.5 text-[12px] text-fg-3">{c.seconds !== null && c.seconds !== undefined ? `${c.seconds < 0.1 ? "<0.1" : c.seconds.toFixed(1)} s` : ""}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const sub = "text-[12px] font-semibold text-fg-2";
+
+/* ---------- the viewer ---------- */
 
 export function PhotoViewer({
   claimId,
@@ -129,12 +193,16 @@ export function PhotoViewer({
   canReview,
   selected,
   onSelect,
+  below,
 }: {
   claimId: string;
+  /** In page order: the arrows and ← → step through them. */
   photos: PhotoT[];
   canReview: boolean;
   selected?: string | null;
   onSelect?: (id: string) => void;
+  /** Shown under the photo (the page's photo groups); on a phone it comes after the panel. */
+  below?: ReactNode;
 }) {
   const [own, setOwn] = useState<string | null>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -142,15 +210,31 @@ export function PhotoViewer({
   // the region a text's claim is about, lit while the claim is hovered or focused (PhotoClaims)
   const [lit, setLit] = useState<number[] | null>(null);
   const [showBoxes, setShowBoxes] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [ask, setAsk] = useState<null | "reject" | { n: number }>(null);
   const [ratio, setRatio] = useState(4 / 3);
   const [loaded, setLoaded] = useState("");
   const [size, setSize] = useState({ w: 0, h: 0 });
   const frame = useRef<HTMLDivElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const jobs = useJobs(claimId);
+  const review = useReview(claimId);
+  const dismiss = useDismissBox(claimId);
+  const ev = usePhotoEvidence(claimId);
 
   const wanted = selected ?? own;
   const idx = Math.max(0, photos.findIndex((p) => p.document_id === wanted));
   const photo = photos[idx] as PhotoT | undefined;
+
+  // another photo: drop the zoom, the lit claim and edit mode (adjusted while rendering, not in an effect)
+  const [seen, setSeen] = useState(photo?.document_id);
+  if (photo && photo.document_id !== seen) {
+    setSeen(photo.document_id);
+    setFocus(null);
+    setHover(null);
+    setLit(null);
+    setEditing(false);
+  }
 
   useEffect(() => {
     const el = frame.current;
@@ -160,12 +244,17 @@ export function PhotoViewer({
     return () => ro.disconnect();
   }, [photo?.document_id]);
 
+  // picked from the groups below while the photo is scrolled away: bring it back into view
+  useEffect(() => {
+    const el = stage.current;
+    if (!el || !wanted) return;
+    const r = el.getBoundingClientRect();
+    if (r.bottom < 120 || r.top > window.innerHeight - 120) el.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
+  }, [wanted]);
+
   const select = (id: string) => {
     setOwn(id);
     onSelect?.(id);
-    setFocus(null);
-    setHover(null);
-    setLit(null);
   };
   useHotkey(
     (e) => !e.defaultPrevented && !isTyping(e) && !e.ctrlKey && !e.metaKey && (e.key === "ArrowRight" || e.key === "ArrowLeft"),
@@ -181,9 +270,15 @@ export function PhotoViewer({
 
   const a = photo.analysis;
   const obs = a?.observations ?? [];
+  const gone = new Set(photo.dismissed ?? []);
+  const drawn = obs.map((o, i) => [i, o] as [number, Observation]).filter(([i]) => !gone.has(i));
   const running = (jobs.data ?? []).some((j) => isActive(j) && j.document_id === photo.document_id);
   const analyzing = !a && (running || photo.status === "processing" || photo.status === "uploaded");
   const failed = !a && !analyzing && photo.status === "failed";
+  const status = photo.review_status ?? "unreviewed";
+  const rejected = status === "rejected";
+  const group = photo.group ?? (a ? (obs.length ? "damage" : "context") : null);
+  const anyUnsure = drawn.some(([, o]) => o.check === "unsure");
 
   // Zoom to the focused box: scale about the top-left, then translate so the box centre lands mid-frame.
   const fb = focus !== null ? obs[focus]?.bbox : null;
@@ -199,58 +294,68 @@ export function PhotoViewer({
   }
   const k = 1 / s;
   const active = hover ?? focus;
-  const reviewed = photo.review_status && photo.review_status !== "unreviewed";
   const signals = photo.meta?.signals ?? [];
+  const flagged = signals.filter((x) => x.severity === "review");
   const exif = photo.meta?.exif;
   const q = photo.meta?.quality;
+  const src = photo.source;
+  const withheld = a?.withheld ?? [];
+
+  const evp = ev.data?.photos.find((x) => x.document_id === photo.document_id || x.copies.some((c) => c.document_id === photo.document_id));
+  const notSeen = evp?.counts?.not_supported ?? 0;
+  const textsSummary = !evp
+    ? undefined
+    : evp.claims.length
+      ? `${evp.claims.length} statement${evp.claims.length === 1 ? "" : "s"} checked${notSeen ? ` · ${notSeen} not seen` : ""}`
+      : evp.texts.length
+        ? `${evp.texts.length === 1 ? "One text" : `${evp.texts.length} texts`} describe it`
+        : "No text describes it";
+
+  const busy = review.isPending;
+  const doing = (x: string) => busy && review.variables?.action === x;
+  const act = (action: "accept" | "reject" | "reset", reason?: string) =>
+    photo.output_id && review.mutate({ id: photo.output_id, action, reason }, { onSuccess: () => setAsk(null) });
+  const askBox = ask && typeof ask === "object" ? obs[ask.n] : null;
+  // how the steps agree, unless it only repeats the verdict (a photo that needs a look gives its reason in both)
+  const norm = (t: string) => t.toLowerCase().replace(/[.\s]+$/, "").trim();
+  const agreement = photo.agreement ? photo.agreement.replace(/\s*\(photo-v\d+\)/g, "") : "";
+  const shownAgreement = agreement && (!photo.verdict || norm(verdictBody(photo.verdict)) !== norm(agreement)) ? agreement : "";
 
   return (
-    <div className="grid gap-4 *:min-w-0 xl:grid-cols-[minmax(0,1fr)_400px]">
-      <div className="min-w-0 space-y-3">
-        <div className="overflow-hidden rounded-2xl bg-navy-950 shadow-[0_24px_60px_-34px_rgb(11_19_54/0.9)] ring-1 ring-navy-800">
-          <div className="flex flex-wrap items-center gap-2 border-b border-white/10 px-4 py-2 text-sm text-slate-300">
-            <Camera className="size-4 text-slate-400" />
-            <span className="max-w-[40ch] truncate font-medium text-white" title={photo.filename}>
+    <div className="viewer-grid">
+      {/* the photo, on a darkroom stage in both themes */}
+      <div ref={stage} className="v-stage min-w-0 scroll-mt-24">
+        <div className="stage overflow-hidden rounded-[14px] shadow-[var(--shadow-card)]">
+          <div className="stage-bar flex flex-wrap items-center gap-2 border-b px-3.5 py-2 text-[13px]">
+            <span className="stage-title max-w-[40ch] truncate font-medium" title={photo.filename}>
               {photo.filename}
             </span>
-            {a?.area && <span className="rounded-md bg-white/10 px-1.5 py-0.5 text-xs">{titleCase(a.area)}</span>}
-            <span className="text-xs text-slate-400 tabular">
-              {idx + 1} / {photos.length}
+            <span className="text-[12px] tabular-nums opacity-70">
+              {idx + 1} of {photos.length}
             </span>
             <div className="ml-auto flex items-center gap-0.5">
-              <ToolbarButton title={showBoxes ? "Hide damage boxes" : "Show damage boxes"} on={showBoxes} onClick={() => setShowBoxes((v) => !v)}>
+              <StageButton title={showBoxes ? "Hide the marked areas" : "Show the marked areas"} on={showBoxes} onClick={() => setShowBoxes((v) => !v)}>
                 {showBoxes ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
-              </ToolbarButton>
-              <ToolbarButton title="Reset zoom" disabled={focus === null} onClick={() => setFocus(null)}>
+              </StageButton>
+              <StageButton title="Reset zoom" disabled={focus === null} onClick={() => setFocus(null)}>
                 <ZoomOut className="size-4" />
-              </ToolbarButton>
-              <a
-                href={photo.image}
-                target="_blank"
-                rel="noreferrer"
-                title="Open full size"
-                aria-label="Open full size"
-                className="grid size-8 place-items-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white"
-              >
+              </StageButton>
+              <a href={photo.image} target="_blank" rel="noreferrer" title="Open full size" aria-label="Open full size" className="stage-btn grid size-8 place-items-center rounded-lg">
                 <ExternalLink className="size-4" />
               </a>
             </div>
           </div>
 
-          {/* The stage keeps one height across photos from sm up. On a phone the photo is width-bound, so a tall stage
-              would only add empty space: there it follows the photo. */}
-          <div className="relative grid min-h-56 place-items-center px-3 py-4 sm:min-h-[min(64vh,580px)] sm:px-12">
+          {/* One stage height across photos from sm up. On a phone the photo is width-bound, so the stage follows it. */}
+          <div className="relative grid min-h-56 place-items-center px-3 py-4 sm:min-h-[min(62vh,560px)] sm:px-12">
             <div
               ref={frame}
-              className="relative overflow-hidden rounded-lg bg-navy-900"
-              style={{ width: `min(100%, calc(min(60vh, 540px) * ${ratio}))`, aspectRatio: String(ratio) }}
+              className="stage-frame relative overflow-hidden rounded-[8px]"
+              style={{ width: `min(100%, calc(min(58vh, 520px) * ${ratio}))`, aspectRatio: String(ratio) }}
             >
               <div
                 className="absolute inset-0 origin-top-left"
-                style={{
-                  transform: `translate(${tx * 100}%, ${ty * 100}%) scale(${s})`,
-                  transition: "transform 650ms var(--ease-expressive)",
-                }}
+                style={{ transform: `translate(${tx * 100}%, ${ty * 100}%) scale(${s})`, transition: "transform 650ms var(--ease-expressive)" }}
               >
                 <img
                   key={photo.document_id}
@@ -264,9 +369,9 @@ export function PhotoViewer({
                     setLoaded(photo.image);
                   }}
                 />
-                {showBoxes && loaded === photo.image && size.w > 0 && obs.length > 0 && (
-                  <svg key={photo.document_id} className="absolute inset-0 size-full overflow-visible" viewBox={`0 0 ${size.w} ${size.h}`}>
-                    {obs.map((o, i) => {
+                {showBoxes && loaded === photo.image && size.w > 0 && drawn.length > 0 && (
+                  <svg key={photo.document_id} className={cx("absolute inset-0 size-full overflow-visible", rejected && "opacity-45")} viewBox={`0 0 ${size.w} ${size.h}`}>
+                    {drawn.map(([i, o], j) => {
                       if (!o.bbox || o.bbox.length < 4) return null;
                       const [x0, y0, x1, y1] = o.bbox;
                       const x = x0 * size.w;
@@ -276,20 +381,21 @@ export function PhotoViewer({
                       const col = sevColor(o.severity);
                       const on = active === i;
                       const dim = active !== null && !on;
+                      const unsure = o.check === "unsure";
                       const bx = Math.max(x, 13 * k);
                       const by = Math.max(y, 13 * k);
                       return (
                         <g
                           key={i}
                           className="cursor-pointer"
-                          style={{ ...vars({ "--i": i }), opacity: dim ? 0.3 : 1, transition: "opacity 150ms" }}
+                          style={{ ...vars({ "--i": j }), opacity: dim ? 0.3 : 1, transition: "opacity 150ms" }}
                           onMouseEnter={() => setHover(i)}
                           onMouseLeave={() => setHover(null)}
                           onClick={() => setFocus(focus === i ? null : i)}
                         >
-                          <rect className="mk-fill" x={x} y={y} width={w} height={h} rx={6 * k} fill={col} fillOpacity={on ? 0.22 : 0.08} />
+                          <rect className="mk-fill" x={x} y={y} width={w} height={h} rx={6 * k} fill={col} fillOpacity={on ? 0.2 : unsure ? 0.04 : 0.08} />
                           <rect
-                            className="mk-rect"
+                            className={unsure ? "mk-rect-unsure" : "mk-rect"}
                             pathLength={1}
                             x={x}
                             y={y}
@@ -298,11 +404,11 @@ export function PhotoViewer({
                             rx={6 * k}
                             fill="none"
                             stroke={col}
-                            strokeWidth={(on ? 3.2 : 2.4) * k}
+                            strokeWidth={(on ? 3 : 2.2) * k}
                           />
                           <g className="mk-badge">
-                            <circle cx={bx} cy={by} r={11.5 * k} fill={col} stroke="white" strokeWidth={2 * k} />
-                            <text x={bx} y={by} dy="0.35em" textAnchor="middle" fontSize={12 * k} fontWeight={700} fill="white">
+                            <circle cx={bx} cy={by} r={11 * k} fill={unsure ? "#0e1117" : col} stroke={unsure ? col : "#fff"} strokeWidth={(unsure ? 1.8 : 2) * k} />
+                            <text x={bx} y={by} dy="0.35em" textAnchor="middle" fontSize={11.5 * k} fontWeight={650} fill={unsure ? col : "#fff"}>
                               {i + 1}
                             </text>
                           </g>
@@ -314,22 +420,19 @@ export function PhotoViewer({
                 {lit && loaded === photo.image && <div key={lit.join()} className="claim-box" style={boxStyle(lit, 0.004)} />}
               </div>
               {analyzing && (
-                <div className="pointer-events-none absolute inset-0 overflow-hidden">
-                  <div className="scan-grid absolute inset-0" />
-                  <div className="scan-beam" />
-                  <div className="absolute bottom-3 left-3 flex items-center gap-2 rounded-full bg-navy-950/85 px-3 py-1.5 text-xs text-white ring-1 ring-white/10 backdrop-blur">
-                    <span className="live-dot text-sky-400" /> Analyzing locally{photo.model ? ` with ${photo.model}` : ""}
+                <div className="pointer-events-none absolute inset-0 bg-[rgb(14_17_23/0.38)]">
+                  <div className="stage-tip absolute bottom-3 left-3 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12px]">
+                    <Spinner className="size-3.5 text-current" /> Reading this photo on the local model
                   </div>
+                  <div className="stage-progress absolute inset-x-0 bottom-0 h-[2px]" />
                 </div>
               )}
               {active !== null && obs[active] && (
-                <div className="anim-fade pointer-events-none absolute right-3 bottom-3 left-3 flex items-center gap-2 rounded-lg bg-navy-950/85 px-3 py-2 text-xs text-white ring-1 ring-white/10 backdrop-blur">
-                  <span className="grid size-5 shrink-0 place-items-center rounded-full font-bold" style={{ background: sevColor(obs[active].severity) }}>
-                    {active + 1}
-                  </span>
+                <div className="stage-tip anim-fade pointer-events-none absolute right-3 bottom-3 left-3 flex items-center gap-2 rounded-lg px-3 py-2 text-[12px]">
+                  <AreaBadge n={active + 1} sev={obs[active].severity} unsure={obs[active].check === "unsure"} />
                   <span className="truncate">
-                    <b className="font-semibold">{titleCase(obs[active].component)}</b> · {titleCase(obs[active].damage_type)} ·{" "}
-                    {titleCase(obs[active].severity)}
+                    <b className="font-semibold">{titleCase(obs[active].component)}</b> · {titleCase(obs[active].damage_type)} · {obs[active].severity}
+                    {obs[active].check === "unsure" && <span className="opacity-70"> · not confirmed close up</span>}
                   </span>
                 </div>
               )}
@@ -340,7 +443,7 @@ export function PhotoViewer({
                   type="button"
                   aria-label="Previous photo"
                   onClick={() => select(photos[(idx - 1 + photos.length) % photos.length].document_id)}
-                  className="press absolute top-1/2 left-2 hidden size-9 -translate-y-1/2 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20 sm:grid"
+                  className="stage-btn press absolute top-1/2 left-2 hidden size-9 -translate-y-1/2 place-items-center rounded-full sm:grid"
                 >
                   <ChevronLeft className="size-5" />
                 </button>
@@ -348,7 +451,7 @@ export function PhotoViewer({
                   type="button"
                   aria-label="Next photo"
                   onClick={() => select(photos[(idx + 1) % photos.length].document_id)}
-                  className="press absolute top-1/2 right-2 hidden size-9 -translate-y-1/2 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20 sm:grid"
+                  className="stage-btn press absolute top-1/2 right-2 hidden size-9 -translate-y-1/2 place-items-center rounded-full sm:grid"
                 >
                   <ChevronRight className="size-5" />
                 </button>
@@ -356,278 +459,303 @@ export function PhotoViewer({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-white/10 px-4 py-2 text-xs text-slate-400">
+          <div className="stage-bar flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-3.5 py-2 text-[11.5px] opacity-90">
             {Object.entries(SEV_COLOR).map(([name, col]) => (
               <span key={name} className="inline-flex items-center gap-1.5">
-                <span className="size-2.5 rounded-sm" style={{ background: col }} /> {titleCase(name)}
+                <span className="size-2 rounded-full" style={{ background: col }} /> {titleCase(name)}
               </span>
             ))}
-            <span className="ml-auto hidden sm:inline">Click a box or an observation to zoom · ← → switch photos</span>
+            {anyUnsure && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-2 rounded-full shadow-[inset_0_0_0_1.5px_#aeb5c2]" /> Not confirmed close up
+              </span>
+            )}
+            <span className="ml-auto hidden opacity-70 sm:inline">Click an area to zoom · ← → for the next photo</span>
           </div>
-        </div>
-
-        <div className="flex gap-2 overflow-x-auto pb-1 scroll-thin" aria-label="Photos">
-          {photos.map((p) => {
-            const w = worstSeverity(p);
-            const on = p.document_id === photo.document_id;
-            const busy = !p.analysis && (p.status === "processing" || p.status === "uploaded");
-            return (
-              <button
-                key={p.document_id}
-                type="button"
-                title={p.filename}
-                aria-current={on}
-                onClick={() => select(p.document_id)}
-                className={cx(
-                  "press relative h-16 w-24 shrink-0 overflow-hidden rounded-lg ring-2 ring-offset-2 ring-offset-paper",
-                  on ? "ring-brand-500" : "ring-transparent opacity-75 hover:opacity-100",
-                )}
-              >
-                <img src={p.thumb} alt="" loading="lazy" className="size-full object-cover" />
-                {w && <span className="absolute top-1 left-1 size-2.5 rounded-full ring-2 ring-white" style={{ background: sevColor(w) }} />}
-                {p.source && (
-                  <span className="absolute bottom-1 left-1 rounded bg-navy-950/75 px-1 text-[10px] font-medium text-white backdrop-blur">
-                    p. {p.source.page}
-                  </span>
-                )}
-                {p.review_status && p.review_status !== "unreviewed" && (
-                  <span className="absolute right-1 bottom-1 grid size-4 place-items-center rounded-full bg-emerald-500 text-white">
-                    <Check className="size-3" />
-                  </span>
-                )}
-                {busy && (
-                  <span className="absolute inset-0 grid place-items-center bg-navy-950/55">
-                    <Spinner className="text-white" />
-                  </span>
-                )}
-              </button>
-            );
-          })}
         </div>
       </div>
 
-      <aside className="card flex min-w-0 flex-col self-start">
-        <header className="border-b border-slate-100 px-5 py-3.5">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-[15px] font-semibold text-ink">
-              <ScanSearch className="size-4 text-brand-600" /> What the model sees
-            </h3>
-            {photo.output_id && <ReviewPill status={photo.review_status ?? "unreviewed"} needs={photo.needs_review} />}
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
-            {photo.model && (
-              <span className="chip">
-                <Sparkles className="size-3" /> {photo.model}
+      {/* the answer, the decision, then how it was found */}
+      <aside className="v-panel card flex min-w-0 flex-col overflow-hidden" aria-label="This photo">
+        <div className="px-5 pt-4 pb-4">
+          <div className="flex min-h-[24px] items-center gap-2">
+            {analyzing ? <Verdict tone="neutral">Being read</Verdict> : <GroupVerdict p={photo} className="shrink-0" />}
+            {photo.area && (
+              <span className="min-w-0 truncate text-[12.5px] text-fg-2" title={titleCase(photo.area)}>
+                {titleCase(photo.area)}
               </span>
             )}
-            {photo.confidence !== null && <Confidence value={photo.confidence} />}
-            {a?.image_quality && (
-              <span>
-                Image quality <b className="font-medium text-slate-700">{titleCase(a.image_quality)}</b>
-              </span>
-            )}
+            <span className="ml-auto shrink-0">
+              <DecisionPill p={photo} />
+            </span>
           </div>
-        </header>
 
-        <div className="space-y-4 px-5 py-4">
-          {photo.source && <PhotoSource claimId={claimId} src={photo.source} a={a} />}
           {analyzing ? (
-            <div className="flex items-start gap-3 rounded-xl bg-brand-50/70 p-3 text-sm text-brand-900 ring-1 ring-brand-100">
-              <Spinner className="mt-0.5" />
-              <div>
-                <div className="font-medium">Analyzing this photo</div>
-                <div className="text-brand-800/80">The local vision model is describing visible damage. This takes about half a minute per photo on this GPU.</div>
-              </div>
-            </div>
+            <p className="mt-3 text-[14px] leading-relaxed text-fg-2">The local vision model is describing what it can see. A photo takes about half a minute on this GPU.</p>
           ) : failed ? (
-            <Notice tone="danger">Photo analysis failed. Reprocess the photo from the Documents tab.</Notice>
+            <Notice tone="danger" className="mt-3">
+              The photo could not be read. Reprocess it from the Documents tab.
+            </Notice>
           ) : !a ? (
-            <Empty title="Not analyzed yet">This photo is waiting for the vision model.</Empty>
+            <p className="mt-3 text-[14px] text-fg-2">Waiting for the vision model.</p>
           ) : (
             <>
-              {!a.is_damage_photo && (
-                <Notice tone="warn">The model does not see property damage in this photo. Check that it belongs to this claim.</Notice>
+              <p className={cx("mt-3 text-[15px] leading-[1.55] text-pretty", rejected ? "text-fg-2" : "text-fg")}>
+                {photo.verdict ? verdictBody(photo.verdict) : a.summary || "No reading for this photo."}
+              </p>
+              {shownAgreement && (
+                <p className="mt-2 flex items-start gap-1.5 text-[12.5px] leading-snug text-fg-2">
+                  {group === "damage" && /confirmed close up/i.test(agreement) ? (
+                    <CircleCheck className="mt-px size-3.5 shrink-0 text-ok" aria-hidden />
+                  ) : group === "look" ? (
+                    <CircleDashed className="mt-px size-3.5 shrink-0 text-warn" aria-hidden />
+                  ) : (
+                    <span aria-hidden className="mt-[5px] size-1.5 shrink-0 rounded-full bg-fg-3" />
+                  )}
+                  <span>{shownAgreement}</span>
+                </p>
               )}
-              {(a.subject || a.image_kind) && (
-                <div className="flex flex-wrap items-center gap-2">
-                  {a.image_kind && <Pill tone={a.image_kind === "damage_photo" ? "blue" : "slate"}>{KIND[a.image_kind] ?? titleCase(a.image_kind)}</Pill>}
-                  {a.subject && <span className="text-sm font-medium text-slate-800">{a.subject}</span>}
-                </div>
-              )}
-              {a.summary && (
-                <div>
-                  <div className="mb-1 flex items-center gap-2 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
-                    Summary
-                    <span
-                      className={cx(
-                        "rounded px-1.5 py-px text-[10px] tracking-normal normal-case",
-                        reviewed ? "bg-emerald-50 text-emerald-700" : "bg-amber-100 text-amber-800",
-                      )}
-                    >
-                      {reviewed ? "Reviewed by a person" : "AI observation, unreviewed"}
-                    </span>
-                  </div>
-                  <p className="text-sm leading-relaxed text-slate-700">{a.summary}</p>
-                </div>
-              )}
-              <div>
-                <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">
-                  Observations <span className="text-slate-400">({obs.length})</span>
-                </div>
-                {obs.length === 0 ? (
-                  <p className="text-sm text-slate-500">No damage observed.</p>
-                ) : (
-                  <ul className="space-y-2">
-                    {obs.map((o, i) => (
-                      <li key={i}>
-                        <button
-                          type="button"
-                          onMouseEnter={() => setHover(i)}
-                          onMouseLeave={() => setHover(null)}
-                          onFocus={() => setHover(i)}
-                          onBlur={() => setHover(null)}
-                          onClick={() => o.bbox && setFocus(focus === i ? null : i)}
-                          className={cx(
-                            "w-full rounded-xl p-3 text-left ring-1 transition-[background-color,box-shadow] duration-150",
-                            focus === i ? "bg-brand-50 ring-brand-300" : hover === i ? "bg-slate-50 ring-slate-300" : "bg-white ring-slate-200",
-                          )}
-                        >
-                          <div className="flex items-start gap-2.5">
-                            <span
-                              className="grid size-6 shrink-0 place-items-center rounded-full text-xs font-bold text-white"
-                              style={{ background: sevColor(o.severity) }}
-                            >
-                              {i + 1}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                                <span className="font-medium text-slate-900">{titleCase(o.component)}</span>
-                                <span className="text-slate-300">·</span>
-                                <span className="text-slate-700">{titleCase(o.damage_type)}</span>
-                                <Pill status={o.severity} className="ml-auto" />
-                              </div>
-                              {o.description && <p className="mt-1 text-sm text-slate-600">{o.description}</p>}
-                              {o.also && o.also.length > 0 && (
-                                <p className="mt-1 text-xs text-slate-500">
-                                  <span className="font-medium text-slate-600">Also consistent with:</span>{" "}
-                                  {o.also.map((x) => `${titleCase(x.damage_type)} (${Math.round(x.confidence * 100)}%)`).join(", ")}
-                                </p>
-                              )}
-                              <div className="mt-1.5 flex items-center gap-2 text-xs text-slate-500">
-                                <Confidence value={o.confidence} />
-                                {o.bbox ? (
-                                  <span className="inline-flex items-center gap-1">
-                                    <Focus className="size-3" /> {focus === i ? "Zoomed in" : "Click to zoom"}
-                                  </span>
-                                ) : (
-                                  <span>No location box</span>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-              {a.limitations?.length > 0 && (
-                <div>
-                  <div className="mb-1 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Limitations</div>
-                  <ul className="list-disc space-y-0.5 pl-4 text-sm text-slate-600">
-                    {a.limitations.map((l, i) => (
-                      <li key={i}>{l}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-              <div className="flex items-start gap-2 rounded-lg bg-slate-50 px-3 py-2.5 text-xs text-slate-600 ring-1 ring-slate-200/80">
-                <ShieldCheck className="mt-px size-4 shrink-0 text-slate-400" />
-                <span>
-                  Describes visible damage only. It does not determine cause, coverage or safety.
-                  {a.guardrail_flags?.length > 0 &&
-                    ` The guardrail removed ${a.guardrail_flags.length} statement${a.guardrail_flags.length === 1 ? "" : "s"} that went beyond that.`}
-                  {(a.merged_duplicates ?? 0) > 0 &&
-                    ` ${a.merged_duplicates} overlapping observation${a.merged_duplicates === 1 ? " was" : "s were"} merged into the ones shown.`}
-                </span>
-              </div>
             </>
           )}
 
-          {signals.length > 0 && (
-            <div>
-              <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Review signals</div>
-              <ul className="space-y-2">
-                {signals.map((sg) => (
-                  <li
-                    key={sg.code}
-                    className={cx(
-                      "flex gap-2 rounded-lg px-3 py-2 text-sm ring-1",
-                      sg.severity === "review" ? "bg-amber-50/80 ring-amber-200/80" : "bg-slate-50 ring-slate-200/80",
-                    )}
-                  >
-                    <TriangleAlert className={cx("mt-0.5 size-4 shrink-0", sg.severity === "review" ? "text-amber-600" : "text-slate-400")} />
-                    <div className="min-w-0">
-                      <div className={cx("font-medium", sg.severity === "review" ? "text-amber-900" : "text-slate-700")}>
-                        {SIGNAL_TITLE[sg.code] ?? titleCase(sg.code)}
-                      </div>
-                      <div className="text-xs text-slate-600">{sg.message}</div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-1.5 text-xs text-slate-500">Signals are prompts for review, not findings of misconduct.</p>
+          {src && (
+            <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <ProofChip
+                refs={[{ document_id: src.parent_id, page: src.page, bbox: src.bbox, lines: src.caption_lines }]}
+                title="Where this photo is printed"
+                value={src.caption || null}
+                label={`${shortName(src.parent_filename ?? "File")} · p.${src.page}`}
+                className="max-w-full [&>span]:truncate"
+              />
+              <span className="text-[12px] text-fg-3">
+                photo {src.k} of {src.of} on the page
+              </span>
             </div>
           )}
 
-          <PhotoClaims claimId={claimId} documentId={photo.document_id} lit={lit} onLight={setLit} />
+          {photo.caption_mismatch && src?.caption && (
+            <figure className="mt-3 rounded-lg bg-warn-soft px-3 py-2.5">
+              <figcaption className="text-[12px] font-medium text-warn">The file's caption does not fit what the photo shows</figcaption>
+              <blockquote className="mt-1 text-[13px] text-fg">“{src.caption}”</blockquote>
+              {a?.caption_note && <p className="mt-1 text-[12px] text-fg-2">{a.caption_note}</p>}
+            </figure>
+          )}
 
-          <details className="group rounded-lg ring-1 ring-slate-200">
-            <summary className="flex cursor-pointer list-none items-center justify-between px-3 py-2 text-sm font-medium text-slate-700 [&::-webkit-details-marker]:hidden">
-              Photo details
-              <ChevronDown className="size-4 text-slate-400 transition-transform duration-200 group-open:rotate-180" />
-            </summary>
-            <dl className="border-t border-slate-100 px-3 py-1">
-              <KV label="Captured">{exif?.captured_at ? exifTime(exif.captured_at) : "Not recorded"}</KV>
-              <KV label="Camera">{[exif?.make, exif?.model].filter(Boolean).join(" ") || "Unknown"}</KV>
-              <KV label="Software">{exif?.software || "None recorded"}</KV>
-              <KV label="Location">
-                {exif?.gps?.length ? (
-                  <span className="inline-flex items-center gap-1">
-                    <MapPin className="size-3.5 text-slate-400" />
-                    {exif.gps.map((n) => n.toFixed(4)).join(", ")}
-                  </span>
-                ) : (
-                  "Not recorded"
-                )}
-              </KV>
-              <KV label="Pixels">{exif?.width && exif?.height ? `${exif.width} × ${exif.height}` : "—"}</KV>
-              <KV label="Sharpness">{q ? `${q.blurry ? "Blurry" : "Sharp"} (${Math.round(q.blur_var)})` : "—"}</KV>
-              <KV label="Exposure">{q ? (q.too_dark ? "Too dark" : q.overexposed ? "Overexposed" : "OK") : "—"}</KV>
-              <KV label="Image hash">{photo.meta?.phash ? <span className="font-mono text-xs">{photo.meta.phash}</span> : "—"}</KV>
-            </dl>
-            {a?.context?.text && (
-              <div className="border-t border-slate-100 px-3 py-2.5">
-                <div className="text-[11px] font-semibold tracking-wide text-slate-500 uppercase">Context given to the model</div>
-                <p className="mt-1 text-xs whitespace-pre-line text-slate-600">{a.context.text}</p>
-              </div>
-            )}
-          </details>
+          {flagged.map((sg) => (
+            <p key={sg.code} className="mt-2.5 flex items-start gap-1.5 text-[12.5px] leading-snug text-warn">
+              <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+              <span>
+                <b className="font-medium">{SIGNAL_TITLE[sg.code] ?? titleCase(sg.code)}.</b> <span className="text-fg-2">{sg.message}</span>
+              </span>
+            </p>
+          ))}
         </div>
 
-        {canReview && photo.output_id && (
-          <footer className="border-t border-slate-100 bg-slate-50/70 px-5 py-3">
-            <ReviewActions
-              buttons
-              outputId={photo.output_id}
-              claimId={claimId}
-              status={photo.review_status ?? "unreviewed"}
-              label={photo.filename}
-              allowCorrect={false}
-            />
-          </footer>
+        {a && obs.length > 0 && (
+          <section className="border-t border-line px-5 pt-3.5 pb-3" aria-label="Marked areas">
+            <div className="flex items-baseline justify-between gap-2">
+              <h4 className={sub}>
+                Marked areas <span className="font-normal text-fg-3 tabular-nums">{drawn.length}</span>
+              </h4>
+              {editing && <span className="text-[11.5px] text-fg-3">Set aside an area that is not damage</span>}
+            </div>
+            <ul className="-mx-2 mt-1.5 space-y-0.5">
+              {obs.map((o, i) => {
+                const off = gone.has(i);
+                const words = off ? "Set aside by a reviewer" : boxWords(o);
+                return (
+                  <li key={i} className="flex items-start gap-1">
+                    <button
+                      type="button"
+                      disabled={off}
+                      onMouseEnter={() => setHover(i)}
+                      onMouseLeave={() => setHover(null)}
+                      onFocus={() => setHover(i)}
+                      onBlur={() => setHover(null)}
+                      onClick={() => o.bbox && setFocus(focus === i ? null : i)}
+                      aria-pressed={focus === i}
+                      title={o.bbox && !off ? (focus === i ? "Zoomed in: click to zoom out" : "Zoom to this area") : undefined}
+                      className={cx(
+                        "flex min-w-0 flex-1 gap-3 rounded-lg px-2 py-2 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default",
+                        off ? "opacity-55" : focus === i ? "bg-accent-soft" : hover === i ? "bg-surface-2" : "",
+                      )}
+                    >
+                      <AreaBadge n={i + 1} sev={o.severity} unsure={o.check === "unsure"} off={off} />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-baseline gap-2">
+                          <span className={cx("truncate text-[13.5px] font-medium text-fg", off && "line-through decoration-fg-3")}>
+                            {titleCase(o.component)} · {titleCase(o.damage_type)}
+                          </span>
+                          <span className="ml-auto shrink-0 text-[12px] text-fg-3">{o.severity}</span>
+                        </span>
+                        {o.description && !off && <span className="mt-0.5 line-clamp-2 block text-[12.5px] text-fg-2">{o.description}</span>}
+                        {o.also && o.also.length > 0 && !off && (
+                          <span className="mt-0.5 block text-[12px] text-fg-3">Could also be {o.also.map((x) => titleCase(x.damage_type).toLowerCase()).join(", ")}</span>
+                        )}
+                        {words && (
+                          <span className={cx("mt-1 flex items-center gap-1 text-[11.5px]", o.check === "unsure" && !off ? "text-warn" : "text-fg-3")}>
+                            {o.check === "unsure" && !off ? <CircleDashed className="size-3" aria-hidden /> : o.check === "kept" && !off ? <Check className="size-3" aria-hidden /> : null}
+                            {words}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                    {editing && !off && (
+                      <Button size="sm" variant="secondary" className="mt-1.5 shrink-0" onClick={() => setAsk({ n: i })}>
+                        Not damage
+                      </Button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
+        {canReview && photo.output_id && a && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-line bg-surface-2 px-5 py-3">
+            {status !== "accepted" && (
+              <Button size="sm" loading={doing("accept")} disabled={busy} onClick={() => act("accept")}>
+                <Check className="size-3.5" /> Looks right
+              </Button>
+            )}
+            {status !== "rejected" && group !== "context" && (
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => setAsk("reject")}>
+                No damage here
+              </Button>
+            )}
+            {drawn.length > 0 && !rejected && (
+              <Button size="sm" variant="ghost" disabled={busy} aria-pressed={editing} onClick={() => setEditing((v) => !v)}>
+                <Pencil className="size-3.5" /> {editing ? "Done" : "Edit"}
+              </Button>
+            )}
+            {status !== "unreviewed" && (
+              <Button size="sm" variant="ghost" className="ml-auto" loading={doing("reset")} disabled={busy} onClick={() => act("reset")}>
+                <RotateCcw className="size-3.5" /> Undo
+              </Button>
+            )}
+          </div>
+        )}
+
+        {a && (
+          <div className="divide-y divide-line border-t border-line px-4">
+            <Disclosure plain title="Texts vs this photo" summary={textsSummary}>
+              <div className="px-1 pb-2">
+                <PhotoClaims claimId={claimId} documentId={photo.document_id} lit={lit} onLight={setLit} />
+              </div>
+            </Disclosure>
+
+            <Disclosure plain title="How the AI read this" summary={photo.checks.length ? `${photo.checks.length} step${photo.checks.length === 1 ? "" : "s"}` : undefined}>
+              <div className="space-y-4 px-1 pb-2">
+                <Steps checks={photo.checks} />
+                {a.copy_of && <p className="text-[12.5px] text-fg-2">The same picture as a photo already read, so its result is reused and not sent to review.</p>}
+                {withheld.length > 0 && (
+                  <p className="text-[12.5px] text-fg-2">
+                    The close-up check found no damage in {withheld.length === 1 ? "one more area" : `${withheld.length} more areas`} the full read marked. {withheld.length === 1 ? "It is" : "They are"} kept in the audit trail and not shown.
+                  </p>
+                )}
+                <dl className="divide-y divide-line">
+                  <KV label="Reading">{a.pipeline === "v5" ? "photo-v5" : "photo-v3"}</KV>
+                  {photo.model && (
+                    <KV label="Model">
+                      <span className="font-mono text-[12px]">{photo.model}</span>
+                    </KV>
+                  )}
+                  {a.image_quality && <KV label="Image quality">{titleCase(a.image_quality)}</KV>}
+                  {a.subject && <KV label="Subject">{a.subject}</KV>}
+                </dl>
+                {a.limitations?.length > 0 && (
+                  <div>
+                    <div className={sub}>Limitations</div>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[12.5px] text-fg-2">
+                      {a.limitations.map((l, i) => (
+                        <li key={i}>{l}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <p className="text-[12px] text-fg-3">
+                  Photo readings describe visible damage only: never cause, coverage or safety.
+                  {a.guardrail_flags?.length > 0 &&
+                    ` ${a.guardrail_flags.length} statement${a.guardrail_flags.length === 1 ? " that went" : "s that went"} beyond that ${a.guardrail_flags.length === 1 ? "was" : "were"} removed.`}
+                  {(a.merged_duplicates ?? 0) > 0 && ` ${a.merged_duplicates} overlapping area${a.merged_duplicates === 1 ? " was" : "s were"} merged into the ones shown.`}
+                  {src?.heading_removed && " The file's page heading was not used as this photo's caption."}
+                </p>
+                {a.context?.text && (
+                  <div>
+                    <div className={sub}>Context given to the model</div>
+                    <p className="mt-1 text-[12px] whitespace-pre-line text-fg-2">{a.context.text}</p>
+                  </div>
+                )}
+              </div>
+            </Disclosure>
+
+            <Disclosure plain title="Photo details" summary={exif?.captured_at ? `Taken ${exifTime(exif.captured_at)}` : signals.length ? `${signals.length} signal${signals.length === 1 ? "" : "s"}` : undefined}>
+              <div className="space-y-3 px-1 pb-2">
+                <dl className="divide-y divide-line">
+                  <KV label="Captured">{exif?.captured_at ? exifTime(exif.captured_at) : "Not recorded"}</KV>
+                  <KV label="Camera">{[exif?.make, exif?.model].filter(Boolean).join(" ") || "Unknown"}</KV>
+                  <KV label="Software">{exif?.software || "None recorded"}</KV>
+                  <KV label="Location">
+                    {exif?.gps?.length ? (
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="size-3.5 text-fg-3" />
+                        {exif.gps.map((n) => n.toFixed(4)).join(", ")}
+                      </span>
+                    ) : (
+                      "Not recorded"
+                    )}
+                  </KV>
+                  <KV label="Pixels">{exif?.width && exif?.height ? `${exif.width} × ${exif.height}` : "—"}</KV>
+                  <KV label="Sharpness">{q ? `${q.blurry ? "Blurry" : "Sharp"} (${Math.round(q.blur_var)})` : "—"}</KV>
+                  <KV label="Exposure">{q ? (q.too_dark ? "Too dark" : q.overexposed ? "Overexposed" : "OK") : "—"}</KV>
+                  <KV label="Image hash">{photo.meta?.phash ? <span className="font-mono text-[11.5px]">{photo.meta.phash}</span> : "—"}</KV>
+                </dl>
+                {signals.length > 0 && (
+                  <div>
+                    <div className={sub}>Review signals</div>
+                    <ul className="mt-1.5 space-y-1.5">
+                      {signals.map((sg) => (
+                        <li key={sg.code} className="text-[12.5px]">
+                          <span className={cx("font-medium", sg.severity === "review" ? "text-warn" : "text-fg")}>{SIGNAL_TITLE[sg.code] ?? titleCase(sg.code)}</span>
+                          <span className="text-fg-2"> · {sg.message}</span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-1.5 text-[12px] text-fg-3">Signals are prompts for review, not findings of misconduct.</p>
+                  </div>
+                )}
+              </div>
+            </Disclosure>
+          </div>
         )}
       </aside>
+
+      {below && <div className="v-groups min-w-0">{below}</div>}
+
+      <ReasonModal
+        open={ask === "reject"}
+        title={`No damage here: ${photo.filename}`}
+        confirmLabel="Record no damage"
+        confirmVariant="danger"
+        description="The photo's marked areas are left out of the checks. The AI reading stays in the history, and you can undo this."
+        busy={busy}
+        error={ask === "reject" ? review.error : null}
+        onClose={() => setAsk(null)}
+        onSubmit={(reason) => act("reject", reason)}
+      />
+      <ReasonModal
+        open={!!askBox}
+        title={askBox ? `Not damage: area ${(ask as { n: number }).n + 1}, ${titleCase(askBox.component).toLowerCase()} · ${titleCase(askBox.damage_type).toLowerCase()}` : ""}
+        confirmLabel="Set aside"
+        description="This area is left out of the checks and of the photo's severity. The AI reading stays in the history, and the audit trail records who set it aside and why."
+        busy={dismiss.isPending}
+        error={askBox ? dismiss.error : null}
+        onClose={() => setAsk(null)}
+        onSubmit={(reason) =>
+          photo.output_id && typeof ask === "object" && ask && dismiss.mutate({ outputId: photo.output_id, n: ask.n, reason }, { onSuccess: () => setAsk(null) })
+        }
+      />
     </div>
   );
 }

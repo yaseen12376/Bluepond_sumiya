@@ -5,24 +5,26 @@ import { Copy, FileText, MapPinOff, ScanText, Tag, TrendingUp } from "lucide-rea
 import type { CategoryAmountsT, FlagCategory } from "../types";
 import { money } from "../format";
 import { useMounted, vars } from "./motion";
-import { cx, Pill, type Tone } from "./ui";
+import { cx, type Tone } from "./ui";
 
 export const FLAG: Record<FlagCategory, { short: string; label: string; tone: Tone; color: string; icon: typeof Tag }> = {
   quantity: { short: "Quantity ↑", label: "Quantity", tone: "amber", color: "#f59e0b", icon: TrendingUp },
-  price: { short: "Price ↑", label: "Unit price", tone: "purple", color: "#8b5cf6", icon: Tag },
+  price: { short: "Price ↑", label: "Unit price", tone: "teal", color: "#0d9488", icon: Tag },
   duplicate: { short: "Duplicate", label: "Duplicate", tone: "sky", color: "#0ea5e9", icon: Copy },
   out_of_scope: { short: "Out of scope", label: "Scope", tone: "red", color: "#f43f5e", icon: MapPinOff },
 };
 
 export function FlagChip({ category, onClick, className }: { category: FlagCategory; onClick?: () => void; className?: string }) {
   const f = FLAG[category];
+  // a category, not a status: a neutral chip keyed by the same colour as the category charts
   const body = (
-    <Pill tone={f.tone} className={cx("gap-1", className)}>
+    <span className={cx("chip gap-1.5", className)}>
+      <span aria-hidden className="size-1.5 rounded-[1.5px]" style={{ background: f.color }} />
       {f.short}
-    </Pill>
+    </span>
   );
   return onClick ? (
-    <button type="button" onClick={onClick} className="press rounded-full focus-visible:outline-2 focus-visible:outline-brand-500" title="Show this flag">
+    <button type="button" onClick={onClick} className="press rounded-md focus-visible:outline-2 focus-visible:outline-accent" title="Show this flag">
       {body}
     </button>
   ) : (
@@ -32,7 +34,7 @@ export function FlagChip({ category, onClick, className }: { category: FlagCateg
 
 /** Amount with tabular figures; negatives in accounting brackets. */
 export function Amt({ v, cents = true, className, strong }: { v: string | null | undefined; cents?: boolean; className?: string; strong?: boolean }) {
-  return <span className={cx("num whitespace-nowrap", strong && "font-semibold text-ink", className)}>{money(v, cents)}</span>;
+  return <span className={cx("num whitespace-nowrap", strong && "font-semibold text-fg", className)}>{money(v, cents)}</span>;
 }
 
 /** A decimal string shown with an explicit sign, e.g. +$1,200.00 or −$788.00. */
@@ -55,7 +57,7 @@ export function ReadMethod({ methods, ocr }: { methods: { layout: number; model:
   const exact = methods.layout === n;
   return (
     <span
-      className={cx("chip", exact ? "bg-emerald-50 text-emerald-700" : "bg-violet-50 text-violet-700")}
+      className={cx("chip", !exact && "bg-warn-soft text-warn")}
       title={
         exact
           ? "Each row was parsed from the PDF's own text layer, then checked: quantity × unit price = total."

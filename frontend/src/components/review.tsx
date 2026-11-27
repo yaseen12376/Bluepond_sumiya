@@ -9,8 +9,6 @@ import {
   Flag,
   Pencil,
   RotateCcw,
-  Scale,
-  Sparkles,
   TriangleExclamationPoint as TriangleAlert,
   X,
 } from "lucide-react";
@@ -193,9 +191,12 @@ export function FieldTable({
             const last = f.history.length ? f.history[f.history.length - 1] : null;
             const st = f.check?.status;
             return (
-              <tr key={`${f.output_id}:${f.key}`} className={cx(attention && "bg-amber-50/45", flash === f.output_id && "anim-flash")}>
-                <td className={cx(attention && "shadow-[inset_3px_0_0_#f59e0b]")}>
-                  <div className="font-medium text-slate-800">{label}</div>
+              <tr key={`${f.output_id}:${f.key}`} className={cx(attention && "bg-warn-soft/40", flash === f.output_id && "anim-flash")}>
+                <td>
+                  <div className="flex items-center gap-2 font-medium text-fg">
+                    {attention && <span role="img" aria-label="Needs review" className="size-1.5 shrink-0 rounded-full bg-warn" />}
+                    {label}
+                  </div>
                   {f.hint && <div className="text-xs text-slate-500">{f.hint}</div>}
                   {showDoc && f.document_name && <div className="truncate text-xs text-slate-400">{f.document_name}</div>}
                 </td>
@@ -244,8 +245,8 @@ export function FieldTable({
                     <div
                       title={`The cited region read again at 300 DPI by ${f.reread.model}; the value above stays as extracted`}
                       className={cx(
-                        "mt-1 mr-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium",
-                        f.reread.status === "agree" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800",
+                        "mt-1 mr-3 inline-flex items-center gap-1 text-[11.5px]",
+                        f.reread.status === "agree" ? "text-ok" : "font-medium text-warn",
                       )}
                     >
                       {f.reread.status === "agree" ? (
@@ -261,8 +262,8 @@ export function FieldTable({
                     <div
                       title={`Second opinion from ${f.second_opinion.model}`}
                       className={cx(
-                        "mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium",
-                        f.second_opinion.agree ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800",
+                        "mt-1 inline-flex items-center gap-1 text-[11.5px]",
+                        f.second_opinion.agree ? "text-ok" : "font-medium text-warn",
                       )}
                     >
                       {f.second_opinion.agree ? (
@@ -416,13 +417,13 @@ export function RowsTable({
                 <tr
                   key={r.output_id}
                   className={cx(
-                    attention && "bg-amber-50/45",
-                    sel.has(r.output_id) && "bg-brand-50/70",
+                    attention && "bg-warn-soft/40",
+                    sel.has(r.output_id) && "bg-accent-soft/70",
                     flash === r.output_id && "anim-flash",
                   )}
                 >
                   {canReview && (
-                    <td className={cx(attention && "shadow-[inset_3px_0_0_#f59e0b]")}>
+                    <td>
                       <input
                         type="checkbox"
                         aria-label={`Select row ${r.row}`}
@@ -432,8 +433,11 @@ export function RowsTable({
                       />
                     </td>
                   )}
-                  <td className="text-xs whitespace-nowrap text-slate-400 tabular" title={r.sheet_row ? `Row ${r.sheet_row} of the sheet` : undefined}>
-                    {r.sheet_row ? `R${r.sheet_row}` : r.row}
+                  <td className="text-xs whitespace-nowrap text-fg-3 tabular" title={r.sheet_row ? `Row ${r.sheet_row} of the sheet` : undefined}>
+                    <span className="inline-flex items-center gap-1.5">
+                      {attention && <span role="img" aria-label="Needs review" className="size-1.5 shrink-0 rounded-full bg-warn" />}
+                      {r.sheet_row ? `R${r.sheet_row}` : r.row}
+                    </span>
                   </td>
                   {cols.map((k) => {
                     const chk = r.cell_checks?.[k];
@@ -498,8 +502,7 @@ export function RowsTable({
 export function OriginChip({ origin, version }: { origin: string; version?: string | null }) {
   const ai = /ai|model|vision/i.test(origin);
   return (
-    <span className={cx("chip", ai ? "bg-violet-50 text-violet-700" : "")} title={version ? `Rule set ${version}` : undefined}>
-      {ai ? <Sparkles className="size-3" /> : <Scale className="size-3" />}
+    <span className="chip" title={ai ? "Proposed by a local model. A person decides." : version ? `Rule set ${version}` : "Found by a rule"}>
       {ai ? "AI" : "Rule"}
       {version && !ai ? ` · ${version}` : ""}
     </span>
@@ -582,12 +585,12 @@ export function FindingActions({ f, claimId }: { f: FindingT; claimId: string })
   );
 }
 
-const SEV_BAR: Record<string, string> = {
-  blocker: "bg-red-500",
-  high: "bg-orange-500",
-  medium: "bg-amber-400",
-  low: "bg-slate-300",
-  info: "bg-sky-400",
+const SEV_MARK: Record<string, string> = {
+  blocker: "bg-danger",
+  high: "bg-danger",
+  medium: "bg-warn",
+  low: "bg-fg-3",
+  info: "bg-fg-3",
 };
 const LEAKAGE = new Set(["quantity", "price", "duplicate", "scope", "out_of_scope", "leakage"]);
 const STATUS_ORDER: Record<string, number> = { open: 0, evidence_requested: 1, confirmed: 2, waived: 3, dismissed: 4, resolved: 5 };
@@ -598,12 +601,19 @@ export function FindingList({
   claimId,
   canAct,
   empty,
+  inset,
+  limit,
 }: {
   findings: FindingT[];
   claimId: string;
   canAct: boolean;
   empty?: ReactNode;
+  /** Rows carry their own side padding (inside a card's divided list, such as Needs you). */
+  inset?: boolean;
+  /** Show this many rows, then one "Show N more" row for the rest (long groups in Needs you). */
+  limit?: number;
 }) {
+  const [all, setAll] = useState(false);
   if (!findings.length)
     return empty ? (
       <>{empty}</>
@@ -615,39 +625,43 @@ export function FindingList({
   const sorted = [...findings].sort(
     (a, b) => (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) || (SEV_ORDER[a.severity] ?? 9) - (SEV_ORDER[b.severity] ?? 9),
   );
+  const cut = limit && !all && sorted.length > limit + 1 ? limit : sorted.length;
   return (
-    <ul className="space-y-2.5">
-      {sorted.map((f, i) => {
+    <ul className="divide-y divide-line">
+      {sorted.slice(0, cut).map((f, i) => {
         const closed = !isOpenFinding(f.status);
         return (
-          <li
-            key={f.id}
-            className={cx("reveal relative overflow-hidden rounded-xl ring-1 ring-slate-200/80", closed ? "bg-slate-50/70" : "bg-white")}
-            style={vars({ "--i": Math.min(i, 8) })}
-          >
-            <span className={cx("absolute inset-y-0 left-0 w-1", closed ? "bg-slate-200" : SEV_BAR[f.severity] ?? "bg-slate-300")} />
-            <div className="py-3 pr-4 pl-5">
+          <li key={f.id} className={cx("reveal py-3.5", inset ? "px-5 sm:px-6" : "first:pt-0 last:pb-0")} style={vars({ "--i": Math.min(i, 8) })}>
+            <div className="flex gap-4">
+              <span
+                aria-hidden
+                className={cx("mt-[7px] size-[7px] shrink-0 rotate-45 rounded-[1.5px]", closed ? "bg-line-2" : (SEV_MARK[f.severity] ?? "bg-fg-3"))}
+              />
+              <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Pill status={f.severity} />
-                    <span className={cx("font-medium", closed ? "text-slate-600" : "text-slate-900")}>{f.title}</span>
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className={cx("font-medium", closed ? "text-fg-2" : "text-fg")}>{f.title}</span>
+                    <span className={cx("text-[12px]", f.severity === "blocker" && !closed ? "font-medium text-danger" : "text-fg-3")}>
+                      {titleCase(f.severity)}
+                    </span>
                   </div>
-                  {f.detail && <p className="mt-1 text-sm text-slate-600">{f.detail}</p>}
+                  {f.detail && <p className="mt-1 max-w-[80ch] text-sm text-pretty text-fg-2">{f.detail}</p>}
                 </div>
                 <div className="flex shrink-0 items-center gap-2.5">
                   {f.amount && (
-                    <span className={cx("num text-base font-semibold", closed ? "text-slate-500" : "text-ink")}>{money(f.amount, true)}</span>
+                    <span className={cx("num text-base font-semibold", closed ? "text-fg-3" : "text-fg")}>{money(f.amount, true)}</span>
                   )}
-                  <Pill status={f.status} />
+                  {/* inside Needs you every row is open: the pill only shows a different status */}
+                  {!(inset && f.status === "open") && <Pill status={f.status} />}
                 </div>
               </div>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-fg-3">
                 <OriginChip origin={f.origin} version={f.rule_version} />
                 {f.category && <span className="chip">{titleCase(f.category)}</span>}
                 <SourceButton refs={f.refs} title={f.title} />
                 {LEAKAGE.has(f.category ?? "") && isOpenFinding(f.status) && (
-                  <span className="text-amber-700">Potential leakage. Not savings until a reviewer confirms it.</span>
+                  <span className="text-warn">Potential leakage. Not savings until a reviewer confirms it.</span>
                 )}
                 {f.disposition && (
                   <span>
@@ -657,10 +671,18 @@ export function FindingList({
                 )}
               </div>
               {canAct && <FindingActions f={f} claimId={claimId} />}
+              </div>
             </div>
           </li>
         );
       })}
+      {cut < sorted.length && (
+        <li className={cx("py-2.5", inset ? "px-5 sm:px-6" : "pb-0")}>
+          <button type="button" className="link ml-[23px] text-[13px] font-medium" onClick={() => setAll(true)}>
+            Show {sorted.length - cut} more
+          </button>
+        </li>
+      )}
     </ul>
   );
 }
@@ -668,10 +690,10 @@ export function FindingList({
 /* ---------- validations ---------- */
 
 const OUTCOME = {
-  pass: { icon: CircleCheck, cls: "bg-emerald-50 text-emerald-600 ring-emerald-200", label: "Pass" },
-  warning: { icon: TriangleAlert, cls: "bg-amber-50 text-amber-600 ring-amber-200", label: "Warning" },
-  fail: { icon: CircleX, cls: "bg-red-50 text-red-600 ring-red-200", label: "Fail" },
-  not_applicable: { icon: CircleMinus, cls: "bg-slate-50 text-slate-400 ring-slate-200", label: "Not applicable" },
+  pass: { icon: CircleCheck, cls: "text-ok", label: "Pass" },
+  warning: { icon: TriangleAlert, cls: "text-warn", label: "Warning" },
+  fail: { icon: CircleX, cls: "text-danger", label: "Fail" },
+  not_applicable: { icon: CircleMinus, cls: "text-fg-3", label: "Not applicable" },
 } as const;
 
 const COMPARE_LABEL: Record<string, string> = { fnol: "FNOL", policy: "Policy", claim: "Claim record", claim_id: "Claim", reasons: "Why" };
@@ -683,12 +705,12 @@ function show(v: unknown): string {
   return String(v);
 }
 
-function CompareTable({ rows }: { rows: Record<string, unknown>[] }) {
+export function CompareTable({ rows }: { rows: Record<string, unknown>[] }) {
   const keys = Array.from(new Set(rows.flatMap((r) => Object.keys(r)))).filter((k) => k !== "match" && k !== "label");
   const hasLabel = rows.some((r) => "label" in r);
   const hasMatch = rows.some((r) => "match" in r);
   return (
-    <div className="mt-2 overflow-x-auto rounded-lg ring-1 ring-slate-200">
+    <div className="mt-2 overflow-x-auto rounded-lg shadow-[0_0_0_1px_var(--bd)]">
       <table className="tbl text-xs">
         <thead>
           <tr>
@@ -724,24 +746,21 @@ function CompareTable({ rows }: { rows: Record<string, unknown>[] }) {
 export function ValidationList({ validations, claimId, canAct }: { validations: ValidationT[]; claimId: string; canAct: boolean }) {
   if (!validations.length) return <Empty title="No validations yet">Checks run once the FNOL has been read.</Empty>;
   return (
-    <ul className="divide-y divide-slate-100">
+    <ul className="divide-y divide-line">
       {validations.map((v, i) => {
         const o = OUTCOME[v.outcome] ?? OUTCOME.not_applicable;
         const Icon = o.icon;
         return (
           <li key={v.code} className="reveal flex gap-3 py-3.5 first:pt-0 last:pb-0" style={vars({ "--i": Math.min(i, 10) })}>
-            <span className={cx("mt-0.5 grid size-7 shrink-0 place-items-center rounded-full ring-1", o.cls)}>
-              <Icon className="size-4" />
-            </span>
+            <Icon className={cx("mt-px size-[18px] shrink-0", o.cls)} role="img" aria-label={o.label} />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium text-slate-900">{v.title}</span>
-                <Pill status={v.outcome}>{o.label}</Pill>
+                <span className="font-medium text-fg">{v.title}</span>
                 {v.blocking && v.outcome !== "pass" && v.outcome !== "not_applicable" && <Pill tone="red">Blocks sign-off</Pill>}
               </div>
-              {v.detail && <p className="mt-0.5 text-sm text-slate-600">{v.detail}</p>}
+              {v.detail && <p className="mt-0.5 max-w-[80ch] text-sm text-pretty text-fg-2">{v.detail}</p>}
               {(v.compare ?? []).length > 0 && <CompareTable rows={v.compare} />}
-              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-fg-3">
                 {(v.refs ?? []).length > 0 && <SourceButton refs={v.refs} title={v.title} />}
                 {v.finding && (
                   <span className="inline-flex items-center gap-1.5">
