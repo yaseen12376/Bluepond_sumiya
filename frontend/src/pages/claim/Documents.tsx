@@ -344,7 +344,7 @@ function DocCard({ d, i, href, parent, actions, photos, reading, canType, onType
     <li
       // no overflow-hidden here: the phone menu opens below the card (the thumbnail rounds its own corners), and an
       // open menu lifts its card above the next row
-      className="reveal group/doc flex flex-col rounded-xl bg-surface shadow-[var(--shadow-card)] transition-shadow duration-200 hover:shadow-[var(--shadow-raise)] has-[[aria-expanded=true]]:z-10"
+      className="reveal group/doc flex flex-col rounded-xl bg-surface shadow-[var(--shadow-card)] transition-shadow duration-200 hover:shadow-[var(--shadow-raise)]"
       style={vars({ "--i": Math.min(i, 10) })}
     >
       <Link to={href} tabIndex={-1} aria-hidden className="relative block aspect-[4/3] overflow-hidden rounded-t-xl bg-surface-3">
@@ -687,7 +687,7 @@ export default function Documents() {
               "doc" in e ? (
                 cardFor(e.doc, i)
               ) : (
-                <li key={e.email.id} className="reveal col-span-full rounded-xl bg-surface-2 p-3 ring-1 ring-line ring-inset sm:p-4 has-[[aria-expanded=true]]:z-10" style={vars({ "--i": Math.min(i, 10) })}>
+                <li key={e.email.id} className="reveal col-span-full rounded-xl bg-surface-2 p-3 ring-1 ring-line ring-inset sm:p-4" style={vars({ "--i": Math.min(i, 10) })}>
                   <EmailHead email={e.email} href={href(e.email)} files={e.total - 1} hidden={e.total - e.items.length} />
                   <ul className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4" aria-label={`Files from the email ${e.email.meta?.email?.subject || e.email.filename}`}>
                     {e.items.map((d, j) => cardFor(d, i + j + 1))}

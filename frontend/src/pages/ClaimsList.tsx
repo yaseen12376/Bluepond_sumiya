@@ -8,6 +8,7 @@ import type { ClaimCard, RemovedClaimT } from "../types";
 import { dateTime, titleCase } from "../format";
 import { ClaimTable, isOpenClaim, needsOf, STAGE_LABEL } from "../components/ClaimTable";
 import { DeleteClaimModal } from "../components/DeleteClaim";
+import { setListHref, setWorkList } from "../navstate";
 import { Button, Card, cx, Empty, ErrorBox, errText, PageHeader, Pill, Skeleton, toast } from "../components/ui";
 
 const STATUS_ORDER = [
@@ -23,6 +24,8 @@ const STATUS_ORDER = [
   "on_hold",
 ];
 const PRIORITY: Record<string, number> = { high: 0, normal: 1, low: 2 };
+/** The sort as the claim pager names the list ("Needs you · by amount"). */
+const SORT_SHORT: Record<string, string> = { attention: "attention", loss: "loss date", amount: "amount", priority: "priority" };
 const SORTS: Record<string, { label: string; fn: (a: ClaimCard, b: ClaimCard) => number }> = {
   updated: { label: "Recently updated", fn: (a, b) => b.updated_at.localeCompare(a.updated_at) },
   attention: {
@@ -89,6 +92,21 @@ export default function ClaimsList() {
     );
   }, [removed.data, q]);
   const removedCount = removed.data?.length ?? 0;
+
+  // "Claims" (sidebar, breadcrumb, G then C) comes back to this list as it is now, and a claim opened from it steps
+  // through these rows in this order (‹ 3 of 7 ›, J and K)
+  const listName =
+    [attention && "Needs you", status && (status === "open" ? "Open" : titleCase(status)), stage && (STAGE_LABEL[stage] ?? stage), q && `“${q}”`]
+      .filter(Boolean)
+      .join(" · ") || "All claims";
+  const listLabel = sort === "updated" ? listName : `${listName} · by ${SORT_SHORT[sort] ?? sort}`;
+  const qs = params.toString();
+  useEffect(() => {
+    if (!removedView) setListHref(qs ? `/claims?${qs}` : "/claims");
+  }, [qs, removedView]);
+  useEffect(() => {
+    if (!removedView && all.data) setWorkList(rows.map((r) => r.id), listLabel);
+  }, [rows, listLabel, removedView, all.data]);
 
   const statuses = STATUS_ORDER.filter((s) => counts[s] || s === status);
   const total = all.data?.length ?? 0;

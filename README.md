@@ -66,6 +66,8 @@ The demo claim is **CLM-78452**, Riverside Retail LLC: a water loss with a $185,
 
 Every screen opens on its answer and on what needs a decision. The proof is one click away: a chip opens the cited region of the page. The rest is folded under **All details** or **Everything else**. The sun/moon button in the header switches between the light theme and Midnight.
 
+**Moving around.** A claim opened from the Claims list (or from Home) shows its place in that list in the header: **‹ 3 of 7 ›**. The arrows, or **J** and **K**, step to the next or previous claim, keeping the list's filters and sort. **Claims** in the sidebar or the breadcrumb goes back to the list as you left it. **Ctrl K** (⌘K on a Mac) finds a claim and, inside a claim, its stages and documents; it also uploads files, switches the theme and signs out. **?** lists every shortcut, and **G** then a letter goes to a page (G H Home, G C Claims, G R Reports). Single-key shortcuts can be turned off in the account menu. Home's **Recently viewed** row reopens your last claims. On a phone, Home, Claims, Search, New claim and More sit in a bar at the bottom.
+
 ### 1. The file is read locally (as `sam`)
 
 1. **Home:** *Needs you* lists the claims waiting on your role, most urgent first, above the KPIs and the recent claims. The header chip gives the local AI's state in two words ("AI ready"); its GPU and models are under **Admin › System**. Open **CLM-78452**.

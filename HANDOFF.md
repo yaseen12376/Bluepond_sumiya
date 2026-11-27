@@ -2,7 +2,7 @@
 
 First written Fri 6 Nov 2026. **Updated Sat 7 Nov 2026, 09:40, after Build #4 (log 16).**
 
-> **Newest state: log entry 32 (Fri 27 Nov), at the end of section 11.** Sections 1–10 were last rewritten on 7 Nov. Where a later log entry disagrees with them, the log entry wins.
+> **Newest state: log entry 34 (Fri 27 Nov), at the end of section 11.** Sections 1–10 were last rewritten on 7 Nov. Where a later log entry disagrees with them, the log entry wins.
 
 Release is **Tue 10 Nov 2026**. Everything in the release scope is built: Builds #1–#3 plus settlement, approvals, payment, closure and the claim pack. Build #4 adds the Reports page, an audit-trail CSV export and bulk accept on Coverage.
 - Commits on branch `build-1-workbench`: `a5e60ad V1`, `feb0f5a new design` (with the demo-walk fixes, log 14), and `c0e903e` (this file and the graph, log 15).
@@ -431,6 +431,8 @@ Pages are in `frontend/src/pages/`; claim pages are in `pages/claim/`. Every pag
   These do not exist at all: BadgeAlert, ArchiveRestore, FileSignature, History, FileWarning, Fingerprint.
 - **React 19** has no global `JSX` namespace. Use `ReactNode`.
 - **`.page-enter` uses a transform**, so a `position: fixed` child breaks. Use `sticky` (see `ActionBar`).
+- **Animated wrappers trap popups (27 Nov).** `.reveal`, `.anim-fade`, `.page-enter` and `.anim-pop` keep their opacity and transform after the animation ends (`fill-mode: both`), so each is a stacking context of its own. An `absolute z-50` menu inside a card then paints under the next card or the tabs, whatever its z-index. Float menus, popovers and tooltips in a portal on `<body>`, placed by `useAnchored` (`components/ui.tsx`), as `Menu`, `Tooltip` and the AI chip's panel do.
+- **`sed -i` rewrites a CRLF file as LF.** Harmless to the diff here (the index is LF, `core.autocrlf=true`), but keep CRLF files such as this one CRLF: use the Edit tool.
 - **Table cells ignore `max-width`.** Put `max-w-*` + `truncate` on an inner `div`.
 - **In the desktop app, Bash `cd` persists between calls.** Use absolute paths.
 - **`preview_start` changes the port** when it is taken. `launch.json` entries pass `--port`. `preview_start` also opens an extra browser tab: close it.
@@ -1705,3 +1707,140 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
 - **Not done:**
   - Committing and pushing: waiting on the user.
   - Not every page was swept for accessibility, and dark mode was not shot at 390.
+
+**33. 27 Nov: easier navigation: step through claims, a fuller Ctrl K, keyboard shortcuts, a phone bottom bar** (on branch `UI-v1`, not committed. Entry 32's work is no longer uncommitted: the user committed it at 08:10 as `d69dbc8 UI v1` and pushed it to `origin/UI-v1`. The user asked for "UI improvements for navigation and ease of use", with research, questions first, and the app shared through a tunnel afterwards.)
+
+- **Research** (NN/g, Baymard, Oracle and Zoho record navigation, Jira, Gmail and Linear keys, SAP and Retool on command palettes, WCAG 2.1.4):
+  - Step through records in the order of the list they were opened from, and return people to the list as they left it.
+  - Context first in a command palette; a "?" sheet plus G-then-letter keys; single-key shortcuts must be switchable off.
+  - Navigation hidden behind a menu gets used less (NN/g).
+- **Gaps measured first on :8002:**
+  - Every page had the same browser-tab title.
+  - The first Tab press went to the logo (no skip link), and focus fell to the page body after each click.
+  - The breadcrumb's "Claims" dropped the list's filters (`/claims?sort=amount&q=LLC` came back as `/claims`).
+  - Ctrl K listed only claims and 4 pages.
+  - On a long page the stage bar scrolled away. Estimate with All details open is 2,185 px tall.
+- **The user chose 3 of the 4 offered:** step through claims, smarter search and keys, and the phone bottom bar. They did not choose the fourth (a sticky claim bar with page titles, a skip link and focus on route change), so those gaps remain.
+- **The user kept the super admin on for the tunnel** ("Keep it on"): only they use the link for now. Turn it off (`SUPERADMIN=off`, restart :8000) before the link goes to anyone else.
+- **Built** (frontend only; the backend is unchanged):
+  - `src/navstate.ts` (new) keeps three things:
+    - per tab: the list a claim was opened from, and the claims list's address with its filters;
+    - per user in this browser: the claims opened last;
+    - the single-key switch (`pcr-keys`).
+  - `components/ClaimPager.tsx` (new) puts **‹ 3 of 7 ›** beside the breadcrumb, with "in Needs you · by amount" on wide screens. J and K do the same. The next claim opens on its Brief, and both neighbours are fetched ahead.
+    - Opened from anywhere else, it steps through all claims, latest first.
+    - The list is written by the Claims list, Home's Needs you, Recently updated and Recently viewed.
+  - **"Claims"** in the sidebar and the breadcrumb, and G then C, return to the list as you left it.
+  - `components/CommandPalette.tsx` (rewritten on v2 tokens, so it is correct in Midnight now):
+    - Empty, it suggests in this order: Recently viewed, then This claim (Brief, Documents, Photos, the next stage, Upload), then Go to and Actions.
+    - Typing searches every claim, this claim's stages and documents, the pages and the actions (theme, shortcuts, sign out). A partial claim number comes first.
+    - Upload opens the file picker from the key press itself.
+    - It is a proper combobox (`aria-activedescendant`, named groups).
+  - `components/Shortcuts.tsx` (new) adds:
+    - the "?" sheet;
+    - G then H, C, N, R or A, and on a claim B, D or P, with a "G then …" hint while it waits;
+    - the on/off switch, which is also in the account menu.
+    - `/`, `?`, J, K and G stay quiet while you type or while a dialog or menu is open. Ctrl K always works.
+  - **Phone bottom bar** (below 768 px, in `Layout.tsx`): Home, Claims, Search, New claim (Reports for roles that cannot create claims), and More, which opens the full menu.
+    - It slides away while a text field has the on-screen keyboard.
+    - `--bottom-nav` (`index.css`) keeps sticky action bars, toasts and the page's end above it.
+    - The header's ☰ and search icon now show on tablets only.
+  - Home gains a **Recently viewed** row, and its "Recent claims" card is now **Recently updated**.
+  - Every `Modal` is now named by its title (`aria-labelledby`).
+- **Checked** on :8002 with a Playwright script (scratchpad `navshots.mjs`): **25 of 25 pass, no console errors.**
+  - J, K, the breadcrumb, the sidebar, and G then C or R.
+  - Search: groups, "estimate" opens the stage, a partial number comes first.
+  - The "?" sheet, and the switch off (then "?" does nothing, while Ctrl K still works).
+  - Phone: the bar shows, More opens the menu, the sticky bar sits 19 px above it, it hides while typing, and there is no sideways scroll.
+  - The finance reviewer's bar reads Home, Claims, Search, Reports, More.
+  - Screenshots (1440 light and dark, 390 light and dark): `backend/data/sandbox/previews/2026-11-27_navigation/`.
+  - `npx tsc --noEmit` and the build are clean. The backend suite was not re-run: no backend file changed.
+- **:8000 serves this build since 27 Nov, about 12:05:**
+  - `npm run build` produced `index-6Y21uiRI.js`. No restart was needed; the backend had not changed since :8000 started at 07:50.
+  - The sign-in page loads with no console errors at 1440 and 390.
+  - The previous build is in `backend/data/backups/static-2026-11-27-1202/`. Reload open tabs.
+- **Tunnel:** `cloudflared tunnel --url http://localhost:8000`, running in the app's Terminal tab "tunnel :8000".
+  - The address was **https://geography-bonds-prints-introduces.trycloudflare.com**. Checked: 200 on `/`, the new build, and 401 on `/api/auth/me` when signed out.
+  - A quick tunnel's address changes on every start. Ctrl-C in that tab stops it.
+- **Graph:** `.claude/graphify_code_update.py`: 4,178 nodes, 278 of them from the PRD, in 211 communities.
+- **Not done:**
+  - Committing: waiting on the user.
+  - Not built (not chosen): the sticky claim bar, per-page tab titles, the skip link, and focus on route change.
+
+**34. 27 Nov: layering and overflow bugs: menus painted under the page, an orphan ⋯, a button past its bar, page showing between the bars** (on branch `UI-v1`, not committed, on top of entry 33's uncommitted work. The user sent an iPhone screenshot (393 px wide, Midnight, through the tunnel, CLM-78452 Financials) and asked: "Fix these types of UI bugs".)
+
+- **The screenshot showed four bugs:**
+  1. The claim actions menu (All open items, Remove claim, Delete permanently) painted under the tabs and the "Financials" heading.
+  2. The ⋯ button wrapped onto a line of its own under "Complete initial claim review →" and the upload icon.
+  3. The sticky bar's "Complete & proceed to Settlement & Approval →" ran past the bar's left edge.
+  4. Page text showed in the strip between the sticky bar and the phone bottom bar.
+- **Why 1 happened:** `.reveal`, `.anim-fade`, `.page-enter` and `.anim-pop` (`index.css`) keep their opacity and transform after the animation (`fill-mode: both`), so every animated card is a stacking context of its own. An `absolute z-50` popup inside one paints under every later sibling, whatever its z-index. This is in section 9 now.
+- **Measured first** with a Playwright audit (`uiaudit.mjs`, see "Checked"). It loads 22 pages as the super admin, opens every fold and every menu, and samples the screen for:
+  - popups covered by other content, and text cut off or running out of its box;
+  - controls off screen or alone on a line, and sideways scroll;
+  - strips of page between the sticky bars.
+- **Before** (393, 768 and 1440 px): 244 findings, 112 distinct. The real bugs:
+  - the claim actions menu covered on every claim page at every width;
+  - the Decide menus on insight cards covered by the next card (30 of 30 sample points);
+  - menus near the bottom of the screen opening under the bottom bar;
+  - the document card menus covered;
+  - the strip between the bars on 43 phone screens;
+  - the orphan ⋯ (CLM-78475, whose next step has a long name).
+- **Fixed** (frontend only; the backend is unchanged):
+  - **Popups float in a portal.** `useAnchored` (new, `components/ui.tsx`) places a layer on `<body>` with `position: fixed`, under or over its button. `Menu`, `Tooltip` and the AI chip's panel (`GpuPanel.tsx`) use it. The layer:
+    - stays inside the screen and above the phone bottom bar;
+    - flips up when there is no room below, and scrolls when neither side fits;
+    - follows scrolls and resizes.
+    - The keys still work: arrows move, Escape closes and returns focus to the button, Tab leaves from the button. Escape in a menu inside a drawer closes only the menu (`useEscape` skips keys already handled).
+    - The z-index scale:
+
+      | Layer | z-index |
+      |---|---|
+      | header and bottom bar | 30 |
+      | phone menu drawer | 40 |
+      | Drawer (proof panel 60) | 50 |
+      | Modal | 70 |
+      | menus and popovers | 75 |
+      | Ctrl K and the drop overlay | 80 |
+      | the G hint | 85 |
+      | toasts | 90 |
+      | tooltips | 95 |
+
+    - The old workaround in `Documents.tsx` (`has-[[aria-expanded=true]]:z-10`) is gone.
+  - **`ActionBar`** (`components/ui.tsx`) takes a `hint`.
+    - From 768 px up it is the floating card it was.
+    - On phones it docks edge to edge on the bottom bar, solid: the hint on one line, the buttons sharing the next. `main` drops its bottom padding while one is docked.
+    - While the on-screen keyboard is up (the bottom bar slides away), the bar drops to the very bottom. `--dock` in `index.css` follows `data-typing` on `<html>`, which `BottomBar` sets.
+    - Phone labels are short: "Complete, go to Settlement", "Go to Settlement" (`STAGE_SHORT` in `ClaimTable.tsx`).
+  - **Claim header** (`ClaimLayout.tsx`): on phones ⋯ sits in the title row, and the next step and Upload share the line below. A long next step truncates, with its full text as a tooltip.
+  - **Tablet header** (`Layout.tsx`): at 768 px the claim number was squeezed to nothing.
+    - The breadcrumb and pager keep their width, and the search box gives way.
+    - The AI chip shows only its icon below 1024 px, and the Testing chip below 1280 px.
+  - **Document viewer at 1024 px** (`DocumentView.tsx`): the page thumbnails left the page 260 px, and the zoom buttons ran under the side panel. The thumbnails now show from 1280 px; below that, the arrows and "Page 1 / 4" move between pages. The find-and-zoom group wraps instead of running out of its bar.
+  - **Settlement's payment steps** (`Settlement.tsx`): "Confirmed paid" ran out of its card in the side column at 1024 px. In a card narrower than 20rem the steps are a short list (container query); elsewhere they stay a row.
+  - **Keyboard focus** (`index.css`): `scroll-padding` keeps focused controls clear of the header, the action bar and the bottom bar (WCAG 2.4.11). Before, 110 of 740 controls reached with Tab or Shift+Tab sat under a bar; after, 0.
+    - The scroll targets that had a `scroll-margin` of their own were cut by 4rem, so they land where they did: All details 80 px from the top, the photo viewer 96 px, measured before and after.
+  - **iPhone details:**
+    - Text fields are 16 px on touch screens. Safari zoomed into smaller ones on focus, and the page stayed zoomed.
+    - Dialogs and Ctrl K use `dvh`.
+    - The header glass is 94 % opaque: page text showed through it where the blur is not drawn.
+- **Checked** on :8002 with the scripts now in `backend/data/sandbox/ui-checks/` (git-ignored; each reads the test-suite password from `conftest.py` at run time, none holds one):
+  - `uiaudit.mjs`, after: 0 findings and 0 console errors at 360, 393, 768, 1024 and 1440 px (110 page views). The first after-run found 22 at 1024 px (the document viewer, the payment steps, and the pager in a build without the header fix), now fixed. A last pass on the shipped build (9 pages at 393, 1024 and 1440 px) also found 0.
+  - `menucheck.mjs`: 17 of 17, covering:
+    - the keyboard and the portal;
+    - following the scroll, and closing on an outside click;
+    - the Decide menu over the drawer, and the Escape order;
+    - the AI panel.
+  - `tipcheck2.mjs`: tooltips open on hover and focus, close on leave and Escape, stay inside the screen and keep their screen-reader text.
+  - `navshots.mjs`: 27 of 27, no console errors. Its phone check now expects the docked bar (before, it expected 19 px of clearance). Two new checks cover the keyboard case.
+  - `focuscheck.mjs` and `scrolltargets.mjs`: as above. `npx tsc --noEmit` and the build are clean.
+  - Before and after screenshots, mostly 393 px Midnight, with `compare_393_dark.png` side by side: `backend/data/sandbox/previews/2026-11-27_ui-bugs/`.
+- **:8000 serves this build since 27 Nov, about 17:49:**
+  - `npm run build` produced `index-R2ZwlSzw.js`, the same bundle the checks ran on. No restart was needed: the backend is unchanged.
+  - The sign-in page loads with no console errors at 1440 and 390.
+  - The previous build is in `backend/data/backups/static-2026-11-27-1748/`. Reload open tabs.
+- **Tunnel:** unchanged, https://geography-bonds-prints-introduces.trycloudflare.com. Checked: the new build, 200 on its assets, and 401 on `/api/auth/me` when signed out. The super admin is still on there (entry 33).
+- **Graph:** `.claude/graphify_code_update.py`: 4,182 nodes, 278 of them from the PRD, in 220 communities.
+- **Not done:**
+  - Committing: waiting on the user.
+  - Checked in Playwright's Chromium at iPhone size with touch, not on a real iPhone. Only a device shows the keyboard case.

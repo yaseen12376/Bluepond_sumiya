@@ -16,6 +16,17 @@ export const STAGE_LABEL: Record<string, string> = {
   settlement: "Settlement & Approval",
   closure: "Closure",
 };
+/** For tight spots: a phone's action bar. */
+export const STAGE_SHORT: Record<string, string> = {
+  intake: "Intake",
+  initial_review: "Initial review",
+  coverage: "Coverage",
+  adjuster: "Adjuster",
+  estimate: "Estimate",
+  financials: "Financials",
+  settlement: "Settlement",
+  closure: "Closure",
+};
 
 const LOSS_ICONS: [RegExp, typeof Droplets, string][] = [
   [/water|flood|pipe|plumb/i, Droplets, "text-sky-600 bg-sky-50"],

@@ -1,13 +1,16 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, ViewTransition, type RefObject } from "react";
+import type { LucideIcon } from "lucide-react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   BriefcaseBusiness,
   ChartColumn,
   ChevronRight,
+  Ellipsis,
   FilePlus as FilePlus2,
   FlaskConical,
   House,
+  Keyboard,
   LogOut,
   Menu as MenuIcon,
   PanelLeftClose,
@@ -20,10 +23,13 @@ import { api } from "../api";
 import { useAuth, useUser } from "../auth";
 import { ThemeChoice, ThemeToggle } from "../theme";
 import type { DashboardT } from "../types";
+import { listHref } from "../navstate";
+import { ClaimPager } from "./ClaimPager";
 import { CommandPalette } from "./CommandPalette";
 import { GpuChip } from "./GpuPanel";
 import { Logo } from "./Logo";
-import { isTyping, useHotkey, usePresence } from "./motion";
+import { useHotkey, usePresence } from "./motion";
+import { GoHint, MOD, ShortcutSheet, ShortcutSwitch, useGlobalKeys } from "./Shortcuts";
 import { Avatar, cx, ErrorBoundary, Loading, Menu, Toaster } from "./ui";
 
 export { BRAND, Logo } from "./Logo";
@@ -40,7 +46,6 @@ const NAV = [
 ];
 
 const RAIL_KEY = "pcr-rail";
-const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
 
 /** Measures the active nav link so one indicator can glide between items instead of each item lighting up on its own. */
 function useActiveRect(container: RefObject<HTMLElement | null>, dep: string) {
@@ -103,7 +108,7 @@ function Sidebar({
         {NAV.filter((n) => !n.perm || can(n.perm)).map((n) => (
           <NavLink
             key={n.to}
-            to={n.to}
+            to={n.to === "/claims" ? listHref() : n.to}
             end={n.end}
             onClick={onNavigate}
             title={rail ? (n.badge && attention ? `${n.label}: ${needs}` : n.label) : undefined}
@@ -178,24 +183,30 @@ function title(path: string): string {
   return "";
 }
 
-/** The page's name; inside a claim, "Claims › CLM-…" with a way back to the list. */
+/** The page's name; inside a claim, "Claims › CLM-…" with a way back to the list as you left it (its filters). */
 function Crumbs({ path }: { path: string }) {
   const m = path.match(/^\/claims\/([^/]+)/);
   if (!m) return <h1 className="truncate text-[14.5px] font-semibold tracking-[-0.01em] text-fg">{title(path)}</h1>;
+  const back = listHref();
   return (
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[14px]">
-      <Link to="/claims" className="shrink-0 rounded text-fg-3 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent">
+      <Link
+        to={back}
+        title={back === "/claims" ? "All claims" : "Back to the claims list, with your filters"}
+        className="shrink-0 rounded text-fg-3 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+      >
         Claims
       </Link>
       <ChevronRight className="size-3.5 shrink-0 text-fg-3" aria-hidden />
-      <span className="mono-id truncate font-medium text-fg" aria-current="page">
+      {/* never squeezed out: on a tablet the header's other items gave it no room at all (27 Nov) */}
+      <span className="mono-id shrink-0 font-medium text-fg" aria-current="page">
         {decodeURIComponent(m[1])}
       </span>
     </nav>
   );
 }
 
-function AccountMenu() {
+function AccountMenu({ onShortcuts }: { onShortcuts: () => void }) {
   const { logout } = useAuth();
   const user = useUser();
   const sup = user.role === "super_admin";
@@ -227,15 +238,114 @@ function AccountMenu() {
           ),
         },
         { divider: true },
+        { label: "Keyboard shortcuts", icon: <Keyboard />, hint: "Or press ? anywhere", onSelect: onShortcuts },
+        { node: <ShortcutSwitch /> },
+        { divider: true },
         { label: "Sign out", icon: <LogOut />, onSelect: () => void logout() },
       ]}
     />
   );
 }
 
+/** True while a text field has focus on a touch screen: the on-screen keyboard is up, so the bottom bar steps aside. */
+function useTypingOnTouch(): boolean {
+  const [typing, setTyping] = useState(false);
+  useEffect(() => {
+    const coarse = window.matchMedia("(pointer: coarse)");
+    const isText = (el: Element | null) =>
+      el instanceof HTMLTextAreaElement ||
+      (el instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit", "file", "range", "color", "hidden"].includes(el.type)) ||
+      (el instanceof HTMLElement && el.isContentEditable);
+    let t = 0;
+    const check = () => {
+      window.clearTimeout(t);
+      // focus moving between two fields fires focusout before focusin: decide once it has landed
+      t = window.setTimeout(() => setTyping(coarse.matches && isText(document.activeElement)), 0);
+    };
+    document.addEventListener("focusin", check);
+    document.addEventListener("focusout", check);
+    return () => {
+      window.clearTimeout(t);
+      document.removeEventListener("focusin", check);
+      document.removeEventListener("focusout", check);
+    };
+  }, []);
+  return typing;
+}
+
+/**
+ * Phones: the main places in a bar at the bottom, within thumb reach (NN/g: navigation hidden behind a menu gets used
+ * less). Home, Claims (back to the list as you left it), Search, New claim (Reports for roles that cannot create
+ * claims) and More, which opens the full menu.
+ */
+function BottomBar({ attention, onSearch, onMore }: { attention: number; onSearch: () => void; onMore: () => void }) {
+  const { can } = useAuth();
+  const typing = useTypingOnTouch();
+  // while this bar steps aside, a docked action bar drops to the very bottom with it (index.css, --dock)
+  useEffect(() => {
+    const root = document.documentElement;
+    root.toggleAttribute("data-typing", typing);
+    return () => root.removeAttribute("data-typing");
+  }, [typing]);
+  const third: { to: string; label: string; icon: LucideIcon } = can("claim.create")
+    ? { to: "/intake", label: "New claim", icon: FilePlus2 }
+    : { to: "/reports", label: "Reports", icon: ChartColumn };
+  const cell =
+    "press relative flex min-w-0 flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-accent";
+  const pill = (on: boolean) =>
+    cx("relative grid h-7 w-12 place-items-center rounded-full transition-[background-color,color] duration-200", on ? "bg-accent-soft text-accent" : "text-fg-3");
+  const link = (to: string, label: string, Icon: LucideIcon, end = false, badge = 0) => (
+    <NavLink to={to} end={end} className={({ isActive }) => cx(cell, isActive ? "text-fg" : "text-fg-3")}>
+      {({ isActive }) => (
+        <>
+          <span className={pill(isActive)}>
+            <Icon className="size-[19px]" strokeWidth={isActive ? 2.1 : 1.8} aria-hidden />
+            {badge > 0 && (
+              <span className="absolute -top-1 right-0.5 min-w-4 rounded-full bg-warn px-1 text-center text-[10px] leading-4 font-semibold text-canvas tabular ring-2 ring-surface">
+                {badge}
+                <span className="sr-only"> {badge === 1 ? "claim needs" : "claims need"} someone</span>
+              </span>
+            )}
+          </span>
+          {label}
+        </>
+      )}
+    </NavLink>
+  );
+  return (
+    <nav
+      aria-label="Bottom bar"
+      className={cx(
+        // nearly opaque: page text must not show through the labels where the blur is not drawn
+        "fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl backdrop-saturate-150 transition-transform duration-200 ease-out-soft md:hidden",
+        typing && "translate-y-full",
+      )}
+    >
+      <div className="mx-auto grid h-[3.75rem] max-w-md grid-cols-5">
+        {link("/", "Home", House, true)}
+        {link(listHref(), "Claims", BriefcaseBusiness, false, attention)}
+        <button type="button" onClick={onSearch} className={cx(cell, "text-fg-3")}>
+          <span className={pill(false)}>
+            <Search className="size-[19px]" strokeWidth={1.8} aria-hidden />
+          </span>
+          Search
+        </button>
+        {link(third.to, third.label, third.icon)}
+        <button type="button" onClick={onMore} aria-label="More: every page and the full menu" className={cx(cell, "text-fg-3")}>
+          <span className={pill(false)}>
+            <Ellipsis className="size-[19px]" strokeWidth={1.8} aria-hidden />
+          </span>
+          More
+        </button>
+      </div>
+    </nav>
+  );
+}
+
 export default function Layout() {
   const [menu, setMenu] = useState(false);
   const [palette, setPalette] = useState(false);
+  const [sheet, setSheet] = useState(false);
   const [rail, setRail] = useState(() => {
     try {
       return localStorage.getItem(RAIL_KEY) === "1";
@@ -267,18 +377,13 @@ export default function Layout() {
       setPalette((p) => !p);
     },
   );
-  useHotkey(
-    (e) => e.key === "/" && !isTyping(e) && !e.ctrlKey && !e.metaKey,
-    (e) => {
-      e.preventDefault();
-      setPalette(true);
-    },
-  );
+  const { going, targets } = useGlobalKeys({ openSearch: () => setPalette(true), openSheet: () => setSheet(true) });
   useEffect(() => setMenu(false), [loc.pathname]);
 
   // Whole claim workspace shares one key so its own tabs animate inside it.
   const section = loc.pathname.startsWith("/claims/") ? loc.pathname.split("/").slice(0, 3).join("/") : loc.pathname;
   const width = rail ? "w-16" : "w-60";
+  const claimId = loc.pathname.match(/^\/claims\/([^/]+)/)?.[1];
 
   return (
     <div className="flex min-h-full">
@@ -305,48 +410,48 @@ export default function Layout() {
       )}
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="glass sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line px-4 sm:px-6 lg:px-8">
+          {/* tablets; phones open the menu from the bottom bar's More */}
           <button
             type="button"
-            className="press -ml-1.5 rounded-lg p-1.5 text-fg-2 hover:bg-surface-3 hover:text-fg lg:hidden"
+            className="press -ml-1.5 rounded-lg p-1.5 text-fg-2 hover:bg-surface-3 hover:text-fg max-md:hidden lg:hidden"
             onClick={() => setMenu(true)}
             aria-label="Open menu"
           >
             <MenuIcon className="size-5" />
           </button>
-          <Crumbs path={loc.pathname} />
-          <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+          {/* keeps its width (page names and claim numbers are short); the search box on the right gives way */}
+          <div className="flex shrink-0 items-center gap-2">
+            <Crumbs path={loc.pathname} />
+            {claimId && <ClaimPager claimId={decodeURIComponent(claimId)} />}
+          </div>
+          {/* a tight header gives way here first: the search box narrows (its words end in "…"), and below lg the AI
+              chip and below xl the Testing chip keep only their icons */}
+          <div className="ml-auto flex min-w-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => setPalette(true)}
-              className="press hidden h-8 w-56 items-center gap-2 rounded-lg bg-surface px-2.5 text-[13px] text-fg-3 shadow-[var(--shadow-btn2)] transition-colors hover:text-fg-2 md:flex lg:w-64"
+              className="press hidden h-8 w-56 min-w-[7.5rem] shrink items-center gap-2 rounded-lg bg-surface px-2.5 text-[13px] text-fg-3 shadow-[var(--shadow-btn2)] transition-colors hover:text-fg-2 md:flex lg:w-64"
             >
-              <Search className="size-4" aria-hidden />
-              <span className="flex-1 text-left">Search claims</span>
-              <span className="kbd">{MAC ? "⌘ K" : "Ctrl K"}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setPalette(true)}
-              className="press rounded-lg p-1.5 text-fg-3 hover:bg-surface-3 hover:text-fg md:hidden"
-              aria-label="Search claims"
-            >
-              <Search className="size-[18px]" />
+              <Search className="size-4 shrink-0" aria-hidden />
+              <span className="min-w-0 flex-1 truncate text-left">Search or jump to…</span>
+              <span className="kbd shrink-0">{MOD} K</span>
             </button>
             <GpuChip />
             {user.role === "super_admin" && (
               <span
                 title="Signed in as the testing super admin: settlement controls are skipped, and each skip is written to the audit trail"
-                className="hidden h-8 items-center gap-1.5 rounded-lg bg-warn-soft px-2.5 text-[12.5px] font-medium text-warn ring-1 ring-warn/20 ring-inset md:inline-flex"
+                className="hidden h-8 shrink-0 items-center gap-1.5 rounded-lg bg-warn-soft px-2 text-[12.5px] font-medium text-warn ring-1 ring-warn/20 ring-inset md:inline-flex xl:px-2.5"
               >
                 <FlaskConical className="size-3.5" aria-hidden />
-                Testing
+                <span className="max-xl:sr-only">Testing</span>
               </span>
             )}
             <ThemeToggle />
-            <AccountMenu />
+            <AccountMenu onShortcuts={() => setSheet(true)} />
           </div>
         </header>
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
+        {/* below md, a docked action bar (ui ActionBar) ends the page right on the bottom bar */}
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 pt-5 pb-[calc(1.25rem+var(--bottom-nav))] sm:px-6 sm:pt-6 sm:pb-[calc(1.5rem+var(--bottom-nav))] lg:px-8 max-md:has-[[data-action-bar]]:pb-[var(--bottom-nav)]">
           {/* Route changes run inside React transitions (React Router), so <ViewTransition> cross-fades old and new pages. */}
           <ViewTransition key={section} enter="page-in" exit="page-out" default="none">
             <div>
@@ -359,7 +464,10 @@ export default function Layout() {
           </ViewTransition>
         </main>
       </div>
-      <CommandPalette open={palette} onClose={() => setPalette(false)} />
+      <BottomBar attention={attention} onSearch={() => setPalette(true)} onMore={() => setMenu(true)} />
+      <CommandPalette open={palette} onClose={() => setPalette(false)} onShortcuts={() => setSheet(true)} />
+      <ShortcutSheet open={sheet} onClose={() => setSheet(false)} />
+      <GoHint show={going} targets={targets} />
       <Toaster />
     </div>
   );

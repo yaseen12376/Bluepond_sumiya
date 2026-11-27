@@ -5,7 +5,7 @@ import { api, ApiError } from "../api";
 import { useAuth } from "../auth";
 import { useRefreshClaim } from "../hooks";
 import { dateTime, STAGE_ROUTES } from "../format";
-import { STAGE_LABEL, STAGE_ORDER } from "./ClaimTable";
+import { STAGE_LABEL, STAGE_ORDER, STAGE_SHORT } from "./ClaimTable";
 import { ActionBar, btnClass, Button, ErrorBox, errText, Field, Modal, Notice, ReasonModal, toast } from "./ui";
 
 /** Mirrors backend STAGE_PERM: who may sign off (and review AI items in) each stage. */
@@ -98,11 +98,19 @@ export function StageBar({
     }
   };
 
+  // phones get the short stage names: the full ones run past a phone's width (27 Nov)
+  const nextName = next && (
+    <>
+      <span className="sm:hidden">{STAGE_SHORT[next]}</span>
+      <span className="max-sm:hidden">{STAGE_LABEL[next]}</span>
+    </>
+  );
+
   return (
     <>
-      <ActionBar>
-        <div className="mr-auto flex min-w-0 items-center gap-2 text-sm text-fg-2">
-          {done ? (
+      <ActionBar
+        hint={
+          done ? (
             <>
               <CircleCheck className="size-4 shrink-0 text-ok" aria-hidden />
               <span className="font-medium text-fg">{status === "waived" ? "Signed off with override" : "Signed off"}</span>
@@ -111,8 +119,9 @@ export function StageBar({
             </>
           ) : (
             hint
-          )}
-        </div>
+          )
+        }
+      >
         {!can ? (
           <span className="flex items-center gap-1.5 text-xs text-fg-3">
             <Lock className="size-3.5" aria-hidden /> Your role can view this stage but not sign it off
@@ -127,12 +136,23 @@ export function StageBar({
           </Button>
         ) : (
           <Button loading={busy} onClick={() => void complete(false)}>
-            {nextHref ? `Complete & proceed to ${STAGE_LABEL[next]}` : `Complete ${label}`} <ArrowRight className="size-4" />
+            {/* one span: the words keep normal spaces (each child of a button is a flex item, spaced by its gap) */}
+            {nextHref ? (
+              <span>
+                <span className="sm:hidden">Complete, go to </span>
+                <span className="max-sm:hidden">Complete & proceed to </span>
+                {nextName}
+              </span>
+            ) : (
+              `Complete ${label}`
+            )}
+            <ArrowRight className="size-4" />
           </Button>
         )}
         {done && nextHref && (
           <Link to={nextHref} className={btnClass()}>
-            Go to {STAGE_LABEL[next]} <ArrowRight className="size-4" />
+            <span>Go to {nextName}</span>
+            <ArrowRight className="size-4" />
           </Link>
         )}
       </ActionBar>

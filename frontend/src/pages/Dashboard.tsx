@@ -1,10 +1,11 @@
 import { Link, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, BriefcaseBusiness, CircleCheckBig, FilePlus, Hourglass, ShieldCheck, TriangleExclamationPoint as TriangleAlert } from "lucide-react";
+import { ArrowRight, BriefcaseBusiness, CircleCheckBig, FilePlus, History, Hourglass, ShieldCheck, TriangleExclamationPoint as TriangleAlert } from "lucide-react";
 import { api } from "../api";
 import { useAuth, useUser } from "../auth";
 import type { ClaimCard, DashboardT } from "../types";
 import { dateTime, money } from "../format";
+import { recentIds, setWorkList } from "../navstate";
 import { ClaimTable, isOpenClaim, LossType, needsOf } from "../components/ClaimTable";
 import { Skeleton, vars } from "../components/motion";
 import { Button, Card, cx, Empty, ErrorBox, Figure, Figures, PageHeader } from "../components/ui";
@@ -36,6 +37,33 @@ function needsYou(claims: ClaimCard[], can: (p: string) => boolean): Need[] {
 
 const DOT = { danger: "bg-danger", warn: "bg-warn", accent: "bg-accent" } as const;
 
+/** The claims this user opened last, newest first: one click back into the work. */
+function RecentlyViewed({ claims }: { claims: ClaimCard[] }) {
+  if (!claims.length) return null;
+  const ids = claims.map((c) => c.id);
+  return (
+    <section aria-labelledby="home-viewed" className="reveal -mt-2 flex flex-wrap items-center gap-2" style={vars({ "--i": 1 })}>
+      <h2 id="home-viewed" className="mr-1 flex items-center gap-1.5 text-[12.5px] font-medium text-fg-3">
+        <History className="size-3.5" aria-hidden />
+        Recently viewed
+      </h2>
+      {claims.map((c) => (
+        <Link
+          key={c.id}
+          to={`/claims/${c.id}`}
+          onClick={() => setWorkList(ids, "Recently viewed")}
+          title={[c.insured_name, c.status_label].filter(Boolean).join(" · ")}
+          className="press group inline-flex max-w-[280px] min-w-0 items-center gap-2 rounded-lg bg-surface py-1 pr-3 pl-1 text-[13px] shadow-[var(--shadow-btn2)] transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent max-sm:[&:nth-of-type(n+4)]:hidden"
+        >
+          <LossType value={c.loss_type} compact />
+          <span className="mono-id shrink-0 font-medium text-accent">{c.id}</span>
+          <span className="min-w-0 truncate text-fg-2 group-hover:text-fg">{c.insured_name ?? "Insured not recorded"}</span>
+        </Link>
+      ))}
+    </section>
+  );
+}
+
 function NeedsList({ items }: { items: Need[] }) {
   if (!items.length)
     return (
@@ -49,6 +77,7 @@ function NeedsList({ items }: { items: Need[] }) {
         <li key={c.id} className="reveal" style={vars({ "--i": i + 3 })}>
           <Link
             to={`/claims/${c.id}`}
+            onClick={() => setWorkList(items.map((n) => n.c.id), "Needs you")}
             className="group -mx-2 flex items-center gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent"
           >
             <LossType value={c.loss_type} compact />
@@ -98,6 +127,11 @@ export default function Dashboard() {
   const needs = needsYou(d.claims, can);
   const waiting = open.filter((c) => needsOf(c)).length;
   const recent = [...d.claims].sort((a, b) => b.updated_at.localeCompare(a.updated_at)).slice(0, 6);
+  const byId = new Map(d.claims.map((c) => [c.id, c]));
+  const viewed = recentIds(user.id)
+    .map((id) => byId.get(id))
+    .filter((c): c is ClaimCard => !!c)
+    .slice(0, 5);
 
   return (
     <div className="space-y-6">
@@ -116,6 +150,8 @@ export default function Dashboard() {
           )
         }
       />
+
+      <RecentlyViewed claims={viewed} />
 
       <Figures>
         <Figure
@@ -173,7 +209,7 @@ export default function Dashboard() {
         </Card>
         <Card
           className="lg:col-span-3"
-          title="Recent claims"
+          title="Recently updated"
           flush
           actions={
             <Link to="/claims" className="link inline-flex items-center gap-1 text-[13px]">
@@ -181,7 +217,9 @@ export default function Dashboard() {
             </Link>
           }
         >
-          <ClaimTable claims={recent} compact emptyText="No claims yet" />
+          <div onClickCapture={() => setWorkList(recent.map((c) => c.id), "Recently updated")}>
+            <ClaimTable claims={recent} compact emptyText="No claims yet" />
+          </div>
         </Card>
       </div>
     </div>

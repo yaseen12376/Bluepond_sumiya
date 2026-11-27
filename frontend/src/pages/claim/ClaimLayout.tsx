@@ -1,4 +1,4 @@
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -15,8 +15,9 @@ import {
   TriangleExclamationPoint as TriangleAlert,
 } from "lucide-react";
 import { api, ApiError } from "../../api";
-import { useAuth } from "../../auth";
+import { useAuth, useUser } from "../../auth";
 import { useDocs, useRefreshClaim, useUpload } from "../../hooks";
+import { pushRecent } from "../../navstate";
 import type { ClaimDetail } from "../../types";
 import { date, STAGE_ROUTES, titleCase } from "../../format";
 import { DeleteClaimModal } from "../../components/DeleteClaim";
@@ -28,6 +29,7 @@ import { AddFiles, DropOverlay, useDropAnywhere } from "../../components/Dropzon
 import {
   btnClass,
   Button,
+  cx,
   Empty,
   ErrorBoundary,
   ErrorBox,
@@ -93,18 +95,25 @@ function ClaimSkeleton() {
   );
 }
 
-/** The claim's next workflow step as the header's one call to action (none while the AI works, or when it is the page
- * you are on). */
-function NextStep({ c, path }: { c: ClaimDetail; path: string }) {
+/** Where the claim's next workflow step is done, or null: none while the AI works, or when it is the page you are on. */
+function nextStepTo(c: ClaimDetail, path: string): string | null {
   const na = c.next_action;
   if (na.kind === "done" || na.kind === "wait" || !na.stage) return null;
   const to = `/claims/${c.id}/${STAGE_ROUTES[na.stage] ?? ""}`;
-  if (path === to) return null;
+  return path === to ? null : to;
+}
+
+/** The claim's next workflow step as the header's one call to action. */
+function NextStep({ c, path }: { c: ClaimDetail; path: string }) {
+  const na = c.next_action;
+  const to = nextStepTo(c, path);
+  if (!to) return null;
+  // on phones it shares a line with Upload: a label too long for the width ends in "…" rather than running out
   return (
-    <Link to={to} title={na.detail ?? undefined} className={btnClass(na.kind === "blocked" ? "danger" : "primary")}>
-      {na.kind === "blocked" && <TriangleAlert className="size-4" aria-hidden />}
-      {sentence(na.label)}
-      <ArrowRight className="size-4" aria-hidden />
+    <Link to={to} title={na.detail ?? sentence(na.label)} className={cx(btnClass(na.kind === "blocked" ? "danger" : "primary"), "min-w-0")}>
+      {na.kind === "blocked" && <TriangleAlert className="size-4 shrink-0" aria-hidden />}
+      <span className="truncate">{sentence(na.label)}</span>
+      <ArrowRight className="size-4 shrink-0" aria-hidden />
     </Link>
   );
 }
@@ -154,6 +163,7 @@ export default function ClaimLayout() {
   const loc = useLocation();
   const nav = useNavigate();
   const { can } = useAuth();
+  const user = useUser();
   const refresh = useRefreshClaim(id);
   const claim = useQuery({
     queryKey: ["claim", id],
@@ -162,6 +172,10 @@ export default function ClaimLayout() {
     retry: (n, e) => !(e instanceof ApiError && e.status < 500) && n < 2,
   });
   useJobs(id, true);
+  const openedId = claim.data?.id;
+  useEffect(() => {
+    if (openedId) pushRecent(user.id, openedId); // for "Recently viewed" in search and on Home
+  }, [openedId, user.id]);
   const docs = useDocs(id);
   const insights = useInsights(id, !!claim.data);
   const [showInsights, setShowInsights] = useState(false);
@@ -220,6 +234,8 @@ export default function ClaimLayout() {
   const openGroups = insights.data?.length ?? 0;
   const canUpload = can("document.upload") && !c.locked;
   const canSubmit = c.status === "new" && can("document.upload");
+  const hasNext = !canSubmit && !!nextStepTo(c, path);
+  const showUpload = canUpload && tab !== "documents";
   const lossKind = c.loss_type ? sentence(titleCase(c.loss_type)) : null;
   const lossLine = [lossKind, c.loss_date ? `Loss on ${date(c.loss_date)}` : null].filter(Boolean).join(" · ");
 
@@ -280,9 +296,10 @@ export default function ClaimLayout() {
     <EvidenceProvider claimId={c.id}>
       <div className="space-y-4">
         <header className="reveal rounded-[14px] bg-surface shadow-[var(--shadow-card)]">
-          <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-5 pt-5 pb-4 sm:px-6">
-            {/* phones give the name the whole row; the actions wrap below it */}
-            <div className="min-w-0 flex-1 max-sm:basis-full">
+          {/* Phones: the name with the ⋯ menu at its right, then the next step and Upload on a line of their own (27 Nov:
+              the menu used to wrap alone under them). Wider: the name, then next step, Upload and ⋯ in one row. */}
+          <div className="flex flex-wrap items-start gap-x-2 gap-y-3 px-5 pt-5 pb-4 sm:px-6">
+            <div className="order-1 min-w-0 flex-1 sm:mr-4 sm:min-w-[min(100%,16rem)]">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
                 <h1 className="min-w-0 font-display text-[25px] leading-[1.15] font-semibold tracking-[-0.03em] text-balance text-fg">
                   {c.insured_name ?? "Insured not recorded"}
@@ -314,25 +331,35 @@ export default function ClaimLayout() {
                 )}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {canSubmit ? (
-                <Button
-                  loading={submitting}
-                  disabled={!c.documents}
-                  title={c.documents ? undefined : "Add at least one document first"}
-                  onClick={() => void submit()}
-                >
-                  <Send className="size-4" /> Submit for processing
-                </Button>
-              ) : (
-                <NextStep c={c} path={path} />
-              )}
-              {/* the Documents tab has its own Add files beside the list */}
-              {canUpload && tab !== "documents" && (
-                <AddFiles onFiles={(f) => up.mutate(f)} loading={up.isPending} title="Choose files, or drop them anywhere on the claim">
-                  <span className="max-sm:sr-only">Upload</span>
-                </AddFiles>
-              )}
+            {(canSubmit || hasNext || showUpload) && (
+              <div
+                className={cx(
+                  "order-3 flex min-w-0 items-center gap-2 max-sm:basis-full sm:order-2",
+                  (canSubmit || hasNext) && "max-sm:[&>:first-child]:flex-1",
+                )}
+              >
+                {canSubmit ? (
+                  <Button
+                    loading={submitting}
+                    disabled={!c.documents}
+                    title={c.documents ? undefined : "Add at least one document first"}
+                    onClick={() => void submit()}
+                  >
+                    <Send className="size-4" /> Submit for processing
+                  </Button>
+                ) : (
+                  <NextStep c={c} path={path} />
+                )}
+                {/* the Documents tab has its own Add files beside the list */}
+                {showUpload && (
+                  <AddFiles onFiles={(f) => up.mutate(f)} loading={up.isPending} title="Choose files, or drop them anywhere on the claim">
+                    {/* alone on its line, Upload keeps its word */}
+                    <span className={cx((canSubmit || hasNext) && "max-sm:sr-only")}>Upload</span>
+                  </AddFiles>
+                )}
+              </div>
+            )}
+            <div className="order-2 shrink-0 sm:order-3">
               <Menu
                 label="Claim actions"
                 trigger={<Ellipsis className="size-4" />}

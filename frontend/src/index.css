@@ -308,6 +308,50 @@ body,
   height: 100%;
 }
 
+/* The phone bottom bar's height (components/Layout, below Tailwind's md): sticky action bars, toasts (portalled to the
+ * body, hence :root) and the end of each page stay above it. --dock is where a sticky action bar rests: on the bottom
+ * bar, or at the very bottom while the bar has slid away for the on-screen keyboard (data-typing, set by the bar), so
+ * no strip of page shows under it then either (27 Nov). */
+:root {
+  --bottom-nav: 0px;
+  --dock: var(--bottom-nav);
+}
+@media (width < 48rem) {
+  :root {
+    --bottom-nav: calc(3.75rem + env(safe-area-inset-bottom));
+  }
+}
+:root[data-typing] {
+  --dock: 0px;
+}
+
+/* Keyboard focus, in-page jumps and scrollIntoView keep clear of the sticky bars (WCAG 2.4.11, focus not obscured): the
+ * header (3.5rem) at the top; at the bottom the phone bottom bar and, on a page that has one, the sticky action bar.
+ * Before this, 110 of 740 controls reached with Tab or Shift+Tab sat under a bar (27 Nov). An element's own
+ * scroll-margin adds to these, so the targets that had one were cut by 4rem to land where they did. */
+html {
+  scroll-padding-top: 4rem;
+  scroll-padding-bottom: calc(var(--bottom-nav) + 0.5rem);
+}
+html:has([data-action-bar]) {
+  scroll-padding-bottom: 5.5rem;
+}
+@media (width < 48rem) {
+  html:has([data-action-bar]) {
+    scroll-padding-bottom: calc(var(--dock) + 8rem);
+  }
+}
+
+/* iPhone Safari zooms the whole page into a text field set under 16px when it gets focus, and the page stays zoomed
+ * (27 Nov). Touch screens get 16px fields; unlayered, so it outranks the text-size utilities. */
+@media (pointer: coarse) {
+  input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]),
+  textarea,
+  select {
+    font-size: max(16px, 1em);
+  }
+}
+
 body {
   background: var(--bg);
   color: var(--tx);
@@ -715,6 +759,13 @@ body {
 .ov-quick[data-state="open"] {
   animation: fade-in var(--d-2) var(--ease-enter) both;
 }
+/* tooltips (components/ui Tooltip): a quick fade; they float in a portal, placed by useAnchored */
+.ov-tip[data-state="open"] {
+  animation: fade-in var(--d-2) var(--ease-enter) both;
+}
+.ov-tip[data-state="closed"] {
+  animation: fade-out var(--d-1) var(--ease-exit) both;
+}
 .ov-popover {
   transform-origin: top right;
 }
@@ -903,9 +954,10 @@ body {
 }
 /* ---------- surfaces ---------- */
 
-/* translucent sticky bars (header, action bar): the page shows through faintly, no heavy blur */
+/* the translucent sticky header: nearly opaque, so page text cannot show through its words where the blur is not
+ * drawn (27 Nov; the phone bottom bar is 95% for the same reason) */
 .glass {
-  background: color-mix(in oklab, var(--sf) 86%, transparent);
+  background: color-mix(in oklab, var(--sf) 94%, transparent);
   backdrop-filter: saturate(1.3) blur(12px);
   -webkit-backdrop-filter: saturate(1.3) blur(12px);
 }

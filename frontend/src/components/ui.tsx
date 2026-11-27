@@ -2,15 +2,18 @@ import {
   cloneElement,
   Component,
   isValidElement,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
   type ButtonHTMLAttributes,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, CircleExclamationPoint as CircleAlert, CircleCheck, Info, LoaderCircle, ShieldCheck, X } from "lucide-react";
@@ -128,17 +131,30 @@ export function Card({
   );
 }
 
-/** Floating, sticky bar for a page's primary actions (sticky, not fixed: the page transition uses transform). */
-export function ActionBar({ children, className }: { children: ReactNode; className?: string }) {
+/** The sticky bar for a page's primary actions (sticky, not fixed: the page transition uses transform): `hint` says
+ * where things stand, the children are the buttons.
+ * - From md up it floats over the page as a translucent card.
+ * - Phones (below md) dock it edge to edge on the bottom bar, solid. The hint takes a line of its own, and the buttons
+ *   share the next line, wrapping whole when they cannot fit. Nothing of the page shows between the two bars, and no
+ *   button runs past the edge (27 Nov: a long label stuck out of the floating card on an iPhone). Keep phone labels
+ *   short. Layout's `main` drops its bottom padding while one is docked, so the bar meets the bottom bar at the end. */
+export function ActionBar({ hint, children, className }: { hint?: ReactNode; children?: ReactNode; className?: string }) {
   return (
     <div
+      data-action-bar
       className={cx(
-        "glass anim-fade sticky bottom-3 z-20 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-xl px-4 py-3",
-        "shadow-[var(--shadow-raise)]",
+        "anim-fade sticky z-20 flex flex-wrap items-center gap-x-3 gap-y-2.5",
+        "md:bottom-3 md:rounded-xl md:bg-[color-mix(in_oklab,var(--sf)_92%,transparent)] md:px-4 md:py-3 md:shadow-[var(--shadow-raise)] md:backdrop-blur-[12px] md:backdrop-saturate-[1.3]",
+        // --dock: on the phone bottom bar, or the very bottom while it hides for the keyboard (index.css); -mx: out to
+        // main's padding, edge to edge
+        "max-md:bottom-[var(--dock)] max-md:-mx-4 max-md:border-t max-md:border-line max-md:bg-surface max-md:px-4 max-md:py-3 sm:max-md:-mx-6 sm:max-md:px-6",
         className,
       )}
     >
-      {children}
+      {hint && <div className="flex min-w-0 flex-1 items-center gap-2 text-sm text-fg-2 max-md:basis-full">{hint}</div>}
+      {children && (
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 max-md:basis-full max-md:*:flex-auto md:ml-auto">{children}</div>
+      )}
     </div>
   );
 }
@@ -810,7 +826,8 @@ function useEscape(open: boolean, onClose: () => void) {
   ref.current = onClose;
   useEffect(() => {
     if (!open) return;
-    const h = (e: KeyboardEvent) => e.key === "Escape" && ref.current();
+    // a menu open inside the drawer takes its own Escape (it calls preventDefault) and the drawer stays
+    const h = (e: KeyboardEvent) => e.key === "Escape" && !e.defaultPrevented && ref.current();
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [open]);
@@ -846,6 +863,7 @@ export function Modal({
 }) {
   useEscape(open, onClose);
   useScrollLock(open);
+  const titleId = useId();
   const p = usePresence(open, 160);
   if (!p.mounted) return null;
   return createPortal(
@@ -854,11 +872,12 @@ export function Modal({
       <div
         role="dialog"
         aria-modal="true"
+        aria-labelledby={titleId}
         data-state={p.state}
-        className={cx("ov-modal relative flex max-h-[90vh] w-full flex-col rounded-xl bg-surface shadow-[var(--shadow-pop)]", width)}
+        className={cx("ov-modal relative flex max-h-[90dvh] w-full flex-col rounded-xl bg-surface shadow-[var(--shadow-pop)]", width)}
       >
         <header className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
-          <h3 className="flex items-center gap-2 text-[15px] font-semibold text-fg [&_svg]:text-fg-3">
+          <h3 id={titleId} className="flex items-center gap-2 text-[15px] font-semibold text-fg [&_svg]:text-fg-3">
             {icon}
             {title}
           </h3>
@@ -1036,7 +1055,7 @@ export function Toaster() {
     window.setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), 160);
   };
   return createPortal(
-    <div className="pointer-events-none fixed right-4 bottom-4 z-[90] flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2">
+    <div className="pointer-events-none fixed right-4 bottom-[calc(1rem+var(--bottom-nav,0px))] z-[90] flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2">
       {items.map((t) => (
         <div
           key={t.id}
@@ -1176,7 +1195,80 @@ export function Verdict({
   );
 }
 
-/** A short hint on hover (after a beat) or keyboard focus. CSS only; anything longer or clickable belongs in a popover. */
+/* ---------- floating layers (menus, popovers, tooltips) ---------- */
+
+const UNPLACED: CSSProperties = { position: "fixed", top: 0, left: 0, visibility: "hidden" };
+
+/** Places a popup beside the element that opened it. The popup is rendered in a portal on <body>, so no card's stacking
+ * context or overflow can paint over it or clip it (27 Nov: on phones, a claim's menu was drawn under the tabs and the
+ * "Decide" menus under the next card, because `reveal` and `page-enter` keep each card in a stacking context of its own).
+ * - Below the anchor when it fits, else above (tooltips: the reverse), whichever side has more room otherwise.
+ * - 8px inside the viewport and clear of the phone bottom bar. A popup taller than the room scrolls.
+ * - It follows the anchor while anything scrolls, and hides while the anchor is off screen. */
+export function useAnchored(
+  mounted: boolean,
+  anchor: RefObject<HTMLElement | null>,
+  float: RefObject<HTMLElement | null>,
+  { align = "end", side = "bottom", gap = 6 }: { align?: "start" | "end" | "center"; side?: "top" | "bottom"; gap?: number } = {},
+): CSSProperties {
+  const [style, setStyle] = useState<CSSProperties>(UNPLACED);
+  const place = useCallback(() => {
+    const a = anchor.current;
+    const f = float.current;
+    if (!a || !f) return;
+    const r = a.getBoundingClientRect();
+    const pad = 8;
+    const vw = document.documentElement.clientWidth;
+    const bar = document.querySelector<HTMLElement>('nav[aria-label="Bottom bar"]');
+    const barTop = bar && getComputedStyle(bar).display !== "none" ? bar.getBoundingClientRect().top : Infinity;
+    const floor = Math.min(window.innerHeight, barTop) - pad;
+    const w = Math.min(f.offsetWidth, vw - 2 * pad);
+    const h = Math.max(f.offsetHeight, f.scrollHeight);
+    const below = floor - r.bottom - gap;
+    const above = r.top - gap - pad;
+    const up = side === "top" ? h <= above || above >= below : h > below && above > below;
+    const room = Math.max(up ? above : below, 96);
+    const height = Math.min(h, room);
+    const x = align === "end" ? r.right - w : align === "start" ? r.left : r.left + r.width / 2 - w / 2;
+    setStyle({
+      position: "fixed",
+      top: Math.round(up ? r.top - gap - height : r.bottom + gap),
+      left: Math.round(Math.max(pad, Math.min(x, vw - pad - w))),
+      maxWidth: vw - 2 * pad,
+      maxHeight: h > room ? room : undefined,
+      overflowY: h > room ? "auto" : undefined,
+      transformOrigin: `${up ? "bottom" : "top"} ${align === "end" ? "right" : align === "start" ? "left" : "center"}`,
+      visibility: r.bottom < 0 || r.top > window.innerHeight ? "hidden" : undefined,
+    });
+  }, [anchor, float, align, side, gap]);
+  useLayoutEffect(() => {
+    if (!mounted) {
+      setStyle(UNPLACED);
+      return;
+    }
+    place(); // before the first paint: no flash at the corner
+    let raf = 0;
+    const again = () => {
+      cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(place);
+    };
+    window.addEventListener("scroll", again, true);
+    window.addEventListener("resize", again);
+    const ro = new ResizeObserver(again);
+    if (float.current) ro.observe(float.current);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("scroll", again, true);
+      window.removeEventListener("resize", again);
+      ro.disconnect();
+    };
+  }, [mounted, place, float]);
+  return style;
+}
+
+/** A short hint on hover (after a beat) or focus; anything longer or clickable belongs in a popover. The bubble floats
+ * in a portal (useAnchored), so a table's scroll box cannot cut it off; screen readers get the text from a hidden copy
+ * beside the trigger. */
 export function Tooltip({
   tip,
   children,
@@ -1189,25 +1281,51 @@ export function Tooltip({
   className?: string;
 }) {
   const id = useId();
+  const wrap = useRef<HTMLSpanElement>(null);
+  const bubble = useRef<HTMLSpanElement>(null);
+  const timer = useRef(0);
+  const [show, setShow] = useState(false);
+  const p = usePresence(show, 100);
+  const pos = useAnchored(p.mounted, wrap, bubble, { align: "center", side });
+  useEffect(() => () => window.clearTimeout(timer.current), []);
   const child = isValidElement(children)
     ? cloneElement(children as ReactElement<{ "aria-describedby"?: string }>, { "aria-describedby": id })
     : children;
   return (
-    <span className={cx("group/tt relative inline-flex", className)}>
+    <span
+      ref={wrap}
+      className={cx("inline-flex", className)}
+      onPointerEnter={(e) => {
+        if (e.pointerType !== "mouse") return;
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(() => setShow(true), 300);
+      }}
+      onPointerLeave={() => {
+        window.clearTimeout(timer.current);
+        setShow(false);
+      }}
+      onFocus={() => setShow(true)}
+      onBlur={() => setShow(false)}
+      onKeyDown={(e) => e.key === "Escape" && setShow(false)}
+    >
       {child}
-      <span
-        id={id}
-        role="tooltip"
-        className={cx(
-          "pointer-events-none absolute left-1/2 z-50 w-max max-w-64 -translate-x-1/2 rounded-md bg-fg px-2 py-1 text-[11.5px] leading-snug font-medium text-canvas opacity-0 shadow-[var(--shadow-pop)]",
-          "transition-[opacity,translate] duration-150 group-hover/tt:opacity-100 group-hover/tt:delay-300 group-focus-within/tt:opacity-100",
-          side === "top"
-            ? "bottom-full mb-1.5 translate-y-1 group-hover/tt:translate-y-0 group-focus-within/tt:translate-y-0"
-            : "top-full mt-1.5 -translate-y-1 group-hover/tt:translate-y-0 group-focus-within/tt:translate-y-0",
-        )}
-      >
+      <span id={id} hidden>
         {tip}
       </span>
+      {p.mounted &&
+        createPortal(
+          <span
+            ref={bubble}
+            role="tooltip"
+            aria-hidden
+            data-state={p.state}
+            style={pos}
+            className="ov-tip pointer-events-none z-[95] w-max max-w-64 rounded-md bg-fg px-2 py-1 text-[11.5px] leading-snug font-medium text-canvas shadow-[var(--shadow-pop)]"
+          >
+            {tip}
+          </span>,
+          document.body,
+        )}
     </span>
   );
 }
@@ -1218,7 +1336,7 @@ export type MenuItemT =
   | { node: ReactNode; id?: string };
 
 /** A small dropdown of actions (claim actions, the account menu). A click outside or Escape closes it; the arrow keys
- * move between its items. */
+ * move between its items, and Tab leaves it from its button. It floats in a portal (useAnchored), above every card. */
 export function Menu({
   label,
   trigger,
@@ -1242,24 +1360,12 @@ export function Menu({
   const btn = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
-  // keep the open menu inside the viewport: a card's menu in the left column of a phone grid would run off the left edge
-  const [shift, setShift] = useState(0);
-  useLayoutEffect(() => {
-    const el = list.current;
-    if (!p.mounted || !el) {
-      setShift(0);
-      return;
-    }
-    const w = el.offsetWidth;
-    const r = el.getBoundingClientRect();
-    const left = align === "end" ? r.right - w : r.left; // the edge at the transform origin stays put while it scales in
-    const pad = 8;
-    setShift(left < pad ? pad - left : left + w > window.innerWidth - pad ? window.innerWidth - pad - (left + w) : 0);
-  }, [p.mounted, align]);
+  const pos = useAnchored(p.mounted, btn, list, { align });
   useEffect(() => {
     if (!open) return;
     const down = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!wrap.current?.contains(t) && !list.current?.contains(t)) setOpen(false);
     };
     window.addEventListener("pointerdown", down);
     const r = requestAnimationFrame(() => focusMenuItem(list.current, 0));
@@ -1277,8 +1383,13 @@ export function Menu({
     } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       focusMenuItem(list.current, e.key === "ArrowDown" ? 1 : -1);
-    } else if (e.key === "Tab") setOpen(false);
+    } else if (e.key === "Tab") {
+      // the menu sits at the end of <body>: hand focus back to the button first, so Tab moves on from there
+      setOpen(false);
+      btn.current?.focus();
+    }
   };
+  // React passes the portal's key presses up to this wrapper (the component tree, not the DOM)
   return (
     <div ref={wrap} className="relative" onKeyDown={onKey}>
       <button
@@ -1297,53 +1408,51 @@ export function Menu({
       >
         {trigger}
       </button>
-      {p.mounted && (
-        <div
-          ref={list}
-          id={id}
-          role="menu"
-          aria-label={label}
-          data-state={p.state}
-          style={shift ? { translate: `${shift}px 0` } : undefined}
-          className={cx(
-            "ov-popover absolute top-full z-50 mt-1.5 rounded-xl bg-surface p-1 shadow-[var(--shadow-pop)]",
-            align === "end" ? "right-0" : "left-0 [transform-origin:top_left]",
-            width,
-          )}
-        >
-          {header}
-          {items.map((it, i) =>
-            "divider" in it ? (
-              <div key={it.id ?? i} role="separator" className="my-1 h-px bg-line" />
-            ) : "node" in it ? (
-              <div key={it.id ?? i} className="p-1">
-                {it.node}
-              </div>
-            ) : (
-              <button
-                key={it.id ?? i}
-                type="button"
-                role="menuitem"
-                disabled={it.disabled}
-                onClick={() => {
-                  setOpen(false);
-                  it.onSelect();
-                }}
-                className={cx(
-                  "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium outline-none disabled:opacity-45",
-                  it.danger ? "text-danger hover:bg-danger-soft focus-visible:bg-danger-soft" : "text-fg hover:bg-surface-3 focus-visible:bg-surface-3",
-                )}
-              >
-                {it.icon && <span className={cx("shrink-0 [&_svg]:size-4", !it.danger && "text-fg-3")}>{it.icon}</span>}
-                <span className="min-w-0 flex-1">
-                  {it.label}
-                  {it.hint && <span className="block text-[11.5px] font-normal text-fg-3">{it.hint}</span>}
-                </span>
-              </button>
-            ),
-          )}
-        </div>
-      )}
+      {p.mounted &&
+        createPortal(
+          <div
+            ref={list}
+            id={id}
+            role="menu"
+            aria-label={label}
+            data-state={p.state}
+            style={pos}
+            className={cx("ov-popover z-[75] rounded-xl bg-surface p-1 shadow-[var(--shadow-pop)]", width)}
+          >
+            {header}
+            {items.map((it, i) =>
+              "divider" in it ? (
+                <div key={it.id ?? i} role="separator" className="my-1 h-px bg-line" />
+              ) : "node" in it ? (
+                <div key={it.id ?? i} className="p-1">
+                  {it.node}
+                </div>
+              ) : (
+                <button
+                  key={it.id ?? i}
+                  type="button"
+                  role="menuitem"
+                  disabled={it.disabled}
+                  onClick={() => {
+                    setOpen(false);
+                    it.onSelect();
+                  }}
+                  className={cx(
+                    "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium outline-none disabled:opacity-45",
+                    it.danger ? "text-danger hover:bg-danger-soft focus-visible:bg-danger-soft" : "text-fg hover:bg-surface-3 focus-visible:bg-surface-3",
+                  )}
+                >
+                  {it.icon && <span className={cx("shrink-0 [&_svg]:size-4", !it.danger && "text-fg-3")}>{it.icon}</span>}
+                  <span className="min-w-0 flex-1">
+                    {it.label}
+                    {it.hint && <span className="block text-[11.5px] font-normal text-fg-3">{it.hint}</span>}
+                  </span>
+                </button>
+              ),
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

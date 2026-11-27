@@ -336,9 +336,9 @@ export default function Intake() {
                 type="button"
                 onClick={() => setMore((m) => !m)}
                 aria-expanded={more}
-                className="flex items-center gap-1.5 text-sm font-medium text-brand-700 hover:text-brand-800 sm:col-span-2"
+                className="flex items-center gap-1.5 text-left text-sm font-medium text-brand-700 hover:text-brand-800 sm:col-span-2"
               >
-                <ChevronDown className={cx("size-4 transition-transform duration-200", more && "rotate-180")} />
+                <ChevronDown className={cx("size-4 shrink-0 transition-transform duration-200", more && "rotate-180")} />
                 {more ? "Fewer details" : "More details: property, carrier, contact, description"}
               </button>
               {more && (
@@ -444,10 +444,13 @@ POST /api/claims/{id}/submit      moves the claim into intake processing (needs 
       )}
 
       {tab === "create" && (
-        <ActionBar>
-          <span className="mr-auto hidden text-xs text-slate-500 sm:block">
-            {files.length ? `${files.length} document${files.length === 1 ? "" : "s"} will be uploaded` : "You can add documents now or later"}
-          </span>
+        <ActionBar
+          hint={
+            <span className="text-xs text-fg-3">
+              {files.length ? `${files.length} document${files.length === 1 ? "" : "s"} will be uploaded` : "You can add documents now or later"}
+            </span>
+          }
+        >
           <Button variant="secondary" disabled={running} onClick={() => void run(false)}>
             Save as Draft
           </Button>

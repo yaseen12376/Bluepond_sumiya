@@ -324,7 +324,7 @@ export function PhotoViewer({
   return (
     <div className="viewer-grid">
       {/* the photo, on a darkroom stage in both themes */}
-      <div ref={stage} className="v-stage min-w-0 scroll-mt-24">
+      <div ref={stage} className="v-stage min-w-0 scroll-mt-8">
         <div className="stage overflow-hidden rounded-[14px] shadow-[var(--shadow-card)]">
           <div className="stage-bar flex flex-wrap items-center gap-2 border-b px-3.5 py-2 text-[13px]">
             <span className="stage-title max-w-[40ch] truncate font-medium" title={photo.filename}>

@@ -1,32 +1,104 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, BriefcaseBusiness, FilePlus, LayoutDashboard, Search, TriangleExclamationPoint as TriangleAlert } from "lucide-react";
+import {
+  BriefcaseBusiness,
+  ChartColumn,
+  FilePlus,
+  FileText,
+  History,
+  House,
+  Images,
+  Keyboard,
+  LogOut,
+  Moon,
+  ScrollText,
+  Search,
+  Settings,
+  Signpost,
+  Sun,
+  TriangleExclamationPoint as TriangleAlert,
+  Upload,
+} from "lucide-react";
 import { api } from "../api";
-import { useAuth } from "../auth";
-import { money } from "../format";
-import type { ClaimCard } from "../types";
-import { cx, Pill } from "./ui";
+import { useAuth, useUser } from "../auth";
+import { money, STAGE_ROUTES } from "../format";
+import { useUpload } from "../hooks";
+import { listHref, recentIds } from "../navstate";
+import { useTheme } from "../theme";
+import type { ClaimCard, ClaimDetail, DocT } from "../types";
+import { LossType } from "./ClaimTable";
+import { MOD } from "./Shortcuts";
+import { stageWord } from "./StageTracker";
+import { cx, Pill, toast } from "./ui";
 
-type Item =
-  | { id: string; kind: "claim"; claim: ClaimCard; to: string }
-  | { id: string; kind: "page"; label: string; to: string; icon: typeof Search };
+/* Ctrl/Cmd+K (v2, 27 Nov 2026): one box to find a claim, jump inside the claim you are on (its stages, documents and
+ * photos), go to a page, or act (upload, theme, shortcuts, sign out). Empty, it suggests: the claims you opened last,
+ * this claim's main places, the pages, the actions. Typing searches all of it. Opened many times a day, so it shows with
+ * a short fade only. */
 
-/** Ctrl/Cmd+K quick search. Opened by keyboard many times a day, so it appears with a short fade only. */
-export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+type Group = "recent" | "claim" | "claims" | "go" | "act";
+const GROUPS: Group[] = ["recent", "claim", "claims", "go", "act"];
+const GROUP_LABEL: Record<Group, string> = { recent: "Recently viewed", claim: "This claim", claims: "Claims", go: "Go to", act: "Actions" };
+
+type Item = {
+  id: string;
+  group: Group;
+  label: ReactNode;
+  sub?: string;
+  icon: ReactNode;
+  right?: ReactNode;
+  keys?: string[];
+  /** lower-case words the search matches against */
+  text: string;
+  /** shown before the search starts */
+  suggest?: boolean;
+  run: () => void;
+};
+
+const claimText = (c: ClaimCard) =>
+  [c.id, c.insured_name, c.policy_number, c.property_address, c.loss_type, c.carrier, c.status_label].filter(Boolean).join(" ").toLowerCase();
+
+function ClaimRow({ c }: { c: ClaimCard }) {
+  return (
+    <span className="flex min-w-0 items-baseline gap-2">
+      <span className="mono-id shrink-0 font-medium text-accent">{c.id}</span>
+      <span className="truncate font-medium text-fg">{c.insured_name ?? "Insured not recorded"}</span>
+    </span>
+  );
+}
+
+export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; onClose: () => void; onShortcuts: () => void }) {
   const nav = useNavigate();
-  const { can } = useAuth();
+  const { pathname } = useLocation();
+  const { can, logout } = useAuth();
+  const user = useUser();
+  const { mode, toggle } = useTheme();
+  const uid = useId();
   const [q, setQ] = useState("");
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLUListElement>(null);
-  const claims = useQuery({
-    queryKey: ["claims", "palette"],
-    queryFn: () => api.get<ClaimCard[]>("/api/claims"),
-    enabled: open,
-    staleTime: 30_000,
+  const file = useRef<HTMLInputElement>(null);
+  const uploadFor = useRef("");
+
+  const m = pathname.match(/^\/claims\/([^/]+)/);
+  const claimId = m ? decodeURIComponent(m[1]) : "";
+  const up = useUpload(claimId);
+  const claims = useQuery({ queryKey: ["claims", "list"], queryFn: () => api.get<ClaimCard[]>("/api/claims"), enabled: open, staleTime: 30_000 });
+  const claim = useQuery({
+    queryKey: ["claim", claimId],
+    queryFn: () => api.get<ClaimDetail>(`/api/claims/${claimId}`),
+    enabled: open && !!claimId,
+    staleTime: 15_000,
   });
+  const docs = useQuery({
+    queryKey: ["claim", claimId, "docs"],
+    queryFn: () => api.get<DocT[]>(`/api/claims/${claimId}/documents`),
+    enabled: open && !!claimId,
+    staleTime: 15_000,
+  });
+  const recent = useMemo(() => (open ? recentIds(user.id) : []), [open, user.id]);
 
   useEffect(() => {
     if (!open) return;
@@ -37,129 +109,330 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   }, [open]);
 
   const items = useMemo<Item[]>(() => {
-    const term = q.trim().toLowerCase();
-    const pages: Item[] = [
-      { id: "p-dash", kind: "page" as const, label: "Dashboard", to: "/", icon: LayoutDashboard },
-      ...(can("claim.create") ? [{ id: "p-new", kind: "page" as const, label: "Create a new claim", to: "/intake", icon: FilePlus }] : []),
-      { id: "p-list", kind: "page" as const, label: "Claim Workbench", to: "/claims", icon: BriefcaseBusiness },
-      { id: "p-att", kind: "page" as const, label: "Claims needing attention", to: "/claims?attention=1", icon: TriangleAlert },
-    ].filter((p) => !term || (p.kind === "page" && p.label.toLowerCase().includes(term)));
-    const found: Item[] = (claims.data ?? [])
-      .filter(
-        (c) =>
-          !term ||
-          [c.id, c.insured_name, c.policy_number, c.property_address, c.loss_type].some((v) => v?.toLowerCase().includes(term)),
-      )
-      .slice(0, 8)
-      .map((c) => ({ id: c.id, kind: "claim" as const, claim: c, to: `/claims/${c.id}` }));
-    return [...found, ...pages];
-  }, [q, claims.data, can]);
+    if (!open) return [];
+    const go = (to: string) => () => {
+      onClose();
+      nav(to);
+    };
+    const out: Item[] = [];
+    const byId = new Map((claims.data ?? []).map((c) => [c.id, c]));
+
+    // recently viewed: suggestions only (a search finds the same claims under Claims)
+    const seen = recent.filter((id) => id !== claimId && byId.has(id)).slice(0, 4);
+    for (const id of seen) {
+      const c = byId.get(id) as ClaimCard;
+      out.push({
+        id: `r-${id}`,
+        group: "recent",
+        label: <ClaimRow c={c} />,
+        sub: [c.loss_type && c.loss_type[0].toUpperCase() + c.loss_type.slice(1), money(c.reported_amount)].filter(Boolean).join(" · "),
+        icon: <LossType value={c.loss_type} compact />,
+        right: <Pill status={c.status}>{c.status_label}</Pill>,
+        text: "",
+        suggest: true,
+        run: go(`/claims/${id}`),
+      });
+    }
+
+    // this claim: its tabs, its stages, its documents, and Upload
+    const cd = claim.data;
+    if (cd) {
+      const base = `/claims/${cd.id}`;
+      const files = docs.data ?? [];
+      const photos = files.filter((d) => d.doc_type === "photo").length;
+      out.push(
+        { id: "c-brief", group: "claim", label: "Brief", sub: "The bottom line and what needs a decision", icon: <ScrollText />, keys: ["G", "B"], text: "brief summary bottom line overview decision", suggest: true, run: go(base) },
+        { id: "c-docs", group: "claim", label: "Documents", sub: `${files.length || cd.documents} files`, icon: <FileText />, keys: ["G", "D"], text: "documents files", suggest: true, run: go(`${base}/documents`) },
+        { id: "c-photos", group: "claim", label: "Photos", sub: `${photos} photos`, icon: <Images />, keys: ["G", "P"], text: "photos pictures damage images", suggest: true, run: go(`${base}/photos`) },
+      );
+      const next = cd.next_action.stage;
+      for (const s of cd.stages) {
+        if (s.key === "intake" || s.key === "closure") continue; // their pages are Documents and Settlement
+        const word = stageWord(s);
+        out.push({
+          id: `c-stage-${s.key}`,
+          group: "claim",
+          label: s.label,
+          sub: s.open_items > 0 && !["completed", "waived"].includes(s.status) ? `${s.open_items} open` : undefined,
+          icon: <Signpost />,
+          right: <span className={cx("text-[12px]", s.status === "needs_review" || s.status === "blocked" ? "text-warn" : "text-fg-3")}>{word}</span>,
+          text: `${s.label} stage ${word}`.toLowerCase(),
+          suggest: s.key === next,
+          run: go(`${base}/${STAGE_ROUTES[s.key]}`),
+        });
+      }
+      if (can("document.upload") && !cd.locked)
+        out.push({
+          id: "c-upload",
+          group: "claim",
+          label: "Upload documents",
+          sub: `Add files to ${cd.id}; each is read on this machine`,
+          icon: <Upload />,
+          text: "upload add files documents photos",
+          suggest: true,
+          run: () => {
+            uploadFor.current = cd.id;
+            file.current?.click(); // inside the key or click that chose it, so the browser opens its file picker
+            onClose();
+          },
+        });
+      for (const d of files) {
+        if (d.doc_type === "photo" || d.is_segment) continue;
+        out.push({
+          id: `c-doc-${d.id}`,
+          group: "claim",
+          label: d.filename,
+          sub: [d.doc_type_label, d.pages > 0 ? `${d.pages} page${d.pages === 1 ? "" : "s"}` : null].filter(Boolean).join(" · "),
+          icon: <FileText />,
+          text: `${d.filename} ${d.doc_type_label} document`.toLowerCase(),
+          run: go(`${base}/documents/${d.id}`),
+        });
+      }
+    }
+
+    // claims: found by number, insured, policy, address, loss type, carrier or status
+    const list = claims.data ?? [];
+    const firstFew = seen.length
+      ? []
+      : [...list]
+          .filter((c) => c.id !== claimId)
+          .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+          .slice(0, 5)
+          .map((c) => c.id);
+    for (const c of list)
+      out.push({
+        id: `k-${c.id}`,
+        group: "claims",
+        label: <ClaimRow c={c} />,
+        sub: [c.policy_number, c.loss_type, money(c.reported_amount)].filter(Boolean).join(" · "),
+        icon: <LossType value={c.loss_type} compact />,
+        right: <Pill status={c.status}>{c.status_label}</Pill>,
+        text: claimText(c),
+        suggest: firstFew.includes(c.id),
+        run: go(`/claims/${c.id}`),
+      });
+
+    // pages
+    out.push(
+      { id: "g-home", group: "go", label: "Home", icon: <House />, keys: ["G", "H"], text: "home dashboard start", suggest: true, run: go("/") },
+      { id: "g-claims", group: "go", label: "Claims", icon: <BriefcaseBusiness />, keys: ["G", "C"], text: "claims list workbench", suggest: true, run: go(listHref()) },
+      { id: "g-needs", group: "go", label: "Claims that need someone", icon: <TriangleAlert />, text: "claims need needs you attention exceptions review", suggest: true, run: go("/claims?attention=1") },
+    );
+    if (can("claim.create"))
+      out.push({ id: "g-new", group: "go", label: "New claim", icon: <FilePlus />, keys: ["G", "N"], text: "new claim create intake", suggest: true, run: go("/intake") });
+    out.push({ id: "g-reports", group: "go", label: "Reports", icon: <ChartColumn />, keys: ["G", "R"], text: "reports analytics exceptions productivity", suggest: true, run: go("/reports") });
+    if (can("admin.manage"))
+      out.push({ id: "g-admin", group: "go", label: "Admin", icon: <Settings />, keys: ["G", "A"], text: "admin users system settings", suggest: true, run: go("/admin") });
+
+    // actions
+    const dark = mode === "dark";
+    out.push(
+      {
+        id: "a-theme",
+        group: "act",
+        label: dark ? "Switch to the light theme" : "Switch to Midnight, the dark theme",
+        icon: dark ? <Sun /> : <Moon />,
+        text: "theme dark light midnight appearance colour color",
+        suggest: true,
+        run: () => {
+          onClose();
+          toggle();
+        },
+      },
+      {
+        id: "a-keys",
+        group: "act",
+        label: "Keyboard shortcuts",
+        icon: <Keyboard />,
+        keys: ["?"],
+        text: "keyboard shortcuts keys help",
+        suggest: true,
+        run: () => {
+          onClose();
+          onShortcuts();
+        },
+      },
+      {
+        id: "a-out",
+        group: "act",
+        label: "Sign out",
+        icon: <LogOut />,
+        text: "sign out log out logout leave",
+        suggest: true,
+        run: () => {
+          onClose();
+          void logout();
+        },
+      },
+    );
+
+    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return out.filter((it) => it.suggest);
+    const hits = out.filter((it) => it.group !== "recent" && words.every((w) => it.text.includes(w)));
+    // a claim number typed in full or in part comes first among the claims
+    const exact = words.join("");
+    const claimHits = hits
+      .filter((it) => it.group === "claims")
+      .sort((a, b) => Number(b.id.slice(2).toLowerCase().includes(exact)) - Number(a.id.slice(2).toLowerCase().includes(exact)))
+      .slice(0, 8);
+    const docHits = hits.filter((it) => it.id.startsWith("c-doc-")).slice(0, 6);
+    return hits.filter((it) => (it.group === "claims" ? claimHits.includes(it) : it.id.startsWith("c-doc-") ? docHits.includes(it) : true));
+  }, [open, q, claims.data, claim.data, docs.data, recent, claimId, can, mode, toggle, logout, nav, onClose, onShortcuts]);
+
+  // grouped in a fixed order; the keyboard moves through them as one list
+  const ordered = useMemo(() => GROUPS.flatMap((g) => items.filter((it) => it.group === g)), [items]);
 
   useEffect(() => setActive(0), [q]);
   useEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+    document.getElementById(`${uid}-${active}`)?.scrollIntoView({ block: "nearest" });
+  }, [active, uid]);
 
-  if (!open) return null;
-  const go = (it: Item) => {
-    onClose();
-    nav(it.to);
-  };
   const onKey = (e: ReactKeyboardEvent) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActive((a) => Math.min(items.length - 1, a + 1));
+      setActive((a) => (ordered.length ? (a + 1) % ordered.length : 0));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActive((a) => Math.max(0, a - 1));
+      setActive((a) => (ordered.length ? (a - 1 + ordered.length) % ordered.length : 0));
+    } else if (e.key === "Home" && !q) {
+      e.preventDefault();
+      setActive(0);
+    } else if (e.key === "End" && !q) {
+      e.preventDefault();
+      setActive(Math.max(0, ordered.length - 1));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const it = items[active];
-      if (it) go(it);
+      ordered[active]?.run();
     } else if (e.key === "Escape") {
       e.preventDefault();
       onClose();
+    } else if (e.key === "Tab") {
+      e.preventDefault(); // the box is the only stop; the arrows move through the results
     }
   };
 
-  let lastKind = "";
-  return createPortal(
-    <div className="fixed inset-0 z-[80] flex items-start justify-center p-4 pt-[12vh]">
-      <div data-state="open" className="ov-quick absolute inset-0 bg-slate-950/40 backdrop-blur-[2px]" onClick={onClose} />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Search claims"
-        data-state="open"
-        className="ov-quick relative w-full max-w-xl overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/10"
-      >
-        <div className="flex items-center gap-3 border-b border-slate-100 px-4">
-          <Search className="size-4 shrink-0 text-slate-400" />
-          <input
-            ref={input}
-            aria-label="Search claims and pages"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={onKey}
-            role="combobox"
-            aria-expanded
-            aria-controls="palette-list"
-            placeholder="Claim number, insured, policy or address"
-            className="h-12 min-w-0 flex-1 bg-transparent text-sm text-slate-900 outline-none placeholder:text-slate-400"
-          />
-          <span className="kbd">Esc</span>
-        </div>
-        <ul ref={list} id="palette-list" role="listbox" className="max-h-[52vh] overflow-y-auto p-2 scroll-thin">
-          {items.length === 0 && <li className="px-3 py-8 text-center text-sm text-slate-500">No claims match “{q}”.</li>}
-          {items.map((it, i) => {
-            const header = it.kind !== lastKind ? (it.kind === "claim" ? "Claims" : "Go to") : null;
-            lastKind = it.kind;
-            return (
-              <li key={it.id} role="option" aria-selected={i === active}>
-                {header && <div className="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">{header}</div>}
-                <button
-                  type="button"
-                  onMouseMove={() => setActive(i)}
-                  onClick={() => go(it)}
-                  className={cx(
-                    "flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-sm",
-                    i === active ? "bg-brand-50 text-brand-900" : "text-slate-700",
-                  )}
-                >
-                  {it.kind === "claim" ? (
-                    <>
-                      <span className="w-24 shrink-0 font-display font-semibold text-brand-700">{it.claim.id}</span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate font-medium">{it.claim.insured_name ?? "Unnamed insured"}</span>
-                        <span className="block truncate text-xs text-slate-500">
-                          {[it.claim.policy_number, it.claim.loss_type, money(it.claim.reported_amount)].filter(Boolean).join(" · ")}
-                        </span>
-                      </span>
-                      <Pill status={it.claim.status}>{it.claim.status_label}</Pill>
-                    </>
-                  ) : (
-                    <>
-                      <it.icon className="size-4 text-slate-400" />
-                      <span className="flex-1">{it.label}</span>
-                    </>
-                  )}
-                  {i === active && <ArrowRight className="size-4 shrink-0 text-brand-500" />}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        <div className="flex items-center gap-3 border-t border-slate-100 bg-slate-50/80 px-4 py-2 text-[11px] text-slate-500">
-          <span>
-            <span className="kbd">↑</span> <span className="kbd">↓</span> move
-          </span>
-          <span>
-            <span className="kbd">Enter</span> open
-          </span>
-          <span className="ml-auto">{claims.isFetching ? "Searching…" : `${claims.data?.length ?? 0} claims on this server`}</span>
-        </div>
-      </div>
-    </div>,
-    document.body,
+  const loading = claims.isPending || (!!claimId && claim.isPending);
+  let i = -1;
+  return (
+    <>
+      <input
+        ref={file}
+        type="file"
+        multiple
+        hidden
+        tabIndex={-1}
+        aria-hidden
+        onChange={(e) => {
+          const f = Array.from(e.target.files ?? []);
+          e.target.value = "";
+          if (!f.length) return;
+          if (uploadFor.current !== claimId) {
+            toast("Upload stopped: you left the claim before choosing the files.", "info");
+            return;
+          }
+          toast(`Uploading ${f.length} file${f.length === 1 ? "" : "s"} to ${claimId}…`, "info");
+          up.mutate(f);
+        }}
+      />
+      {open &&
+        createPortal(
+          <div className="fixed inset-0 z-[80] flex items-start justify-center p-3 pt-[8dvh] sm:p-4 sm:pt-[12dvh]">
+            <div data-state="open" className="ov-quick ov-backdrop absolute inset-0" onClick={onClose} />
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Search and go to"
+              data-state="open"
+              className="ov-quick relative flex max-h-[76dvh] w-full max-w-[600px] flex-col overflow-hidden rounded-2xl bg-surface shadow-[var(--shadow-pop)] ring-1 ring-line"
+            >
+              <div className="flex items-center gap-3 border-b border-line px-4">
+                <Search className="size-4 shrink-0 text-fg-3" aria-hidden />
+                <input
+                  ref={input}
+                  aria-label="Search claims, stages, documents and actions"
+                  value={q}
+                  onChange={(e) => setQ(e.target.value)}
+                  onKeyDown={onKey}
+                  role="combobox"
+                  aria-expanded
+                  aria-autocomplete="list"
+                  aria-controls={`${uid}-list`}
+                  aria-activedescendant={ordered.length ? `${uid}-${active}` : undefined}
+                  placeholder={claimId ? `Search claims, or ${claimId}'s stages and documents` : "Search claims, pages and actions"}
+                  className="h-12 min-w-0 flex-1 bg-transparent text-[14px] text-fg outline-none placeholder:text-fg-3"
+                />
+                <kbd className="kbd max-sm:hidden">Esc</kbd>
+              </div>
+              <div id={`${uid}-list`} role="listbox" aria-label="Results" className="min-h-0 flex-1 overflow-y-auto p-2 scroll-thin">
+                {ordered.length === 0 && (
+                  <p className="px-3 py-10 text-center text-[13px] text-fg-3">
+                    {loading ? "Loading…" : <>Nothing matches “{q}”. Try a claim number, an insured’s name or a stage.</>}
+                  </p>
+                )}
+                {GROUPS.map((g) => {
+                  const rows = ordered.filter((it) => it.group === g);
+                  if (!rows.length) return null;
+                  return (
+                    <div key={g} role="group" aria-labelledby={`${uid}-g-${g}`} className="pb-1">
+                      <div id={`${uid}-g-${g}`} className="flex items-center gap-1.5 px-3 pt-2 pb-1 text-[11.5px] font-medium text-fg-3">
+                        {g === "recent" && <History className="size-3" aria-hidden />}
+                        {g === "claim" && claim.data ? `This claim · ${claim.data.id}` : GROUP_LABEL[g]}
+                      </div>
+                      {rows.map((it) => {
+                        i += 1;
+                        const n = i;
+                        const on = n === active;
+                        return (
+                          <div
+                            key={it.id}
+                            id={`${uid}-${n}`}
+                            role="option"
+                            aria-selected={on}
+                            onMouseMove={() => active !== n && setActive(n)}
+                            onClick={() => it.run()}
+                            className={cx(
+                              "flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-[13.5px]",
+                              on ? "bg-surface-3 text-fg" : "text-fg-2",
+                            )}
+                          >
+                            <span className={cx("grid w-6 shrink-0 place-items-center [&>svg]:size-4", on ? "text-fg-2" : "text-fg-3")}>{it.icon}</span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate font-medium text-fg">{it.label}</span>
+                              {it.sub && <span className="block truncate text-[12px] text-fg-3">{it.sub}</span>}
+                            </span>
+                            {it.right && <span className="shrink-0">{it.right}</span>}
+                            {it.keys && (
+                              <span className="flex shrink-0 items-center gap-1 max-sm:hidden" aria-hidden>
+                                {it.keys.map((k) => (
+                                  <kbd key={k} className="kbd">
+                                    {k}
+                                  </kbd>
+                                ))}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-3 border-t border-line bg-surface-2 px-4 py-2 text-[11.5px] text-fg-3 max-sm:hidden">
+                <span className="flex items-center gap-1">
+                  <kbd className="kbd">↑</kbd>
+                  <kbd className="kbd">↓</kbd> move
+                </span>
+                <span className="flex items-center gap-1">
+                  <kbd className="kbd">Enter</kbd> open
+                </span>
+                <span className="ml-auto flex items-center gap-1">
+                  <kbd className="kbd">?</kbd> all shortcuts · <kbd className="kbd">{MOD} K</kbd> anywhere
+                </span>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </>
   );
 }

@@ -495,7 +495,7 @@ function PaymentCard({ v, claimId, onRequest, onStatus }: { v: SettlementViewT; 
             const at = PAY_STEPS.indexOf(p.status as (typeof PAY_STEPS)[number]);
             const failed = p.status === "failed" || p.status === "cancelled";
             return (
-              <li key={p.id} className={cx("reveal rounded-xl px-4 py-3.5", failed ? "bg-surface-2 shadow-[0_0_0_1px_var(--bd)]" : "bg-surface shadow-[0_0_0_1px_var(--bd)]")} style={vars({ "--i": i })}>
+              <li key={p.id} className={cx("@container reveal rounded-xl px-4 py-3.5", failed ? "bg-surface-2 shadow-[0_0_0_1px_var(--bd)]" : "bg-surface shadow-[0_0_0_1px_var(--bd)]")} style={vars({ "--i": i })}>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="mono-id text-[13px] font-semibold text-ink">{p.payment_ref}</span>
                   <Pill tone={PAY_TONE[p.status] ?? "slate"} dot>
@@ -508,19 +508,16 @@ function PaymentCard({ v, claimId, onRequest, onStatus }: { v: SettlementViewT; 
                   {p.external_ref ? ` · platform ref ${p.external_ref}` : ""}
                 </p>
                 {!failed && (
-                  <div className="mt-3 flex items-center">
+                  // a row of steps; a short list in a narrow card (the side column at 1024 px ran "Confirmed paid" out
+                  // of the card, 27 Nov). In the row a label wraps only when it must.
+                  <div className="mt-3 flex flex-col items-start gap-1 @[20rem]:flex-row @[20rem]:items-center @[20rem]:gap-0">
                     {PAY_STEPS.map((s, k) => (
-                      <div key={s} className="flex flex-1 items-center last:flex-none">
-                        <span
-                          className={cx(
-                            "flex items-center gap-1.5 text-[11.5px] leading-tight sm:whitespace-nowrap",
-                            k <= at ? "font-medium text-ink" : "text-slate-400",
-                          )}
-                        >
-                          <span className={cx("size-2 rounded-full", k < at || p.status === "confirmed" ? "bg-ok" : k === at ? "bg-accent" : "bg-line-2")} />
+                      <div key={s} className="flex items-center @[20rem]:flex-1 @[20rem]:last:flex-none">
+                        <span className={cx("flex items-center gap-1.5 text-[11.5px] leading-tight", k <= at ? "font-medium text-ink" : "text-slate-400")}>
+                          <span className={cx("size-2 shrink-0 rounded-full", k < at || p.status === "confirmed" ? "bg-ok" : k === at ? "bg-accent" : "bg-line-2")} />
                           {s === "requested" ? "Requested" : s === "sent" ? "Sent to platform" : "Confirmed paid"}
                         </span>
-                        {k < PAY_STEPS.length - 1 && <span className={cx("mx-2 h-px flex-1", k < at ? "bg-ok/60" : "bg-line-2")} />}
+                        {k < PAY_STEPS.length - 1 && <span className={cx("mx-2 hidden h-px flex-1 @[20rem]:block", k < at ? "bg-ok/60" : "bg-line-2")} />}
                       </div>
                     ))}
                   </div>

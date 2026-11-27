@@ -516,7 +516,7 @@ function FinFlagCard({ f, claimId, canAct, lit, i, anchor = true }: { f: FinFlag
   return (
     <li
       id={anchor ? flagKey(f) : undefined}
-      className={cx("reveal scroll-mt-28 px-5 py-4 transition-colors duration-700 sm:px-6", lit && "bg-accent-soft/70")}
+      className={cx("reveal scroll-mt-12 px-5 py-4 transition-colors duration-700 sm:px-6", lit && "bg-accent-soft/70")}
       style={vars({ "--i": Math.min(i, 8) })}
     >
       <div className="flex flex-wrap items-start gap-x-4 gap-y-3">

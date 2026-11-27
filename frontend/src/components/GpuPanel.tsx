@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CirclePause, Cpu, Layers, Power, ShieldCheck, Timer, Zap } from "lucide-react";
@@ -6,7 +7,7 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 import type { GpuGuardT, GpuHolderT, HealthT } from "../types";
 import { Skeleton, usePresence } from "./motion";
-import { Button, cx, errText, toast } from "./ui";
+import { Button, cx, errText, toast, useAnchored } from "./ui";
 
 /* The GPU guard (backend services/gpu.py) in the UI: the header chip and its short panel, Run anyway, and the full
  * picture (the apps holding memory, what closed, the guard) that Admin › System shows. */
@@ -129,10 +130,13 @@ export function GpuChip() {
   useAutoCloseToasts(h.data);
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
     const down = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!wrap.current?.contains(t) && !panel.current?.contains(t)) setOpen(false);
     };
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
@@ -149,13 +153,14 @@ export function GpuChip() {
   return (
     <div ref={wrap} className="relative hidden sm:block">
       <button
+        ref={btn}
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         title={c.detail ? `${c.title}\n${c.detail}` : c.title}
         className={cx(
-          "press inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-[12.5px] font-medium ring-1 ring-inset transition-[background-color,box-shadow,color]",
+          "press inline-flex h-8 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-2.5 text-[12.5px] font-medium ring-1 ring-inset transition-[background-color,box-shadow,color] max-lg:px-2",
           "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
           CHIP[c.tone],
         )}
@@ -167,9 +172,10 @@ export function GpuChip() {
         ) : (
           <span className={cx("live-dot", DOT[c.tone])} />
         )}
-        {c.label}
+        {/* tablets: the icon or dot alone (the title says the rest), so the header keeps room for the claim number */}
+        <span className="max-lg:sr-only">{c.label}</span>
       </button>
-      <GpuPanel open={open} health={h.data} onClose={() => setOpen(false)} />
+      <GpuPanel open={open} health={h.data} onClose={() => setOpen(false)} anchor={btn} panel={panel} />
     </div>
   );
 }
@@ -284,19 +290,34 @@ export function GuardNote({ guard }: { guard: GpuGuardT | undefined }) {
 
 /** The short panel under the header chip: memory and what to do while jobs wait. The apps holding memory, what closed
  * and the models are in Admin › System. */
-function GpuPanel({ open, health, onClose }: { open: boolean; health: HealthT; onClose: () => void }) {
+function GpuPanel({
+  open,
+  health,
+  onClose,
+  anchor,
+  panel,
+}: {
+  open: boolean;
+  health: HealthT;
+  onClose: () => void;
+  anchor: RefObject<HTMLButtonElement | null>;
+  panel: RefObject<HTMLDivElement | null>;
+}) {
   const p = usePresence(open, 150);
   const titleId = useId();
   const { can } = useAuth();
+  const pos = useAnchored(p.mounted, anchor, panel, { align: "end", gap: 8 });
   if (!p.mounted) return null;
   const admin = can("admin.manage");
   const c = aiStatus(health);
-  return (
+  return createPortal(
     <div
+      ref={panel}
       role="dialog"
       aria-labelledby={titleId}
       data-state={p.state}
-      className="ov-popover absolute top-full right-0 z-40 mt-2 w-[340px] max-w-[calc(100vw-2rem)] rounded-xl bg-surface text-left shadow-[var(--shadow-pop)]"
+      style={pos}
+      className="ov-popover z-[75] w-[340px] rounded-xl bg-surface text-left shadow-[var(--shadow-pop)]"
     >
       <div className="flex items-center gap-2 border-b border-line px-4 py-3">
         <Cpu className="size-4 text-fg-3" aria-hidden />
@@ -328,7 +349,8 @@ function GpuPanel({ open, health, onClose }: { open: boolean; health: HealthT; o
           <ArrowRight className="ml-auto size-3.5 transition-transform duration-200 group-hover:translate-x-0.5" aria-hidden />
         </Link>
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }
 

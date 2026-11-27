@@ -122,8 +122,8 @@ export default function DocumentView() {
 
   if (doc.isPending)
     return (
-      <div className="grid gap-4 *:min-w-0 lg:grid-cols-[88px_minmax(0,1fr)_340px]">
-        <Skeleton className="hidden h-96 lg:block" />
+      <div className="grid gap-4 *:min-w-0 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[88px_minmax(0,1fr)_340px]">
+        <Skeleton className="hidden h-96 xl:block" />
         <Skeleton className="h-[70vh]" />
         <Skeleton className="h-96" />
       </div>
@@ -135,8 +135,10 @@ export default function DocumentView() {
   const firstActive = activeBoxes.length ? 0 : -1;
 
   return (
-    <div className="grid gap-4 *:min-w-0 lg:grid-cols-[88px_minmax(0,1fr)_340px]">
-      <nav aria-label="Pages" className="hidden lg:block">
+    // the page thumbnails need 1280 px: at 1024 they left the page itself 260 px and pushed the zoom buttons under the
+    // side panel (27 Nov); the arrows and "Page 1 / 4" still move between pages there
+    <div className="grid gap-4 *:min-w-0 lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[88px_minmax(0,1fr)_340px]">
+      <nav aria-label="Pages" className="hidden xl:block">
         <div className="sticky top-4 max-h-[calc(100vh-6rem)] space-y-2 overflow-y-auto p-0.5 scroll-thin">
           {d.page_list.map((p) => (
             <button
@@ -182,8 +184,9 @@ export default function DocumentView() {
               <ChevronRight className="size-4" />
             </IconButton>
           </div>
-          {/* find and zoom stay together; on phones they take their own row */}
-          <div className="flex items-center gap-1 max-sm:basis-full">
+          {/* find and zoom stay together; on phones they take their own row, and in a narrow column the zoom buttons
+              wrap under the search box rather than run out of the bar */}
+          <div className="flex min-w-0 flex-wrap items-center gap-1 max-sm:basis-full">
             <div className="relative max-sm:flex-1">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-fg-3" />
               <input

@@ -162,7 +162,7 @@ export function StageScreen({
       {figures && <Figures cols={figureCols}>{figures}</Figures>}
 
       {details && (
-        <div id="all-details" className="scroll-mt-20 border-t border-line pt-1">
+        <div id="all-details" className="scroll-mt-4 border-t border-line pt-1">
           <Disclosure plain title="All details" summary={detailsSummary} open={detailsOpen} onOpenChange={onDetailsOpen}>
             <div className="space-y-4 pt-2">{details}</div>
           </Disclosure>
