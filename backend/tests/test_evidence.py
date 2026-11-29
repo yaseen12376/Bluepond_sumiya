@@ -26,6 +26,9 @@ def test_reference_spellings():
     assert keys("Photos P-01 through P-03") == ["P1", "P2", "P3"]
     assert keys("Part P3 replaced; IMG_1234 attached") == []
     assert ev.photo_key("PH", "001") == ev.photo_key("", "1") == "P1" and ev.photo_key("DSC", "12") == "DSC12"
+    # a file name cites no photo: an email header listing its attachments (28 Nov 2026, a real claim)
+    assert keys("Attachments (3): image003.png; image004.JPG; P-05.pdf") == []
+    assert keys("Image 3 and the attached photo4.jpg") == ["P3"]
 
 
 def _png(color) -> bytes:
@@ -108,6 +111,29 @@ def test_index_groups_copies_and_finds_every_text(claim):
         ext = [c for c in claims if c.attribute == "extent"]
         assert [(c.asserted, c.source["kind"]) for c in ext] == [("all", "caption")]
         assert any(c.attribute == "severity" and c.asserted == "3" and c.source["kind"] == "damage_item" for c in claims)
+
+
+def test_a_page_heading_over_a_photo_is_not_a_text_about_it(client):  # noqa: F811
+    """The index links the caption a reviewer sees (photos.shown_caption): a page heading the figure finder took as
+    the caption ("Fire Report" printed at the top of every page) describes nothing (28 Nov 2026: on a real claim 87
+    of 110 linked photos had only a heading as their text)."""
+    login(client, "sam")
+    cid = client.post("/api/claims", json={"id": "CLM-EVH", "insured_name": "Headings LLC",
+                                           "loss_date": "2026-03-05"}).json()["id"]
+    with SessionLocal() as db:
+        rep = _doc(db, cid, "adjuster_report", "fire report.pdf")
+        db.flush()
+        for n in (1, 2, 3):
+            _page(db, rep, n, ["Fire Report", f"Photo {n}: Kitchen ceiling, soot staining over the stove."])
+        heading = _photo(db, cid, "fire report p1 photo 1.jpg", H["a"], rep, 1, "Fire Report", ["p1:L1"])
+        own = _photo(db, cid, "fire report p2 photo 1.jpg", H["b"], rep, 2,
+                     "Photo 2: Kitchen ceiling, soot staining over the stove.", ["p2:L2"])
+        db.commit()
+        ix = ev.index(db, cid)
+        assert ix.group_of(heading.id).texts == []
+        assert [t.text for t in ix.group_of(own.id).texts] == ["Photo 2: Kitchen ceiling, soot staining over the stove."]
+        assert ix.stats["headings_dropped"] == 1
+    _settle_jobs(cid)
 
 
 @pytest.fixture()

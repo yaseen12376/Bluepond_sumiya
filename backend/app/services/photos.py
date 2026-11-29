@@ -299,3 +299,6 @@ def photo_job(db: Session, job: Job, doc: Document, data: bytes, ctx: dict) -> N
                         "copy_of": r.get("copy_of"), "heading_removed": bool(ctx.get("heading_removed"))},
                  actor=r["meta"].get("model"))
     enqueue(db, "crosscheck", doc.claim_id, message="Waiting for rule checks")
+    from app.services import claims_check
+
+    claims_check.queue(db, doc.claim_id)  # claims-v2 (PHOTO_CHECK=v5): the statements of the texts about the photo

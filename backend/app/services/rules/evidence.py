@@ -2,7 +2,10 @@
 compared across documents. No money effect, and no accusation: a person reads the texts and looks at the photo.
 
 - EVD.text_photo: a photo check does not support, or only partly supports, what a text of the file says about the
-  photo (photo-v4's `photo_claim` outputs; each verdict is the code's, from the model's answers).
+  photo (photo-v4's `photo_claim` outputs; each verdict is the code's, from the model's answers). Under claims-v2
+  (PHOTO_CHECK=v5, 28 Nov 2026) only "Photo differs" raises it, never "Partly" (extent, severity and count are a
+  note, not a prompt); a statement about several photos read as a set raises one finding for the set; a statement
+  a reviewer marked "Not an issue" (rejected) raises nothing.
 - EVD.cross_doc: documents describe one area and part differently: extent, severity, presence, repair against replace,
   or two measurements (services/descriptions.py, rules only)."""
 from __future__ import annotations
@@ -10,7 +13,9 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models import AIOutput, Document
+from app.services import claims_check as ccs
 from app.services import descriptions as ds
 from app.services import evidence as ev
 from app.vision import photo_claims as pc
@@ -25,12 +30,76 @@ def _photo_name(doc: Document) -> str:
     return f"Photo {', '.join(keys)}" if keys else (doc.filename or "Photo")
 
 
+def _says_v5(c: dict, names: dict[str, str], db: Session) -> str:
+    src = c.get("source") or {}
+    did = src.get("document_id")
+    if did and did not in names:
+        d = db.get(Document, did)
+        names[did] = d.filename if d else ""
+    where = ", ".join(x for x in (names.get(did) if did else "", f"p. {src['page']}" if src.get("page") else "") if x)
+    quote = (c.get("quote") or c.get("says") or "")[:160]
+    return f"Text says \"{quote}\"" + (f" ({where})" if where else "")
+
+
+def text_photo_v5(db: Session, claim_id: str, sink) -> None:
+    """claims-v2: one finding per photo with a "Photo differs" statement, one per set statement the photos differ
+    from. The detail quotes the text and says what the questions saw, in visual words only."""
+    q = select(AIOutput).where(AIOutput.claim_id == claim_id, AIOutput.output_type == "photo_claim",
+                               AIOutput.review_status.notin_(("superseded", "rejected")))
+    names: dict[str, str] = {}
+    by_photo: dict[str, list[AIOutput]] = {}
+    for o in db.scalars(q):
+        c = o.content or {}
+        if c.get("version") == ccs.VERSION and c.get("flag"):
+            by_photo.setdefault(o.document_id, []).append(o)
+    for photo_id, outs in by_photo.items():
+        doc = db.get(Document, photo_id)
+        if doc is None or doc.status in ev.INACTIVE:
+            continue
+        outs.sort(key=lambda o: o.created_at)
+        lines = [f"{_says_v5(o.content, names, db)} · {o.content.get('observed') or 'the photo differs'}"
+                 for o in outs[:MAX_IN_DETAIL]]
+        more = f" (and {len(outs) - MAX_IN_DETAIL} more)" if len(outs) > MAX_IN_DETAIL else ""
+        sink.add("adjuster", "EVD.text_photo",
+                 f"{_photo_name(doc)}: the photo differs from {len(outs)} statement(s) about it",
+                 severity="medium", category="evidence",
+                 detail="; ".join(lines) + more + ". A review signal: compare the text with the photo.",
+                 refs=[r for o in outs[:MAX_IN_DETAIL] for r in (o.source_refs or [])],
+                 data={"photo": photo_id, "claims": [o.id for o in outs], "worst": "not_supported",
+                       "version": ccs.VERSION},
+                 key=photo_id)
+    for s in ccs.set_findings(db, claim_id):
+        if s["verdict"] != "set_not_supported" or s.get("scope") == "each":
+            continue  # "each" statements flag the photo that differs, above
+        outs = [db.get(AIOutput, oid) for oid in s["outputs"]]
+        if any(o is None or o.review_status == "rejected" for o in outs):
+            continue
+        keys = [k[1:] if k[:1] == "P" and k[1:].isdigit() else k for k in s.get("photos") or []]
+        photos = ", ".join(keys[:-1]) + f" and {keys[-1]}" if len(keys) > 1 else "".join(keys) or "these photos"
+        seen = ("at least one of the photos plainly shows what the text says is not there" if s.get("assertion") ==
+                "absent" else "none of the photos shows it, and at least one shows the part without it")
+        sink.add("adjuster", "EVD.text_photo",
+                 f"Photos {photos}: the photos differ from a statement about them",
+                 severity="medium", category="evidence",
+                 detail=f"{_says_v5(outs[0].content, names, db)} · {seen}. A review signal: compare the text with the "
+                        "photos.",
+                 refs=s.get("refs") or [],
+                 data={"set": s["set_key"], "claims": s["outputs"], "worst": "set_not_supported",
+                       "version": ccs.VERSION},
+                 key=f"set:{s['set_key']}")
+
+
 def text_photo(db: Session, claim_id: str, sink) -> None:
+    if settings.photo_check == "v5":  # the panel shows claims-v2 rows only, and so does the queue
+        return text_photo_v5(db, claim_id, sink)
     q = select(AIOutput).where(AIOutput.claim_id == claim_id, AIOutput.output_type == "photo_claim",
                                AIOutput.review_status != "superseded")
     by_photo: dict[str, list[AIOutput]] = {}
     for o in db.scalars(q):
-        if (o.content or {}).get("verdict") in ("not_supported", "partly_supported"):
+        c = o.content or {}
+        if c.get("version") == ccs.VERSION:
+            continue  # claims-v2 rows, read only under PHOTO_CHECK=v5
+        if c.get("verdict") in ("not_supported", "partly_supported"):
             by_photo.setdefault(o.document_id, []).append(o)
     for photo_id, outs in by_photo.items():
         doc = db.get(Document, photo_id)

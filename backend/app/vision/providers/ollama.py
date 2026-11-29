@@ -69,6 +69,44 @@ def compact(meta: dict) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- answers read from token probabilities (probe)
+PROBE_PREDICT = 16  # {"answer": "<option>"}: a few tokens
+PROBE_TOP = 10
+
+
+def _tok(s: str) -> str:
+    return (s or "").strip().strip('"').strip().lower()
+
+
+def option_probs(logprobs: list, options: list[str], answer: str) -> tuple[dict, list]:
+    """The options' probabilities at the answer value's first token. Ollama returns, for each generated token, its
+    top alternatives; the value's first token is the first one after the key's colon that begins the answer given.
+    A token counts for the one option it begins ("Yes", " yes" and "yes" all begin "yes"); a token that begins two
+    options, or none, counts for neither. Renormalised over the options; {} when the position is not found."""
+    want = _tok(answer)
+    opts = {o: _tok(o) for o in options}
+    colon = False
+    for t in logprobs or []:
+        raw = t.get("token") or ""
+        if not colon:
+            colon = ":" in raw
+            continue
+        k = _tok(raw)
+        if not k or not want.startswith(k):
+            continue
+        tops = t.get("top_logprobs") or []
+        mass = {o: 0.0 for o in options}
+        for x in tops:
+            kk = _tok(x.get("token") or "")
+            hits = [o for o, n in opts.items() if kk and n.startswith(kk)]
+            if len(hits) == 1:
+                mass[hits[0]] += 2.718281828459045 ** float(x.get("logprob", -99.0))
+        total = sum(mass.values())
+        top = [{"token": x.get("token"), "logprob": round(float(x.get("logprob", -99.0)), 4)} for x in tops]
+        return ({o: round(v / total, 4) for o, v in mass.items()} if total > 0 else {}), top
+    return {}, []
+
+
 # ---------------------------------------------------------------- JSON salvage
 _DEC = json.JSONDecoder()
 
@@ -401,20 +439,23 @@ class OllamaProvider:
         return o
 
     def chat_json(self, *, model: str, system: str, prompt: str, schema: dict, images: list[bytes] | None = None,
-                  task: str = "extract", num_predict: int | None = None, timeout: float = 1200) -> tuple[dict, dict]:
+                  task: str = "extract", num_predict: int | None = None, timeout: float = 1200,
+                  think: bool | None = None) -> tuple[dict, dict]:
         """One structured call. Returns (data, meta). A cut-off (`done_reason == "length"`) or invalid JSON answer is
         salvaged: complete fields are kept and `meta["salvaged"]` lists the cut-off keys, so the caller can split the
         request instead of repeating it. Raises ProviderError only when Ollama itself fails. Inside a job, the answer is
-        checkpointed (app/checkpoints.py): a restarted or retried job gets it back for the same request, at no GPU cost."""
-        ck = checkpoints.key(model=model, system=system, prompt=prompt, schema=schema, images=images, task=task,
-                             num_predict=num_predict) if checkpoints.current() is not None else None
+        checkpointed (app/checkpoints.py): a restarted or retried job gets it back for the same request, at no GPU cost.
+        `think`: a thinking model thinks only when this is True (off by default; ignored for other models)."""
+        ck = checkpoints.key(model=model, system=system, prompt=prompt, schema=schema, images=images,
+                             task=task if not think else f"{task}+think", num_predict=num_predict) \
+            if checkpoints.current() is not None else None
         hit = checkpoints.get(ck) if ck else None
         if hit:
             return hit[0], {**hit[1], "checkpoint": True}
         user: dict = {"role": "user", "content": prompt}
         if images:
             user["images"] = [base64.b64encode(b).decode() for b in images]
-        think = "thinking" in self.capabilities(model)
+        can_think = "thinking" in self.capabilities(model)
         gpu_lock.wait_turn()  # a worktree server pauses while another session measures on the GPU
         t0 = time.time()
         with GPU_LOCK:
@@ -424,8 +465,8 @@ class OllamaProvider:
             options = self.options(model, images=bool(images), num_predict=num_predict)
             body = {"model": model, "stream": False, "format": schema, "keep_alive": settings.keep_alive,
                     "messages": [{"role": "system", "content": system}, user], "options": options}
-            if think:
-                body["think"] = False
+            if can_think:
+                body["think"] = bool(think)
             try:
                 r = _post(f"{self.url}/api/chat", json=body, timeout=timeout)
             except httpx.HTTPError as e:
@@ -448,6 +489,56 @@ class OllamaProvider:
             # which is not the same as answered empty; the list names keys whose value was cut off mid-way
             data, partial = salvage_json(content)
             meta["salvaged"] = partial
+        if ck:
+            checkpoints.put(ck, data, meta)
+        return data, meta
+
+    def probe(self, *, model: str, prompt: str, options: list[str], images: list[bytes] | None = None,
+              system: str = "", task: str = "probe", timeout: float = 600) -> tuple[dict, dict]:
+        """One question whose answer is one of `options` (claims-v2, 28 Nov 2026). The answer is read from the
+        probabilities of its first token (Ollama's logprobs; case and spacing variants merged, renormalised over the
+        options), so code can set its own bar instead of taking the model's word. Returns ({"answer", "p": {option:
+        probability}, "top": the raw top tokens at that position}, meta). The image goes before the question, so a
+        run of questions about one image reuses Ollama's cached image (about 0.8 s a follow-up, 28 Nov). Checkpointed
+        like chat_json. Raises ProviderError only when Ollama itself fails."""
+        schema = {"type": "object", "properties": {"answer": {"type": "string", "enum": list(options)}},
+                  "required": ["answer"]}
+        ck = checkpoints.key(model=model, system=system, prompt=prompt, schema=schema, images=images,
+                             task=f"{task}+logprobs", num_predict=PROBE_PREDICT) if checkpoints.current() is not None else None
+        hit = checkpoints.get(ck) if ck else None
+        if hit:
+            return hit[0], {**hit[1], "checkpoint": True}
+        user: dict = {"role": "user", "content": prompt}
+        if images:
+            user["images"] = [base64.b64encode(b).decode() for b in images]
+        msgs = ([{"role": "system", "content": system}] if system else []) + [user]
+        can_think = "thinking" in self.capabilities(model)
+        gpu_lock.wait_turn()
+        t0 = time.time()
+        with GPU_LOCK:
+            self.ensure_only(model)
+            opts = self.options(model, images=bool(images), num_predict=PROBE_PREDICT)
+            body = {"model": model, "stream": False, "format": schema, "keep_alive": settings.keep_alive,
+                    "messages": msgs, "options": opts, "logprobs": True, "top_logprobs": PROBE_TOP}
+            if can_think:
+                body["think"] = False
+            try:
+                r = _post(f"{self.url}/api/chat", json=body, timeout=timeout)
+            except httpx.HTTPError as e:
+                raise ProviderError(f"Ollama unreachable at {self.url}: {e}") from e
+            placed = self.placement(model) if r.status_code == 200 else {}
+        if r.status_code != 200:
+            raise ProviderError(f"Ollama {r.status_code}: {r.text[:300]}")
+        j = r.json()
+        try:
+            answer = str(json.loads((j.get("message") or {}).get("content", "") or "{}").get("answer") or "")
+        except (json.JSONDecodeError, AttributeError):
+            answer = ""
+        p, top = option_probs(j.get("logprobs") or [], list(options), answer)
+        data = {"answer": answer, "p": p, "top": top}
+        meta = {"provider": self.name, "model": model, "task": task, "think": body.get("think"),
+                "temperature": opts["temperature"], "seed": settings.model_seed, **call_stats(j, time.time() - t0),
+                "images": len(images or []), "num_ctx": opts["num_ctx"], "num_gpu": opts.get("num_gpu"), **placed}
         if ck:
             checkpoints.put(ck, data, meta)
         return data, meta

@@ -772,8 +772,9 @@ export function Confidence({
   status?: string;
   verified?: boolean;
   values?: number;
-  /** In a stacked FieldTable row: below 768 px the small bar is left out (the colour and the % say the same), so a
-   * 360 px row keeps the chip, Source and three 44 px review buttons on one line. */
+  /** In a stacked FieldTable row: below 768 px the small bar is left out (the colour and the % say the same), so on a
+   * 360 px phone the chip, Source and three 44 px review buttons usually share one line (`.tbl-stack` in index.css
+   * says when the buttons take a line of their own). */
   stack?: boolean;
 }) {
   if (values && values > 1)

@@ -474,7 +474,10 @@ body {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      /* 6 px: at 360 px a "2 values" chip, a two-page Source and three 44 px buttons still share one line */
+      /* 6 px: at 360 px the chip, Source and three 44 px buttons share one line in the usual case ("2 values" beside
+       * "p.1,2" fits). A wider set moves the review actions to a line of their own, right-aligned, and nothing scrolls
+       * sideways: "2 values" beside a Source on two-digit pages, or most corrected rows, whose four buttons leave
+       * 100 px for the chip and Source. */
       column-gap: 0.375rem;
       padding: 0.875rem 1.25rem 1rem;
       border-top: 1px solid var(--bd);
@@ -485,6 +488,11 @@ body {
       min-width: 0;
       padding: 0;
       border: 0;
+    }
+    /* with no header row, the first row would draw a second line under a flush Card header (inside Needs you the
+     * table sits in a .need-block, so its line under the block title stays) */
+    .card > header + div > .overflow-x-auto:first-child > .tbl-stack > tbody > tr:first-child {
+      border-top-width: 0;
     }
     /* a touch screen keeps :hover after a tap, and a stacked row must not look selected (a Needs you tint, a utility,
      * still wins over this) */

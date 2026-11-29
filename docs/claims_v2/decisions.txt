@@ -1,0 +1,173 @@
+USER DECISIONS
+[
+ {
+  "question": "How sure must the check be before a statement goes to the review queue?",
+  "options": [
+   "About 9 in 10 flags right",
+   "About 19 in 20 right: fewer flags, more misses",
+   "About 4 in 5 right: more flags, like the one-question baseline"
+  ],
+  "recommendation": "About 9 in 10, with the 95% lower bound at 8 in 10 (gate G5).",
+  "why": "The client said reviewers were shown too much. The one-question baseline was right on 79% of its flags, and every wrong flag was a part out of frame or a statement no photo can show. 9 in 10 still flags most false texts on the test set. 19 in 20 would need more agreeing signals and would miss real mismatches."
+ },
+ {
+  "question": "Should 'no evidence of X' statements be flagged when the photo plainly shows X?",
+  "options": [
+   "Yes, including 'unable to document' statements",
+   "Only plain negations ('no water', 'appears dry'), not 'unable to document'",
+   "Never: show them in the panel, don't flag"
+  ],
+  "recommendation": "Yes, both, worded only as what is visible.",
+  "why": "These are the mismatches that matter most, such as a report saying no water where a photo shows staining. The flag needs two independent sightings: photo-v5's box confirmed close up, and a fresh close look at that box. A photo where nothing is seen is shown as 'Nothing seen', never 'confirmed'."
+ },
+ {
+  "question": "How should a statement citing a range ('Images 5-8: spotting and corrosion on the circuit boards') be read by default?",
+  "options": [
+   "As a set: fine if any listed photo shows each part of it",
+   "Each listed photo must show all of it",
+   "Don't check range statements"
+  ],
+  "recommendation": "As a set. The words each, all, every or both switch it to each photo.",
+  "why": "Writers cite a range for one scene. Reading it photo by photo flags photos for not showing what a neighbouring photo shows, which is the failure seen on the real claim. The set reading flags only when the part is in view and none of the photos shows the damage."
+ },
+ {
+  "question": "Should differences in how much, how bad or how many ('the entire wall', 'severe', 'two tiles') go to the review queue?",
+  "options": [
+   "No: a 'Partly' note in the photo panel only",
+   "Yes, as low-priority prompts",
+   "Ignore them"
+  ],
+  "recommendation": "A 'Partly' note in the panel only.",
+  "why": "Counting and extent are the weakest checks for small models (DSG: 63-67% agreement on counts). 4 of the baseline's 6 misses on true texts were stated percentages. Keeping them out of the queue avoids overload, and reviewers still see them on the photo."
+ },
+ {
+  "question": "May I download about 20 openly licensed Wikimedia Commons photos of elevator equipment (machine rooms, controllers and circuit boards, door operators and hangers, car tops, pits, sills, ropes) for the test set?",
+  "options": [
+   "Yes",
+   "No: test on the current 45 photos only"
+  ],
+  "recommendation": "Yes.",
+  "why": "The real claim is about elevators, and the 45 test photos hold no machinery. Without these photos the domain gate cannot run, so elevator and equipment parts could be shown as fitting the photo but never flagged. Downloads need your OK."
+ },
+ {
+  "question": "May a reviewer label 40-60 sentences of the real claim inside the app, kept on this machine only, as a final check?",
+  "options": [
+   "Yes, local only",
+   "No: synthetic texts only"
+  ],
+  "recommendation": "Yes, local only.",
+  "why": "The synthetic false texts are blatant; real wording is subtler and full of elevator terms. The labels stay in the local database, are never committed or sent anywhere, and only counts are reported."
+ },
+ {
+  "question": "Keep one model call at a time for the claim check? (The 'second slot' you asked about was measured on 26 Nov and not built.)",
+  "options": [
+   "Yes, one at a time",
+   "Two slots for reading the texts only",
+   "Two slots everywhere"
+  ],
+  "recommendation": "One at a time.",
+  "why": "Two calls at once were 24% faster on text and 20% faster on photos. But only 17 of 24 text answers and 0 of 4 photo answers matched the one-at-a-time run, and a photo running alone got 21% slower. Verdicts rest on fixed thresholds and must repeat exactly; accuracy comes before speed. Two slots would also need changes to the GPU lock, the job runner and the GPU guard."
+ },
+ {
+  "question": "When should the claim check run?",
+  "options": [
+   "Automatically for every photo some text describes, after its photo reading",
+   "Only when someone opens a photo or presses Check all",
+   "Automatically for captions only"
+  ],
+  "recommendation": "Automatically for every photo some text describes.",
+  "why": "It takes about 12-20 minutes once per real claim file, in the background, reusing photo-v5's results. After that, only changed texts are read again. It follows the 14 Nov policy that a described photo is checked in full, and reviewers see flags without waiting."
+ },
+ {
+  "question": "When two texts about the same photo and part disagree (a caption says 'no water', the report says 'water staining'), should that be a review prompt?",
+  "options": [
+   "Yes, low priority, no model call",
+   "Show it in the photo panel only",
+   "Off"
+  ],
+  "recommendation": "Yes, low priority.",
+  "why": "It costs nothing once the texts are read, and the readings are negation-aware and checked. The existing cross-document check reads words alone and misses negations."
+ }
+]
+GATES
+[
+ "G1 Reader polarity: 0 claims reach the photo step with the wrong polarity on D1's held-out units. Errors caught and sent to Not checkable are allowed.",
+ "G2 Reader non-visual: 0 claims made from headings, labels, email lines, causes, dates, measurements, party statements or planned work on D1. All of them must end as Not checkable.",
+ "G3 Reader quality on D1 held-out: claim precision ≥ 90% and recall ≥ 80%. A claim matches when polarity, part, damage family, scope and photos all agree.",
+ "G4 Reader scope and photos: ≥ 90% correct scope on range and list texts. No each-photo reading without an each/all/every/both cue or a one-photo damage row. 100% of claim photos are cited by the text and held by the file. ≥ 95% correct photo on comparisons and merged captions.",
+ "G5 Flag precision ≥ 90% on D2 held-out texts, with a 95% Wilson lower bound ≥ 80% (B0: 78.8%).",
+ "G6 True texts: ≤ 2% flagged, and ≥ 80% shown as 'Photo shows it' or 'Nothing seen' (B0: 0/99 and 93/99; photo-v4 confirmed 56.7%).",
+ "G7 False texts: ≥ 75% flagged, ≥ 85% flagged or Partly, and ≤ 3% accepted as 'Photo shows it' or 'Nothing seen' (B0: 89/97 flagged, 4/97 accepted; photo-v4 accepted 6.0%).",
+ "G8 Unseen texts flagged ≤ 5% (B0: 18/19). Not-checkable texts flagged: 0 (B0: 6/11).",
+ "G9 Absence texts: 0 true ones flagged, and ≥ 60% of false ones flagged.",
+ "G10 Sets: 0 flags on true sets, and 0 flags on any listed photo that does not show the part.",
+ "G11 Domain (D3 held-out): flag precision ≥ 85% over at least 20 flags. Until this passes, elevator, equipment, electrical and other parts may show 'Photo shows it' or 'Nothing seen' but never flag.",
+ "G12 Each step earns its place: T3 and each step of C2-C5 stays only if it raises flag precision or lowers false accepts on dev without lowering false texts flagged by more than 3 points. Otherwise it is dropped.",
+ "G13 Repeatability: a second identical run (one call at a time) changes ≤ 1% of verdicts and 0 flags.",
+ "G14 Guardrails: a test scans every photo prompt; 0 contain the file's words, a negation, a cause, an attribution or a number. 0 stored 'photo shows' texts contain cause, coverage, safety or accusation words.",
+ "G15 Real claim (if D6 is approved): a reviewer reads every flag on CLM-90009. ≥ 80% must be judged fair prompts. 0 flags on a negative sentence unless photo-v5 marked a visible counterexample. At most 15 flags in the claim.",
+ "Tie-break only, not a gate: calls and seconds per described photo, and model loads per claim file, reported for every config. Among configs that pass G1-G15, the faster wins."
+]
+VERDICTS
+[
+ {
+  "name": "supported",
+  "meaning": "Photo shows it. For a present or possible claim, the stated damage is seen on the stated part. For a subject-only caption, the named part or scene is in view.",
+  "decided_by": "Code, either of: (1) a photo-v5 kept box on the same part (label match or bge-m3 ≥ 0.80) whose close-up check named a damage of the same family; (2) the part gate is at least 0.85, the neutral question gives the stated condition at least 0.5, and the direct visual check says yes at least 0.8. Thresholds are fitted on the dev split. The model never states the verdict.",
+  "flagged_for_review": false
+ },
+ {
+  "name": "consistent",
+  "meaning": "Nothing seen. For an absence claim ('no evidence of water'), the part is in view and none of the stated damage is seen. A photo cannot prove absence, so this is never called 'confirmed'.",
+  "decided_by": "Code: part gate at least 0.85; no kept photo-v5 box of that family on the part; direct check yes at most 0.2; neutral question 'no damage or marks' at least 0.5. For small parts, a close look on a crop agrees.",
+  "flagged_for_review": false
+ },
+ {
+  "name": "partly_supported",
+  "meaning": "Partly. The part and damage are seen, but a weak attribute the text states (how much, how bad, how many) clearly differs by code's own measures. Or a text's claims are shown only in part, some supported and the rest not in the photo.",
+  "decided_by": "Code only: extent from box areas, count from boxes, severity from photo-v5 when two steps apart. The model is never asked for a percentage or a number.",
+  "flagged_for_review": false
+ },
+ {
+  "name": "not_supported",
+  "meaning": "Photo differs. The part is clearly in view, and either the stated damage is not there (present claim) or the damage the text says is absent is plainly there (absence claim). A prompt to compare the text with the photo, never a finding about anyone.",
+  "decided_by": "Code, all of: part gate at least 0.85. For a present claim: neutral question gives the stated condition at most 0.10 in two option orders; direct check yes at most 0.10 in two wordings; no kept or unsure photo-v5 box of that family on the part; a crop agrees for small parts or small damage. For an absence claim: a photo-v5 box of that family on the part, confirmed close up, and on that crop the neutral question gives the stated condition at least 0.85 and the direct check says yes at least 0.9. The second model agrees when it is on. The claim is not doubtful, possible, read from context, weak, or (until the domain gate passes) a domain part. Nothing within 0.05 of a threshold. For a caption about an everyday part, a gate of 0.05 or less in two wordings with a blind quick-look subject that does not match also lands here (swapped caption).",
+  "flagged_for_review": true
+ },
+ {
+  "name": "not_in_photo",
+  "meaning": "Not in this photo. The part the text names is not visible, so this photo cannot settle the statement. In a set it is neutral.",
+  "decided_by": "Code: part gate at most 0.30, and no stored box on that part.",
+  "flagged_for_review": false
+ },
+ {
+  "name": "cannot_tell",
+  "meaning": "Can't tell. The part may be in view, but the answers are borderline or disagree, stored and fresh evidence conflict, the photo is too dark, blurred or small there, or the claim is weak.",
+  "decided_by": "Code: everything not settled by the rules above, including any value within 0.05 of a threshold and any failed image-quality gate.",
+  "flagged_for_review": false
+ },
+ {
+  "name": "not_checked",
+  "meaning": "Not checkable. The statement holds nothing a photo shows (cause, date, identity or number, measurement, process, out of frame, expectation, coverage, safety or cost, a party's statement). Or it is planned work, or its reading could not be traced or disambiguated. Folded away with its reason.",
+  "decided_by": "Code, from the reading (the not_visual list and the assertion) and from its checks: quote, photos, round trip, one repair.",
+  "flagged_for_review": false
+ },
+ {
+  "name": "set_supported",
+  "meaning": "Shown in the set. A statement about several photos together ('Images 5-8: ...') is shown, for each of its claims, by at least one listed photo.",
+  "decided_by": "Code, from per-photo verdicts: any listed photo supported, and checking that claim stops there. Listed photos without the part are neutral.",
+  "flagged_for_review": false
+ },
+ {
+  "name": "set_not_supported",
+  "meaning": "Differs across the set. For a present statement: the part is clearly in view in at least one listed photo, no listed photo shows the stated damage, none is Can't tell on that part, and every photo that shows the part meets the Photo-differs rule. For an absence statement: one listed photo meets the absence-claim Photo-differs rule.",
+  "decided_by": "Code, from per-photo verdicts. One review prompt for the set, citing only the photos it rests on.",
+  "flagged_for_review": true
+ },
+ {
+  "name": "texts_disagree",
+  "meaning": "Texts disagree (optional, decision D9). Two verified readings about the same photo and part say opposite things, for example a caption 'no water' and a report 'water staining'.",
+  "decided_by": "Code, from two text_claim rows that both passed the code checks and the round trip. No model call.",
+  "flagged_for_review": true
+ }
+]

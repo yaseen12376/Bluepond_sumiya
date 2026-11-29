@@ -303,10 +303,16 @@ export function PhotoViewer({
 
   const evp = ev.data?.photos.find((x) => x.document_id === photo.document_id || x.copies.some((c) => c.document_id === photo.document_id));
   const notSeen = evp?.counts?.not_supported ?? 0;
+  const v5 = ev.data?.mode === "v5";
+  // claims-v2: only flags count as differing: the photo's flagged statements, and the statements about a set of photos
+  // read together that the photos differ from (a photo inside such a set is read with the others, never on its own)
+  const setFlags = v5 && evp ? (ev.data?.sets ?? []).filter((s) => s.verdict === "set_not_supported" && s.scope !== "each" && s.members.includes(evp.document_id)).length : 0;
+  const differs = v5 ? (evp?.claims.filter((c) => c.flag).length ?? 0) + setFlags : notSeen;
+  const checkedN = v5 ? (evp?.claims.filter((c) => c.verdict !== "not_checked").length ?? 0) : (evp?.claims.length ?? 0);
   const textsSummary = !evp
     ? undefined
-    : evp.claims.length
-      ? `${evp.claims.length} statement${evp.claims.length === 1 ? "" : "s"} checked${notSeen ? ` · ${notSeen} not seen` : ""}`
+    : checkedN
+      ? `${checkedN} statement${checkedN === 1 ? "" : "s"} checked${differs ? ` · ${differs} ${v5 ? (differs === 1 ? "differs" : "differ") : "not seen"}` : ""}`
       : evp.texts.length
         ? `${evp.texts.length === 1 ? "One text" : `${evp.texts.length} texts`} describe it`
         : "No text describes it";
@@ -639,7 +645,7 @@ export function PhotoViewer({
 
         {a && (
           <div className="divide-y divide-line border-t border-line px-4">
-            <Disclosure plain title="Texts vs this photo" summary={textsSummary}>
+            <Disclosure key={v5 && differs > 0 ? "differs" : "quiet"} plain defaultOpen={v5 && differs > 0} title="Texts vs this photo" summary={textsSummary}>
               <div className="px-1 pb-2">
                 <PhotoClaims claimId={claimId} documentId={photo.document_id} lit={lit} onLight={setLit} />
               </div>

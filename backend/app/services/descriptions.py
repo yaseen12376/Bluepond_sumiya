@@ -691,12 +691,32 @@ def _num(x: Decimal) -> str:
 
 # ---------------------------------------------------------------- the screen and the rule
 def _photo_results(db: Session, claim_id: str) -> list[dict]:
+    """The photo checks of the claim's statements: claims-v2 rows under PHOTO_CHECK=v5, photo-v4 rows otherwise (the
+    same rows the photo panel and the EVD.text_photo rule read)."""
+    from app.config import settings
+    from app.vision import claim_reader as cr
+
+    v5 = settings.photo_check == "v5"
     q = select(AIOutput).where(AIOutput.claim_id == claim_id, AIOutput.output_type == "photo_claim",
                                AIOutput.review_status != "superseded")
-    return [{"photo": o.document_id, "id": o.id, **(o.content or {})} for o in db.scalars(q)]
+    return [{"photo": o.document_id, "id": o.id, **(o.content or {}), "review_status": o.review_status}
+            for o in db.scalars(q) if ((o.content or {}).get("version") == cr.VERSION) == v5]
+
+
+def _doubtful(r: dict) -> bool:
+    """A photo result shown as a difference: under claims-v2 a flagged statement only ("Photo differs"; never
+    "Partly", never one photo of a statement read as a set, and never a flag a reviewer marked "Not an issue", as the
+    EVD.text_photo rule and the review queue)."""
+    from app.vision import claim_reader as cr
+
+    if r.get("version") == cr.VERSION:
+        return bool(r.get("flag")) and r.get("review_status") != "rejected"
+    return r.get("verdict") in ("not_supported", "partly_supported")
 
 
 def _results_for(m: Mention, results: list[dict]) -> list[dict]:
+    from app.vision import claim_reader as cr
+
     out = []
     for r in results:
         s = r.get("source") or {}
@@ -708,9 +728,15 @@ def _results_for(m: Mention, results: list[dict]) -> list[dict]:
             continue
         if r.get("component") and m.component and r["component"] != m.component:
             continue
+        v5 = r.get("version") == cr.VERSION
         out.append({"photo": r["photo"], "output_id": r["id"], "attribute": r.get("attribute"),
-                    "says": pc.asserted_text(r.get("attribute") or "", r.get("asserted") or ""),
-                    "verdict": r.get("verdict"), "observed": r.get("observed")})
+                    "says": r.get("says") or pc.asserted_text(r.get("attribute") or "", str(r.get("asserted") or "")),
+                    "verdict": r.get("verdict"), "observed": r.get("observed"), "doubtful": _doubtful(r),
+                    # claims-v2: whether this verdict is a flag, and whether the photo is one of a set read together
+                    # (its own "not_supported" then says only what it shows; the set has the verdict). None: photo-v4
+                    "flag": bool(r.get("flag")) if v5 else None,
+                    "in_set": (bool(r.get("set_key")) and r.get("scope") != "each") if v5 else None,
+                    "review_status": r.get("review_status")})
     return out
 
 
@@ -764,8 +790,7 @@ def build(db: Session, claim_id: str) -> dict:
     seen: set[tuple] = set()  # a difference shows once: on its area's card, else on its photo's
     for t in sorted(topics, key=lambda t: t.photo is not None):
         diffs = differences(t)
-        doubtful = [r for m in t.mentions for r in _results_for(m, results)
-                    if r["verdict"] in ("not_supported", "partly_supported")]
+        doubtful = [r for m in t.mentions for r in _results_for(m, results) if r["doubtful"]]
         if len(t.documents) < 2 and not doubtful:
             continue
         idx = {id(m): i for i, m in enumerate(t.mentions)}

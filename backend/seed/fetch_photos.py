@@ -142,6 +142,102 @@ TRIAGE = [  # local name, Commons file name, licence, author, px, scene, types, 
 FORM_PHOTO = ("clean_photographed_form.jpg", "document_sign",
               "a printed loss notice photographed on a desk; its text names water and smoke damage, the photo shows none")
 
+# claims-v2 test photos (28 Nov 2026, the owner approved about 40): fresh photos photo-v5 and the claim check were never
+# tuned on, for app.eval.photo_texts_test. Picked from Commons metadata alone, so the names say what each photo is of,
+# not whether it shows damage. local name, Commons file name, licence, author, px (0: the original, which is smaller than
+# 1920 wide), scene, group, what the metadata says
+CLAIMS_DEST = HERE / "photos_claims"
+CLAIMS = [
+    # ---- elevators: cars, doors, shafts, pits
+    ("elev_car_between_floors.jpg", "Elevator stopped between floors with door forced open in Sanatorium du Basil, Stoumont, Belgium (DSCF3611).jpg", "CC BY 4.0", "Trougnouf", 1920, "room", "elevator",
+     "Elevator stopped between floors with door forced open in Sanatorium du Basil, Stoumont, Belgium"),
+    ("elev_aldwych_shaft.jpg", "View down the lift-shaft Aldwych tube station.jpg", "CC BY-SA 2.0", "generalising", 1920, "room", "elevator",
+     "The blue is the reflected light from the puddles at the bottom of the shaft."),
+    ("elev_hospital_new_orleans.jpg", "Physicians Hospital New Orleans - Elevator.jpg", "CC BY 2.0", "Bart Everson", 1920, "room", "elevator",
+     "Physicians Hospital New Orleans - Note the flood lines."),
+    ("elev_car_top_otis.jpg", "OTIS GEN 2 Comfort Roof Taket (Daniel Åhs).jpg", "CC BY-SA 3.0", "Daniel Åhs Karlsson", 1920, "equipment", "elevator",
+     "An OTIS GEN 2 Comfort lift seen from above (the car roof)."),
+    ("elev_open_doors_hotel.jpg", "Open elevator doors, Hotel Murano, Tacoma, Washington.jpg", "CC BY-SA 4.0", "Mxn", 1920, "room", "elevator",
+     "Open elevator doors, going down, on the seventh floor of the Hotel Murano in Tacoma, Washington, United States."),
+    ("elev_door_operator.jpg", "Elevator opening mechanism (Poznan, Sobieskiego).jpg", "CC BY-SA 4.0", "MOs810", 1920, "equipment", "elevator",
+     "The door opening mechanism of a lift in Poznan."),
+    ("elev_buttons_panel.jpg", "Кнопки лифта.jpg", "CC BY-SA 3.0", "Valera N. Trubin", 1920, "equipment", "elevator",
+     "The buttons of one of the old lifts in Tolyatti."),
+    ("elev_pit_bottom.jpg", "Fondfosse1.jpg", "CC BY-SA 3.0", "JeanBa", 1920, "room", "elevator",
+     "The bottom of an elevator pit."),
+    ("elev_ropes_car_top.jpg", "Elevator hoist ropes on top of Lift car.jpg", "CC BY-SA 3.0", "Harrihealey02", 1920, "equipment", "elevator",
+     "These are the ropes attached on top of the elevator car."),
+    ("elev_hydraulic.jpg", "Elevator hydraulic.jpg", "CC BY 3.0", "Atomicdragon136", 1920, "equipment", "elevator",
+     "Pit of a hydraulic scenic elevator"),
+    ("elev_vintage_car_controller.jpg", "Interior of a vintage Montgomery elevator with a modified controller.jpg", "CC BY 4.0", "Baron Maddock", 1920, "room", "elevator",
+     "A vintage Montgomery hydraulic elevator interior that has a modified controller and interior."),
+    ("elev_fort_sainte_agnes.jpg", "Ouvrage de Sainte-Agnes elevator.jpg", "Public domain", "Tangopaso", 1920, "room", "elevator",
+     "Elevator between the levels of the Maginot fort of Sainte-Agnès (Alpes-Maritimes, France)."),
+    ("elev_derelict_lift.jpg", "Fahrstuhlanlage in Rückbau-Gebäude P4420584-HDR.jpg", "Public domain", "Fernost", 1920, "room", "elevator",
+     "Lift system in an abandoned building"),
+    # ---- elevator machinery
+    ("elev_machine_room_1960s.jpg", "1960s lift motor room equipment and controller by Otis 01.jpg", "CC BY-SA 4.0", "Kgbo", 1920, "equipment", "machinery",
+     "1960s lift motor room equipment and controller by Otis"),
+    ("elev_motor_wtc.jpg", "New York City 05 - Elevator motor from World Trade Center.jpg", "CC BY-SA 4.0", "Geraldshields11", 1920, "equipment", "machinery",
+     "Elevator motor from the World Trade Center, on display in New York City"),
+    ("elev_control_board.jpg", "Матична плоча од управувачка конзола за лифт.jpg", "CC0", "Делфина", 0, "equipment", "machinery",
+     "An electronic board from an elevator control console; the defect shows as a large spot on it"),
+    ("elev_lift_motor.jpg", "Lift motor (16223917655).jpg", "CC BY-SA 2.0", "beeveephoto from Belgium", 0, "equipment", "machinery",
+     "Lift motor"),
+    ("elev_governor.jpg", "Governor Otis (27131448071).jpg", "CC BY-SA 2.0", "Dennis van Zuijlekom from Ermelo, The Netherlands", 1920, "equipment", "machinery",
+     "An Otis governor, photographed on a lift maintenance job"),
+    ("elev_brake.jpg", "Warner Elevator Brake.jpg", "Public domain", "Krotz", 1920, "equipment", "machinery",
+     "Installation of a Warner Electric elevator brake on a new Japanese traction machine"),
+    ("elev_engine_dismantled.jpg", "Elevator engine B W (28728378481).jpg", "CC BY 2.0", "lost places from Deutschland", 0, "equipment", "machinery",
+     "Elevator engine, black and white, in an abandoned building"),
+    # ---- damaged electrical equipment
+    ("equip_water_electrical_box.jpg", "FEMA - 44796 - Water damaged electrical box in Humphreys County TN.jpg", "Public domain", "Martin Grube", 1920, "equipment", "equipment",
+     "The electrical room of a school was flooded by severe storms (FEMA, 2010)"),
+    ("equip_flood_breakers.jpg", "FEMA - 42329 - Flood Damaged Electrical Breakers at Atlanta Waste System.jpg", "Public domain", "George Armstrong", 1920, "equipment", "equipment",
+     "Flood-damaged electrical components disassembled for cleaning or replacement (FEMA, 2009)"),
+    ("equip_pcb_corrosion.jpg", "PCB corrosion.jpg", "CC BY-SA 3.0", "Binarysequence", 1920, "equipment", "equipment",
+     "Severe PCB corrosion from a leaky PCB-mounted Ni-Cd battery"),
+    ("equip_burnt_panel.jpg", "Cuadro acometida quemado.jpg", "CC BY-SA 3.0", "Fmcontinentesa", 1920, "equipment", "equipment",
+     "A service-entrance panel burnt by a switch flash-over"),
+    ("equip_burnt_motor.jpg", "Burnt motor.jpg", "CC BY 4.0", "K.kudelina", 1920, "equipment", "equipment",
+     "Motor damage is caused by overheating"),
+    ("equip_rusty_controls.jpg", "Turbo kraftstation Bergslagssafari 01.jpg", "CC BY-SA 4.0", "Calle Eklund/Vivo", 1920, "equipment", "equipment",
+     "The derelict power station of a sulphite factory in Sweden"),
+    # ---- rooms and buildings
+    ("room_museum_floor.jpg", "Wasserschaden Kölnisches Stadtmuseum Juni 2017-5566.jpg", "CC BY-SA 4.0", "Raimond Spekking", 1920, "room", "rooms",
+     "Water damage in a museum: swollen parquet on the first floor, dehumidifiers running"),
+    ("room_flooded_basement.jpg", "Flash flood Canandaigua NY July 23, 2017 04 flooded basement.jpg", "CC0", "B137", 1920, "room", "rooms",
+     "Flood in Upstate NY. Basement flooded over two feet deep."),
+    ("room_burned_classroom.jpg", "Classroom Burned.jpg", "CC BY-SA 4.0", "Jgpphoto", 1920, "room", "rooms",
+     "Burned Classroom"),
+    ("room_clinic_corridor.jpg", "The Optometry Clinic at The Ohio State University - Corridor.jpg", "CC BY-SA 4.0", "Issa not", 1920, "room", "rooms",
+     "An upper floor corridor at The Optometry Clinic at The Ohio State University."),
+    ("room_homes_in_need.jpg", "Homes in Need (20220125-RD-LSC-0336).jpg", "Public domain", "USDAgov", 1920, "room", "rooms",
+     "A dining room with a sagging ceiling and separating walls, in need of structural repair (USDA, 2022)"),
+    ("room_bathroom.jpg", "Bathroom-mold.jpg", "CC BY-SA 3.0", "Milliped", 1920, "room", "rooms",
+     "nasty mould in the bathroom"),
+    ("room_dishwasher.jpg", "Melted Dishwasher (4780894129).jpg", "CC BY-SA 2.0", "Peretz Partensky from San Francisco, USA", 1920, "room", "rooms",
+     "Kitchen fire."),
+    ("room_hotel_ceiling_fan.jpg", "Bancroft Hotel, Berkeley, California - Room with ceiling fan.jpg", "CC BY 2.0", "Sharon Hahn Darlin", 1920, "room", "rooms",
+     "Bancroft Hotel, Berkeley, California - Room with ceiling fan"),
+    ("room_mall_ceiling.jpg", "PopCorn Mall Ceiling collapse 20150820.jpg", "CC BY 3.0", "Wing1990hk", 1920, "room", "rooms",
+     "PopCorn Mall ceiling collapse"),
+    ("room_cream_walls.jpg", "Cracked Cream Walls (Unsplash).jpg", "CC0", "Nolan Issac nolanissac", 1920, "room", "rooms",
+     "Cracked cream walls (Rochester, United States)"),
+    ("room_window_glass.jpg", "Broken glass in window.JPG", "Public domain", "Dmitry G", 1920, "room", "rooms",
+     "Broken glass in window in Kassisaba, Tallinn, Estonia."),
+    ("room_laundry_panorama.jpg", "2022-05-23 20 08 30 Panoramic view of the utility and laundry room of the basement of a house along Aquetong Lane in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg", "CC BY-SA 4.0", "Famartin", 1920, "room", "rooms",
+     "Panoramic view of the utility and laundry room of the basement of a house in New Jersey"),
+    ("room_roof_shingles.jpg", "Asphalt shingles damage.jpg", "CC BY-SA 4.0", "Samuel Bolton", 1920, "exterior", "rooms",
+     "Shingles damaged in a thunderstorm when branches fell onto the roof."),
+    ("room_hotel_ceiling.jpg", "Part of the Ceiling of the Hotelroom (Les Gens de Mer) at 44 Rue Voltaire, 76600 Le Havre, France, June 2015 (1769).jpg", "CC BY-SA 4.0", "Gary Dee", 1920, "room", "rooms",
+     "Part of the ceiling of a hotel room in Le Havre, France"),
+    ("room_stairwell.jpg", "Stairwell landing inside the Thurber House.jpg", "CC BY-SA 4.0", "Laurel Stvan", 1920, "room", "rooms",
+     "Interior stairwell landing at the Thurber House in Columbus, Ohio"),
+    ("room_tornado_house.jpg", "EF2 tornado damage near Blum, Texas May 2021.jpg", "Public domain", "NWS Fort Worth", 1920, "exterior", "rooms",
+     "A house that lost its roof and some exterior walls to an EF2 tornado in Blum, Texas."),
+]
+
 
 def _curl(url: str, f: Path) -> None:
     time.sleep(4)  # stay well under the media servers' rate limit
@@ -275,12 +371,36 @@ def triage() -> None:
     print(f"{len(labels)} photos ({len(labels) - n} with no damage, {n} with damage) -> {TRIAGE_DEST}")
 
 
+def claims() -> None:
+    """The claims-v2 test photos (CLAIMS): downloaded once, with sources.json and ATTRIBUTION.md. Their texts and labels
+    are in app/eval/photo_texts_test.py, written by looking at each photo before the check ever ran on it."""
+    CLAIMS_DEST.mkdir(parents=True, exist_ok=True)
+    rows, lines = [], ["# Claim-check test photo attribution", "", "Openly licensed photos from Wikimedia Commons "
+                       "(thumbnails made by Wikimedia's own resizer, or the original where it is under 1920 px wide; "
+                       "otherwise unmodified), used only as local test inputs for the claims-v2 eval "
+                       "(app/eval/photo_texts_test.py). Not photos of any claim property.", "",
+                       "| File | Title | License | Author | Source |", "|---|---|---|---|---|"]
+    for name, title, lic, author, px, scene, group, what in CLAIMS:
+        f = CLAIMS_DEST / name
+        url = commons_url(title, px)
+        if not f.exists():
+            _curl(url, f)
+        page = "https://commons.wikimedia.org/wiki/File:" + urllib.parse.quote(title.replace(" ", "_"))
+        print(f"{name:34s} {f.stat().st_size / 1e6:5.2f} MB")
+        rows.append({"file": name, "title": title, "source": page, "url": url, "author": author, "license": lic,
+                     "scene": scene, "group": group, "notes": what})
+        lines.append(f"| {name} | {title} | {lic} | {author} | {page} |")
+    (CLAIMS_DEST / "sources.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False), encoding="utf-8")
+    (CLAIMS_DEST / "ATTRIBUTION.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"{len(rows)} photos -> {CLAIMS_DEST}")
+
+
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
-    ap.add_argument("--set", choices=("bakeoff", "triage"), default="bakeoff")
+    ap.add_argument("--set", choices=("bakeoff", "triage", "claims"), default="bakeoff")
     a = ap.parse_args()
-    triage() if a.set == "triage" else bakeoff()
+    {"triage": triage, "claims": claims}.get(a.set, bakeoff)()
 
 
 if __name__ == "__main__":

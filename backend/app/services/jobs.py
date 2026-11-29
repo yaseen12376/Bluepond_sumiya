@@ -35,7 +35,7 @@ HANDLERS: dict = {}
 HELD = "held"  # a removed claim's step: neither queued nor running, so no lane picks it and the GPU lock skips it
 HELD_MSG = "Held: the claim was removed"
 LANES = {"ingest": "cpu", "crosscheck": "cpu", "classify": "gpu", "extract": "gpu", "photo": "gpu", "second_opinion": "gpu",
-         "evidence": "cpu"}
+         "evidence": "cpu", "claims": "gpu"}
 MAX_ATTEMPTS = 3
 HEARTBEAT_S = 15.0
 STALE_S = 120.0  # a lease without a heartbeat this long is a dead server's, even if its pid runs again

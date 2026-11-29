@@ -123,6 +123,12 @@ class Settings:
     # needed, every box checked close up, a second opinion on unsure boxes, the code settling each photo (damage, needs a
     # look, context). v3 stays the default until v5 passes its gates (app.eval.triage)
     photo_pipeline = os.environ.get("PHOTO_PIPELINE", "v3").strip().lower()
+    # claims-v2 (28 Nov 2026, vision/claim_reader.py + vision/claim_check.py, docs/claims_v2.md): PHOTO_CHECK=v5 reads
+    # each caption, report sentence and damage row once in context (MODEL_CLAIMS), then checks each statement against
+    # its photo with questions code builds, a second model agreeing on every flag (MODEL_CLAIMS_SECOND). Needs
+    # PHOTO_PIPELINE=v5 (its stored boxes are evidence)
+    model_claims = os.environ.get("MODEL_CLAIMS", "").strip() or model_fast
+    model_claims_second = os.environ.get("MODEL_CLAIMS_SECOND", "qwen3.5:4b").strip()
     photo_quick_model = os.environ.get("PHOTO_QUICK_MODEL", "").strip()  # empty: MODEL_PHOTO
     photo_second_model = os.environ.get("PHOTO_SECOND_MODEL", "").strip()  # empty: no second opinion
     photo_read_side = _int("PHOTO_READ_SIDE", 1024)  # long side (px) of the full read's image

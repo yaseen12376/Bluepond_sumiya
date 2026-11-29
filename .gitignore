@@ -20,3 +20,5 @@ graphify-out/cache/
 backend/seed/photos_src/
 # Third-party test photos for the photo triage eval (python -m seed.fetch_photos --set triage)
 backend/seed/photos_triage/
+# Third-party test photos for the claims-v2 eval (python -m seed.fetch_photos --set claims)
+backend/seed/photos_claims/

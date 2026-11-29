@@ -34,6 +34,7 @@ from app.config import settings
 from app.db import new_id
 from app.models import AIOutput, Document, Job
 from app.services import audit, facts, storage
+from app.services import photos as phs
 from app.services.docs import children
 from app.services.jobs import enqueue, handler, priority_for
 from app.vision import imagecheck
@@ -47,6 +48,7 @@ MAX_CLAIMS = 24  # per photo: captions first, then damage rows, then report sent
 INACTIVE = ("retired", "failed", "duplicate")
 CHECKED = ("full", "tag")
 OPEN_PRIORITY = 2  # a photo someone opened is checked before the rest of the queue
+CONTEXT_BEFORE, CONTEXT_AFTER = 2, 1  # sentences of context a report sentence is read with (claims-v2)
 
 _PHOTO_PREFIX = {"", "P", "PH", "PIC", "IMG"}  # rules/adjuster.photo_key (other session's branch) spells them alike
 _REF = re.compile(r"\b([A-Z]{1,3})-?(\d{1,3})\b")
@@ -60,6 +62,7 @@ _RANGE = re.compile(r"([A-Z]{0,2})-?(\d{1,3})\s*(?:-|–|\bTO\b|\bTHROUGH\b|\bTH
 _ONE = re.compile(r"([A-Z]{0,2})-?(\d{1,3})")
 _LIST = re.compile(r"\s*(?:,|\bAND\b|&)\s*")
 _SPLIT = re.compile(r"(?i)(?<!\bno\.)(?<!\bnos\.)(?<=[.;!?])\s+|\n")
+_FILE_EXT = re.compile(r"\.(?:PNG|JPE?G|GIF|TIFF?|BMP|HEIC|WEBP|PDF|DOCX?|XLSX?|MSG|EML|ZIP)\b")  # "image003.png"
 
 
 # ---------------------------------------------------------------- photo numbers
@@ -89,13 +92,15 @@ def _expand(group: str) -> list[str]:
 
 
 def refs_in(text: str) -> list[tuple[str, int, int]]:
-    """The photo references a text makes: (photo key, start, end), in order."""
+    """The photo references a text makes: (photo key, start, end), in order. A file name is not a reference: an email
+    line listing "image003.png" among its attachments cites no photo 3 (28 Nov 2026, a real claim's email header)."""
     up = (text or "").upper()
     out: list[tuple[str, int, int]] = []
     for m in _TEXT_REF.finditer(up):
-        out += [(k, m.start(), m.end()) for k in _expand(m.group(1))]
+        if not _FILE_EXT.match(up, m.end()):
+            out += [(k, m.start(), m.end()) for k in _expand(m.group(1))]
     for m in _P_REF.finditer(up):
-        if not any(a <= m.start() < b for _, a, b in out):
+        if not any(a <= m.start() < b for _, a, b in out) and not _FILE_EXT.match(up, m.end()):
             out.append((photo_key("P", m.group(1)), m.start(), m.end()))
     return sorted(out, key=lambda r: r[1])
 
@@ -173,6 +178,12 @@ class Text:
     bbox: list | None = None
     output_id: str | None = None
     label: str | None = None  # the damage item's id, or the photo number the sentence cites
+    # claims-v2: the sentences around a report sentence (two before, one after), so the reader knows what "it" or
+    # "the same area" stands for. Not a source: the statement's words are the sentence's own
+    context: str = ""
+    # claims-v2: a damage-item row's photo keys, from its photo column ("P3, P4" -> ["P3", "P4"]): a row that lists
+    # several photos is one unit about all of them (read once, its photos a set), never one unit per photo
+    keys: list[str] = field(default_factory=list)
 
     def source(self) -> dict:
         d = {"kind": self.kind, "document_id": self.document_id, "page": self.page, "lines": self.lines,
@@ -309,7 +320,8 @@ def index(db: Session, claim_id: str, compute: bool = False) -> Index:
         for k in photo_keys(d):
             by_key.setdefault(k, []).append(d)
     stats = {"photos": len(photos), "distinct": len(groups), "copies": len(photos) - len(groups),
-             "texts": {"caption": 0, "report": 0, "damage_item": 0}, "refs_unlinked": 0, "refs_ambiguous": 0}
+             "texts": {"caption": 0, "report": 0, "damage_item": 0}, "refs_unlinked": 0, "refs_ambiguous": 0,
+             "headings_dropped": 0}
 
     def attach(doc: Document, t: Text) -> None:
         g = by_doc[doc.id]
@@ -360,7 +372,8 @@ def index(db: Session, claim_id: str, compute: bool = False) -> Index:
                 continue
             holder = _holder(db, f, p.number, parts)
             fam = _family(holder) | {f.id}
-            for a, b in _sentences(text):
+            sents = _sentences(text)
+            for j, (a, b) in enumerate(sents):
                 sent = text[a:b]
                 refs = refs_in(sent)
                 if not refs:
@@ -368,19 +381,31 @@ def index(db: Session, claim_id: str, compute: bool = False) -> Index:
                 used = [ln for s0, s1, ln in spans if s0 < b and s1 > a]
                 if used and all((f.id, p.number, ln["id"]) in caption_ids for ln in used):
                     continue  # a photo's own caption: read with the photo
+                before = " ".join(text[x:y].strip() for x, y in sents[max(0, j - CONTEXT_BEFORE):j])
+                after = " ".join(text[x:y].strip() for x, y in sents[j + 1:j + 1 + CONTEXT_AFTER])
+                ctx = "\n".join(s for s in (f"Before: {before[-600:]}" if before else "",
+                                            f"After: {after[:300]}" if after else "") if s)
                 t = Text("report", sent.strip(), holder.id, p.number, [ln["id"] for ln in used],
-                         _union([ln.get("bbox") for ln in used]), label=", ".join(dict.fromkeys(k for k, _, _ in refs)))
+                         _union([ln.get("bbox") for ln in used]), label=", ".join(dict.fromkeys(k for k, _, _ in refs)),
+                         context=ctx)
                 for k in dict.fromkeys(k for k, _, _ in refs):
                     for photo in link(k, fam):
                         attach(photo, t)
     for d in photos:
         s = d.source or {}
-        cap = str(s.get("caption") or "").strip()
-        if s.get("channel") == "figure" and cap:
-            lm = line_maps.get((s.get("parent_id"), s.get("page")), {})
-            ids = [lid for lid in s.get("caption_lines") or [] if lid in lm]
-            attach(d, Text("caption", cap, s.get("parent_id"), s.get("page"), ids,
-                           _union([lm[i].get("bbox") for i in ids])))
+        if s.get("channel") != "figure" or not str(s.get("caption") or "").strip():
+            continue
+        # the caption a reviewer sees: a page heading or footer printed over the photo ("Fire Report", "Photo") is not
+        # a caption (photos.shown_caption, as photo-v5 reads it; 28 Nov 2026: 87 of a real claim's 110 linked photos
+        # had only a heading as their "text")
+        cap, cap_lines, _ = phs.shown_caption(db, s)
+        cap = cap.strip()
+        if not cap:
+            stats["headings_dropped"] += 1
+            continue
+        lm = line_maps.get((s.get("parent_id"), s.get("page")), {})
+        ids = [lid for lid in cap_lines if lid in lm]
+        attach(d, Text("caption", cap, s.get("parent_id"), s.get("page"), ids, _union([lm[i].get("bbox") for i in ids])))
     # damage-item rows that cite photos in their photo column
     for r in facts.rows(db, claim_id, "adjuster_report", "damage_items"):
         v = {k: (x or {}).get("value") if isinstance(x, dict) else x for k, x in (r.get("cells") or {}).items()}
@@ -393,7 +418,7 @@ def index(db: Session, claim_id: str, compute: bool = False) -> Index:
         fam = _family(row_doc) if row_doc is not None else set()
         t = Text("damage_item", text, r["document_id"], (refs[0] if refs else {}).get("page"),
                  [lid for ref in refs for lid in ref.get("lines") or []], _union([ref.get("bbox") for ref in refs]),
-                 output_id=r["output_id"], label=str(v.get("id") or "") or None)
+                 output_id=r["output_id"], label=str(v.get("id") or "") or None, keys=keys)
         for k in keys:
             for photo in link(k, fam):
                 attach(photo, t)
@@ -574,6 +599,11 @@ def evidence_job(db: Session, job: Job) -> None:
 
 
 def queue_evidence(db: Session, claim_id: str) -> None:
+    if settings.photo_check == "v5":  # claims-v2: the claims job finds the photos whose texts changed itself
+        from app.services import claims_check
+
+        claims_check.queue(db, claim_id)
+        return
     if settings.photo_check == "v4":
         enqueue(db, "evidence", claim_id, priority=priority_for("photo"),
                 message="Linking photos to the text that describes them")

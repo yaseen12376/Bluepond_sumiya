@@ -131,6 +131,29 @@ function Says({ r }: { r: Row }) {
   );
 }
 
+/** A photo result's chip. claims-v2 shows "Photo differs" for flags only: a photo of a set read together that does not
+ * show it is one photo of the set ("In a set"; the set's verdict is on the photo page), and a flag a reviewer marked
+ * "Not an issue" says so. */
+function ResultPill({ p }: { p: PhotoResult }) {
+  if (p.verdict === "not_supported" && p.flag === false)
+    return (
+      <span title="Read with the other photos its text cites: the set has the verdict, on the photo page.">
+        <Pill tone="slate" dot>
+          In a set
+        </Pill>
+      </span>
+    );
+  if (p.flag && p.review_status === "rejected")
+    return (
+      <span title="The photo differed from the text; a reviewer marked it not an issue.">
+        <Pill tone="slate" dot>
+          Not an issue
+        </Pill>
+      </span>
+    );
+  return <VerdictPill v={p.verdict} />;
+}
+
 function PhotoCell({ r, claimId }: { r: Row; claimId: string }) {
   if (r.results.length) {
     return (
@@ -143,7 +166,7 @@ function PhotoCell({ r, claimId }: { r: Row; claimId: string }) {
               title={`Text says ${p.says}${p.observed ? ` · photo shows ${p.observed}` : ""}`}
             >
               <span className="text-[11px] text-slate-500 transition-colors group-hover:text-ink">{ATTR[p.attribute ?? ""] ?? "Claim"}</span>
-              <VerdictPill v={p.verdict} />
+              <ResultPill p={p} />
             </Link>
           </li>
         ))}

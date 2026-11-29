@@ -231,7 +231,10 @@ def dismiss_observation(output_id: str, n: int, body: Dismiss, db: Session = Dep
         raise HTTPException(404, "No such box on this photo")
     done = photo_svc.dismiss(db, o, n, body.reason.strip(), user)
     if done:
+        from app.services import claims_check
+
         enqueue(db, "crosscheck", o.claim_id, message="Re-running rules after review")
+        claims_check.queue(db, o.claim_id)  # claims-v2 (PHOTO_CHECK=v5): the statements that rested on the box again
         workflow.refresh(db, o.claim_id)
     db.commit()
     return {"dismissed": done, "observation": n}

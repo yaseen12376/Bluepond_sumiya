@@ -1466,7 +1466,42 @@ export interface BriefT {
 
 /* ---------- photo evidence (photo-v4) and damage descriptions across documents (desc-v1) ---------- */
 
-export type PhotoVerdict = "supported" | "partly_supported" | "not_supported" | "cannot_tell";
+/** photo-v4's four verdicts, plus claims-v2's (28 Nov 2026): "Nothing seen" for an absence statement that fits,
+ * "Not in this photo" when the part is out of frame, "Not checkable" for a statement no photo can show. */
+export type PhotoVerdict =
+  | "supported"
+  | "partly_supported"
+  | "not_supported"
+  | "cannot_tell"
+  | "consistent"
+  | "not_in_photo"
+  | "not_checked";
+
+/** One answer a claims-v2 verdict rests on, in plain words: asked without the file's words. */
+export interface ProofLineT {
+  q: string;
+  a: string;
+  p: number | null;
+}
+
+/** A statement about several photos together ("Photos 21-23 show ..."): its verdict once each photo has one. */
+export interface PhotoSetT {
+  set_key: string;
+  quote: string | null;
+  says: string | null;
+  scope: string | null;
+  assertion: string | null;
+  source: TextSourceT | null;
+  photos: string[];
+  members: string[];
+  missing: string[];
+  pending: string[];
+  per_photo: Record<string, string>;
+  verdict: "set_supported" | "set_not_supported" | "set_cannot_tell" | "set_pending" | "not_checked";
+  label: string;
+  outputs: string[];
+  refs: Ref[];
+}
 
 /** Where a text that describes a photo was read: its document, page and lines. */
 export interface TextSourceT {
@@ -1499,6 +1534,20 @@ export interface PhotoClaimT {
   needs_review: boolean;
   review_status: string;
   refs: Ref[];
+  /* claims-v2 only (mode "v5") */
+  version?: string;
+  says?: string | null;
+  assertion?: string | null;
+  subject?: string | null;
+  scope?: string | null;
+  unit_kind?: string | null;
+  checkable?: boolean;
+  why_not?: string | null;
+  label?: string | null;
+  proof?: ProofLineT[];
+  set_key?: string | null;
+  set_photos?: string[];
+  flag?: boolean;
 }
 
 /** Where a photo printed in a file sits: the file, page and box. */
@@ -1517,8 +1566,9 @@ export interface PhotoEvidenceT {
   numbers: string[];
   where: PhotoPlaceT | null;
   copies: { document_id: string; filename: string; how: "same" | "crop"; where: PhotoPlaceT | null }[];
-  /** full: described and every claim checked; tag: a quick tag until opened; v3: an older caption check. */
-  check: "full" | "tag" | "v3" | null;
+  /** full: described and every claim checked; tag: a quick tag until opened; v3: an older caption check; waiting
+   * (claims-v2): its texts are not checked yet. */
+  check: "full" | "tag" | "v3" | "waiting" | null;
   subject: string | null;
   summary: string | null;
   texts: TextSourceT[];
@@ -1530,13 +1580,20 @@ export interface PhotoEvidenceT {
 }
 
 export interface PhotoEvidenceViewT {
-  /** Which photo check this server runs: "v4" checks each claim of a photo's texts; "v3" only its caption. */
-  mode: "v3" | "v4";
+  /** Which photo check this server runs: "v5" (claims-v2) checks each statement of a photo's texts on its own
+   * after the photo's reading; "v4" checks each claim when asked; "v3" only its caption. */
+  mode: "v3" | "v4" | "v5";
   photos: PhotoEvidenceT[];
-  totals: { photos: number; distinct: number; checked: number; tagged: number; not_checked: number; claims: number } & Record<PhotoVerdict, number>;
+  /** Photos whose photo reading failed: no text is checked against them until they are re-processed (`reason`). */
+  failed?: { document_id: string; filename: string; reason: string }[];
+  totals: { photos: number; distinct: number; checked: number; tagged: number; not_checked: number; claims: number; not_checkable?: number } & Partial<
+    Record<PhotoVerdict, number>
+  >;
   refs: { unlinked: number; ambiguous: number };
   texts: number;
   version: string;
+  /** claims-v2: statements about several photos together. */
+  sets?: PhotoSetT[];
 }
 
 export interface DescStatementT {
@@ -1554,7 +1611,21 @@ export interface DescStatementT {
   quantity: string | null;
   action: string | null;
   photos: string[];
-  photo_results: { photo: string; output_id: string; attribute: string | null; says: string; verdict: PhotoVerdict | null; observed: string | null }[];
+  photo_results: {
+    photo: string;
+    output_id: string;
+    attribute: string | null;
+    says: string;
+    verdict: PhotoVerdict | null;
+    observed: string | null;
+    /** Shown as a difference on the card: a flag no reviewer marked "Not an issue" (claims-v2), or a photo-v4 doubt. */
+    doubtful: boolean;
+    /** claims-v2 only (null under photo-v4): the verdict is a "Photo differs" flag. */
+    flag?: boolean | null;
+    /** claims-v2 only: the photo is one of a set its text cites together, so the set has the verdict. */
+    in_set?: boolean | null;
+    review_status?: string | null;
+  }[];
   refs: Ref[];
   where_area: string | null;
   where_component: string | null;

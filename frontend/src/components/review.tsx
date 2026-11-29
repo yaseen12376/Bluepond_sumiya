@@ -318,14 +318,17 @@ export function FieldTable({
               <tr key={`${f.output_id}:${f.key}`} className={cx(attention && "bg-warn-soft/40", flash === f.output_id && "anim-flash")}>
                 <td className="max-md:basis-full">
                   <div className="flex items-center gap-2 font-medium text-fg">
-                    {attention && <span role="img" aria-label="Needs review" className="size-1.5 shrink-0 rounded-full bg-warn" />}
+                    {/* on phones the "Needs review" pill shares this line, so the dot would say it twice (also to a screen reader) */}
+                    {attention && <span role="img" aria-label="Needs review" className="size-1.5 shrink-0 rounded-full bg-warn max-md:hidden" />}
                     <span className="max-md:min-w-0 max-md:flex-1">{label}</span>
                     <ReviewPill status={f.review_status} needs={f.needs_review} className="shrink-0 md:hidden" />
                   </div>
                   {f.hint && <div className="text-xs text-slate-500 max-md:mt-0.5">{f.hint}</div>}
                   {showDoc && f.document_name && <div className="truncate text-xs text-slate-400">{f.document_name}</div>}
                 </td>
-                <td className="min-w-[220px] max-md:mt-2 max-md:min-w-0 max-md:basis-full max-md:break-words">
+                {/* wrap-anywhere, not break-words: reasons and the closer look quote printed values verbatim, and only
+                    `anywhere` lets a long e-mail or URL in their flex lines shrink below its own width */}
+                <td className="min-w-[220px] max-md:mt-2 max-md:min-w-0 max-md:basis-full max-md:wrap-anywhere">
                   {shown ? (
                     <div className={cx("text-slate-900 max-md:text-[15px]", f.review_status === "rejected" && "text-slate-400 line-through")}>{shown}</div>
                   ) : (

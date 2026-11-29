@@ -12,10 +12,13 @@ from app.config import settings
 from app.db import get_db
 from app.models import AIOutput, Document, Job, User
 from app.services import audit
+from app.services import claims_check as ccs  # also registers the claims-v2 job handler at startup
 from app.services import descriptions as ds
 from app.services import evidence as ev
 from app.services.auth import current_user
+from app.vision import claim_check as cc
 from app.vision import photo_claims as pc
+from app.vision.tasks.photo_v5 import PART_LABEL
 
 router = APIRouter(prefix="/api", tags=["evidence"])
 
@@ -56,6 +59,46 @@ def claim_view(o: AIOutput, names: dict[str, str], db: Session) -> dict:
 
 
 VERDICT_ORDER = {"not_supported": 0, "partly_supported": 1, "cannot_tell": 2, "supported": 3}
+VERDICT_ORDER_V5 = {v: i for i, v in enumerate(cc.VERDICTS)}
+
+
+def claim_view_v5(o: AIOutput, names: dict[str, str], db: Session) -> dict:
+    """One statement a text makes about a photo, claims-v2 (services/claims_check.py): the verdict is the code's, from
+    the answers to questions that never carried the file's words; `proof` lists those answers in plain words."""
+    c = o.content or {}
+    src = dict(c.get("source") or {})
+    did = src.get("document_id")
+    _name(db, did, names)
+    return {"output_id": o.id, "version": c.get("version"), "attribute": "statement", "asserted": c.get("quote"),
+            "asserted_text": c.get("says") or c.get("quote") or "", "says": c.get("says"), "quote": c.get("quote"),
+            "assertion": c.get("assertion"), "subject": c.get("subject"), "component": c.get("component"),
+            "component_label": PART_LABEL.get(c.get("component") or "", None), "damage": c.get("damage") or [],
+            "scope": c.get("scope"), "unit_kind": c.get("unit_kind"), "checkable": bool(c.get("checkable")),
+            "why_not": c.get("why_not"), "source": {**src, "document_name": names.get(did)} if did else src,
+            "verdict": c.get("verdict"), "label": c.get("label"), "observed": c.get("observed"), "why": c.get("why"),
+            "box": c.get("box"), "proof": cc.proof(c), "set_key": c.get("set_key"),
+            "set_photos": c.get("set_photos") or [], "flag": bool(c.get("flag")),
+            "needs_review": o.needs_review and o.review_status == "unreviewed", "review_status": o.review_status,
+            "refs": o.source_refs or []}
+
+
+def _photo_v5(db: Session, ix: ev.Index, g: ev.Group, names: dict[str, str]) -> tuple[list[dict], dict, str | None, bool]:
+    """(statements, counts, check, stale) for one photo under claims-v2."""
+    outs = db.scalars(select(AIOutput).where(AIOutput.document_id == g.primary.id,
+                                             AIOutput.output_type == "photo_claim",
+                                             AIOutput.review_status != "superseded")).all()
+    outs = [o for o in outs if (o.content or {}).get("version") == ccs.VERSION]
+    claims = sorted((claim_view_v5(o, names, db) for o in outs),
+                    key=lambda x: (VERDICT_ORDER_V5.get(x["verdict"], 9), x["source"].get("kind") != "caption"))
+    run = ev.latest(db, g.primary.id, "claims_check")
+    obs = ccs.reading_of(db, g.primary)  # the reading the job checks against (a copy's: its first copy's)
+    stale = False
+    if run is not None and obs is not None:
+        units, _ = ccs.units_of(g)
+        stale = bool(units) and (run.content or {}).get("fingerprint") != ccs.fingerprint(
+            g, obs, units, ccs.dismissed_of(db, obs, g), ix)
+    check = "full" if run is not None else ("waiting" if g.texts else None)
+    return claims, cc.counts(x["verdict"] for x in claims), check, stale
 
 
 @router.get("/claims/{claim_id}/photo-evidence")
@@ -65,23 +108,37 @@ def photo_evidence(claim_id: str, db: Session = Depends(get_db), user: User = De
     names: dict[str, str] = {}
     waiting = {jb.document_id: jb.status for jb in db.scalars(select(Job).where(
         Job.claim_id == claim_id, Job.kind == "photo", Job.status.in_(("queued", "running"))))}
+    claims_job = next((jb.status for jb in db.scalars(select(Job).where(
+        Job.claim_id == claim_id, Job.kind == ccs.JOB, Job.status.in_(("queued", "running"))))), None)
     photos = []
     totals = {"photos": ix.stats["photos"], "distinct": ix.stats["distinct"], "checked": 0, "tagged": 0,
               "not_checked": 0, "claims": 0, **{v: 0 for v in pc.VERDICTS}}
+    v5 = settings.photo_check == "v5"
+    if v5:  # statement verdicts; "not_checked" already counts photos, so a statement no photo can show is not_checkable
+        totals.update({v: 0 for v in cc.VERDICTS if v != "not_checked"}, not_checkable=0)
     for g in ix.groups:
         obs = ev.latest(db, g.primary.id)
         c = (obs.content or {}) if obs is not None else {}
-        check = c.get("check") or ("v3" if obs is not None else None)
-        outs = db.scalars(select(AIOutput).where(AIOutput.document_id == g.primary.id,
-                                                 AIOutput.output_type == "photo_claim",
-                                                 AIOutput.review_status != "superseded")).all()
-        claims = sorted((claim_view(o, names, db) for o in outs),
-                        key=lambda x: (VERDICT_ORDER.get(x["verdict"], 4), x["attribute"] or ""))
-        counts = pc.summary(claims)
+        stale = False
+        if v5:
+            claims, counts, check, stale = _photo_v5(db, ix, g, names)
+        else:
+            check = c.get("check") or ("v3" if obs is not None else None)
+            outs = db.scalars(select(AIOutput).where(AIOutput.document_id == g.primary.id,
+                                                     AIOutput.output_type == "photo_claim",
+                                                     AIOutput.review_status != "superseded")).all()
+            claims = sorted((claim_view(o, names, db) for o in outs),
+                            key=lambda x: (VERDICT_ORDER.get(x["verdict"], 4), x["attribute"] or ""))
+            counts = pc.summary(claims)
         totals["checked" if check == "full" else "tagged" if check == "tag" else "not_checked"] += 1
         totals["claims"] += len(claims)
         for k, n in counts.items():
-            totals[k] += n
+            k = "not_checkable" if v5 and k == "not_checked" else k
+            totals[k] = totals.get(k, 0) + n
+        if v5:  # photo-v5 still reading it, else the claim's check run while this photo is due
+            job = waiting.get(g.primary.id) or (claims_job if g.texts and (check != "full" or stale) else None)
+        else:
+            job = waiting.get(g.primary.id)
         photos.append({
             "document_id": g.primary.id, "filename": g.primary.filename, "numbers": sorted(g.keys),
             "where": _where(db, g.primary, names),
@@ -92,18 +149,31 @@ def photo_evidence(claim_id: str, db: Session = Depends(get_db), user: User = De
             "components": c.get("components") or [], "observations": c.get("observations") or [],
             "texts": [{**t.source(), "document_name": _name(db, t.document_id, names)} for t in g.texts],
             "claims": claims, "counts": counts,
-            "stale": check == "full" and c.get("claims_fingerprint") != g.fingerprint(g.primary.id),
-            "job": waiting.get(g.primary.id)})
+            "stale": stale if v5 else check == "full" and c.get("claims_fingerprint") != g.fingerprint(g.primary.id),
+            "job": job})
     photos.sort(key=lambda p: (-(p["counts"]["not_supported"] + p["counts"]["partly_supported"]), -len(p["texts"]),
                                p["filename"]))
-    return j({"photos": photos, "totals": totals, "refs": {"unlinked": ix.stats["refs_unlinked"],
-                                                           "ambiguous": ix.stats["refs_ambiguous"]},
-              "texts": ix.stats["texts"], "version": ev.VERSION,
-              "mode": "v4" if settings.photo_check == "v4" else "v3"})
+    # a photo whose photo reading failed is out of the index (its texts are not linked to it): its viewer says why
+    failed = [{"document_id": d.id, "filename": d.filename, "reason": ccs.failed_reason(jb)}
+              for d, jb in ccs.failed_readings(db, claim_id)]
+    return j({"photos": photos, "failed": failed, "totals": totals, "refs": {"unlinked": ix.stats["refs_unlinked"],
+                                                                             "ambiguous": ix.stats["refs_ambiguous"]},
+              "texts": ix.stats["texts"], "version": ccs.VERSION if v5 else ev.VERSION,
+              "mode": "v5" if v5 else "v4" if settings.photo_check == "v4" else "v3",
+              "sets": ccs.set_findings(db, claim_id) if v5 else []})
 
 
 OFF = ("Claim-by-claim photo checks are not switched on (PHOTO_CHECK is v3): a photo job would only repeat its "
        "photo-v3 analysis.")
+
+
+def _queue_v5(db: Session, claim_id: str, user: User, why: str, doc_id: str | None = None) -> dict:
+    """claims-v2 runs on its own after each photo reading; a request only queues the claim's run now."""
+    jb = ccs.queue(db, claim_id)
+    audit.record(db, "photo.check_requested", user=user, claim_id=claim_id, entity="document" if doc_id else "claim",
+                 entity_id=doc_id or claim_id, after={"why": why, "job_kind": ccs.JOB})
+    db.commit()
+    return {"queued": jb is not None, "document_id": doc_id, "job_id": jb.id if jb is not None else None}
 
 
 def _queue(db: Session, d: Document, user: User, why: str, priority: int) -> Job:
@@ -118,11 +188,13 @@ def _queue(db: Session, d: Document, user: User, why: str, priority: int) -> Job
 @router.post("/documents/{document_id}/photo-check")
 def check_photo(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """A full check for a photo someone opened (the quick tag, or new text since its check)."""
-    if settings.photo_check != "v4":
-        raise HTTPException(409, OFF)
     d = db.get(Document, document_id)
     if d is None or d.kind != "image":
         raise HTTPException(404, "Photo not found")
+    if settings.photo_check == "v5":
+        return _queue_v5(db, d.claim_id, user, "opened", d.id)
+    if settings.photo_check != "v4":
+        raise HTTPException(409, OFF)
     g = ev.index(db, d.claim_id).group_of(d.id)
     target = g.primary if g is not None and g.how(d.id) == "same" else d
     jb = _queue(db, target, user, "opened", ev.OPEN_PRIORITY)
@@ -141,9 +213,12 @@ def damage_descriptions(claim_id: str, db: Session = Depends(get_db), user: User
 @router.post("/claims/{claim_id}/photo-check-all")
 def check_all(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Check in full every photo that so far has only its quick tag (or an older photo-v3 analysis)."""
+    get_claim(db, claim_id)
+    if settings.photo_check == "v5":
+        r = _queue_v5(db, claim_id, user, "check all")
+        return {"queued": int(r["queued"])}
     if settings.photo_check != "v4":
         raise HTTPException(409, OFF)
-    get_claim(db, claim_id)
     n = 0
     for g in ev.index(db, claim_id).groups:
         for d in [g.primary] + [c for c, h in g.copies if h == "crop"]:

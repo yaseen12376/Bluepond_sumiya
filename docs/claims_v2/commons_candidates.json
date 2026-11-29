@@ -1,0 +1,1531 @@
+[
+ {
+  "file": "Elevator stopped between floors with door forced open in Sanatorium du Basil, Stoumont, Belgium (DSCF3611).jpg",
+  "license": "CC BY 4.0",
+  "author": "Trougnouf",
+  "width": 4185,
+  "height": 3190,
+  "description": "Elevator stopped between floors with door forced open in Sanatorium du Basil, Stoumont, Belgium (DSCF3611). Abandoned sanatorium, 2018. Categories: Elevators between floors, Graffiti in Liège, Lost property.",
+  "why": "Best damage scene found. The car sits between floors behind a forced landing door, so the car, the shaft gap and the door edge share one frame. Supports questions about forced or damaged doors, dirt and graffiti.",
+  "parts": [
+   "elevator car (stopped between floors)",
+   "landing door (forced open)",
+   "door frame and sill",
+   "hoistway wall / gap",
+   "car top or car underside (partly)"
+  ],
+  "damage": "yes",
+  "damage_kind": "landing door forced open in an abandoned building; graffiti and dirt likely (from categories)",
+  "groups": [
+   "car_doors"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/2/2e/Elevator_stopped_between_floors_with_door_forced_open_in_Sanatorium_du_Basil%2C_Stoumont%2C_Belgium_%28DSCF3611%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Fujifilm X-E2 and XF18-55mmF2.8-4 R LM OIS|Lost property|Self-published work|Elevators in Belgium|Belgium photographs taken on 2018-01-29|2018 in Stoumont|Civil twilights of Belgium|Photographs by Trougnouf in 2018|Files with coordinates missing SDC location of creation (50° N, 5° E)|Graf",
+  "api_desc": "Elevator stopped between floors with door forced open in Sanatorium du Basil, Stoumont, Belgium (DSCF3611)",
+  "problems": []
+ },
+ {
+  "file": "View down the lift-shaft Aldwych tube station.jpg",
+  "license": "CC BY-SA 2.0",
+  "author": "generalising",
+  "width": 4310,
+  "height": 2868,
+  "description": "The blue is the reflected light from the puddles at the bottom of the shaft. (Disused lift shaft at the closed Aldwych tube station, London, 2013.)",
+  "why": "The metadata says outright that water stands at the bottom of the shaft. Looks down the hoistway into the pit, so it works for 'water in pit' questions.",
+  "parts": [
+   "hoistway / shaft walls",
+   "pit (shaft bottom)",
+   "standing water"
+  ],
+  "damage": "yes",
+  "damage_kind": "standing water (puddles) in the pit of a disused shaft",
+  "groups": [
+   "car_doors",
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/3/3c/View_down_the_lift-shaft_Aldwych_tube_station.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "London photographs taken on 2013-11-17|Flickr images reviewed by FlickreviewR 2|Aldwych tube station (lifts)",
+  "api_desc": "The blue is the reflected light from the puddles at the bottom of the shaft.",
+  "problems": []
+ },
+ {
+  "file": "Physicians Hospital New Orleans - Elevator.jpg",
+  "license": "CC BY 2.0",
+  "author": "Bart Everson",
+  "width": 2048,
+  "height": 1364,
+  "description": "Physicians Hospital New Orleans - Note the flood lines. (Hurricane Katrina aftermath, May 2006; categories Flood lines, Hospital elevators.)",
+  "why": "Landing doors with flood lines that the description itself points out. A clear water-damage case on elevator doors.",
+  "parts": [
+   "landing doors",
+   "door frame / jamb",
+   "surrounding wall",
+   "floor"
+  ],
+  "damage": "yes",
+  "damage_kind": "flood water lines / staining on elevator doors and walls (Katrina)",
+  "groups": [
+   "car_doors",
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/a/a9/Physicians_Hospital_New_Orleans_-_Elevator.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Flood lines|Flickr images verified by UploadWizard|Photographs by Bart Everson|Hurricane Katrina aftermath in Mid City New Orleans|Elevators in New Orleans|Hospital elevators|Physicians Hospital / Montelepre Hospital, New Orleans",
+  "api_desc": "Physicians Hospital New Orleans - Note the flood lines.",
+  "problems": []
+ },
+ {
+  "file": "OTIS GEN 2 Comfort Roof Taket (Daniel Åhs).jpg",
+  "license": "CC BY-SA 3.0",
+  "author": "Daniel Åhs Karlsson",
+  "width": 4288,
+  "height": 2848,
+  "description": "En OTIS GEN 2 Comfort Hiss i Intersport Hageby Centrum, Norrköping sätt ovanifrån. [An OTIS Gen2 Comfort lift in Hageby Centrum, Norrköping, seen from above.] Category: Elevator mechanics.",
+  "why": "The only clear car-top photo (car roof seen from the shaft) on a modern lift. Good clean baseline.",
+  "parts": [
+   "car top / roof",
+   "suspension belts or ropes",
+   "car-top equipment (inspection box, door operator) likely",
+   "guide rails"
+  ],
+  "damage": "no",
+  "damage_kind": "none described (in-service lift)",
+  "groups": [
+   "car_doors"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/c/c3/OTIS_GEN_2_Comfort_Roof_Taket_%28Daniel_%C3%85hs%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Nikon D300|Otis Elevator Company|Self-published work|Images by Daniel Åhs Karlsson|Elevator mechanics",
+  "api_desc": "En OTIS GEN 2 Comfort Hiss i Intersport Hageby Centrum, Norrköping sätt ovanifrån.",
+  "problems": []
+ },
+ {
+  "file": "HK Kln West Yau Ma Tei 天璽 The Cullinan glass lift bottom fitting June-2011.jpg",
+  "license": "CC BY-SA 3.0",
+  "author": "Timeamao",
+  "width": 3648,
+  "height": 2736,
+  "description": "Buffers in the pit of the elevator. (Glass lift at The Cullinan, Hong Kong, June 2011; category Elevator shafts.)",
+  "why": "A pit with buffers that the description names. Good for 'are buffers visible / is the pit clean' questions.",
+  "parts": [
+   "pit floor",
+   "buffers",
+   "car bottom fitting / underside",
+   "guide rails"
+  ],
+  "damage": "unsure",
+  "damage_kind": "not described; pit cleanliness unknown",
+  "groups": [
+   "car_doors"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/0/06/HK_Kln_West_Yau_Ma_Tei_%E5%A4%A9%E7%92%BD_The_Cullinan_glass_lift_bottom_fitting_June-2011.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Ricoh R10|The Cullinan|Elevator shafts|Self-published work|Elevators in Hong Kong|Hong Kong photographs taken on 2011-06-14|Photographs by Anonymous Hong Kong Photographer 1|June 2011 in The Cullinan",
+  "api_desc": "Buffers in the pit of the elevator.",
+  "problems": []
+ },
+ {
+  "file": "Open elevator doors, Hotel Murano, Tacoma, Washington.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Mxn",
+  "width": 4032,
+  "height": 3024,
+  "description": "Open elevator doors, going down, on the seventh floor of the Hotel Murano in Tacoma, Washington, United States.",
+  "why": "Landing and car doors are open, so the sill/threshold, door frame and car interior should all be visible. A clean control image for door and sill questions.",
+  "parts": [
+   "landing doors (open)",
+   "car doors",
+   "sill / threshold",
+   "door frame",
+   "car interior walls and floor"
+  ],
+  "damage": "no",
+  "damage_kind": "none expected (hotel lift in service)",
+  "groups": [
+   "car_doors"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/1/1f/Open_elevator_doors%2C_Hotel_Murano%2C_Tacoma%2C_Washington.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Elevators in Washington (state)|Self-published work|Files with coordinates missing SDC location of creation|Interiors of elevators in the United States|Open elevator doors",
+  "api_desc": "Open elevator doors, going down, on the seventh floor of the Hotel Murano in Tacoma, Washington, United States.",
+  "problems": []
+ },
+ {
+  "file": "Elevator opening mechanism (Poznan, Sobieskiego).jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "MOs810",
+  "width": 3456,
+  "height": 4608,
+  "description": "Mechanizm otwierania drzwi windy na os. Sobieskiego w Poznaniu. [Elevator door-opening mechanism, Sobieskiego estate, Poznań, 2021.]",
+  "why": "The only clear door-operator photo found. Door hangers, rollers and track are likely in view.",
+  "parts": [
+   "door operator",
+   "door hangers / rollers and track",
+   "top edge of door panels"
+  ],
+  "damage": "unsure",
+  "damage_kind": "not described; grease or dust possible",
+  "groups": [
+   "car_doors"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/9/9d/Elevator_opening_mechanism_%28Poznan%2C_Sobieskiego%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Osiedle Jana III Sobieskiego (Poznań)|Self-published work|Elevators in Poland|Files with coordinates missing SDC location of creation|March 2021 in Poznań|Doors in Poznań",
+  "api_desc": "Mechanizm otwierania drzwi windy na os. Sobieskiego w Poznaniu.",
+  "problems": []
+ },
+ {
+  "file": "Кнопки лифта.jpg",
+  "license": "CC BY-SA 3.0",
+  "author": "Valera N. Trubin",
+  "width": 2592,
+  "height": 3888,
+  "description": "Кнопки одного из старых лифтов г.Тольятти. [Buttons of one of the old lifts in Tolyatti.] Categories: Vandalism in Russia, Interiors of elevators in Russia, Lift button panels in Russia.",
+  "why": "A car operating panel tagged as vandalism. Gives a damaged-COP case to set against clean panels.",
+  "parts": [
+   "car operating panel",
+   "buttons",
+   "panel faceplate"
+  ],
+  "damage": "yes",
+  "damage_kind": "vandalised buttons/panel (from category; burnt or broken buttons likely but not stated)",
+  "groups": [
+   "car_doors"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/0/01/%D0%9A%D0%BD%D0%BE%D0%BF%D0%BA%D0%B8_%D0%BB%D0%B8%D1%84%D1%82%D0%B0.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Canon EOS 1000D|Buildings in Tolyatti|Self-published work|Vandalism in Russia|Interiors of elevators in Russia|Lift button panels in Russia",
+  "api_desc": "Кнопки одного из старых лифтов г.Тольятти.",
+  "problems": []
+ },
+ {
+  "file": "Lifto kun manaj surskriboj en Tjumeno.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "RG72",
+  "width": 2592,
+  "height": 3460,
+  "description": "Lifto kun manaj surskriboj. Tjumeno, Rusio. [Lift with handwritten inscriptions, Tyumen, Russia, 2022.] Categories: Vandalised elevators, Information boards, QR codes on signs.",
+  "why": "Car interior walls with handwritten graffiti and notices. Good for 'are the car walls marked/damaged' questions.",
+  "parts": [
+   "car interior walls",
+   "information boards / notices",
+   "graffiti"
+  ],
+  "damage": "yes",
+  "damage_kind": "handwritten graffiti on car walls (vandalism)",
+  "groups": [
+   "car_doors"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/5/5d/Lifto_kun_manaj_surskriboj_en_Tjumeno.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Self-published work|Files with coordinates missing SDC location of creation|December 2022 in Tyumen|Tyumen Oblast photographs taken on 2022-12-05|QR codes on signs|QR codes in Tyumen|Russian inscriptions in Tyumen|Vandalism in Tyumen|Information boards in Tyumen|Vandalised elevators",
+  "api_desc": "Lifto kun manaj surskriboj. Tjumeno, Rusio.",
+  "problems": []
+ },
+ {
+  "file": "Fondfosse1.jpg",
+  "license": "CC BY-SA 3.0",
+  "author": "JeanBa",
+  "width": 2272,
+  "height": 1704,
+  "description": "Fond de fosse d'ascenseur [bottom of an elevator pit], 2007. Category: Elevator shafts.",
+  "why": "The standard pit-floor inspection view, from a different site than the other pit picks.",
+  "parts": [
+   "pit floor",
+   "buffers likely",
+   "governor tension pulley / rail feet likely"
+  ],
+  "damage": "unsure",
+  "damage_kind": "not described; dirt or debris possible",
+  "groups": [
+   "car_doors"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/d/d8/Fondfosse1.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "GFDL|Taken with Canon PowerShot A430|CC-BY-SA-3.0,2.5,2.0,1.0|Elevator shafts|License migration redundant|Self-published work|Photographs taken on 2007-05-04",
+  "api_desc": "Fond de fosse d'ascenseur",
+  "problems": []
+ },
+ {
+  "file": "Aufzugsschacht.JPG",
+  "license": "Public domain",
+  "author": "Dampfplauderer",
+  "width": 1024,
+  "height": 768,
+  "description": "Schacht eines Aufzugs mit Schachttüren von innen [elevator shaft with the landing doors seen from inside the shaft].",
+  "why": "Landing doors seen from the shaft side (hangers and locks side) plus hoistway walls. Just meets the 1000 px minimum.",
+  "parts": [
+   "hoistway walls",
+   "landing doors (shaft side)",
+   "door hangers / locks likely",
+   "guide rails likely"
+  ],
+  "damage": "unsure",
+  "damage_kind": "none described; shaft dust possible",
+  "groups": [
+   "car_doors"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/a/ad/Aufzugsschacht.JPG?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Elevator shafts|Self-published work|PD-self",
+  "api_desc": "Schacht eines Aufzugs mit Schachttüren von innen",
+  "problems": []
+ },
+ {
+  "file": "EU-EE-Tallinn-Elevator inside.JPG",
+  "license": "Public domain",
+  "author": "Dmitry G",
+  "width": 3648,
+  "height": 2736,
+  "description": "Inside of elevator / Интерьер лифта панельного дома [interior of a lift in a panel apartment block], Tallinn. Categories: Elevator doors, Elevator buttons, Vandalism in Estonia.",
+  "why": "Soviet-era car interior with doors and buttons, tagged as vandalism. A damaged interior from a different country and style than the Tyumen car.",
+  "parts": [
+   "car interior walls",
+   "car doors",
+   "car operating panel / buttons"
+  ],
+  "damage": "yes",
+  "damage_kind": "vandalism (from category; graffiti/scratches likely)",
+  "groups": [
+   "car_doors"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/1/14/EU-EE-Tallinn-Elevator_inside.JPG?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Panasonic Lumix DMC-FZ28|Elevator doors|Self-published work|PD-self|Vandalism in Estonia|Elevators in Estonia|Elevator buttons",
+  "api_desc": "Inside of elevator",
+  "problems": []
+ },
+ {
+  "file": "Elevator hoist ropes on top of Lift car.jpg",
+  "license": "CC BY-SA 3.0",
+  "author": "Harrihealey02",
+  "width": 4608,
+  "height": 3456,
+  "description": "These are the ropes attached on top of the elevator car. (Category: Elements of elevators.)",
+  "why": "A second car-top view showing the rope hitch and crosshead on a traction lift. Different machine and builder from the Otis Gen2.",
+  "parts": [
+   "car top",
+   "hoist ropes",
+   "rope hitch / crosshead",
+   "shaft wall"
+  ],
+  "damage": "unsure",
+  "damage_kind": "not described; grease/dust typical on car tops",
+  "groups": [
+   "car_doors"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/7/72/Elevator_hoist_ropes_on_top_of_Lift_car.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Sony DSC-HX9V|Self-published work|Media needing category review in use at en.wikipedia|Media needing category review with 2 suggested categories|Media needing category review as of 29 August 2011|Elements of elevators",
+  "api_desc": "These are the ropes attached on top of the elevator car.",
+  "problems": []
+ },
+ {
+  "file": "Elevator hydraulic.jpg",
+  "license": "CC BY 3.0",
+  "author": "Atomicdragon136",
+  "width": 3264,
+  "height": 2448,
+  "description": "Pit of a hydraulic scenic elevator (geotag at the former Newseum, Washington DC). Categories: Elevator shafts, Elements of elevators.",
+  "why": "A hydraulic pit (jack/cylinder) as opposed to the traction pits above. Several pit parts are likely visible.",
+  "parts": [
+   "pit",
+   "hydraulic jack / cylinder",
+   "buffer likely",
+   "car underside likely"
+  ],
+  "damage": "unsure",
+  "damage_kind": "not described; oil or dirt possible",
+  "groups": [
+   "car_doors",
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/c/c7/Elevator_hydraulic.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Elevator shafts|Self-published work|Files with coordinates missing SDC location of creation|Elements of elevators",
+  "api_desc": "Pit of a hydraulic scenic elevator",
+  "problems": []
+ },
+ {
+  "file": "Interior of a vintage Montgomery elevator with a modified controller.jpg",
+  "license": "CC BY 4.0",
+  "author": "Baron Maddock",
+  "width": 4032,
+  "height": 2268,
+  "description": "A vintage Montgomery hydraulic elevator interior that has a modified controller and interior at Macy's Westfield Montgomery in Maryland.",
+  "why": "A clean car interior with walls, floor and operating panel. The undamaged counterpart to the vandalised interiors.",
+  "parts": [
+   "car interior walls",
+   "car floor",
+   "car operating panel",
+   "car doors likely",
+   "ceiling"
+  ],
+  "damage": "no",
+  "damage_kind": "none described (in service); normal wear possible",
+  "groups": [
+   "car_doors"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/f/f2/Interior_of_a_vintage_Montgomery_elevator_with_a_modified_controller.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Westfield Montgomery|Elevators|Macy's|Self-published work|Information field template with formatting|Files with coordinates missing SDC location of creation|Elevators in Maryland|Taken with Google Pixel 5a|Interiors of elevators in the United States|Interiors of elevators",
+  "api_desc": "A vintage Montgomery hydraulic elevator interior that has a modified controller and interior at Macy's Westfield Montgomery in Maryland.",
+  "problems": []
+ },
+ {
+  "file": "Ouvrage de Sainte-Agnes elevator.jpg",
+  "license": "Public domain",
+  "author": "Tangopaso",
+  "width": 3312,
+  "height": 4416,
+  "description": "Elevator between the levels of the maginot fort of Sainte-Agnès (Alpes-Maritimes, France). Category: Abandoned elevators in France.",
+  "why": "An old abandoned military lift, the most likely rust case found. What is actually visible is uncertain.",
+  "parts": [
+   "elevator car / cage or landing gate",
+   "shaft opening",
+   "concrete walls"
+  ],
+  "damage": "unsure",
+  "damage_kind": "abandoned 1930s lift: rust/dirt likely but not described",
+  "groups": [
+   "car_doors"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/c/c8/Ouvrage_de_Sainte-Agnes_elevator.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Canon PowerShot G10|Ouvrage de Sainte-Agnès|Self-published work|PD-self|Abandoned elevators in France",
+  "api_desc": "Elevator between the levels of the maginot fort of Sainte-Agnès (Alpes-Maritimes, France).",
+  "problems": []
+ },
+ {
+  "file": "Fort «Furggels» - Elevator Motor (5954430734).jpg",
+  "license": "CC BY 2.0",
+  "author": "Kecko from Switzerland (Rheintal SG, the border valley between Switzerland and Austria)",
+  "width": 3930,
+  "height": 2620,
+  "description": "Elevator drive motor in the Swiss military fortress Furggels (Pfäfers), 16 July 2011. The motor was renewed once; the design dates from WWII. An overspeed device sits on the right wall; manual emergency moves need one person on the brake release and one on a hand wheel.",
+  "why": "Real machine-room photo whose description names several parts in one frame (motor, brake release, hand wheel, overspeed device). Good for 'which parts are in view' questions. Old military installation, so it differs from the commercial machine rooms.",
+  "parts": [
+   "drive motor",
+   "brake with manual release",
+   "emergency hand wheel",
+   "overspeed governor (right wall)",
+   "machine frame / bedplate"
+  ],
+  "damage": "unsure",
+  "damage_kind": "None stated. WWII-design bunker equipment, so some surface rust or wear is possible.",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/8/84/Fort_%C2%ABFurggels%C2%BB_-_Elevator_Motor_%285954430734%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Flickr images reviewed by File Upload Bot (Magnus Manske)|Switzerland photographs taken on 2011-07-16|Files with coordinates missing SDC location of creation|Photographs by Kecko - military bunkers|Furkels - technische Einrichtungen",
+  "api_desc": "The drive motor has been renewed once, but the design dates from the time of the Second World War. On the right wall there is a device that stops the lift when it is too fast. If the elevator must be moved by hand in an emergency, two people are needed. One must keep the brake release and the other ",
+  "problems": []
+ },
+ {
+  "file": "20260425 Engine house Ore elevator Völklingen Ironworks 04.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Flocci Nivis",
+  "width": 4927,
+  "height": 3942,
+  "description": "A rusty cable pulley wheel in the engine house of the ore elevator of the Völklingen Ironworks, Völklingen, Germany. Wiki Loves Monuments 2026 entry, taken 25 April 2026 (Nikon D750).",
+  "why": "The description itself says the pulley is rusty, so this is a confirmed rust example for a sheave or drive-pulley claim. Sharp DSLR image. It is an industrial ore lift rather than a building elevator.",
+  "parts": [
+   "cable pulley wheel (sheave)",
+   "axle / bearing",
+   "steel support frame",
+   "wire rope (possibly)"
+  ],
+  "damage": "yes",
+  "damage_kind": "Rust / corrosion on the pulley wheel (stated in the description).",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/9/92/20260425_Engine_house_Ore_elevator_V%C3%B6lklingen_Ironworks_04.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Pulley wheels|Self-published work|Images by User:FlocciNivis|Images from Wiki Loves Monuments 2026 in Germany|Images from Wiki Loves Monuments 2026|Images from Wiki Loves Monuments with different SDC participant in|Saarland photographs taken on 2026-04-25|Engine house of the Ore elevator (Völklingen",
+  "api_desc": "A rusty cable pulley wheel in the engine house of the Ore elevator of the Völklingen Ironworks in Völklingen, Germany",
+  "problems": []
+ },
+ {
+  "file": "1960s lift motor room equipment and controller by Otis 01.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Kgbo",
+  "width": 4032,
+  "height": 3024,
+  "description": "1960s lift motor room equipment and controller by Otis; Brisbane, Australia, 16 July 2021 (iPhone 12 Pro Max). The same room is in files 02-04 of this series.",
+  "why": "Overview of a typical building-elevator motor room in which the metadata places both the machine equipment and the controller, so several parts should be visible together.",
+  "parts": [
+   "traction machine / hoist motor",
+   "brake",
+   "drive sheave and hoist ropes (likely)",
+   "relay controller cabinet",
+   "machine room floor"
+  ],
+  "damage": "unsure",
+  "damage_kind": "None stated. The equipment is about 60 years old, so oil, dust or wear are plausible.",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/2/28/1960s_lift_motor_room_equipment_and_controller_by_Otis_01.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Self-published work|Photographs by Kgbo taken in 2021|July 2021 in Brisbane|Australia photographs taken on 2021-07-16|Taken with iPhone 12 Pro Max|Photos by User:Kgbo|Elevators in Australia|Machine rooms of elevators",
+  "api_desc": "1960s lift motor room equipment and controller by Otis",
+  "problems": []
+ },
+ {
+  "file": "New York City 05 - Elevator motor from World Trade Center.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Geraldshields11",
+  "width": 4032,
+  "height": 3024,
+  "description": "Elevator motor from the World Trade Center, on display in the National September 11 Museum, New York City; photographed 25 December 2016. Filed under remains and debris related to the September 11 attacks.",
+  "why": "Strong damage example: an elevator hoist motor recovered from the collapse debris, useful for burning, debris and deformation claims. The context is sensitive (9/11 museum artifact). A second photo of the same object is in Category:Blurred images, so this file was chosen instead.",
+  "parts": [
+   "elevator hoist motor housing",
+   "motor shaft / sheave remnants",
+   "mounting frame",
+   "museum display base"
+  ],
+  "damage": "yes",
+  "damage_kind": "Impact / crush deformation and fire damage from the collapse (category: remains and debris); rust and scorching likely.",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/c/c1/New_York_City_05_-_Elevator_motor_from_World_Trade_Center.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Self-published work|World Trade Center site in 2016|Files with coordinates missing SDC location of creation|December 2016 in Manhattan, New York City|Remains and debris related to the September 11 attacks|Interior of the National September 11 Museum|Elevators of the Twin Towers (New York City)",
+  "api_desc": "Jet Engine from plane that hitElevator motor from World Trade Center in New York City, New York",
+  "problems": []
+ },
+ {
+  "file": "Elevator Controller Fordyce Bathhouse Hot Springs NP 2023.jpg",
+  "license": "CC BY 4.0",
+  "author": "Larry D. Moore",
+  "width": 4488,
+  "height": 2992,
+  "description": "The old Otis elevator controller in the Fordyce Bathhouse on Bathhouse Row, Hot Springs National Park, Arkansas, USA; 14 May 2023 (Canon EOS 550D).",
+  "why": "Clear DSLR photo of a complete vintage relay controller. Covers controllers and relay panels, and probably works as a no-damage example.",
+  "parts": [
+   "controller panel",
+   "relays / contactors",
+   "switches",
+   "wiring and terminals"
+  ],
+  "damage": "unsure",
+  "damage_kind": "None stated. Preserved museum piece; aged surfaces possible, damage unlikely.",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/3/3a/Elevator_Controller_Fordyce_Bathhouse_Hot_Springs_NP_2023.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Files by User:Nv8200p|Self-published work|May 2023 in Arkansas|United States photographs taken on 2023-05-14|Fordyce Bathhouse|Otis elevators|Taken with Canon EOS 550D and Canon EF-S 10-18mm f/4.5-5.6 IS STM",
+  "api_desc": "The old Otis elevator controller in the Fordyce Bathhouse on Bathhouse Row in ̻Hot Springs National Park in Hot Springs, Arkansas, United States.",
+  "problems": []
+ },
+ {
+  "file": "Матична плоча од управувачка конзола за лифт.jpg",
+  "license": "CC0",
+  "author": "Делфина",
+  "width": 1600,
+  "height": 1200,
+  "description": "Close-up of an electronic board with components from an elevator control console (Tetovo, North Macedonia; Wiki Science Competition 2023). The defect shows as a large spot on the integrated circuit.",
+  "why": "Covers circuit boards of elevators and includes a described defect spot, useful for burn-mark or failed-component claims. CC0.",
+  "parts": [
+   "printed circuit board",
+   "integrated circuits",
+   "capacitors / resistors",
+   "connectors"
+  ],
+  "damage": "yes",
+  "damage_kind": "Defect visible as a large spot on an integrated circuit (likely a burn or blow-out mark), stated in the description.",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/d/d7/%D0%9C%D0%B0%D1%82%D0%B8%D1%87%D0%BD%D0%B0_%D0%BF%D0%BB%D0%BE%D1%87%D0%B0_%D0%BE%D0%B4_%D1%83%D0%BF%D1%80%D0%B0%D0%B2%D1%83%D0%B2%D0%B0%D1%87%D0%BA%D0%B0_%D0%BA%D0%BE%D0%BD%D0%B7%D0%BE%D0%BB%D0%B0_%D0%B7%D0%B0_%D0%BB%D0%B8%D1%84%D1%82.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Printed circuit board assemblies|CC-Zero|Tetovo|Equipment in North Macedonia|Self-published work|Images from Wiki Science Competition 2023 in Macedonia|Elements of elevators|General category images from Wiki Science Competition 2023|Image sets from Wiki Science Competition 2023|Uploaded via Campaign",
+  "api_desc": "breaking out of Electronic plate from an elevator control console with electronic components. The defect that occurred is seen as a large point on the integrated circuit.",
+  "problems": []
+ },
+ {
+  "file": "Lift motor (16223917655).jpg",
+  "license": "CC BY-SA 2.0",
+  "author": "beeveephoto from Belgium",
+  "width": 1920,
+  "height": 1281,
+  "description": "Lift motor. Flickr photo by beeveephoto (Belgium), 13 December 2014, filed in the Commons category Industrial decay; 10-second exposure in a dark interior.",
+  "why": "Lift motor at an abandoned industrial site, so rust, dirt and decay are likely. The 10-second tripod exposure suggests a sharp, well-exposed image.",
+  "parts": [
+   "electric lift motor",
+   "brake or coupling (likely)",
+   "winding drum or sheave (likely)",
+   "mounting frame"
+  ],
+  "damage": "yes",
+  "damage_kind": "Likely rust, dirt and general decay (inferred from the Industrial decay category; not described).",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/c/c3/Lift_motor_%2816223917655%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Flickr images reviewed by FlickreviewR 2|Industrial decay",
+  "api_desc": "Lift motor",
+  "problems": []
+ },
+ {
+  "file": "Bloc 6, la machinerie d’ascenseur de l'ouvrage de Restefond.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Les Bergers des Pierres - Moselle Association",
+  "width": 5472,
+  "height": 3648,
+  "description": "Block 6 of the Restefond fortress (Maginot Line, Alps, France): the elevator machinery (French caption: machinerie d’ascenseur). Photo 12 July 2017 by the association Les Bergers des Pierres (Canon EOS 7D Mark II).",
+  "why": "Elevator machinery in a 1930s mountain fortress block, high-resolution DSLR. Likely aged machinery: a second rust candidate in a non-industrial setting.",
+  "parts": [
+   "elevator winch / hoist machine",
+   "motor",
+   "gearing",
+   "rope drum or sheave",
+   "machine frame"
+  ],
+  "damage": "unsure",
+  "damage_kind": "Not stated. Machinery in an abandoned 1930s fort, so rust, peeling paint and dirt are likely.",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/8/8b/Bloc_6%2C_la_machinerie_d%E2%80%99ascenseur_de_l%27ouvrage_de_Restefond.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Ouvrage de Restefond|Self-published work|Files with coordinates missing SDC location of creation|Maginot Line elevators",
+  "api_desc": "Bloc 6, la machinerie d’ascenseur de l'ouvrage de Restefond",
+  "problems": []
+ },
+ {
+  "file": "Governor Otis (27131448071).jpg",
+  "license": "CC BY-SA 2.0",
+  "author": "Dennis van Zuijlekom from Ermelo, The Netherlands",
+  "width": 5591,
+  "height": 3732,
+  "description": "Otis overspeed governor in the machine room of an old traction elevator in the Netherlands, 29 April 2016, shot during a lift mechanic's maintenance visit (Flickr set on traction elevator control mechanics; Canon EOS 5D Mark III).",
+  "why": "Close-up dedicated to the overspeed governor, high quality. The same set has relay-panel and floor-selector shots if more control gear is wanted.",
+  "parts": [
+   "overspeed governor",
+   "governor sheave",
+   "governor rope",
+   "flyweight mechanism / switch",
+   "base"
+  ],
+  "damage": "unsure",
+  "damage_kind": "None stated. Old but maintained equipment; grease or dust possible.",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/a/aa/Governor_Otis_%2827131448071%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Elevators|Flickr images reviewed by FlickreviewR 2|Files with coordinates missing SDC location of creation (52° N, 6° E)|Photographs by Dennis van Zuijlekom",
+  "api_desc": "<a href=\"https://hack42.nl/wiki/Gebruiker:Relocker\" rel=\"nofollow\">Relocker</a> invited me on-site at one of his maintenance jobs to photograph him in his natural habitat, and also to get a couple of shots of very special and beautiful <a href=\"https://en.wikipedia.org/wiki/Elevator\" rel=\"nofollow\">",
+  "problems": []
+ },
+ {
+  "file": "Давид Пајиќ мотор од 1971 година од поранешна Југославија.jpg",
+  "license": "CC0",
+  "author": "Делфина",
+  "width": 8408,
+  "height": 6944,
+  "description": "David Pajić (Schindler-based) elevator engine from 1971, made in former Yugoslavia; photo taken in Tetovo, North Macedonia, 9 December 2023 (Wiki Science Competition 2023).",
+  "why": "Old geared elevator machine from a different region, very high resolution, CC0. Probably worn paint or oil residue. Phone photo at ISO 1636, so expect some noise.",
+  "parts": [
+   "elevator motor",
+   "gearbox",
+   "brake",
+   "traction sheave (likely)",
+   "hoist ropes (likely)"
+  ],
+  "damage": "unsure",
+  "damage_kind": "None stated. A 50-year-old machine, so oil residue, dust or worn paint are plausible.",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/7/70/%D0%94%D0%B0%D0%B2%D0%B8%D0%B4_%D0%9F%D0%B0%D1%98%D0%B8%D1%9C_%D0%BC%D0%BE%D1%82%D0%BE%D1%80_%D0%BE%D0%B4_1971_%D0%B3%D0%BE%D0%B4%D0%B8%D0%BD%D0%B0_%D0%BE%D0%B4_%D0%BF%D0%BE%D1%80%D0%B0%D0%BD%D0%B5%D1%88%D0%BD%D0%B0_%D0%88%D1%83%D0%B3%D0%BE%D1%81%D0%BB%D0%B0%D0%B2%D0%B8%D1%98%D0%B0.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Machines in North Macedonia|CC-Zero|Tetovo|Self-published work|Images from Wiki Science Competition 2023 in Macedonia|Files with coordinates missing SDC location of creation|Elements of elevators|General category images from Wiki Science Competition 2023|Uploaded via Campaign:wsc-mk|1971 engines",
+  "api_desc": "David Pajić (Schindler based) elevator engine from 1971. Photo taken in Tetovo.",
+  "problems": []
+ },
+ {
+  "file": "PravnickaFakulta2.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Jklamo",
+  "width": 3016,
+  "height": 4032,
+  "description": "Lower machine room of the paternoster lift in the Faculty of Law building, Charles University, Prague; 14 March 2018 (Czech caption: spodní strojovna paternosteru).",
+  "why": "Paternoster machinery, a different lift drive type (chains and sprockets), which adds variety.",
+  "parts": [
+   "chain sprockets / wheels",
+   "drive chains",
+   "paternoster frame",
+   "car links"
+  ],
+  "damage": "unsure",
+  "damage_kind": "None stated. Grease or dirt on the chains is plausible.",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/9/9f/PravnickaFakulta2.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Building of Faculty of Law, Charles University|Engine rooms|Self-published work|Files with coordinates missing SDC location of creation|Elements of elevators|Paternosters in Prague",
+  "api_desc": "Budova Právnické fakulty Univerzity Karlovy v Praze, spodní strojovna paternosteru",
+  "problems": []
+ },
+ {
+  "file": "Warner Elevator Brake.jpg",
+  "license": "Public domain",
+  "author": "Krotz",
+  "width": 2032,
+  "height": 1524,
+  "description": "Installation of a Warner Electric elevator brake on a new Japanese traction machine (Kodak DX6340 photo, 2005).",
+  "why": "Clean, new traction machine with its brake: a no-damage example for brake and machine claims. Public domain.",
+  "parts": [
+   "electromagnetic brake",
+   "traction machine",
+   "motor",
+   "brake drum / disc"
+  ],
+  "damage": "no",
+  "damage_kind": "New equipment; no damage expected.",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/c/c5/Warner_Elevator_Brake.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Altra Industrial Motion|Self-published work|PD-self",
+  "api_desc": "Installation of a Warner Electric elevator brake on a new Japanese traction machine",
+  "problems": []
+ },
+ {
+  "file": "Old elevator machine room with old controller.JPG",
+  "license": "CC BY-SA 3.0",
+  "author": "Harrihealey02",
+  "width": 4608,
+  "height": 3456,
+  "description": "A 1960 lift motor room with an old floor selector, the type used from the 1950s to the 1970s to track the car position before relay control; still connected but no longer in use. 1 June 2012.",
+  "why": "Disused but intact machine room with vintage control gear (mechanical selector and controller). Covers control and wiring items in a room setting.",
+  "parts": [
+   "mechanical floor selector",
+   "relay controller",
+   "wiring",
+   "machine room"
+  ],
+  "damage": "unsure",
+  "damage_kind": "Disused equipment, so dust is likely; no damage stated.",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/8/8b/Old_elevator_machine_room_with_old_controller.JPG?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Sony DSC-HX9V|Elevators|Self-published work|Machine rooms of elevators",
+  "api_desc": "You can see this 1960 lift motor room with an old selector, this was used through out the 1950s to 1970s when relays became the normal controller to realise where the lift was located with in the shaft. This one is still connected but not in use anymore.",
+  "problems": []
+ },
+ {
+  "file": "Lex 63 Otis Elevator Machine.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Subway Rat",
+  "width": 4032,
+  "height": 3024,
+  "description": "Otis elevator machine at the Lexington Avenue–63rd Street subway station, New York City, 19 October 2021. Nameplate: DC motor type 77L, 20 HP, 905 RPM.",
+  "why": "A working Otis machine in a transit machine room, normal condition. The nameplate text is a checkable visible detail.",
+  "parts": [
+   "DC hoist motor",
+   "nameplate",
+   "brake (likely)",
+   "drive sheave and ropes (likely)"
+  ],
+  "damage": "unsure",
+  "damage_kind": "None stated.",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/f/fa/Lex_63_Otis_Elevator_Machine.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Lexington Avenue – 63rd Street (New York City Subway)|Otis Elevator Company|Self-published work|New York City Subway elevators in Manhattan|Elements of elevators",
+  "api_desc": "Otis Elevator machine at Lexington Ave–63rd Street.\nDC Motor Type: 77L\nSales: 358926\nSerial: 54082\nHP: 20\n\nRPM: 905",
+  "problems": []
+ },
+ {
+  "file": "Elevator engine B W (28728378481).jpg",
+  "license": "CC BY 2.0",
+  "author": "lost places from Deutschland",
+  "width": 1920,
+  "height": 1280,
+  "description": "Black-and-white view of a partly dismantled elevator drive in the abandoned VEB porcelain factory, Freiberg, Germany (11 July 2016). Access to the machine room at top left; the small rope sheave suggests a goods lift.",
+  "why": "Example of a partly dismantled drive with missing parts in an abandoned building. Low priority: the photo is black-and-white, so rust or stains cannot be judged by colour.",
+  "parts": [
+   "elevator drive (motor / gear)",
+   "small rope sheave",
+   "machine room access opening"
+  ],
+  "damage": "yes",
+  "damage_kind": "Partly dismantled drive with missing parts and abandoned-building decay (stated in the German description); B/W, so rust cannot be judged.",
+  "groups": [
+   "machinery"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/2/2b/Elevator_engine_B_W_%2828728378481%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Flickr images reviewed by FlickreviewR 2|Elevator mechanics|VEB Porzellanfabrik Freiberg|Machine rooms of elevators",
+  "api_desc": "original flickr: Elevator engine B/W\nexpanded: From the photographer’s flickr album: \"Porzelline\" (72157670476314461)",
+  "problems": []
+ },
+ {
+  "file": "Cuadro acometida quemado.jpg",
+  "license": "CC BY-SA 3.0",
+  "author": "Fmcontinentesa",
+  "width": 2592,
+  "height": 1944,
+  "description": "Cuadro acometida quemado por deflagración del conmutador. [EN: service-entrance electrical panel burnt by a deflagration of its changeover switch; categories: Burned objects, Fuse boxes with DIN rail, Failed electrical devices]",
+  "why": "A burnt building electrical panel (DIN-rail fuse box) is the stated subject. Classic electrical-fire claim item.",
+  "parts": [
+   "electrical service panel / enclosure",
+   "DIN-rail breakers and devices",
+   "changeover switch",
+   "wiring",
+   "burn and soot marks"
+  ],
+  "damage": "yes",
+  "damage_kind": "fire / burning (switch deflagration, scorching, likely melted plastic)",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/e/e7/Cuadro_acometida_quemado.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Self-published work|Burned objects|Fuse boxes with DIN rail|Failed electrical devices|Taken with Nokia C6-00",
+  "api_desc": "Cuadro acometida quemado por deflagración del conmutador.",
+  "problems": []
+ },
+ {
+  "file": "FEMA - 44796 - Water damaged electrical box in Humphreys County TN.jpg",
+  "license": "Public domain",
+  "author": "Martin Grube",
+  "width": 3607,
+  "height": 2400,
+  "description": "Waverly, TN, July 13, 2010 -- The electrical room was flooded at the Waverly Elementary School in Humphreys County caused by the severe storms and flooding that affected much of Tennessee in May 2010.",
+  "why": "Building electrical equipment in a school electrical room after a flood. Matches 'water-damaged electrical panel' claims. No person mentioned.",
+  "parts": [
+   "electrical box / panel",
+   "switches or breakers",
+   "conduit and cabling",
+   "electrical-room wall",
+   "floor"
+  ],
+  "damage": "yes",
+  "damage_kind": "flood water damage (likely silt and water-level marks, possible corrosion)",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/f/ff/FEMA_-_44796_-_Water_damaged_electrical_box_in_Humphreys_County_TN.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Nikon D700|PD US FEMA|Images from FEMA, 2010 Tennessee floods|Images from FEMA, category Public Assistance|Images from FEMA, category Recovery",
+  "api_desc": "Waverly, TN, July 13, 2010 -- The electrical room was flooded at the Waverly Elementary School in Humphreys County caused by the severe storms and flooding that affected much of Tennessee in May 2010. FEMA provides funding to local and state agencies to recover from a disaster. Martin Grube/FEMA",
+  "problems": []
+ },
+ {
+  "file": "Лоутра Волвис, заброшенный лифт.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Nikolai Bulykin",
+  "width": 3648,
+  "height": 5472,
+  "description": "Abandoned elevator in sanatorium in Loutra Volvis, Volvi, Central Macedonia, Greece.",
+  "why": "A derelict elevator in an abandoned sanatorium. The elevator itself is the subject, the photo is high resolution, and the site differs from the French ones.",
+  "parts": [
+   "elevator car or cage",
+   "elevator doors / gate",
+   "shaft opening",
+   "surrounding walls",
+   "floor"
+  ],
+  "damage": "unsure",
+  "damage_kind": "likely decay of an abandoned elevator (rust, peeling paint, debris); metadata only says 'abandoned'",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/8/82/%D0%9B%D0%BE%D1%83%D1%82%D1%80%D0%B0_%D0%92%D0%BE%D0%BB%D0%B2%D0%B8%D1%81%2C_%D0%B7%D0%B0%D0%B1%D1%80%D0%BE%D1%88%D0%B5%D0%BD%D0%BD%D1%8B%D0%B9_%D0%BB%D0%B8%D1%84%D1%82.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Self-published work|Elevators in Greece|Files with coordinates missing SDC location of creation|Wiki-expedition in Central Macedonia 2025",
+  "api_desc": "Abandoned elevator in sanatorium in Loutra Volvis, Volvi, Central Macedonia, Greece.",
+  "problems": []
+ },
+ {
+  "file": "Blown fuses CBD.jpg",
+  "license": "CC BY 2.0",
+  "author": "pwbaker",
+  "width": 853,
+  "height": 2228,
+  "description": "Rusty old fuse box with blown fuse, New Orleans Central Business District. (Categories: Rusty objects in Louisiana; Fuse boxes.)",
+  "why": "Rust on building electrical equipment is explicit in both the description and the categories. Narrow portrait frame centred on the fuse box.",
+  "parts": [
+   "fuse box enclosure",
+   "fuses (one blown)",
+   "wiring / conduit",
+   "wall or mounting surface"
+  ],
+  "damage": "yes",
+  "damage_kind": "rust / corrosion; blown fuse",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/f/f2/Blown_fuses_CBD.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Canon PowerShot A540|Flickr images uploaded by Flickr upload bot|March 2007 in New Orleans Central Business District|Rusty objects in Louisiana|Fuse boxes",
+  "api_desc": "Rusty old fuse box with blown fuse, New Orleans Central Business District.",
+  "problems": []
+ },
+ {
+  "file": "Orphelinat des Ronces (13948249676).jpg",
+  "license": "CC BY-SA 2.0",
+  "author": "Martial BACQUET from Châteaudun (28), France",
+  "width": 5184,
+  "height": 3456,
+  "description": "Orphelinat de la Haute-Barde. [EN: Haute-Barde orphanage; file is in Category:Machine rooms of elevators; the same building's elevator is in Category:Abandoned elevators in France]",
+  "why": "The elevator machine room of an abandoned orphanage. Lift machinery in derelict condition, in a landscape frame that likely shows several parts.",
+  "parts": [
+   "lift hoist motor",
+   "traction sheave or winding drum",
+   "hoist ropes",
+   "controller / electrical cabinet",
+   "machine-room floor and walls"
+  ],
+  "damage": "unsure",
+  "damage_kind": "likely dust, rust and decay of abandoned lift machinery; not stated in metadata",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/3/3a/Orphelinat_des_Ronces_%2813948249676%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Flickr images reviewed by FlickreviewR|Files with coordinates missing SDC location of creation|Machine rooms of elevators|Orphanage of Haute-Barde|Flickr images missing SDC published in",
+  "api_desc": "Orphelinat de la Haute-Barde",
+  "problems": []
+ },
+ {
+  "file": "FEMA - 42329 - Flood Damaged Electrical Breakers at Atlanta Waste System.jpg",
+  "license": "Public domain",
+  "author": "George Armstrong",
+  "width": 1993,
+  "height": 3000,
+  "description": "Atlanta, GA, October 13, 2009 -- At the Atlanta Waste Water System, electrical components are disassembled for detailed cleaning or replacement. The Water System is extensively damaged as result of September severe storms and flooding.",
+  "why": "Flood-damaged switchgear and breakers in a utility building. Matches 'switchgear damaged by flood' claims. The sibling shot 42330 shows a worker; this one mentions none.",
+  "parts": [
+   "circuit breakers (disassembled)",
+   "breaker cabinet / switchgear",
+   "electrical components",
+   "floor or work surface"
+  ],
+  "damage": "yes",
+  "damage_kind": "flood damage (likely silt, water marks, corrosion)",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/7/7c/FEMA_-_42329_-_Flood_Damaged_Electrical_Breakers_at_Atlanta_Waste_System.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Nikon D300|PD US FEMA|2009 in Atlanta|October 2009 in Georgia (U.S. state)|United States photographs taken on 2009-10-13|Images from FEMA, September 2009 Georgia floods|Images from FEMA, category Public Assistance|Images from FEMA, category Recovery",
+  "api_desc": "Atlanta, GA, October 13, 2009 -- At the Atlanta Waste Water System, electrical components are disassembled for detailed cleaning or replacement. The Water System is extensively damaged as result of September severe storms and flooding and FEMA Public Assistance funds have been requested to pay a por",
+  "problems": []
+ },
+ {
+  "file": "Burnt motor.jpg",
+  "license": "CC BY 4.0",
+  "author": "K.kudelina",
+  "width": 3024,
+  "height": 2160,
+  "description": "Motor damage is caused by overheating. (Categories: Electric motors; Burned objects.)",
+  "why": "A burnt-out electric motor, the kind of evidence behind 'lift / pump motor burnt out' claim text.",
+  "parts": [
+   "electric motor housing",
+   "stator windings",
+   "rotor / shaft",
+   "burnt winding insulation"
+  ],
+  "damage": "yes",
+  "damage_kind": "burning / overheating (scorched windings)",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/f/ff/Burnt_motor.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Electric motors|Self-published work|Burned objects|Files with coordinates missing SDC location of creation",
+  "api_desc": "Motor damage is caused by overheating",
+  "problems": []
+ },
+ {
+  "file": "Turbo kraftstation Bergslagssafari 01.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Calle Eklund/Vivo",
+  "width": 2051,
+  "height": 3077,
+  "description": "Den förfallna kraftstationen tillhörande Turbo sulfitfabrik, Hedemora kommun, Dalarnas län, Sverige. [EN: the decayed power station of the Turbo sulphite mill, Sweden; categories: Push buttons, Rusty objects]",
+  "why": "A rusty push-button control station inside a derelict, partly collapsed hydro power plant. Rust is tagged in the categories.",
+  "parts": [
+   "push-button control station",
+   "buttons",
+   "metal enclosure",
+   "wall / mounting",
+   "decayed surroundings"
+  ],
+  "damage": "yes",
+  "damage_kind": "rust / corrosion of electrical controls in a derelict building",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/f/f3/Turbo_kraftstation_Bergslagssafari_01.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Push buttons|Self-published work|Turbo power plant|Rusty objects|Files with coordinates missing SDC location of creation|Historical sightseeing in Bergslagen, May 2015",
+  "api_desc": "Den förfallna kraftstationen tillhörande Turbo sulfitfabrik, Hedemora kommun, Dalarnas län, Sverige.",
+  "problems": []
+ },
+ {
+  "file": "PCB corrosion.jpg",
+  "license": "CC BY-SA 3.0",
+  "author": "Binarysequence",
+  "width": 3648,
+  "height": 2736,
+  "description": "Severe PCB corrosion from a leaky PCB mounted Ni-Cd battery. (Categories: Printed circuit board assemblies; Leaked electric batteries; Failed electrical devices.)",
+  "why": "A corroded control board shown clearly in close-up. Matches 'control board corroded' claims.",
+  "parts": [
+   "printed circuit board",
+   "Ni-Cd battery",
+   "copper traces",
+   "electronic components"
+  ],
+  "damage": "yes",
+  "damage_kind": "corrosion from battery electrolyte leakage",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/2/2c/PCB_corrosion.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Printed circuit board assemblies|Taken with Samsung WB2000|Leaked electric batteries|Self-published work|Close-ups of electronics|Failed electrical devices",
+  "api_desc": "Severe PCB corrosion from a leaky PCB mounted Ni-Cd battery",
+  "problems": []
+ },
+ {
+  "file": "2012-06-10 18-38-17-usine-beaucourt.jpg",
+  "license": "CC BY 3.0",
+  "author": "Thomas Bresson",
+  "width": 4106,
+  "height": 2696,
+  "description": "Usine des Fonteneilles : entrée d'un ascenseur. [EN: Fonteneilles factory, Beaucourt, France: entrance of an elevator; category: Abandoned elevators in France]",
+  "why": "The landing entrance of an elevator in an abandoned factory. Doors and surroundings in view, high resolution, a different site.",
+  "parts": [
+   "elevator landing doors / gate",
+   "door frame",
+   "factory wall",
+   "floor"
+  ],
+  "damage": "unsure",
+  "damage_kind": "likely rust and peeling paint of a derelict factory lift; not stated in metadata",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/8/8c/2012-06-10_18-38-17-usine-beaucourt.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Nikon D300|Uploaded with Commonist|Photos by ComputerHotline|Files with coordinates missing SDC location of creation|Usine des Fonteneilles (Beaucourt)|Abandoned elevators in France",
+  "api_desc": "This   file was uploaded  with Commonist. This photograph was taken with a Nikon D300\nUsine des Fonteneilles : entrée d'un ascenseur.",
+  "problems": []
+ },
+ {
+  "file": "Fahrstuhlanlage in Rückbau-Gebäude P4420584-HDR.jpg",
+  "license": "Public domain",
+  "author": "Fernost",
+  "width": 2028,
+  "height": 1520,
+  "description": "Lift system in an abandoned building. [German title: lift installation in a building being dismantled; HDR photograph]",
+  "why": "A lift installation in an abandoned building being dismantled. Another distinct site, public domain, and likely shows several lift parts at once.",
+  "parts": [
+   "lift shaft",
+   "lift car or cage",
+   "guide rails",
+   "hoist ropes / machinery",
+   "stripped surrounding building"
+  ],
+  "damage": "unsure",
+  "damage_kind": "likely derelict / partly dismantled lift with debris; not stated; HDR processing may exaggerate textures",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/a/a9/Fahrstuhlanlage_in_R%C3%BCckbau-Geb%C3%A4ude_P4420584-HDR.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Panasonic Lumix DMC-GH2|Elevators|Abandoned buildings|Self-published work|PD-self",
+  "api_desc": "Lift system in an abandoned building",
+  "problems": []
+ },
+ {
+  "file": "Short circuit by water RJ45 PoE.JPG",
+  "license": "CC BY-SA 3.0",
+  "author": "Gabriel Acquistapace",
+  "width": 2942,
+  "height": 2134,
+  "description": "Short circuit generated by water on RJ45 connectors used for PoE. (Categories: Short circuit; Cable fire; Failed electrical devices.)",
+  "why": "Water-caused electrical damage with burning on building low-voltage / network equipment. Combines water and burn in one item.",
+  "parts": [
+   "RJ45 connectors / jacks",
+   "network cables",
+   "PoE device or patch panel housing",
+   "scorch marks"
+  ],
+  "damage": "yes",
+  "damage_kind": "water ingress causing a short circuit; scorching / burning",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/5/5d/Short_circuit_by_water_RJ45_PoE.JPG?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Power over ethernet|Short circuit|Self-published work|Failed electrical devices|Cable fire",
+  "api_desc": "Short circuit generated by water on RJ45 connectors used for PoE",
+  "problems": []
+ },
+ {
+  "file": "Burned Receptacle.jpg",
+  "license": "CC BY-SA 2.0",
+  "author": "Karl Palutke",
+  "width": 1678,
+  "height": 1941,
+  "description": "Burned Receptacle. (Categories: Fire damage; Electrical fires; NEMA 5–15R; Mains sockets in the United States.)",
+  "why": "A fire-damaged wall outlet, a very common electrical-fire claim item in buildings.",
+  "parts": [
+   "wall receptacle (NEMA 5-15R)",
+   "cover plate",
+   "surrounding wall",
+   "burn / soot marks"
+  ],
+  "damage": "yes",
+  "damage_kind": "fire / burning (electrical fire)",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/0/03/Burned_Receptacle.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Fire damage|Flickr images reviewed by FlickreviewR|NEMA 5–15R|Files with coordinates missing SDC location of creation|Mains sockets in the United States|Electrical fires",
+  "api_desc": "Burned Receptacle",
+  "problems": []
+ },
+ {
+  "file": "Chittenden Locks - old pump room under Administration Building 17 - pipe sections showing corrosion.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Joe Mabel",
+  "width": 2848,
+  "height": 4288,
+  "description": "Old pump room under the Hiram M. Chittenden Locks Administration Building, Seattle, Washington. Pipe sections, showing corrosion.",
+  "why": "Corroded pipework in an old building pump room. Rust is the stated subject, and it adds a plumbing / machinery scene.",
+  "parts": [
+   "pipe sections",
+   "flanges / joints",
+   "pump-room floor",
+   "walls"
+  ],
+  "damage": "yes",
+  "damage_kind": "corrosion / rust",
+  "groups": [
+   "damaged_equipment"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/0/06/Chittenden_Locks_-_old_pump_room_under_Administration_Building_17_-_pipe_sections_showing_corrosion.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "GFDL|License migration redundant|Self-published work|National Register of Historic Places with known IDs|Corroded objects|November 2015 in Seattle|Photographs taken on 2015-11-22|Hiram M. Chittenden Locks pumping plant",
+  "api_desc": "Old pump room under the Hiram M. Chittenden Locks Administration Building, Seattle, Washington. Pipe sections, showing corrosion.",
+  "problems": []
+ },
+ {
+  "file": "Wasserschaden Kölnisches Stadtmuseum Juni 2017-5566.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Raimond Spekking",
+  "width": 5184,
+  "height": 3456,
+  "description": "Wasserschaden Kölnisches Stadtmuseum Juni 2017 Foto: Im 1. Obergeschoss aufgequollenes Parkett. Luftentfeuchter im Einsatz. Der Wasserhahn/die Wasserleitug an der Säule ist die Ursache des Schadens. [EN: 1st floor, swollen parquet; dehumidifiers running; tap/pipe on the column caused it]",
+  "why": "A fresh wet/warped-floor case, a kind the held set lacks. It shows buckled parquet with drying equipment in a real building, and several parts are in view. The same series (Category:Wasserschaden Kölnisches Stadtmuseum Juni 2017) also has a 'water ran through the ceiling and down the wall' shot (-5597) if a wall/ceiling stain is wanted.",
+  "parts": [
+   "parquet floor (swollen/buckled)",
+   "dehumidifiers",
+   "column with water tap/pipe",
+   "walls of exhibition room"
+  ],
+  "damage": "yes",
+  "damage_kind": "water damage: swollen/warped parquet floor, drying in progress",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/e/e0/Wasserschaden_K%C3%B6lnisches_Stadtmuseum_Juni_2017-5566.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Dehumidifiers|Self-published work|Information field template with formatting|Uploaded with LrMediaWiki|Files by User:Raymond from de.wikipedia/Kölnisches Stadtmuseum|Wasserschaden Kölnisches Stadtmuseum Juni 2017",
+  "api_desc": "Wasserschaden Kölnisches Stadtmuseum Juni 2017\nFoto: Im 1. Obergeschoss aufgequollenes Parkett. Luftentfeuchter im Einsatz. Der Wasserhahn/die Wasserleitug an der Säule ist die Ursache des Schadens.",
+  "problems": []
+ },
+ {
+  "file": "Flash flood Canandaigua NY July 23, 2017 04 flooded basement.jpg",
+  "license": "CC0",
+  "author": "B137",
+  "width": 4928,
+  "height": 3264,
+  "description": "Flood in Upstate NY. Basement flooded over two feet deep. [Canandaigua, NY flash flood, 2017-07-23]",
+  "why": "A flooded room with standing water in a house basement, which makes a clear test for 'is there water on the floor'. The licence is CC0, and the scene differs from the held flood shot, which is a living room after the water had gone.",
+  "parts": [
+   "basement interior",
+   "standing floodwater about 2 ft deep",
+   "basement walls",
+   "stored items or stairs (likely)"
+  ],
+  "damage": "yes",
+  "damage_kind": "flood: standing water in basement",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/9/9a/Flash_flood_Canandaigua_NY_July_23%2C_2017_04_flooded_basement.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "CC-Zero|Floods in New York (state)|July 2017 in New York (state)|Self-published work|Canandaigua (town), New York",
+  "api_desc": "Flood in Upstate NY. Basement flooded over two feet deep.",
+  "problems": []
+ },
+ {
+  "file": "Classroom Burned.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Jgpphoto",
+  "width": 3840,
+  "height": 2160,
+  "description": "Burned Classroom [categories: Jacob Tome Institute; Classrooms in Maryland; Fire damage in the United States; 2020]",
+  "why": "Fire damage inside a room; the held set has no fire photos. The whole-room view supports questions about burning, charring, soot and debris. The building is the disused Jacob Tome Institute school, so it is institutional, not residential.",
+  "parts": [
+   "classroom walls",
+   "ceiling",
+   "floor",
+   "charred surfaces and debris (likely)"
+  ],
+  "damage": "yes",
+  "damage_kind": "fire and smoke damage inside a room",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/c/c0/Classroom_Burned.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Jacob Tome Institute|Self-published work|Files with coordinates missing SDC location of creation|Fire damage in the United States|Classrooms in Maryland",
+  "api_desc": "Burned Classroom",
+  "problems": []
+ },
+ {
+  "file": "The Optometry Clinic at The Ohio State University - Corridor.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Issa not",
+  "width": 4000,
+  "height": 3000,
+  "description": "An upper floor corridor at The Optometry Clinic at The Ohio State University. [categories: red and white walls, white ceilings, recessed light fixtures, gray carpets, brown doors, 2 tables, 4 red chairs]",
+  "why": "A no-damage hallway control. Its categories tag many parts (ceiling, lights, carpet, doors, furniture), which suits false-positive checks such as 'are there stains, cracks or water?'.",
+  "parts": [
+   "white ceiling with recessed lights",
+   "red and white walls",
+   "gray carpet",
+   "brown doors",
+   "2 white tables and 4 red chairs"
+  ],
+  "damage": "no",
+  "damage_kind": "none",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/6/62/The_Optometry_Clinic_at_The_Ohio_State_University_-_Corridor.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Wexner Medical Center|Self-published work|Red walls|Gray carpets|Red chairs|White walls|White ceilings|Brown doors in the United States|2 tables|4 chairs|Files with coordinates missing SDC location of creation|White tables|2025 in Columbus, Ohio|Corridors in Ohio|September 2025 in Ohio|Recessed ligh",
+  "api_desc": "An upper floor corridor at The Optometry Clinic at The Ohio State University.",
+  "problems": []
+ },
+ {
+  "file": "Homes in Need (20220125-RD-LSC-0336).jpg",
+  "license": "Public domain",
+  "author": "USDAgov",
+  "width": 4906,
+  "height": 3925,
+  "description": "Doris, has a sagging ceiling, separating walls, in her dining room, in Greenwood, MS on January 25, 2022. Her home is in need of structural repair to fix broken foundations, and deteriorating ceiling panels. USDA photo by Lance Cheung.",
+  "why": "A sagging ceiling plus separating walls in a lived-in house, with high resolution and a public-domain licence. Caveat: the metadata does not say whether the homeowner is in frame. Sibling shots 0316 and 0351 show her talking; 0332-0342 read as detail shots. 0342 (deteriorating bathroom ceiling) is a good swap.",
+  "parts": [
+   "sagging ceiling",
+   "deteriorating ceiling panels",
+   "separating walls (gaps/cracks)",
+   "dining room"
+  ],
+  "damage": "yes",
+  "damage_kind": "sagging ceiling, separating/cracked walls (structural)",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/b/b6/Homes_in_Need_%2820220125-RD-LSC-0336%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Greenwood, Mississippi|PD USDA|Flickr images missing SDC creator|United States photographs taken on 2022-01-25|Flickr images reviewed by FlickreviewR 2|Files from U.S. Department of Agriculture Flickr stream|U.S. Department of Agriculture Flickr files uploaded by OptimusPrimeBot|Flickr images missin",
+  "api_desc": "Doris, has a sagging ceiling, separating walls, in her dining room, in Greenwood, MS on January 25, 2022. Her home is in need of structural repair to fix broken foundations, and deteriorating ceiling panels. USDA photo by Lance Cheung.",
+  "problems": []
+ },
+ {
+  "file": "Bathroom-mold.jpg",
+  "license": "CC BY-SA 3.0",
+  "author": "Milliped",
+  "width": 5184,
+  "height": 3456,
+  "description": "nasty mould in the bathroom [category: Mold on buildings; Canon EOS 60D, 2011]",
+  "why": "Mould in a bathroom is a very common claim photo. This is a high-resolution DSLR shot of a different setting from the held ceiling-mould photo.",
+  "parts": [
+   "bathroom wall/ceiling surfaces",
+   "mould patches",
+   "tiles or bathroom fixtures (likely)"
+  ],
+  "damage": "yes",
+  "damage_kind": "mould",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/6/6d/Bathroom-mold.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Canon EOS 60D|Mold on buildings|Self-published work",
+  "api_desc": "nasty mould in the bathroom",
+  "problems": []
+ },
+ {
+  "file": "Melted Dishwasher (4780894129).jpg",
+  "license": "CC BY-SA 2.0",
+  "author": "Peretz Partensky from San Francisco, USA",
+  "width": 1936,
+  "height": 2592,
+  "description": "Kitchen fire. [categories: Dishwashers; Melted objects; Damaged machines; Fire damage in the United States; San Francisco, 2010]",
+  "why": "Residential kitchen fire damage on an appliance (melting, scorching). It complements the room-scale burned classroom and is a typical home-insurance contents/appliance photo.",
+  "parts": [
+   "dishwasher with melted front",
+   "kitchen cabinets/counter (likely)",
+   "floor (likely)"
+  ],
+  "damage": "yes",
+  "damage_kind": "fire: melted/scorched kitchen appliance",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/2/28/Melted_Dishwasher_%284780894129%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with iPhone (original)|Dishwashers|2010 in San Francisco|Melted objects|Flickr images reviewed by File Upload Bot (Magnus Manske)|Photographs taken on 2010-07-09|Files with coordinates missing SDC location of creation|Photographs by Peretz Partensky|Fire damage in the United States|Damaged mac",
+  "api_desc": "Kitchen fire.",
+  "problems": []
+ },
+ {
+  "file": "Bancroft Hotel, Berkeley, California - Room with ceiling fan.jpg",
+  "license": "CC BY 2.0",
+  "author": "Sharon Hahn Darlin",
+  "width": 4032,
+  "height": 2774,
+  "description": "Bancroft Hotel, Berkeley, California - Room with ceiling fan [categories: Bedrooms in California; Ceiling fans with five blades; Hotels in Berkeley; 2022]",
+  "why": "A no-damage control for a plain ceiling: an intact ceiling with a fan in a working hotel bedroom. It pairs with the damaged hotel-room ceiling (Le Havre) for yes/no contrast.",
+  "parts": [
+   "ceiling",
+   "five-blade ceiling fan",
+   "bedroom walls",
+   "bed and furnishings (likely)"
+  ],
+  "damage": "no",
+  "damage_kind": "none",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/7/73/Bancroft_Hotel%2C_Berkeley%2C_California_-_Room_with_ceiling_fan.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Bedrooms in California|April 2022 in California|Photographs by Sharon Hahn Darlin|Flickr images reviewed by FlickreviewR 2|2022 in Berkeley, California|Ceiling fans in California|Ceiling fans with five blades|Hotels in Berkeley, California",
+  "api_desc": "Bancroft Hotel, Berkeley, California - Room with ceiling fan",
+  "problems": []
+ },
+ {
+  "file": "PopCorn Mall Ceiling collapse 20150820.jpg",
+  "license": "CC BY 3.0",
+  "author": "Wing1990hk",
+  "width": 2112,
+  "height": 1408,
+  "description": "PopCorn Mall Ceiling collapse [Tseung Kwan O, Hong Kong, 2015-08-20; categories include Shops in PopCorn and Visitors in PopCorn]",
+  "why": "A collapsed ceiling with fallen material in a commercial building, covering the collapsed-ceiling and debris kinds. Visitors and shopfronts may be in view, but they are not the subject.",
+  "parts": [
+   "collapsed ceiling section",
+   "fallen ceiling material/debris (likely)",
+   "shopfronts",
+   "visitors (per categories)"
+  ],
+  "damage": "yes",
+  "damage_kind": "collapsed ceiling, debris",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/8/82/PopCorn_Mall_Ceiling_collapse_20150820.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Interior of PopCorn, Hong Kong|Self-published work|Hong Kong photographs taken on 2015-08-20|Shops in PopCorn, Hong Kong|Visitors in PopCorn, Hong Kong|Tseung Kwan O Station C exits and entrances|2015 in PopCorn, Hong Kong|2015 in Tseung Kwan O Station|Christian Dior, PopCorn, Hong Kong",
+  "api_desc": "PopCorn Mall Ceiling collapse_",
+  "problems": []
+ },
+ {
+  "file": "Cracked Cream Walls (Unsplash).jpg",
+  "license": "CC0",
+  "author": "Nolan Issac nolanissac",
+  "width": 6000,
+  "height": 4000,
+  "description": "Upstate New York Chapter, Rochester, United States [categories: abandoned house, Pittsford NY; Rooms in residential buildings; Ceilings damaged by water; Abandoned rooms]",
+  "why": "Cracked walls plus a water-damaged ceiling in a residential room, at high resolution. Good for several questions on one image (cracks yes, stains yes). The house is abandoned, so the overall wear is heavier than in a typical claim.",
+  "parts": [
+   "cracked plaster walls",
+   "water-damaged ceiling",
+   "room interior (window/floor likely)"
+  ],
+  "damage": "yes",
+  "damage_kind": "cracked walls, water-damaged ceiling",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/0/06/Cracked_Cream_Walls_%28Unsplash%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "CC-Zero|Pittsford, New York|Images uploaded by Fæ|Abandoned buildings in New York (state)|October 2015 in New York (state)|Rooms in New York (state)|Images from Unsplash|Images from Unsplash (review needed)|Abandoned houses in the United States|United States photographs taken on 2015-10-09|Files wit",
+  "api_desc": "Upstate New York Chapter, Rochester, United States",
+  "problems": []
+ },
+ {
+  "file": "Broken glass in window.JPG",
+  "license": "Public domain",
+  "author": "Dmitry G",
+  "width": 2736,
+  "height": 3648,
+  "description": "Broken glass in window in Kassisaba, Tallinn, Estonia. [categories: Broken windows; Vandalism in Estonia; Wooden buildings in Harju County]",
+  "why": "A clear broken window pane on a house wall, a common vandalism/break-in claim kind that is missing from the held set.",
+  "parts": [
+   "window frame",
+   "broken glass pane",
+   "wooden wall/siding"
+  ],
+  "damage": "yes",
+  "damage_kind": "broken window glass",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/b/b8/Broken_glass_in_window.JPG?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Panasonic Lumix DMC-FZ28|Broken windows|Self-published work|PD-self|Vandalism in Estonia|May 2011 in Tallinn|Wooden buildings in Harju County|Buildings in Kassisaba|Windows in Tallinn",
+  "api_desc": "Broken glass in window in Kassisaba, Tallinn, Estonia.",
+  "problems": []
+ },
+ {
+  "file": "2022-05-23 20 08 30 Panoramic view of the utility and laundry room of the basement of a house along Aquetong Lane in the Mountainview section of Ewing Township, Mercer County, New Jersey.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Famartin",
+  "width": 3340,
+  "height": 1536,
+  "description": "Panoramic view of the utility and laundry room of the basement of a house along Aquetong Lane in the Mountainview section of Ewing Township, Mercer County, New Jersey",
+  "why": "A no-damage basement control in a real house; the utility/laundry room gives appliance and pipe parts to ask about. It is a stitched wide panorama (about 2.2:1). The metadata shows no damage, but the same photographer later documented a newly installed sump pump (2023), so check the image before labelling it 'no damage'.",
+  "parts": [
+   "basement utility room",
+   "laundry appliances (washer/dryer)",
+   "utility equipment and pipes (likely)",
+   "floor and walls"
+  ],
+  "damage": "no",
+  "damage_kind": "none",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/b/bf/2022-05-23_20_08_30_Panoramic_view_of_the_utility_and_laundry_room_of_the_basement_of_a_house_along_Aquetong_Lane_in_the_Mountainview_section_of_Ewing_Township%2C_Mercer_County%2C_New_Jersey.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Self-published work|Basements in the United States|Files with coordinates missing SDC location of creation|Laundry rooms in the United States|United States photographs taken on 2022-05-23|May 2022 in New Jersey|Famartin's 2022 photos|Famartin's May 2022 photos|Interiors of houses in Ewing Township, ",
+  "api_desc": "Panoramic view of the utility and laundry room of the basement of a house along Aquetong Lane in the Mountainview section of Ewing Township, Mercer County, New Jersey",
+  "problems": []
+ },
+ {
+  "file": "Asphalt shingles damage.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Samuel Bolton",
+  "width": 2880,
+  "height": 2160,
+  "description": "These shingles were damages during a thunder storm. Branches were blown off a nearby tree and they fell onto the roof.",
+  "why": "A close-up of storm damage to a roof (torn shingles from falling branches), a frequent claim type that the held set lacks.",
+  "parts": [
+   "asphalt shingle roof",
+   "torn/damaged shingles",
+   "branch debris (possibly)"
+  ],
+  "damage": "yes",
+  "damage_kind": "storm damage to roof shingles",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/0/01/Asphalt_shingles_damage.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Roofing materials|Houses in Tennessee|Storm damage|Asphalt shingle roofs|Files with coordinates missing SDC location of creation|Shingles in the United States",
+  "api_desc": "These shingles were damages during a thunder storm. Branches were blown off a nearby tree and they fell onto the roof.",
+  "problems": []
+ },
+ {
+  "file": "Part of the Ceiling of the Hotelroom (Les Gens de Mer) at 44 Rue Voltaire, 76600 Le Havre, France, June 2015 (1769).jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Gary Dee",
+  "width": 5472,
+  "height": 3648,
+  "description": "Part of the Ceiling of the hotel room in 'Les Gens de Mer' at 44 Rue Voltaire, 76600 Le Havre, France [categories: Leaking; Ceilings damaged by water; Damaged wallpapers in France; Hotel bedrooms]",
+  "why": "A fresh water-stain case from a European hotel bedroom: a leak-damaged ceiling with damaged wallpaper, at high resolution. The setting differs from the held US ceiling shots. This kind is already well covered in the held set, so it is ranked low.",
+  "parts": [
+   "ceiling",
+   "damaged wallpaper",
+   "wall-ceiling junction"
+  ],
+  "damage": "yes",
+  "damage_kind": "water leak staining on ceiling, damaged wallpaper",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/7/70/Part_of_the_Ceiling_of_the_Hotelroom_%28Les_Gens_de_Mer%29_at_44_Rue_Voltaire%2C_76600_Le_Havre%2C_France%2C_June_2015_%281769%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Taken with Pentax K-S1|Leaking|Self-published work|Ceilings in France|June 2015 in Haute-Normandie|2015 in Le Havre|Building interiors in Seine-Maritime|Hotels in France photographed in 2015|Rue Voltaire (Le Havre)|France photographs taken on 2015-06-16|Hotel bedrooms in Normandie|Hotel bedrooms in ",
+  "api_desc": "Part of the Ceiling of the hotel room in 'Les Gens de Mer' at 44 Rue Voltaire, 76600 Le Havre, France",
+  "problems": []
+ },
+ {
+  "file": "Stairwell landing inside the Thurber House.jpg",
+  "license": "CC BY-SA 4.0",
+  "author": "Laurel Stvan",
+  "width": 2448,
+  "height": 3264,
+  "description": "Interior stairwell landing at the Thurber House in Columbus, Ohio",
+  "why": "A no-damage stairwell control in a house (a historic, well-kept house museum).",
+  "parts": [
+   "staircase",
+   "landing",
+   "banister/railing (likely)",
+   "walls"
+  ],
+  "damage": "no",
+  "damage_kind": "none",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/a/a4/Stairwell_landing_inside_the_Thurber_House.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Self-published work|Files with coordinates missing SDC location of creation|Stairwells in the United States|WCNA 2018 Culture Crawl - Thurber House",
+  "api_desc": "Interior stairwell landing at the Thurber House in Columbus, Ohio",
+  "problems": []
+ },
+ {
+  "file": "EF2 tornado damage near Blum, Texas May 2021.jpg",
+  "license": "Public domain",
+  "author": "NWS Fort Worth",
+  "width": 4032,
+  "height": 3024,
+  "description": "A house that lost its roof and some exterior walls due to an EF2 tornado in Blum, Texas. [NWS damage survey photo, 2021-05-04]",
+  "why": "Severe storm damage with debris from a whole-building view, an easy positive for 'is the roof intact / is there debris'.",
+  "parts": [
+   "house structure",
+   "missing roof",
+   "missing exterior walls",
+   "debris"
+  ],
+  "damage": "yes",
+  "damage_kind": "tornado: roof and walls torn off, debris",
+  "groups": [
+   "rooms"
+  ],
+  "mime": "image/jpeg",
+  "url": "https://upload.wikimedia.org/wikipedia/commons/2/29/EF2_tornado_damage_near_Blum%2C_Texas_May_2021.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+  "categories": "Tornadoes in Texas|Blum, Texas|PD US NOAA NWS|2012 tornado damage|May 2021 in Texas|Tornadoes in the Northern Hemisphere in May 2021|EF2 tornadoes",
+  "api_desc": "A house that lost its roof and some exterior walls due to an EF2 tornado in Blum, Texas.",
+  "problems": []
+ }
+]
