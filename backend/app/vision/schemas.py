@@ -3,33 +3,52 @@ grounding.kind_of(name), so naming a field is enough to get the right verificati
 from __future__ import annotations
 
 DOC_TYPES = ["fnol", "policy", "adjuster_report", "estimate", "invoice", "photo", "engineering_report",
-             "correspondence", "other"]
+             "correspondence", "sov", "endorsement", "supporting_report", "statement_of_loss", "settlement_letter",
+             "other"]  # PRD v2.1 §7.3 adds sov .. settlement_letter (classify-v5)
 DOC_LABELS = {"fnol": "FNOL (first notice of loss)", "policy": "Insurance policy", "adjuster_report": "Adjuster report",
               "estimate": "Repair estimate", "invoice": "Invoice", "photo": "Damage photograph",
               "engineering_report": "Engineering report", "correspondence": "Correspondence / payment record",
-              "other": "Other document"}
+              "sov": "Statement of values (SOV)", "endorsement": "Policy endorsement",
+              "supporting_report": "Supporting report", "statement_of_loss": "Statement of Loss",
+              "settlement_letter": "Settlement letter", "other": "Other document"}
+# supporting_report's report_kind values (PRD v2.1 §12.1)
+REPORT_KINDS = ["plumber", "fire", "police", "weather", "engineering", "mold", "technician", "flood", "impact", "drying",
+                "other"]
 # What each class means, for the classifier's prompt (classify-v4). DOC_LABELS stay the short names the app shows.
 DOC_DESCRIPTIONS = {
     "fnol": "FNOL (first notice of loss): the first report of the loss to the insurer - a property loss notice form "
             "(such as ACORD 1), a carrier's or TPA's first-notice / new-claim report, or an email or letter that reports "
             "a new loss",
     "policy": "Insurance policy: declarations, coverage forms, endorsements and schedules of the policy",
-    "adjuster_report": "Adjuster report: an adjuster's field inspection, status or final report (damage inventory, "
-                       "reserves, cause and scope notes), with its photo log",
+    "adjuster_report": "Adjuster report: an adjuster's or adjusting firm's field inspection, preliminary, supplemental, "
+                       "status or final report (damage inventory, reserves or Estimate of Loss, cause and scope notes, "
+                       "experts it assigned), with its photo log. A report that assigns or mentions an engineer is still "
+                       "an adjuster report",
     "estimate": "Repair estimate: a contractor's or estimator's priced scope of repairs, with line items, RCV/ACV and "
                 "depreciation (the estimate itself, not a letter that encloses or mentions one)",
     "invoice": "Invoice: a vendor's or contractor's bill for work done or goods supplied, with an amount due (the bill "
                "itself, not a letter about one)",
     "photo": "Damage photograph: a photo of the property or of the damage (not a photo of a document)",
-    "engineering_report": "Engineering report: an engineer's or expert's report on cause, structure or building systems",
+    "engineering_report": "Engineering report: a report written and signed by the engineer or expert themself (their "
+                          "findings on cause, structure or building systems), not an adjuster's report that assigns one",
     "correspondence": "Correspondence / payment record: letters and emails that do not report the loss for the first "
                       "time (acknowledgements, requests, status updates, cover letters that enclose or mention an "
                       "estimate, invoice or report), payment advices and remittances",
+    "sov": "Statement of values (SOV): the schedule of insured locations and buildings with their values",
+    "endorsement": "Policy endorsement: a stand-alone change to the policy (added or deleted locations, coverage or "
+                   "deductible changes) with its own endorsement number and effective date",
+    "supporting_report": "Supporting report: a trade or official report on the loss that is not the adjuster's or an "
+                         "estimate - plumber or leak-detection report, drying / moisture log, fire or police report, "
+                         "weather report, mold assessment, technician report",
+    "statement_of_loss": "Statement of Loss: the carrier's or adjuster's loss summary that bridges the estimate to the "
+                         "amount payable (deductible, depreciation, prior payments, net claim)",
+    "settlement_letter": "Settlement letter: the letter that offers or confirms the settlement amount to the insured or "
+                         "payee, with gross / net amounts and release terms",
     "other": "Other document: anything not listed above",
 }
 # Types found by rules, not offered to the classifier model (its prompt and classes stay as measured): a statement of
 # values is recognised in a spreadsheet by its columns. A person can still set these types on any document.
-RULE_TYPES = {"sov": "Statement of values (SOV)"}
+RULE_TYPES: dict[str, str] = {}  # sov was rules-only before PRD v2.1; a spreadsheet SOV is still found by its columns
 TYPE_LABELS = {**DOC_LABELS, **RULE_TYPES}
 ALL_TYPES = [*DOC_TYPES[:-1], *RULE_TYPES, DOC_TYPES[-1]]  # "other" stays last
 
@@ -62,6 +81,10 @@ FIELDS: dict[str, list[tuple[str, str]]] = {
         ("mold_sublimit", "fungus / mold sub-limit"),
         ("valuation", "valuation basis, e.g. Replacement Cost or Actual Cash Value"),
         ("business_income", "business income coverage as written, e.g. Not purchased"),
+        ("participation_pct", "the carrier's participation / share percentage, if printed"),
+        ("deductible_water", "water damage deductible, if different from the per-occurrence deductible"),
+        ("deductible_wind_hail", "wind / hail deductible, if printed"),
+        ("deductibles_by_peril", "every peril-specific deductible as written, semicolon separated"),
     ],
     "adjuster_report": [
         ("adjuster_name", "adjuster name"),
@@ -78,6 +101,14 @@ FIELDS: dict[str, list[tuple[str, str]]] = {
         ("recommended_reserve", "recommended (indemnity) reserve amount"),
         ("expense_reserve", "expense reserve amount"),
         ("assumptions", "assumptions and limitations of the inspection, at most two sentences"),
+        ("report_number", "report number / id, e.g. AR-2"),
+        ("report_sequence", "which report this is (1 for the first or preliminary report, 2 for the next, ...)"),
+        ("report_date", "report date"),
+        ("participation_pct", "the carrier's participation / share percentage the report applies, if stated"),
+        ("estimate_of_loss", "the adjuster's estimate of loss amount, if stated"),
+        ("experts", "each expert or vendor retained as \"name, firm, discipline, fee $amount\" (fee only if stated), "
+                    "with a semicolon only between different experts"),
+        ("referenced_reports", "other reports the adjuster cites or awaits, semicolon separated"),
     ],
     "estimate": [
         ("estimate_id", "estimate number / id"),
@@ -88,6 +119,14 @@ FIELDS: dict[str, list[tuple[str, str]]] = {
         ("depreciation", "total depreciation"),
         ("acv", "actual cash value (ACV) total"),
         ("overhead_profit", "overhead and profit amount"),
+        ("overhead", "overhead amount, if printed separately"),
+        ("profit", "profit amount, if printed separately"),
+        ("line_item_total", "line item total before overhead, profit and tax"),
+        ("sales_tax", "sales tax total"),
+        ("rec_depreciation", "recoverable depreciation total"),
+        ("nonrec_depreciation", "non-recoverable depreciation total"),
+        ("deductible", "deductible applied, if printed"),
+        ("net_claim", "net claim amount, if printed"),
     ],
     "invoice": [
         ("invoice_number", "invoice number"),
@@ -116,6 +155,49 @@ FIELDS: dict[str, list[tuple[str, str]]] = {
         ("total_building", "total building value"),
         ("total_contents", "total contents / business personal property value"),
         ("total_bi", "total business income value"),
+    ],
+    "endorsement": [
+        ("endorsement_number", "endorsement number(s)"),
+        ("policy_number", "policy number"),
+        ("effective_date", "endorsement effective date"),
+        ("change_summary", "what the endorsement changes (locations added or deleted, coverage, deductibles), as written"),
+        ("location_address", "location address the endorsement adds, deletes or changes, if any"),
+    ],
+    "supporting_report": [
+        ("report_kind", "kind of report: plumber, fire, police, weather, engineering, mold, technician, flood, impact, "
+                        "drying or other"),
+        ("report_number", "report number / id"),
+        ("company", "company or agency that issued the report"),
+        ("author", "author / technician name"),
+        ("report_date", "report date"),
+        ("cause_stated", "cause of loss as stated in the report, if any"),
+        ("findings", "key findings as written, at most two sentences"),
+        ("readings", "moisture readings or measurements as written, at most two sentences (empty if none)"),
+        ("equipment_days", "drying equipment and days as written (empty if none)"),
+    ],
+    "statement_of_loss": [
+        ("sol_number", "statement of loss number / id"),
+        ("sol_version", "version or status as printed, e.g. Preliminary or Final"),
+        ("sol_date", "statement date"),
+        ("estimate_basis_amount", "replacement cost (RCV) or estimate amount the statement starts from"),
+        ("rec_depreciation", "recoverable depreciation"),
+        ("nonrec_depreciation", "non-recoverable depreciation"),
+        ("deductible", "deductible applied"),
+        ("participation_pct", "participation / share percentage applied, if any"),
+        ("prior_payments", "prior payments deducted"),
+        ("expenses_total", "invoices / expenses added, if any"),
+        ("net_payable", "net amount payable"),
+    ],
+    "settlement_letter": [
+        ("letter_number", "letter number / reference"),
+        ("letter_date", "letter date"),
+        ("payee", "payee(s) as written"),
+        ("gross_amount", "gross settlement amount"),
+        ("deductible", "deductible stated"),
+        ("prior_payments", "prior payments stated"),
+        ("net_payable", "net settlement amount"),
+        ("release_terms", "release or acceptance terms, at most two sentences"),
+        ("sol_reference", "statement of loss the letter refers to, if any"),
     ],
     "other": [("title", "document title"), ("doc_date", "document date"), ("summary", "one-sentence summary")],
 }
@@ -154,6 +236,8 @@ CRITICAL = {
     "estimate": ["rcv", "depreciation", "acv"],
     "invoice": ["invoice_number", "invoice_date", "total"],
     "correspondence": ["payment_ref", "amount", "payment_date"],
+    "statement_of_loss": ["deductible", "prior_payments", "net_payable"],
+    "settlement_letter": ["gross_amount", "net_payable"],
 }
 
 CONF = {"type": "string", "enum": ["high", "medium", "low"]}

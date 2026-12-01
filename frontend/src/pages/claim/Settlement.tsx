@@ -25,12 +25,15 @@ import {
 } from "lucide-react";
 import { api, ApiError } from "../../api";
 import type { ApprovalT, CalcStepT, ExceptionT, PaymentT, SettlementViewT } from "../../types";
+import type { AuthorityLevelT, SettlementExtraT } from "../../types/settlement";
 import { date, dateTime, money, plural, todayIso } from "../../format";
 import { useRefreshClaim } from "../../hooks";
 import { SourceButton } from "../../components/Evidence";
 import { NeedRow, StageScreen } from "../../components/StageScreen";
+import { FindingActions } from "../../components/review";
+import { BridgeTable, RowChip } from "../../components/finance";
 import { vars } from "../../components/motion";
-import { Amount, btnClass, Button, Card, cx, ErrorBox, Field, Modal, Pill, Skeleton, toast, type Tone } from "../../components/ui";
+import { Amount, btnClass, Button, Card, cx, Disclosure, ErrorBox, Field, Modal, Pill, Skeleton, toast, type Tone } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
 
 /* ---------- shared ---------- */
@@ -356,10 +359,123 @@ function Approvals({ v }: { v: SettlementViewT }) {
           </div>
         </div>
       )}
+      {(v as SettlementViewT & SettlementExtraT).authority?.length > 0 && (
+        <AuthorityChain levels={(v as SettlementViewT & SettlementExtraT).authority} meId={v.me.id} />
+      )}
       <p className="mt-4 flex items-start gap-1.5 border-t border-line pt-3 text-[11.5px] text-fg-3">
         <UserRoundCheck className="mt-px size-3.5 shrink-0" />
         Segregation of duties: the recommender cannot approve, and nobody approves two levels. Any change to the inputs voids the approvals.
       </p>
+    </Card>
+  );
+}
+
+/** Who can sign each level for this net, and why someone cannot (PRD v2.1 §14.2, the configured authority matrix). */
+function AuthorityChain({ levels, meId }: { levels: AuthorityLevelT[]; meId: string }) {
+  return (
+    <Disclosure plain title="Who can sign each level" summary="The rule for each level and who it leaves, with the reason for anyone who cannot" className="mt-4 border-t border-line pt-3">
+      <ol className="space-y-4 pt-2">
+        {levels.map((l) => (
+          <li key={l.level}>
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <span className="num text-[12px] text-fg-3">{l.level}</span>
+              <span className="text-[13.5px] font-medium text-fg">{l.label}</span>
+              {l.required_authority && <span className="text-[12px] text-fg-3">authority of at least {money(l.required_authority, true)}</span>}
+            </div>
+            <p className="mt-0.5 text-[12.5px] text-pretty text-fg-2">{l.rule}</p>
+            {l.people.length > 0 && (
+              <ul className="mt-1.5 space-y-1">
+                {l.people.map((p) => (
+                  <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-3 text-[12.5px]">
+                    <span className={cx(p.can_sign ? "text-fg" : "text-fg-3")}>
+                      {p.name}
+                      {p.id === meId ? " (you)" : ""} <span className="text-fg-3">· {p.title ?? p.role} · limit {money(p.authority_limit)}</span>
+                    </span>
+                    {p.can_sign ? (
+                      <span className="inline-flex items-center gap-1 text-ok">
+                        <CircleCheck className="size-3.5" aria-hidden /> Can sign
+                      </span>
+                    ) : (
+                      <span className="text-fg-3">{p.why_not}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ol>
+    </Disclosure>
+  );
+}
+
+/** Offer, payment requested and payment confirmed are separate states, with the settlement letter shown for human review (PRD v2.1 §14.1). */
+function Offer({ v, claimId, canAct }: { v: SettlementViewT & SettlementExtraT; claimId: string; canAct: boolean }) {
+  const lt = v.letter;
+  return (
+    <Card title="Offer and payment" subtitle="The letter, the payment request and the confirmed payment are three separate states">
+      <ol className="grid gap-3 sm:grid-cols-3">
+        {v.states.map((st, i) => (
+          <li key={st.key} className="reveal rounded-xl bg-surface-2 px-3.5 py-3" style={vars({ "--i": i })}>
+            <div className="flex items-center gap-2 text-[13px] font-medium text-fg">
+              {st.state === "done" ? (
+                <CircleCheck className="size-4 text-ok" aria-hidden />
+              ) : st.state === "waiting" ? (
+                <Hourglass className="size-4 text-warn" aria-hidden />
+              ) : (
+                <Circle className="size-4 text-line-2" aria-hidden />
+              )}
+              {st.label}
+            </div>
+            <p className="mt-1 text-[12.5px] text-pretty text-fg-2">{st.detail}</p>
+          </li>
+        ))}
+      </ol>
+      {lt ? (
+        <div className="mt-4 space-y-3 border-t border-line pt-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+            <div className="text-[13.5px] font-medium text-fg">
+              Settlement letter {lt.number ?? lt.filename}
+              <span className="ml-2 text-[12px] font-normal text-fg-3">{date(lt.date)}</span>
+            </div>
+            <SourceButton refs={lt.refs} documentId={lt.document_id} title="Settlement letter" value={lt.net} />
+          </div>
+          <dl className="grid grid-cols-2 gap-x-6 gap-y-2 text-[13px] sm:grid-cols-4">
+            <div>
+              <dt className="text-[11.5px] text-fg-3">Gross</dt>
+              <dd className="num mt-0.5 font-medium text-fg">{money(lt.gross, true)}</dd>
+            </div>
+            <div>
+              <dt className="text-[11.5px] text-fg-3">Net</dt>
+              <dd className="num mt-0.5 font-medium text-fg">{money(lt.net, true)}</dd>
+            </div>
+            <div>
+              <dt className="text-[11.5px] text-fg-3">Difference from the SOL {lt.sol_label ?? ""} net</dt>
+              <dd className={cx("num mt-0.5 font-medium", lt.difference_vs_sol && lt.difference_vs_sol !== "0.00" ? "text-warn" : "text-fg")}>
+                {money(lt.difference_vs_sol, true)}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[11.5px] text-fg-3">Payee</dt>
+              <dd className="mt-0.5 text-fg">{lt.payee ?? "—"}</dd>
+            </div>
+          </dl>
+          <BridgeTable rows={lt.rows.filter((r) => r.key !== "release")} claimId={claimId} canAct={canAct} passedLabel="letter lines agree" />
+          {lt.release_terms && (
+            <div className="rounded-xl bg-surface-2 px-4 py-3">
+              <div className="eyebrow flex items-center gap-2">
+                Release and acceptance terms <RowChip status="info" />
+              </div>
+              <p className="mt-1.5 text-[13px] text-pretty text-fg-2">“{lt.release_terms}”</p>
+              <p className="mt-1 text-[11.5px] text-fg-3">Shown for a person to read. The app does not interpret the terms or their enforceability.</p>
+            </div>
+          )}
+        </div>
+      ) : (
+        <p className="mt-4 border-t border-line pt-3 text-[13px] text-fg-3">
+          No settlement letter on file. When one is uploaded, its amounts are compared with the latest Statement of Loss.
+        </p>
+      )}
     </Card>
   );
 }
@@ -399,6 +515,19 @@ function Closure({ v, claimId, onClose, onReopen }: { v: SettlementViewT; claimI
           </li>
         ))}
       </ul>
+
+      {(cl as SettlementViewT["closure"] & SettlementExtraT["closure"]).pack_contents && (
+        <Disclosure plain title="Closed-claim pack" summary="What the final pack holds" className="mt-4 border-t border-line pt-3">
+          <ul className="space-y-1.5 pt-2 text-[12.5px]">
+            {(cl as SettlementViewT["closure"] & SettlementExtraT["closure"]).pack_contents.map((x) => (
+              <li key={x.key} className="flex justify-between gap-3">
+                <span className="text-fg-2">{x.label}</span>
+                <span className="text-right text-fg-3">{x.detail}</span>
+              </li>
+            ))}
+          </ul>
+        </Disclosure>
+      )}
 
       <div className="mt-5 space-y-2.5 border-t border-line pt-4">
         {rep && (
@@ -484,7 +613,7 @@ function PaymentCard({ v, claimId, onRequest, onStatus }: { v: SettlementViewT; 
       {evidence.length > 0 && calc?.status === "approved" && (
         <p className="mb-3 rounded-lg bg-warn-soft px-3 py-2 text-[13px] text-fg ring-1 ring-warn/20 ring-inset">
           Verify the payment record on file first.{" "}
-          <Link to={`/claims/${claimId}/financials?tab=payments`} className="link">
+          <Link to={`/claims/${claimId}/supporting?tab=payments`} className="link">
             Open payments
           </Link>
         </p>
@@ -1181,7 +1310,7 @@ function NextStep({
           evidence.length > 0 && (
             <span className="text-warn">
               Verify the payment record on file first.{" "}
-              <Link to={`/claims/${claimId}/financials?tab=payments`} className="link">
+              <Link to={`/claims/${claimId}/supporting?tab=payments`} className="link">
                 Open payments
               </Link>
             </span>
@@ -1275,7 +1404,7 @@ export default function Settlement() {
   const [closing, setClosing] = useState(false);
   const [reopening, setReopening] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const v = q.data;
+  const v = q.data as (SettlementViewT & SettlementExtraT) | undefined;
 
   if (q.isPending)
     return (
@@ -1322,6 +1451,27 @@ export default function Settlement() {
               : `The recommendation was ${calc.status_label.toLowerCase()}. Recalculate and submit it again.`;
 
   let k = 0;
+  const letterRows = !v.locked && v.letter ? v.letter.rows.filter((r) => (r.status === "flag" || r.status === "review") && r.key !== "release") : [];
+  const letterNeeds = letterRows.length > 0 && (
+    <ul>
+      {letterRows.map((r) => (
+        <NeedRow
+          key={r.key}
+          tone={r.status === "flag" ? "danger" : "warn"}
+          i={k++}
+          title={
+            <span className="flex flex-wrap items-center gap-2">
+              Settlement letter: {r.label} <RowChip status={r.status} />
+            </span>
+          }
+          detail={r.reason}
+          proof={r.refs.length > 0 ? <SourceButton refs={r.refs} title={r.label} value={r.sol} /> : undefined}
+        >
+          {r.finding && v.can.recommend && <FindingActions f={r.finding} claimId={c.id} />}
+        </NeedRow>
+      ))}
+    </ul>
+  );
   const needs = (
     <>
       {issues.length > 0 && (
@@ -1362,6 +1512,7 @@ export default function Settlement() {
           ))}
         </ul>
       )}
+      {letterNeeds}
       {next && (
         <ul>
           <NextStep
@@ -1380,12 +1531,12 @@ export default function Settlement() {
       )}
     </>
   );
-  const needsCount = issues.length + (v.locked ? 0 : blocking.length) + (next ? 1 : 0);
+  const needsCount = issues.length + (v.locked ? 0 : blocking.length) + letterRows.length + (next ? 1 : 0);
 
   return (
     <>
       <StageScreen
-        title="Settlement"
+        title="Settlement & Closure"
         status={v.stage.status}
         lead={lead}
         before={<Hero v={v} />}
@@ -1398,7 +1549,12 @@ export default function Settlement() {
               ? `Nothing here needs you. Waiting for ${waitingOn}.`
               : "Nothing here needs you right now."
         }
-        after={<Approvals v={v} />}
+        after={
+          <div className="space-y-4">
+            <Approvals v={v} />
+            <Offer v={v} claimId={c.id} canAct={!v.locked && v.can.recommend} />
+          </div>
+        }
         detailsSummary="How the amount is worked out, the payment, closure, every open exception and earlier recommendations"
         detailsOpen={detailsOpen}
         onDetailsOpen={setDetailsOpen}

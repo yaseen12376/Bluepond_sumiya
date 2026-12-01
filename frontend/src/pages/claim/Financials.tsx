@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Banknote,
   BadgeCheck,
+  ChevronDown,
   CircleCheck,
   CircleX,
   Copy,
@@ -15,7 +16,8 @@ import {
   Sigma,
 } from "lucide-react";
 import { api } from "../../api";
-import type { FinFlagT, FinancialsViewT, InvoiceT, PaymentEvidenceT, ReconRowT } from "../../types";
+import type { FinFlagT, FinancialsViewT, InvoiceT, LeakGroupT, PaymentEvidenceT, ReconRowT } from "../../types";
+import { CompareDrawer, PrintedMark } from "../../components/Compare";
 import { date, money, plural, todayIso } from "../../format";
 import { useRefreshClaim } from "../../hooks";
 import { SourceButton } from "../../components/Evidence";
@@ -51,7 +53,8 @@ const qty = (v: string | null | undefined) => (v === null || v === undefined ? "
 const less = (v: string | null | undefined) => (v === null || v === undefined ? "—" : /^-?0*(\.0*)?$/.test(v) ? money("0", true) : `(${money(v, true)})`);
 const open = (f: { finding: { status: string } | null }) => isOpenFinding(f.finding?.status ?? "open");
 
-const INVOICE_STATUS: Record<InvoiceT["status"], { label: string; tone: Tone }> = {
+const INVOICE_STATUS: Record<InvoiceT["status"] | "pending", { label: string; tone: Tone }> = {
+  pending: { label: "Pending reconciliation", tone: "slate" },
   matched: { label: "Matches estimate", tone: "green" },
   variance: { label: "Variances", tone: "amber" },
   duplicate: { label: "Possible duplicate", tone: "sky" },
@@ -59,10 +62,12 @@ const INVOICE_STATUS: Record<InvoiceT["status"], { label: string; tone: Tone }> 
   unread: { label: "Not read yet", tone: "slate" },
 };
 
-const RECON: Record<ReconRowT["status"], { label: string; tone: Tone }> = {
+const RECON: Record<ReconRowT["status"] | "pending", { label: string; tone: Tone }> = {
+  pending: { label: "Pending estimate", tone: "slate" },
   match: { label: "Matches", tone: "green" },
   variance: { label: "Variance", tone: "amber" },
   not_in_estimate: { label: "Not in estimate", tone: "red" },
+  separate_scope: { label: "Separate scope", tone: "slate" },
   duplicate: { label: "Duplicate", tone: "sky" },
 };
 
@@ -246,7 +251,7 @@ function Invoices({ v, flags, onShow }: { v: FinancialsViewT; flags: FinFlagT[];
       </Empty>
     );
   const F = new Map(inv.fields.map((f) => [f.name, f]));
-  const st = INVOICE_STATUS[inv.status];
+  const st = INVOICE_STATUS[inv.status as keyof typeof INVOICE_STATUS];
   return (
     <div className="grid lg:grid-cols-12 *:min-w-0">
       <ul className="space-y-2 border-b border-line p-4 lg:col-span-4 lg:border-r lg:border-b-0">
@@ -265,8 +270,8 @@ function Invoices({ v, flags, onShow }: { v: FinancialsViewT; flags: FinFlagT[];
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="mono-id text-[12.5px] font-semibold text-ink">{x.number ?? x.filename}</span>
-                  <Pill tone={INVOICE_STATUS[x.status].tone} dot>
-                    {INVOICE_STATUS[x.status].label}
+                  <Pill tone={INVOICE_STATUS[x.status as keyof typeof INVOICE_STATUS].tone} dot>
+                    {INVOICE_STATUS[x.status as keyof typeof INVOICE_STATUS].label}
                   </Pill>
                 </div>
                 <div className="mt-1 truncate text-[13px] text-slate-600">{x.vendor ?? "Vendor not read"}</div>
@@ -445,7 +450,7 @@ function Recon({ rows, estimateLabel }: { rows: ReconRowT[]; estimateLabel: stri
           </thead>
           <tbody>
             {shown.map((r, i) => {
-              const st = RECON[r.status];
+              const st = RECON[r.status as keyof typeof RECON];
               return (
                 <tr key={`${r.document_id}-${r.line.row}-${i}`} className={cx("reveal", r.status !== "match" && "bg-amber-50/30")} style={vars({ "--i": Math.min(i, 14) })}>
                   <td>
@@ -510,7 +515,23 @@ function Recon({ rows, estimateLabel }: { rows: ReconRowT[]; estimateLabel: stri
 
 const flagKey = (f: FinFlagT) => `fin-${f.category}-${f.document_id}-${f.row ?? "doc"}`;
 
-function FinFlagCard({ f, claimId, canAct, lit, i, anchor = true }: { f: FinFlagT; claimId: string; canAct: boolean; lit: boolean; i: number; anchor?: boolean }) {
+function FinFlagCard({
+  f,
+  claimId,
+  canAct,
+  lit,
+  i,
+  anchor = true,
+  onCompare,
+}: {
+  f: FinFlagT;
+  claimId: string;
+  canAct: boolean;
+  lit: boolean;
+  i: number;
+  anchor?: boolean;
+  onCompare?: (f: FinFlagT) => void;
+}) {
   const fd = f.finding;
   const isOpen = open(f);
   return (
@@ -537,7 +558,18 @@ function FinFlagCard({ f, claimId, canAct, lit, i, anchor = true }: { f: FinFlag
           <p className={cx("mt-1.5 font-medium text-pretty", isOpen ? "text-fg" : "text-fg-2")}>{f.title}</p>
           <p className="mt-0.5 text-[13px] text-pretty text-fg-2">{f.detail}</p>
           <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
-            <SourceButton refs={f.refs} documentId={f.document_id} title={f.title} value={money(f.amount, true)} label="Sources" />
+            {f.compare && onCompare ? (
+              <button
+                type="button"
+                onClick={() => onCompare(f)}
+                title="The charge beside what it is checked against, on their pages, with the math"
+                className="press inline-flex items-center gap-1.5 rounded-md bg-accent-soft px-2 py-1 text-[12px] font-medium text-accent transition-[filter] hover:brightness-95 focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                <GitCompareArrows className="size-3.5" aria-hidden /> Compare sources
+              </button>
+            ) : (
+              <SourceButton refs={f.refs} documentId={f.document_id} title={f.title} value={money(f.amount, true)} label="Sources" />
+            )}
             {f.other && f.other_document_id && (
               <Link to={`../documents/${f.other_document_id}`} relative="path" className="chip transition-colors hover:text-fg">
                 <FileText className="size-3" aria-hidden /> {f.other}
@@ -555,6 +587,7 @@ function FinFlagCard({ f, claimId, canAct, lit, i, anchor = true }: { f: FinFlag
         <div className="ml-auto shrink-0 text-right">
           <div className={cx("num text-xl leading-none font-semibold", isOpen ? "text-fg" : "text-fg-3")}>{money(f.amount, true)}</div>
           <div className="mt-1 text-[11px] text-fg-3">{fd?.status === "confirmed" ? "Confirmed leakage" : "Potential leakage"}</div>
+          {f.amount_printed === false && <PrintedMark printed={false} compact className="mt-1.5" />}
           {fd && fd.status !== "open" && fd.status !== "confirmed" && (
             <div className="mt-2">
               <Pill status={fd.status} />
@@ -566,7 +599,21 @@ function FinFlagCard({ f, claimId, canAct, lit, i, anchor = true }: { f: FinFlag
   );
 }
 
-function Leakage({ v, flags, claimId, canAct, lit }: { v: FinancialsViewT; flags: FinFlagT[]; claimId: string; canAct: boolean; lit: string | null }) {
+function Leakage({
+  v,
+  flags,
+  claimId,
+  canAct,
+  lit,
+  onCompare,
+}: {
+  v: FinancialsViewT;
+  flags: FinFlagT[];
+  claimId: string;
+  canAct: boolean;
+  lit: string | null;
+  onCompare: (f: FinFlagT) => void;
+}) {
   const ids = new Set(flags.map((f) => f.finding?.id).filter(Boolean));
   const other = v.findings.filter((f) => !ids.has(f.id));
   const sorted = [...flags].sort((a, b) => Number(open(b)) - Number(open(a)));
@@ -575,7 +622,7 @@ function Leakage({ v, flags, claimId, canAct, lit }: { v: FinancialsViewT; flags
       {sorted.length ? (
         <ul className="divide-y divide-line">
           {sorted.map((f, i) => (
-            <FinFlagCard key={flagKey(f)} f={f} claimId={claimId} canAct={canAct} lit={lit === flagKey(f)} i={i} />
+            <FinFlagCard key={flagKey(f)} f={f} claimId={claimId} canAct={canAct} lit={lit === flagKey(f)} i={i} onCompare={onCompare} />
           ))}
         </ul>
       ) : (
@@ -591,6 +638,162 @@ function Leakage({ v, flags, claimId, canAct, lit }: { v: FinancialsViewT; flags
           </div>
         </section>
       )}
+    </div>
+  );
+}
+
+/* ---------- Needs you, grouped (leak-v1) ---------- */
+
+const SHOW = 5; // flags of a group listed before "Show all"
+const chargeName = (f: FinFlagT) => f.compare?.left.lines[0]?.name ?? f.title.replace(/: not in the estimate$/, "");
+
+/** The charges of one invoice that match no estimate line: one finding, one decision, each charge one click from its
+ * side-by-side. */
+function OutOfScopeFinding({
+  s,
+  flags,
+  claimId,
+  canAct,
+  onCompare,
+}: {
+  s: NonNullable<LeakGroupT["findings"]>[number];
+  flags: FinFlagT[];
+  claimId: string;
+  canAct: boolean;
+  onCompare: (f: FinFlagT) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const items = s.items.map((i) => flags[i]);
+  const fd = items[0]?.finding;
+  const shown = all ? items : items.slice(0, SHOW);
+  return (
+    <li className="px-5 py-4 sm:px-6">
+      <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
+        <div className="min-w-[240px] flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {s.invoice && <span className="mono-id rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-fg-2">{s.invoice}</span>}
+            <span className="text-[12px] text-fg-3">One decision covers {items.length === 1 ? "it" : `all ${items.length}`}</span>
+          </div>
+          <p className="mt-1.5 font-medium text-pretty text-fg">
+            {items.length === 1 ? items[0].title : `${plural(items.length, "charge")} on this invoice match no line of the estimate`}
+          </p>
+          {s.unprinted_items > 0 && (
+            <p className="mt-0.5 text-[13px] text-pretty text-fg-2">
+              {items.length === 1
+                ? `Its amount is not printed on the invoice: ${money(s.unprinted, true)} is the model's reading.`
+                : `${s.unprinted_items === items.length ? "None of them has" : `${plural(s.unprinted_items, "charge")} ${s.unprinted_items === 1 ? "has" : "have"}`} an amount printed on the invoice: ${money(s.unprinted, true)} of the total is the model's reading.`}
+            </p>
+          )}
+          <ul className="mt-2.5 divide-y divide-line overflow-hidden rounded-xl bg-surface ring-1 ring-line">
+            {shown.map((f) => (
+              <li key={flagKey(f)} className="flex items-center gap-2.5 px-3 py-2">
+                <span className="min-w-0 flex-1 truncate text-[13px] text-fg" title={f.title}>
+                  {chargeName(f)}
+                </span>
+                {f.amount_printed === false && <PrintedMark printed={false} compact className="max-sm:hidden" />}
+                <span className="num shrink-0 text-[13px] text-fg">{money(f.amount, true)}</span>
+                {f.compare && (
+                  <button
+                    type="button"
+                    onClick={() => onCompare(f)}
+                    className="press inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[12px] font-medium text-accent hover:bg-accent-soft max-md:hit-44"
+                    title="Compare with the nearest estimate lines"
+                  >
+                    <GitCompareArrows className="size-3.5" aria-hidden />
+                    <span className="max-sm:sr-only">Compare</span>
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {items.length > SHOW && (
+            <button type="button" className="link mt-2 text-[12.5px]" onClick={() => setAll((x) => !x)}>
+              {all ? "Show fewer" : `Show all ${items.length} charges`}
+            </button>
+          )}
+          {fd && canAct && <FindingActions f={fd} claimId={claimId} />}
+        </div>
+        <div className="ml-auto shrink-0 text-right">
+          <div className="num text-xl leading-none font-semibold text-fg">{money(s.amount, true)}</div>
+          <div className="mt-1 text-[11px] text-fg-3">Potential leakage</div>
+        </div>
+      </div>
+    </li>
+  );
+}
+
+/** One kind of variance in "Needs you": a header with its count and money (and how much of it is the model's reading),
+ * then its flags, largest first. */
+function LeakGroup({
+  g,
+  flags,
+  claimId,
+  canAct,
+  onCompare,
+  initiallyOpen,
+  i,
+}: {
+  g: LeakGroupT;
+  flags: FinFlagT[];
+  claimId: string;
+  canAct: boolean;
+  onCompare: (f: FinFlagT) => void;
+  initiallyOpen: boolean;
+  i: number;
+}) {
+  const [isOpen, setOpen] = useState(initiallyOpen);
+  const [all, setAll] = useState(false);
+  const color = g.category === "total" ? TOTAL.color : (FLAG[g.category]?.color ?? "#94a3b8");
+  const items = g.items.map((x) => flags[x]);
+  const shown = all ? items : items.slice(0, SHOW);
+  const count =
+    g.category === "out_of_scope" && g.decisions < items.length
+      ? `${plural(items.length, "charge")} · ${plural(g.decisions, "decision")}`
+      : plural(items.length, g.category === "total" ? "invoice" : "variance");
+  return (
+    <div className="reveal" style={vars({ "--i": Math.min(i, 8) })}>
+      <button
+        type="button"
+        aria-expanded={isOpen}
+        onClick={() => setOpen((x) => !x)}
+        className="flex w-full flex-wrap items-center gap-x-2.5 gap-y-1 px-5 py-3 text-left transition-colors hover:bg-surface-2 sm:px-6"
+      >
+        <span aria-hidden className="size-2 shrink-0 rounded-[2px]" style={{ background: color }} />
+        <span className="text-[14px] font-medium text-fg">{g.label}</span>
+        <span className="num text-[12.5px] text-fg-3">{count}</span>
+        {g.unprinted_items > 0 && (
+          <span className="inline-flex items-center gap-1 text-[11.5px] text-warn" title="Counted as potential leakage. The invoice does not print these amounts where their lines point.">
+            · {money(g.unprinted, true)} model reading
+          </span>
+        )}
+        <span className="ml-auto flex items-center gap-2">
+          {g.category !== "total" && <span className="num text-[15px] font-semibold text-fg">{money(g.amount, true)}</span>}
+          <ChevronDown className={cx("size-4 text-fg-3 transition-transform duration-200", isOpen && "rotate-180")} aria-hidden />
+        </span>
+      </button>
+      {isOpen &&
+        (g.category === "out_of_scope" && g.findings ? (
+          <ul className="anim-fade divide-y divide-line border-t border-line">
+            {g.findings.map((s) => (
+              <OutOfScopeFinding key={s.key} s={s} flags={flags} claimId={claimId} canAct={canAct} onCompare={onCompare} />
+            ))}
+          </ul>
+        ) : (
+          <div className="anim-fade border-t border-line">
+            <ul className="divide-y divide-line">
+              {shown.map((f, k) => (
+                <FinFlagCard key={flagKey(f)} f={f} claimId={claimId} canAct={canAct} lit={false} i={k} anchor={false} onCompare={onCompare} />
+              ))}
+            </ul>
+            {items.length > SHOW && (
+              <div className="border-t border-line px-5 py-2.5 sm:px-6">
+                <button type="button" className="link text-[12.5px]" onClick={() => setAll((x) => !x)}>
+                  {all ? "Show fewer" : `Show all ${items.length}`}
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
     </div>
   );
 }
@@ -760,14 +963,28 @@ function Payments({ v, claimId, canAct }: { v: FinancialsViewT; claimId: string;
 
 /* ---------- page ---------- */
 
-export default function Financials() {
+/** The invoices & financials screen. Supporting Reports & Invoices (Supporting.tsx) reuses it and adds its report blocks. */
+export default function Financials({
+  title = "Financials",
+  before,
+  after,
+  extraNeeds,
+  extraNeedsCount = 0,
+}: {
+  title?: string;
+  before?: ReactNode;
+  after?: ReactNode;
+  extraNeeds?: ReactNode;
+  extraNeedsCount?: number;
+} = {}) {
   const c = useClaim();
-  const canStage = useCanStage("financials");
+  const canStage = useCanStage("supporting");
   const [params, setParams] = useSearchParams();
   const tab = (TABS.includes(params.get("tab") as Tab) ? params.get("tab") : "summary") as Tab;
   const [lit, setLit] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(() => params.has("tab"));
   const [verify, setVerify] = useState<PaymentEvidenceT | null>(null);
+  const [cmpKey, setCmpKey] = useState<string | null>(null);
   const q = useQuery({
     queryKey: ["claim", c.id, "financials"],
     queryFn: () => api.get<FinancialsViewT>(`/api/claims/${c.id}/financials`),
@@ -818,13 +1035,20 @@ export default function Financials() {
   const inputIssues = s.issues.filter((i) => i.kind === "input");
   const done = isDone(v.stage.status);
   const pct = s.invoiced.under_review_pct_of_rcv;
+  const nd = v.needs;
+  // decisions, not flags: the charges of an invoice that match no estimate line share one finding (leak-v1)
+  const toDecide = nd ? nd.decisions : openFlags.length;
+  const cmpFlag = cmpKey ? (v.flags.find((f) => flagKey(f) === cmpKey) ?? null) : null;
+  const onCompare = (f: FinFlagT) => setCmpKey(flagKey(f));
 
   const lead = !v.invoices.length
     ? "No invoices on this claim yet. When invoices are uploaded and read, each line is checked against its own total, the other invoices and the current estimate."
     : [
         `${plural(s.invoiced.count, "invoice")} for ${money(s.invoiced.submitted)}, against an estimate of ${money(s.estimate.rcv)} RCV.`,
-        openFlags.length > 0 &&
-          `${plural(openFlags.length, "variance")} to decide, ${money(s.invoiced.under_review)} of potential leakage. It is not savings until a reviewer confirms it.`,
+        toDecide > 0 &&
+          `${plural(toDecide, "decision")} on ${plural(nd?.flags ?? openFlags.length, "variance")}, ${money(s.invoiced.under_review)} of potential leakage${
+            nd && nd.unprinted_items > 0 ? ` (${money(nd.unprinted)} of it the model's reading: not printed on the invoice)` : ""
+          }. It is not savings until a reviewer confirms it.`,
         unverified.length > 0 && `${plural(unverified.length, "payment")} on file to verify.`,
         !openFlags.length && !unverified.length && `All variances decided. Net settlement consideration ${s.settlement.net ? money(s.settlement.net) : "not worked out yet"}, before approval.`,
       ]
@@ -834,6 +1058,7 @@ export default function Financials() {
   let k = 0;
   const needs = (
     <>
+      {extraNeeds}
       {(inputIssues.length > 0 || unverified.length > 0) && (
         <ul>
           {inputIssues.map((x) => (
@@ -863,24 +1088,40 @@ export default function Financials() {
           ))}
         </ul>
       )}
-      {openFlags.length > 0 && (
-        <ul className="divide-y divide-line">
-          {openFlags.map((f) => (
-            <FinFlagCard key={flagKey(f)} f={f} claimId={c.id} canAct={canAct} lit={false} i={k++} anchor={false} />
-          ))}
-        </ul>
-      )}
+      {nd
+        ? nd.groups.map((g, gi) => (
+            <LeakGroup
+              key={g.category}
+              g={g}
+              flags={v.flags}
+              claimId={c.id}
+              canAct={canAct}
+              onCompare={onCompare}
+              // the largest group open; the others show their count and money until opened
+              initiallyOpen={gi === 0 || g.items.length <= 2}
+              i={k++}
+            />
+          ))
+        : openFlags.length > 0 && (
+            <ul className="divide-y divide-line">
+              {openFlags.map((f) => (
+                <FinFlagCard key={flagKey(f)} f={f} claimId={c.id} canAct={canAct} lit={false} i={k++} anchor={false} onCompare={onCompare} />
+              ))}
+            </ul>
+          )}
       {openOther.length > 0 && <FindingList inset findings={openOther} claimId={c.id} canAct={canAct} />}
     </>
   );
-  const needsCount = inputIssues.length + unverified.length + openFlags.length + openOther.length;
+  const needsCount = inputIssues.length + unverified.length + toDecide + openOther.length + extraNeedsCount;
 
   return (
     <>
       <StageScreen
-        title="Financials"
+        title={title}
         status={v.stage.status}
         lead={lead}
+        before={before}
+        after={after}
         needs={needs}
         needsCount={needsCount}
         allClear={done ? null : "Nothing here needs you. Every variance is decided and every payment on file is verified."}
@@ -906,7 +1147,7 @@ export default function Financials() {
               i={2}
               label="Potential leakage"
               value={<Amount value={money(s.invoiced.under_review, true)} />}
-              sub={`${pct ? `${pct}% of RCV · ` : ""}${openFlags.length} open`}
+              sub={`${pct ? `${pct}% of RCV · ` : ""}${plural(toDecide, "decision")} open${nd && nd.unprinted_items > 0 ? ` · ${money(nd.unprinted)} model reading` : ""}`}
               onClick={() => openTab("leakage")}
               title="Not savings until a reviewer confirms it"
             />
@@ -942,7 +1183,7 @@ export default function Financials() {
               {tab === "summary" && <Summary v={v} claimId={c.id} onTab={setTab} />}
               {tab === "invoices" && <Invoices v={v} flags={v.flags} onShow={show} />}
               {tab === "recon" && <Recon rows={v.reconciliation} estimateLabel={v.estimate_label} />}
-              {tab === "leakage" && <Leakage v={v} flags={v.flags} claimId={c.id} canAct={canAct} lit={lit} />}
+              {tab === "leakage" && <Leakage v={v} flags={v.flags} claimId={c.id} canAct={canAct} lit={lit} onCompare={onCompare} />}
               {tab === "payments" && <Payments v={v} claimId={c.id} canAct={canAct} />}
             </div>
           </section>
@@ -950,15 +1191,15 @@ export default function Financials() {
         bar={
           <StageBar
             claimId={c.id}
-            stage="financials"
+            stage="supporting"
             status={v.stage.status}
             completedAt={v.stage.completed_at}
             note={v.stage.note}
             locked={c.locked}
             hint={
-              <span className={cx(openFlags.length || unverified.length ? "text-warn" : "text-fg-2")}>
-                {openFlags.length
-                  ? `${plural(openFlags.length, "variance")} to decide · ${money(s.invoiced.under_review, true)} potential`
+              <span className={cx(toDecide || unverified.length ? "text-warn" : "text-fg-2")}>
+                {toDecide
+                  ? `${plural(toDecide, "decision")} to make · ${money(s.invoiced.under_review, true)} potential`
                   : unverified.length
                     ? "Verify the payment on file before sign-off"
                     : `All variances decided · ${money(s.invoiced.confirmed_leakage, true)} confirmed leakage`}
@@ -968,6 +1209,7 @@ export default function Financials() {
         }
       />
       <VerifyPayment ev={verify} claimId={c.id} onClose={() => setVerify(null)} />
+      <CompareDrawer f={cmpFlag} claimId={c.id} canAct={canAct} onClose={() => setCmpKey(null)} />
     </>
   );
 }

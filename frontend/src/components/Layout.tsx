@@ -4,12 +4,12 @@ import { Link, NavLink, Outlet, useLocation } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   BriefcaseBusiness,
-  ChartColumn,
+  ClipboardList,
+  LayoutDashboard,
   ChevronRight,
   Ellipsis,
   FilePlus as FilePlus2,
   FlaskConical,
-  House,
   Keyboard,
   LogOut,
   Menu as MenuIcon,
@@ -37,11 +37,11 @@ export { BRAND, Logo } from "./Logo";
 /* The app shell (v2): a light sidebar that folds to a rail, and a slim header with the page's name, search, the local
  * AI's status, the theme switch and the account menu. Claims that need someone show as one number on "Claims". */
 
-const NAV = [
-  { to: "/", label: "Home", icon: House, end: true },
-  { to: "/claims", label: "Claims", icon: BriefcaseBusiness, badge: true },
-  { to: "/intake", label: "New claim", icon: FilePlus2, perm: "claim.create" },
-  { to: "/reports", label: "Reports", icon: ChartColumn },
+const NAV: { to: string; label: string; icon: LucideIcon; perm?: string; badge?: boolean; end?: boolean }[] = [
+  { to: "/leadership", label: "Leadership Dashboard", icon: LayoutDashboard, perm: "portfolio.view" },
+  { to: "/workbench", label: "Workbench", icon: BriefcaseBusiness, badge: true },
+  { to: "/intake", label: "Claim Intake", icon: FilePlus2, perm: "claim.create" },
+  { to: "/audit", label: "Audit Trail", icon: ClipboardList },
   { to: "/admin", label: "Admin", icon: Settings, perm: "admin.manage" },
 ];
 
@@ -108,7 +108,7 @@ function Sidebar({
         {NAV.filter((n) => !n.perm || can(n.perm)).map((n) => (
           <NavLink
             key={n.to}
-            to={n.to === "/claims" ? listHref() : n.to}
+            to={n.to === "/workbench" ? listHref() : n.to}
             end={n.end}
             onClick={onNavigate}
             title={rail ? (n.badge && attention ? `${n.label}: ${needs}` : n.label) : undefined}
@@ -175,10 +175,10 @@ function Sidebar({
 }
 
 function title(path: string): string {
-  if (path === "/") return "Home";
-  if (path.startsWith("/intake")) return "New claim";
-  if (path.startsWith("/claims")) return "Claims";
-  if (path.startsWith("/reports")) return "Reports";
+  if (path.startsWith("/leadership")) return "Leadership Dashboard";
+  if (path.startsWith("/intake")) return "Claim Intake";
+  if (path.startsWith("/workbench")) return "Workbench";
+  if (path.startsWith("/audit")) return "Audit Trail";
   if (path.startsWith("/admin")) return "Admin";
   return "";
 }
@@ -192,10 +192,10 @@ function Crumbs({ path }: { path: string }) {
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[14px]">
       <Link
         to={back}
-        title={back === "/claims" ? "All claims" : "Back to the claims list, with your filters"}
+        title={back === "/workbench" ? "Workbench" : "Back to the claims list, with your filters"}
         className="shrink-0 rounded text-fg-3 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
       >
-        Claims
+        Workbench
       </Link>
       <ChevronRight className="size-3.5 shrink-0 text-fg-3" aria-hidden />
       {/* never squeezed out: on a tablet the header's other items gave it no room at all (27 Nov) */}
@@ -275,8 +275,7 @@ function useTypingOnTouch(): boolean {
 
 /**
  * Phones: the main places in a bar at the bottom, within thumb reach (NN/g: navigation hidden behind a menu gets used
- * less). Home, Claims (back to the list as you left it), Search, New claim (Reports for roles that cannot create
- * claims) and More, which opens the full menu.
+ * less). Leadership (if allowed), Workbench (back to the list as you left it), Search, one more page and More, which opens the full menu.
  */
 function BottomBar({ attention, onSearch, onMore }: { attention: number; onSearch: () => void; onMore: () => void }) {
   const { can } = useAuth();
@@ -287,9 +286,12 @@ function BottomBar({ attention, onSearch, onMore }: { attention: number; onSearc
     root.toggleAttribute("data-typing", typing);
     return () => root.removeAttribute("data-typing");
   }, [typing]);
-  const third: { to: string; label: string; icon: LucideIcon } = can("claim.create")
-    ? { to: "/intake", label: "New claim", icon: FilePlus2 }
-    : { to: "/reports", label: "Reports", icon: ChartColumn };
+  // 5 slots: Workbench, Search, then up to two of Leadership / Claim Intake / Audit Trail, and More
+  const extra: { to: string; label: string; icon: LucideIcon }[] = [];
+  if (can("portfolio.view")) extra.push({ to: "/leadership", label: "Leadership", icon: LayoutDashboard });
+  if (can("claim.create")) extra.push({ to: "/intake", label: "Intake", icon: FilePlus2 });
+  extra.push({ to: "/audit", label: "Audit", icon: ClipboardList });
+  const slots = extra.slice(0, 2);
   const cell =
     "press relative flex min-w-0 flex-col items-center justify-center gap-0.5 text-[10.5px] font-medium focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-accent";
   const pill = (on: boolean) =>
@@ -322,15 +324,15 @@ function BottomBar({ attention, onSearch, onMore }: { attention: number; onSearc
       )}
     >
       <div className="mx-auto grid h-[3.75rem] max-w-md grid-cols-5">
-        {link("/", "Home", House, true)}
-        {link(listHref(), "Claims", BriefcaseBusiness, false, attention)}
+        {slots[0] && link(slots[0].to, slots[0].label, slots[0].icon)}
+        {link(listHref(), "Workbench", BriefcaseBusiness, false, attention)}
         <button type="button" onClick={onSearch} className={cx(cell, "text-fg-3")}>
           <span className={pill(false)}>
             <Search className="size-[19px]" strokeWidth={1.8} aria-hidden />
           </span>
           Search
         </button>
-        {link(third.to, third.label, third.icon)}
+        {slots[1] ? link(slots[1].to, slots[1].label, slots[1].icon) : <span aria-hidden />}
         <button type="button" onClick={onMore} aria-label="More: every page and the full menu" className={cx(cell, "text-fg-3")}>
           <span className={pill(false)}>
             <Ellipsis className="size-[19px]" strokeWidth={1.8} aria-hidden />

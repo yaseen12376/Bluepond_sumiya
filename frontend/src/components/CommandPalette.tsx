@@ -4,11 +4,11 @@ import { useLocation, useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import {
   BriefcaseBusiness,
-  ChartColumn,
+  ClipboardList,
   FilePlus,
   FileText,
   History,
-  House,
+  LayoutDashboard,
   Images,
   Keyboard,
   LogOut,
@@ -23,7 +23,8 @@ import {
 } from "lucide-react";
 import { api } from "../api";
 import { useAuth, useUser } from "../auth";
-import { money, STAGE_ROUTES } from "../format";
+import { money } from "../format";
+import { stageRoute } from "../stages";
 import { useUpload } from "../hooks";
 import { listHref, recentIds } from "../navstate";
 import { useTheme } from "../theme";
@@ -147,7 +148,6 @@ export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; 
       );
       const next = cd.next_action.stage;
       for (const s of cd.stages) {
-        if (s.key === "intake" || s.key === "closure") continue; // their pages are Documents and Settlement
         const word = stageWord(s);
         out.push({
           id: `c-stage-${s.key}`,
@@ -158,7 +158,7 @@ export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; 
           right: <span className={cx("text-[12px]", s.status === "needs_review" || s.status === "blocked" ? "text-warn" : "text-fg-3")}>{word}</span>,
           text: `${s.label} stage ${word}`.toLowerCase(),
           suggest: s.key === next,
-          run: go(`${base}/${STAGE_ROUTES[s.key]}`),
+          run: go(`${base}/${stageRoute(s.key)}`),
         });
       }
       if (can("document.upload") && !cd.locked)
@@ -213,14 +213,15 @@ export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; 
       });
 
     // pages
+    if (can("portfolio.view"))
+      out.push({ id: "g-lead", group: "go", label: "Leadership Dashboard", icon: <LayoutDashboard />, keys: ["G", "L"], text: "leadership dashboard portfolio reports analytics exceptions productivity", suggest: true, run: go("/leadership") });
     out.push(
-      { id: "g-home", group: "go", label: "Home", icon: <House />, keys: ["G", "H"], text: "home dashboard start", suggest: true, run: go("/") },
-      { id: "g-claims", group: "go", label: "Claims", icon: <BriefcaseBusiness />, keys: ["G", "C"], text: "claims list workbench", suggest: true, run: go(listHref()) },
-      { id: "g-needs", group: "go", label: "Claims that need someone", icon: <TriangleAlert />, text: "claims need needs you attention exceptions review", suggest: true, run: go("/claims?attention=1") },
+      { id: "g-claims", group: "go", label: "Workbench", icon: <BriefcaseBusiness />, keys: ["G", "W"], text: "workbench claims list", suggest: true, run: go(listHref()) },
+      { id: "g-needs", group: "go", label: "Claims that need someone", icon: <TriangleAlert />, text: "claims need needs you attention exceptions review", suggest: true, run: go("/workbench?attention=1") },
     );
     if (can("claim.create"))
-      out.push({ id: "g-new", group: "go", label: "New claim", icon: <FilePlus />, keys: ["G", "N"], text: "new claim create intake", suggest: true, run: go("/intake") });
-    out.push({ id: "g-reports", group: "go", label: "Reports", icon: <ChartColumn />, keys: ["G", "R"], text: "reports analytics exceptions productivity", suggest: true, run: go("/reports") });
+      out.push({ id: "g-new", group: "go", label: "Claim Intake", icon: <FilePlus />, keys: ["G", "I"], text: "new claim create intake", suggest: true, run: go("/intake") });
+    out.push({ id: "g-audit", group: "go", label: "Audit Trail", icon: <ClipboardList />, keys: ["G", "T"], text: "audit trail log history events", suggest: true, run: go("/audit") });
     if (can("admin.manage"))
       out.push({ id: "g-admin", group: "go", label: "Admin", icon: <Settings />, keys: ["G", "A"], text: "admin users system settings", suggest: true, run: go("/admin") });
 

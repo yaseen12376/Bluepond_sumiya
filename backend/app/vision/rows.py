@@ -147,13 +147,25 @@ class Result:
 
 
 # ---------------------------------------------------------------- tokens
+def dep_kind(s: str | None) -> str | None:
+    """Xactimate prints recoverable depreciation in parentheses and non-recoverable in angle brackets (PRD v2.1 §11.8):
+    'recoverable' | 'non_recoverable', or None when the amount carries neither mark (the type is then not verified)."""
+    t = (s or "").strip().replace("$", "").replace(" ", "")
+    if t.startswith("(") and t.endswith(")"):
+        return "recoverable"
+    if t.startswith("<") and t.endswith(">"):
+        return "non_recoverable"
+    return None
+
+
 def dec(s: str | None) -> Decimal | None:
-    """'$1,234.56' -> 1234.56; '(12.34)' and '<12.34>' (Xactimate's non-recoverable) -> 12.34 as a magnitude is the
-    caller's choice: the sign is kept here."""
+    """'$1,234.56' -> 1234.56; '(12.34)' (recoverable) and '<12.34>' (Xactimate's non-recoverable) are both deductions,
+    so both come back negative; the magnitude is the caller's choice (`dep_kind` tells which of the two it was, PRD v2.1
+    §11.8). The sign is kept here."""
     if s is None:
         return None
     t = s.strip().replace("$", "").replace(",", "").replace(" ", "")
-    neg = t.startswith("(") and t.endswith(")") or t.startswith("-")
+    neg = t.startswith("(") and t.endswith(")") or t.startswith("<") and t.endswith(">") or t.startswith("-")
     t = t.strip("()<>%-")
     if not t:
         return None
@@ -806,6 +818,9 @@ def _out(i: int, r: _Row, doc: DocContent) -> dict:
         if val is None:
             continue
         cells[col] = {"value": val, "check": {"status": "verified", "match": 1.0, "lines": r.lines}}
+    kind = dep_kind(r.values.get("depreciation"))
+    if kind and "depreciation" in cells:  # the amount is a magnitude; its kind is stored beside it (PRD v2.1 §11.8)
+        cells["dep_kind"] = {"value": kind, "check": {"status": "verified", "match": 1.0, "lines": r.lines}}
     if "qty" not in cells and "hours" in cells:  # a labour line priced by the hour: its hours are the quantity
         cells["qty"] = {**cells["hours"], "check": {**cells["hours"]["check"], "derived": "hours"}}
     if "unit_price" not in cells and r.arith.get("price") is not None:

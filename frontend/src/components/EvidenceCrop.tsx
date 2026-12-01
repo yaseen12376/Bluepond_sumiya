@@ -37,6 +37,7 @@ function cropOf(box: number[], ratio: number, pad: number): number[] {
 export function EvidenceCrop({
   src,
   box,
+  region,
   alt,
   label,
   pad = 0.35,
@@ -44,6 +45,8 @@ export function EvidenceCrop({
 }: {
   src: string;
   box?: number[] | null;
+  /** the area to frame around the box (default: the box itself), e.g. a printed row while the box is its value */
+  region?: number[] | null;
   alt: string;
   label?: string;
   pad?: number;
@@ -63,7 +66,7 @@ export function EvidenceCrop({
       </div>
     );
   }
-  const [cx0, cy0, cx1, cy1] = cropOf(box, ratio, pad);
+  const [cx0, cy0, cx1, cy1] = cropOf(region && region.length >= 4 ? region : box, ratio, pad);
   const cw = cx1 - cx0;
   const ch = cy1 - cy0;
   const pct = (v: number) => `${v * 100}%`;

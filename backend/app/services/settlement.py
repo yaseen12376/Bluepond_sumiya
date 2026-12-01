@@ -24,7 +24,7 @@ from app.models import OPEN_FINDING, STAGES, Approval, Calculation, Claim, Findi
 from app.services import facts
 from app.services.rules import estimate as est
 from app.services.rules import financial as fin
-from app.services.workflow import GATES
+from app.services.workflow import GATES, OPTIONAL_NOTE
 
 D0 = Decimal("0")
 METHOD = "Demo methodology, pending carrier approval"
@@ -42,9 +42,11 @@ def adjustments(db: Session, claim_id: str) -> list[dict]:
     """Reviewer-confirmed estimate flags (AC-045: category, source, amount, reviewer and status)."""
     out = []
     for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == "estimate",
-                                              Finding.status == "confirmed", Finding.code.like("EST.%"),
+                                              Finding.status == "accepted", Finding.code.like("EST.%"),
                                               Finding.code.notlike("EST.reconcile%")).order_by(Finding.created_at)):
         disp = f.disposition or {}
+        if disp.get("treatment") != "adjust":  # PRD §15.3: accepted is not deducted until treatment is decided
+            continue
         amt = Decimal(str(disp["amount"])) if disp.get("amount") not in (None, "") else f.amount
         if amt is None:
             continue
@@ -63,9 +65,13 @@ def prior_payments(db: Session, claim_id: str) -> list[dict]:
 
 
 def prereqs(claim: Claim) -> list[dict]:
+    """The review modules the recommendation waits for. An optional module with no document yet (Supporting, SOL:
+    workflow.OPTIONAL_NOTE) does not hold it, the same rule as the settlement gate in workflow.refresh."""
     st = {s.key: s for s in claim.stages}
     return [{"key": k, "label": LABELS[k], "status": st[k].status if k in st else "not_started",
-             "done": k in st and st[k].status in ("completed", "waived")} for k in GATES["settlement"]]
+             "done": k in st and (st[k].status in ("completed", "waived")
+                                  or (k in OPTIONAL_NOTE and st[k].note == OPTIONAL_NOTE[k]))}
+            for k in GATES["settlement"]]
 
 
 def exceptions(db: Session, claim_id: str) -> list[dict]:
@@ -99,14 +105,14 @@ def compute(db: Session, claim: Claim) -> dict:
     if cur is None or rcv is None or dep is None:
         issue("input", "estimate", "No estimate with RCV and depreciation has been read yet", "estimate", "estimate")
     if ded is None:
-        issue("input", "deductible", "The policy deductible has not been read yet", "coverage", "coverage?tab=source")
+        issue("input", "deductible", "The policy deductible has not been read yet", "initial_review", "initial-review?tab=source")
     for p in prereqs(claim):
         if not p["done"]:
             issue("submit", f"stage.{p['key']}", f"{p['label']} is not signed off", p["key"], p["key"].replace("_", "-"))
     for ev in fin.payment_evidence(db, claim):
         if ev["status"] == "unverified":
             issue("submit", "payment_evidence", f"Payment {ev['payment_ref'] or ev['filename']} ({usd(ev['amount'])}) on file is not "
-                  "verified, so it is not deducted yet", "financials", "financials?tab=payments")
+                  "verified, so it is not deducted yet", "supporting", "supporting?tab=payments")
     exc = exceptions(db, claim.id)
     n_block = sum(e["treatment"] == "blocks" for e in exc)
     if n_block:
@@ -159,7 +165,7 @@ def compute(db: Session, claim: Claim) -> dict:
         "prior_payments": prior, "adjustments": adj, "ruleset": settings.ruleset, "method": METHOD, "rounding": ROUNDING_LABEL,
     }
     inputs["fingerprint"] = fingerprint(inputs)
-    pending = [f for f in exc if f["stage"] in ("estimate", "financials") and f["amount"]]
+    pending = [f for f in exc if f["stage"] in ("estimate", "supporting") and f["amount"]]
     return {"inputs": inputs, "steps": steps, "result": result, "issues": issues, "exceptions": exc,
             "not_deducted": {"count": len(pending), "amount": m(sum((Decimal(f["amount"]) for f in pending), D0))}}
 
@@ -183,23 +189,30 @@ def latest(db: Session, claim_id: str) -> Calculation | None:
                                                 Calculation.status != "superseded").order_by(Calculation.created_at.desc())).first()
 
 
+FINAL_ROLE = "leadership"  # PRD v2.1 + the user's rule (29 Nov): only the final settlement approval is Leadership's
+
+
 def chain_for(net: Decimal) -> list[tuple[int, str]]:
-    levels = [(1, "Examiner recommendation"), (2, "Claims manager approval")]
-    return levels + [(3, "Final approval")] if net > MANAGER_BAND else levels
+    """Any user recommends; above the band a second approver of either role whose own limit covers the net signs;
+    a Leadership user with authority >= net gives the final approval. The recommender never approves."""
+    levels = [(1, "Recommendation")]
+    if net > MANAGER_BAND:
+        levels.append((2, "Second approval"))
+    return levels + [(len(levels) + 1, "Final approval (Leadership)")]
 
 
 def required_authority(level: int, n_levels: int, net: Decimal) -> Decimal | None:
-    return net if level == n_levels and level > 1 else None
+    return net if level > 1 else None
 
 
 def authority_rule(level: int, n_levels: int, net: Decimal, approver: User | None) -> str:
     band = f"band {'above' if net > MANAGER_BAND else 'up to'} {usd(MANAGER_BAND)}"
-    if level == 1:
-        return f"{settings.ruleset}: recommendation by a claims examiner; the recommender cannot approve it"
-    if level < n_levels:
-        return f"{settings.ruleset} {band}: manager review, then final approval by authority of at least {usd(net)}"
     lim = usd(approver.authority_limit) if approver and approver.authority_limit is not None else "—"
-    return f"{settings.ruleset} {band}: final authority {lim} covers {usd(net)}; segregation of duties applied"
+    if level == 1:
+        return f"{settings.ruleset}: recommendation by any reviewer; the recommender cannot approve it"
+    if level < n_levels:
+        return f"{settings.ruleset} {band}: second approval by authority {lim} covering {usd(net)}; segregation of duties applied"
+    return f"{settings.ruleset} {band}: final approval by Leadership, authority {lim} covers {usd(net)}; segregation of duties applied"
 
 
 def override_rule(skipped: list[str]) -> str:
@@ -208,21 +221,60 @@ def override_rule(skipped: list[str]) -> str:
 
 
 def approvers(db: Session) -> list[User]:
-    return list(db.scalars(select(User).where(User.role == "claims_manager", User.active.is_(True)).order_by(User.authority_limit)))
+    """Users holding an authority limit, either role (the configured authority matrix, PRD §14.2)."""
+    return list(db.scalars(select(User).where(User.role.in_(("leadership", "adjuster")), User.active.is_(True),
+                                              User.authority_limit.is_not(None)).order_by(User.authority_limit)))
 
 
 def candidates(db: Session, calc: Calculation, chain: list[Approval], level: int) -> list[User]:
-    """Who may decide this level: a manager outside the chain (not the recommender, no second level) with the authority.
-    An earlier level is not routed to someone whose approval would leave nobody able to sign the final level."""
+    """Who may decide this level: someone outside the chain (not the recommender, no second level) with the authority;
+    the final level is Leadership's. An earlier level is not routed to someone whose approval would leave nobody able
+    to sign the final level."""
     net = Decimal(calc.result["net"])
     taken = {calc.created_by} | {a.user_id for a in chain if a.user_id and a.level != level}
     everyone = approvers(db)
 
     def able(lvl: int, exclude: set) -> list[User]:
         need = required_authority(lvl, len(chain), net)
-        return [u for u in everyone if u.id not in exclude and (need is None or (u.authority_limit or D0) >= need)]
+        final = lvl == len(chain)
+        return [u for u in everyone if u.id not in exclude and (need is None or (u.authority_limit or D0) >= need)
+                and (not final or u.role == FINAL_ROLE)]
 
     pool = able(level, taken)
     if level < len(chain):
         pool = [u for u in pool if able(len(chain), taken | {u.id})] or pool
     return pool
+
+
+def authority_matrix(db: Session, net: Decimal | None, recommender_id: str | None = None) -> list[dict]:
+    """Who can sign each level of the chain for this net, and why someone cannot (PRD v2.1 §14.2; shown on the page).
+    Any user recommends; above the band a second approver of either role whose limit covers the net signs; the final
+    approval is a Leadership user whose limit covers the net; the recommender never approves."""
+    if net is None:
+        return []
+    levels = chain_for(net)
+    users = approvers(db)
+    out = []
+    for lvl, label in levels:
+        final = lvl == len(levels)
+        who = []
+        if lvl == 1:
+            rule = "Any reviewer can recommend. The recommender cannot approve the same settlement."
+        elif final:
+            rule = f"A Leadership user whose authority limit covers {usd(net)}. Not the recommender or the second approver."
+        else:
+            rule = f"Either role, with an authority limit that covers {usd(net)}. Not the recommender."
+        if lvl > 1:
+            for u in users:
+                why = None
+                if recommender_id and u.id == recommender_id:
+                    why = "Made the recommendation"
+                elif (u.authority_limit or D0) < net:
+                    why = f"Authority limit {usd(u.authority_limit or D0)} is below the net"
+                elif final and u.role != FINAL_ROLE:
+                    why = "Final approval is for Leadership"
+                who.append({"id": u.id, "name": u.name, "title": u.title, "role": u.role, "authority_limit": fmt(u.authority_limit),
+                            "can_sign": why is None, "why_not": why})
+        out.append({"level": lvl, "label": label, "final": final, "rule": rule, "required_authority": m(net) if lvl > 1 else None,
+                    "people": who})
+    return out

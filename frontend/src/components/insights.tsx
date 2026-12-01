@@ -1,18 +1,16 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, ChevronDown, CircleCheck, CircleMinus, CircleX, FileQuestion, Flag, ListChecks } from "lucide-react";
+import { ArrowRight, ChevronDown, CircleCheck, ListChecks } from "lucide-react";
 import { api } from "../api";
 import { useAuth } from "../auth";
-import { useDisposition } from "../hooks";
 import type { InsightCardT, InsightSummaryT } from "../types";
-import { money, STAGE_ROUTES } from "../format";
-import { STAGE_LABEL } from "./ClaimTable";
+import { money } from "../format";
+import { stageLabel, stagePerm, stageRoute, stageShort } from "../stages";
 import { ProofChip } from "./Evidence";
-import { STAGE_SHORT } from "./StageTracker";
-import { STAGE_PERM } from "./StageControls";
 import { vars } from "./motion";
-import { Amount, btnClass, cx, Drawer, Empty, Menu, ReasonModal, Skeleton } from "./ui";
+import { Amount, btnClass, cx, Drawer, Empty, Menu, Skeleton } from "./ui";
+import { DispositionDialog, DISPOSITIONS, type DispStatus } from "./review";
 
 /* The claim's insight cards (services/insights.py): one ranked card per stage and rule family. The Brief shows the top
  * few as "Needs your decision"; the drawer lists them all. */
@@ -86,38 +84,10 @@ export function BottomLine({ summary, className }: { summary?: InsightSummaryT; 
   );
 }
 
-type DispMode = "confirmed" | "evidence_requested" | "dismissed" | "waived";
-const DECIDE: { mode: DispMode; label: string; icon: ReactNode; text: (amount: boolean) => string }[] = [
-  {
-    mode: "confirmed",
-    label: "Confirm issue",
-    icon: <Flag className="text-danger" />,
-    text: (amount) =>
-      amount
-        ? "Confirms the issue. The amount you enter becomes a confirmed adjustment; until then it is only potential."
-        : "Confirms that the issue is real.",
-  },
-  {
-    mode: "evidence_requested",
-    label: "Request evidence",
-    icon: <FileQuestion />,
-    text: () => "Keeps the issue open and records what evidence is needed, for example a vendor quote or a measurement.",
-  },
-  { mode: "dismissed", label: "Dismiss", icon: <CircleX />, text: () => "Records that this is not an issue." },
-  {
-    mode: "waived",
-    label: "Waive",
-    icon: <CircleMinus />,
-    text: () => "Accepts the issue without action, for example because it is within tolerance.",
-  },
-];
-
 /** Decide a one-item card in place: each choice asks for a reason and goes to the audit trail. */
 function DecideMenu({ card, claimId }: { card: InsightCardT; claimId: string }) {
-  const disp = useDisposition(claimId);
-  const [mode, setMode] = useState<DispMode | null>(null);
-  const d = DECIDE.find((x) => x.mode === mode);
-  const withAmount = mode === "confirmed" && !!card.amount;
+  const [mode, setMode] = useState<DispStatus | null>(null);
+  const modes: DispStatus[] = ["accepted", "rejected", "under_review", "waived", "unable_to_verify", "not_applicable"];
   return (
     <>
       <Menu
@@ -129,26 +99,13 @@ function DecideMenu({ card, claimId }: { card: InsightCardT; claimId: string }) 
             Decide <ChevronDown className="size-3.5" aria-hidden />
           </>
         }
-        items={DECIDE.map((x) => ({ id: x.mode, label: x.label, icon: x.icon, onSelect: () => setMode(x.mode) }))}
+        items={modes.map((m) => ({ id: m, label: DISPOSITIONS[m].label, icon: DISPOSITIONS[m].icon, onSelect: () => setMode(m) }))}
       />
-      <ReasonModal
-        open={!!mode}
-        title={`${d?.label ?? ""}: ${card.headline}`}
-        description={d?.text(!!card.amount)}
-        valueLabel={withAmount ? "Confirmed amount" : undefined}
-        initialValue={card.amount ?? ""}
-        confirmLabel={d?.label}
-        confirmVariant={mode === "confirmed" ? "danger" : "primary"}
-        busy={disp.isPending}
-        error={mode ? disp.error : null}
+      <DispositionDialog
+        claimId={claimId}
+        finding={{ id: card.finding_ids[0], title: card.headline, amount: card.amount }}
+        status={mode}
         onClose={() => setMode(null)}
-        onSubmit={(reason, value) =>
-          mode &&
-          disp.mutate(
-            { id: card.finding_ids[0], status: mode, reason, amount: withAmount ? value : undefined },
-            { onSuccess: () => setMode(null) },
-          )
-        }
       />
     </>
   );
@@ -173,15 +130,15 @@ export function InsightRow({
   const photo = card.page === "photos";
   const to = photo
     ? `/claims/${claimId}/photos${card.refs[0] ? `?photo=${card.refs[0].document_id}` : ""}`
-    : `/claims/${claimId}/${STAGE_ROUTES[card.stage] ?? ""}`;
-  const decidable = !locked && card.kind === "finding" && card.finding_ids.length === 1 && can(STAGE_PERM[card.stage] ?? "admin.manage");
+    : `/claims/${claimId}/${stageRoute(card.stage)}`;
+  const decidable = !locked && card.kind === "finding" && card.finding_ids.length === 1 && can(stagePerm(card.stage));
   const ai = /ai|model|vision/i.test(card.origin);
   const how = (
     <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-[12.5px]">
       <dt className="text-fg-3">Found by</dt>
       <dd className="text-fg">{ai ? "The local AI, with its sources checked by rules" : "A rule check on the extracted values"}</dd>
       <dt className="text-fg-3">Stage</dt>
-      <dd className="text-fg">{STAGE_LABEL[card.stage] ?? card.stage}</dd>
+      <dd className="text-fg">{stageLabel(card.stage)}</dd>
       <dt className="text-fg-3">Items</dt>
       <dd className="text-fg tabular">{card.count}</dd>
       <dt className="text-fg-3">Check</dt>
@@ -201,7 +158,7 @@ export function InsightRow({
           <p className="flex items-center gap-1.5 text-[11.5px] font-medium text-fg-3">
             <span aria-hidden className={cx("size-[7px] shrink-0 rotate-45 rounded-[1.5px]", sev.bar)} />
             {sev.word && <span className={sev.text}>{sev.word} · </span>}
-            {STAGE_SHORT[card.stage] ?? STAGE_LABEL[card.stage] ?? card.stage}
+            {stageShort(card.stage)}
             {card.count > 1 && <span className="tabular"> · {card.count} items</span>}
           </p>
           {/* the statement, then its one proof chip in the same line */}

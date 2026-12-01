@@ -54,7 +54,7 @@ export function getWorkList(): WorkList | null {
 export const setListHref = (href: string) => put(session, LIST, href);
 export function listHref(): string {
   const v = get(session, LIST);
-  return v && /^\/claims(\?.*)?$/.test(v) ? v : "/claims";
+  return v && /^\/workbench(\?.*)?$/.test(v) ? v : "/workbench";
 }
 
 /** Claims this user opened, newest first (kept per user, since the demo users share one browser). */

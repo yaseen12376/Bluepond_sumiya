@@ -5,13 +5,10 @@ Each figure is derived the way its own screen derives it, so a report never disa
   savings (PRD §7: potential leakage is an investigative metric until a reviewer confirms it);
 - approved means the latest approved calculation, paid means a confirmed settlement payment;
 - money is Decimal sent as exact strings; durations are hours (floats, never money).
-The audit export is a CSV of every claim event in order, with its before and after values, actor, role and reason.
+The audit export moved to the central Audit Trail (PRD v2.1 §15); these figures are Leadership-only (`portfolio.view`).
 """
 from __future__ import annotations
 
-import codecs
-import csv
-import io
 import json
 import statistics
 from collections import Counter
@@ -19,11 +16,11 @@ from datetime import datetime
 from decimal import Decimal
 from pathlib import PurePosixPath
 
-from fastapi import APIRouter, Depends, Response
-from sqlalchemy import func, select
+from fastapi import APIRouter, Depends
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.common import STATUS_LABELS, get_claim, j
+from app.api.common import STATUS_LABELS, j
 from app.api.settlement import LEAKAGE, _amount, by_status
 from app.config import settings
 from app.db import get_db, now
@@ -43,9 +40,9 @@ from app.models import (
     User,
 )
 from app.money import fmt
-from app.services import audit, removal, report
+from app.services import removal
 from app.services import settlement as stl
-from app.services.auth import can, current_user, require
+from app.services.auth import require
 from app.services.rules import financial as fin_rules
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
@@ -62,7 +59,6 @@ BANDS = [(0.0, 0.5, "below 0.50"), (0.5, 0.7, "0.50–0.69"), (0.7, 0.85, "0.70�
 GROUP = {"ai_output": "AI reviews", "finding": "Flag decisions", "decision": "Coverage decisions", "approval": "Approvals",
          "payment": "Payments", "stage": "Stage sign-offs", "settlement": "Settlement", "report": "Final reports", "claim": "Claim changes",
          "document": "Documents"}
-CSV_COLS = ["id", "at_utc", "claim_id", "actor", "role", "action", "entity", "entity_id", "reason", "before", "after"]  # the claim pack order
 
 
 def _hours(a: datetime | None, b: datetime | None) -> float | None:
@@ -158,22 +154,22 @@ def _exceptions(db: Session, claims: list[Claim]) -> dict:
 
     def row(key: str, group: list[Finding]) -> dict:
         n = Counter("open" if f.status in OPEN_FINDING else f.status for f in group)
-        amt = {"open": D0, "confirmed": D0}
+        amt = {"open": D0, "accepted": D0}
         for f in group:
             k = "open" if f.status in OPEN_FINDING else f.status
             if k in amt:
                 amt[k] += _amount(f)
         return {"category": key, "label": CATEGORY.get(key, key.replace("_", " ").capitalize()), "total": len(group),
-                "open": n["open"], "confirmed": n["confirmed"], "dismissed": n["dismissed"] + n["waived"], "resolved": n["resolved"],
-                "open_amount": fmt(amt["open"]), "confirmed_amount": fmt(amt["confirmed"]),
+                "open": n["open"], "confirmed": n["accepted"], "dismissed": n["rejected"] + n["waived"] + n["not_applicable"], "resolved": n["resolved"],
+                "open_amount": fmt(amt["open"]), "confirmed_amount": fmt(amt["accepted"]),
                 "stages": sorted({LABELS.get(f.stage_key, f.stage_key) for f in group})}
 
     reviewers: dict[str, Counter] = {}
     for f in fs:
         by = (f.disposition or {}).get("by")
-        if by and f.status in ("confirmed", "dismissed", "waived"):
+        if by and f.status in ("accepted", "rejected", "waived"):
             reviewers.setdefault(by, Counter())[f.status] += 1
-    fin = [f for f in fs if f.stage_key == "financials" and f.category in LEAKAGE]
+    fin = [f for f in fs if f.stage_key == "supporting" and f.category in LEAKAGE]
     adj = sum((_dec(a["amount"]) for c in claims for a in stl.adjustments(db, c.id)), D0)
     return {"rows": sorted((row(k, v) for k, v in cats.items()), key=lambda r: (-r["open"], -r["total"], r["label"])),
             "total": len(fs), "open": sum(f.status in OPEN_FINDING for f in fs),
@@ -275,53 +271,18 @@ def _productivity(db: Session, claims: list[Claim]) -> dict:
                               for p in people.values()), key=lambda p: -p["actions"])}
 
 
-def _event_view(e: AuditEvent) -> dict:
-    return {"id": e.id, "at": j(e.at), "claim_id": e.claim_id, "action": e.action, "entity": e.entity, "entity_id": e.entity_id,
-            "actor": e.actor_name, "role": ROLES.get(e.actor_role or "", e.actor_role), "reason": e.reason}
-
-
-@router.get("")
-def reports(db: Session = Depends(get_db), user: User = Depends(current_user)):
+def build(db: Session) -> dict:
+    """The portfolio figures behind the Leadership tabs (settlement register, files, exceptions, AI quality, productivity)."""
     claims = db.scalars(select(Claim).where(Claim.removed_at.is_(None)).order_by(Claim.id)).all()  # removed claims are left out
     users = {u.id: u for u in db.scalars(select(User))}
     names = {c.id: c.insured_name for c in claims}
-    recent = db.scalars(select(AuditEvent).where(AuditEvent.claim_id.is_not(None)).order_by(AuditEvent.id.desc()).limit(40)).all()
     return {"as_of": j(now()), "period": {"from": j(min((c.created_at for c in claims), default=None)), "to": j(now())},
             "currencies": sorted({c.currency or "USD" for c in claims}) or ["USD"], "ruleset": settings.ruleset,
             "portfolio": _portfolio(claims), "settlement": _settlement(db, claims, users), "files": _files(db, names),
-            "exceptions": _exceptions(db, claims), "ai": _ai(db), "productivity": _productivity(db, claims),
-            "activity": [{**_event_view(e), "insured_name": names.get(e.claim_id)} for e in recent],
-            "events": db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.claim_id.is_not(None))),
-            "can_export": can(user, "audit.export")}
+            "exceptions": _exceptions(db, claims), "ai": _ai(db), "productivity": _productivity(db, claims)}
 
 
-
-def _js(v) -> str:
-    return "" if v is None else json.dumps(v, ensure_ascii=False, default=str, sort_keys=True)
-
-
-@router.get("/audit.csv")
-def audit_csv(claim_id: str | None = None, db: Session = Depends(get_db), user: User = Depends(require("audit.export"))):
-    """PRD §12 audit/export report: chronological claim activity, approvals, overrides and evidence references."""
-    cid = None
-    if claim_id:  # a claim deleted permanently has no row, but its trail stays exportable
-        gone = db.get(Claim, claim_id) is None and db.scalar(
-            select(AuditEvent.id).where(AuditEvent.claim_id == claim_id).limit(1)) is not None
-        cid = claim_id if gone else get_claim(db, claim_id).id
-    q = select(AuditEvent).where(AuditEvent.claim_id.is_not(None)).order_by(AuditEvent.at, AuditEvent.id)
-    if cid:
-        q = q.where(AuditEvent.claim_id == cid)
-    buf = io.StringIO()
-    w = csv.writer(buf, lineterminator="\r\n")
-    w.writerow(CSV_COLS)
-    n = 0
-    for e in db.scalars(q):
-        w.writerow([report.cell(x) for x in (e.id, j(e.at), e.claim_id, e.actor_name, e.actor_role, e.action, e.entity, e.entity_id,
-                                             e.reason, _js(e.before), _js(e.after))])
-        n += 1
-    audit.record(db, "audit.exported", user=user, entity="audit", entity_id=cid or "all",
-                 after={"claim_id": cid, "rows": n})
-    db.commit()
-    name = f"audit_trail_{cid or 'all_claims'}_{now().date().isoformat()}.csv"
-    return Response(codecs.BOM_UTF8 + buf.getvalue().encode("utf-8"), media_type="text/csv; charset=utf-8",  # BOM: Excel reads UTF-8
-                    headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+@router.get("")
+def reports(db: Session = Depends(get_db), user: User = Depends(require("portfolio.view"))):
+    """Leadership only (PRD v2.1 §4): portfolio-wide figures. The audit export lives on the central Audit Trail."""
+    return build(db)

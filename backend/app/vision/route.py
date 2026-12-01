@@ -24,6 +24,7 @@ from app.config import settings
 from app.vision.document import DocContent
 from app.vision.document import Page as VPage
 from app.vision.figures import photo_page
+from app.vision.pagetext import drawing_page
 from app.vision.schemas import FIELDS, TABLES
 
 MAX_GROUP_CHARS = 9000  # text per call: ~3k tokens, leaves room for fields, a table and the answer in num_ctx 8192
@@ -138,9 +139,11 @@ def clause_pages(doc: DocContent, top: int = 6) -> list[int]:
 
 
 def is_table_page(p: VPage) -> bool:
-    """A page with several column-separated rows that carry amounts or quantities."""
+    """A page with several column-separated rows that carry amounts or quantities. Never a drawing (cite-v1, 30 Nov:
+    a floor plan's labels and dimensions sit in "rows" with column gaps, and CLM-90010's sketch pages were read as 92
+    estimate lines; vision/pagetext.is_drawing)."""
     rows = sum(1 for l in p.lines if l.text.count(" | ") >= 2 and (MONEYISH.search(l.text) or re.search(r"\d", l.text)))
-    return rows >= 3
+    return rows >= 3 and not drawing_page(p)
 
 
 def table_rows_on(p: VPage) -> int:
@@ -193,6 +196,11 @@ def select_pages(doc: DocContent, doc_type: str, done: set[int] | None = None, s
     """Pages to read. `done`: pages whose table rows the rules read and checked; such a page is read only when it
     prints a field's label or is the first page (without its row lines, `skip`)."""
     photos = {p.number for p in doc.pages if photo_page(p)}
+    # drawings (floor-plan sketches) print labels and dimensions, never a field or a line item (cite-v1); a file of
+    # nothing but drawings still has its pages read
+    drawings = {p.number for p in doc.pages if drawing_page(p)}
+    if len(drawings | photos) < len(doc.pages):
+        photos |= drawings
     out = [x for x in _select_pages(doc, doc_type, skip) if x not in photos]
     if done:
         need = {pg for sc in field_pages(doc, doc_type, skip).values() for _, pg in sc[:2]}
@@ -266,7 +274,7 @@ def plan_calls(doc: DocContent, doc_type: str, pages: list[int], *, fields: list
             return p.number in table_pages
         if doc_type == "policy":
             return p.number in clauses
-        return is_table_page(p) or len(doc.pages) <= 2
+        return is_table_page(p) or (len(doc.pages) <= 2 and not drawing_page(p))
 
     al = {n: v for n, v in (aligned or {}).items() if n in by_no and table_on(by_no[n])}
 

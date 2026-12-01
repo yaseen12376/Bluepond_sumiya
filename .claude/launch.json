@@ -122,6 +122,15 @@
       ],
       "port": 5180,
       "url": "http://127.0.0.1:5180"
+    },
+    {
+      "name": "claims-panels",
+      "runtimeExecutable": "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\backend\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": [
+        "C:\\Users\\asus\\AppData\\Local\\Temp\\claude\\e8801619c9767d99\\a55bef92-3a8f-4f58-8719-d6922c71058f\\scratchpad\\panels\\run_sandbox.py"
+      ],
+      "port": 8005,
+      "url": "http://127.0.0.1:8005"
     }
   ],
   "autoVerify": false

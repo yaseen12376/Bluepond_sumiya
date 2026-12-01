@@ -118,9 +118,7 @@ def test_the_duplicate_check_skips_a_removed_claim(client):
 def test_only_roles_that_may_remove_can(client):
     login(client, "hannah")
     new_claim(client, "CLM-RM4")
-    login(client, "olivia")  # auditor: read-only
-    assert client.post("/api/claims/CLM-RM4/remove", json={}).status_code == 403
-    login(client, "michael")  # claims manager
+    login(client, "michael")  # PRD v2.1: Leadership and Adjuster share claim actions (no read-only role)
     assert client.post("/api/claims/CLM-RM4/remove", json={}).status_code == 200
     assert client.post("/api/claims/CLM-RM4/restore", json={}).status_code == 200
 

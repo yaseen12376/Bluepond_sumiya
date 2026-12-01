@@ -1,15 +1,19 @@
-"""Initial claim review rules (PRD 5.4): FNOL validations, document completeness, duplicates, photo signals."""
+"""Initial claim review rules (PRD 5.4; PRD v2.1 §8): FNOL validations, document completeness, duplicates, photo signals,
+and the §8.2 policy / SOV / endorsement checks with the §8.5 disposition."""
 from __future__ import annotations
 
 import re
 from datetime import date, timedelta
+from decimal import Decimal
+from difflib import SequenceMatcher
 from types import SimpleNamespace
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.db import now
 from app.models import Claim, Decision, Document, Job
-from app.services import facts
+from app.services import audit, facts
 from app.services.docs import pages_of
 from app.vision import fnol as vfnol
 from app.vision import grounding as g
@@ -20,11 +24,11 @@ CAUSE_WORDS = {"water": r"pipe|leak|water|flood|burst|plumb|sprinkler|overflow|d
                "hail": r"hail", "theft": r"theft|burglar|stolen|break-?in|vandal"}
 REQUIRED = [  # (doc_type, label, needed by stage, requested from)
     ("fnol", "FNOL / loss notice", "initial_review", "Insured"),
-    ("policy", "Policy & declarations", "coverage", "Underwriting"),
+    ("policy", "Policy & declarations", "initial_review", "Underwriting"),
     ("adjuster_report", "Adjuster report", "adjuster", "Field adjuster"),
     ("photo", "Damage photographs", "adjuster", "Field adjuster"),
     ("estimate", "Repair estimate", "estimate", "Contractor"),
-    ("invoice", "Invoices", "financials", "Contractor / vendors"),
+    ("invoice", "Invoices", "supporting", "Contractor / vendors"),
 ]
 PN_RE = re.compile(r"^[A-Z]{2,4}-?\d{5,10}$")
 # Titles for photo review signals (app.vision.imagecheck). Neutral wording: each is a prompt for a person to look, and
@@ -240,25 +244,30 @@ def completeness(db: Session, claim: Claim) -> list[dict]:
         elif unclassified:
             status = "processing"
         else:
-            status = "missing" if stage in ("initial_review", "coverage") else "pending"
+            status = "missing" if stage == "initial_review" else "pending"
         out.append({"doc_type": dt, "label": label, "stage": stage, "requested_from": who, "status": status,
                     "documents": [{"id": d.id, "filename": d.filename} for d in mine]})
     return out
 
 
+SUPERSEDED = {"insured_policy_match", "loss_in_term"}
+
+
 def run(db: Session, claim_id: str, sink) -> None:
     claim = db.get(Claim, claim_id)
     sev = {"fail": "high", "warning": "medium"}
+    res = evaluate(db, claim)
+    if res["has_facts"]:
+        apply(db, claim, res, sink)
     for v in validations(db, claim):
+        if v["code"] in SUPERSEDED:  # the PRD v2.1 §8.2 checks above replace the v1 insured / term comparisons
+            continue
         if v["outcome"] in ("fail", "warning"):
             data = {"outcome": v["outcome"], "compare": v["compare"]}
             if v.get("candidate"):  # ICR.fnol_received points at the likely FNOL
                 data["candidate"] = {k: x for k, x in v["candidate"].items() if k != "refs"}
             sink.add("initial_review", f"ICR.{v['code']}", v["title"], severity="blocker" if v["blocking"] else sev[v["outcome"]],
                      category="validation", detail=v["detail"], refs=v["refs"], data=data)
-            if v["code"] == "loss_in_term":
-                sink.add("coverage", "COV.loss_outside_term", "Loss date outside policy term", severity="high",
-                         category="coverage", detail=v["detail"], refs=v["refs"])
     for c in completeness(db, claim):
         if c["status"] == "missing":
             sink.add(c["stage"], f"DOC.missing.{c['doc_type']}", f"Missing document: {c['label']}", severity="high",
@@ -274,3 +283,490 @@ def run(db: Session, claim_id: str, sink) -> None:
 
 def _days(a: date, b: date) -> int:
     return abs((a - b) / timedelta(days=1))
+
+
+# ================================================================ PRD v2.1 §8 Initial Claim Review checks
+# One consolidated module: FNOL against the policy, the SOV and the endorsements effective on the date of loss. Every
+# check writes a ledger row (pass included); a flag or review also becomes a finding with its source refs. Rules propose,
+# a person confirms the disposition (api/review.py POST /claims/{id}/disposition).
+ICR_RULE_VERSION = "ICR-v2.1"
+CONFIG_VERSION = "icr-config-2026-11-29"  # bump when a constant below changes (stamped on every check and finding)
+TERM_START_INCLUSIVE = True  # a loss on the inception date is inside the term
+TERM_END_INCLUSIVE = True  # a loss on the expiry date is inside the term (the insurer may configure exclusive)
+NEAR_INCEPTION_DAYS = 30  # DOL within this many days after inception: timing review callout (never a flag)
+NEAR_EXPIRY_DAYS = 30  # DOL within this many days before expiry: timing review callout (never a flag)
+TIMEZONE_ASSUMPTION = ("Dates are compared as the calendar dates printed on the documents, in the policy's local time zone; "
+                       "no time-of-day or UTC conversion is applied.")
+NAME_SIMILAR = 0.88  # name similarity (difflib ratio of the cores) that still reads as the same entity: a review, not a flag
+PARTICIPATION_RANGE = (Decimal("0"), Decimal("100"))
+STAGE = "initial_review"
+
+ENTITY_WORDS = {"llc", "inc", "incorporated", "corp", "corporation", "co", "company", "ltd", "limited", "lp", "llp", "pllc", "pc",
+                "plc", "the", "trust", "properties"}
+_ALIAS_SPLIT = re.compile(r"\s*(?:\bd\.?\s*/?\s*b\.?\s*/?\s*a\b\.?|\bdoing business as\b|\ba\.?\s*/?\s*k\.?\s*/?\s*a\b\.?|"
+                          r"\bf\.?\s*/?\s*k\.?\s*/?\s*a\b\.?|\bformerly known as\b|\btrading as\b|\bt/a\b|\bc/o\b|;)\s*", re.I)
+UNIT_WORDS = {"unit", "suite", "ste", "apt", "apartment", "bldg", "building", "floor", "fl", "room", "rm", "space", "spc"}
+STREET_ABBR = {"st": "street", "str": "street", "ave": "avenue", "av": "avenue", "rd": "road", "blvd": "boulevard", "dr": "drive",
+               "ln": "lane", "ct": "court", "pl": "place", "pkwy": "parkway", "hwy": "highway", "cir": "circle", "ter": "terrace",
+               "n": "north", "s": "south", "e": "east", "w": "west"}
+STREET_SUFFIX = {"street", "avenue", "road", "boulevard", "drive", "lane", "court", "place", "parkway", "highway", "circle", "terrace",
+                 "way", "trail", "plaza", "square", "pike", "row", "loop"}
+PERIL_FIELDS = {"water": "deductible_water", "wind": "deductible_wind_hail", "hail": "deductible_wind_hail"}
+PERIL_WORDS = {"water": r"water|plumb|pipe|discharge|leak|burst", "wind": r"wind|storm|hurricane|tornado", "hail": r"hail",
+               "fire": r"\bfire|smoke", "theft": r"theft|burglar|vandal"}
+EXTENSION_WORDS = r"extend|extension|policy period|expiration date|expiry date|renew"
+
+
+def _fv(d: dict, k: str):
+    return (d.get(k) or {}).get("value")
+
+
+# ---------------------------------------------------------------- insured name (§8.2)
+def _norm_name(s: str) -> str:
+    t = str(s or "").lower().replace("&", " and ")
+    t = re.sub(r"[.'’]", "", t)
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", t).split())
+
+
+def _core(s: str) -> str:
+    return " ".join(w for w in _norm_name(s).split() if w not in ENTITY_WORDS)
+
+
+def name_parts(name: str | None) -> list[str]:
+    """A named insured as its legal name plus any d/b/a, a/k/a, c/o or listed names."""
+    return [p.strip(" ,") for p in _ALIAS_SPLIT.split(name or "") if p and p.strip(" ,")]
+
+
+def compare_names(a: str | None, b: str | None) -> dict:
+    """FNOL insured against the policy's named insured. exact = same names after punctuation/entity-suffix normalisation;
+    dba / entity / alias / similar = a plausible but unverified relationship (Review); none = a material mismatch (Flag)."""
+    ap, bp = name_parts(a), name_parts(b)
+    an, bn, ac, bc = [_norm_name(x) for x in ap], [_norm_name(x) for x in bp], [_core(x) for x in ap], [_core(x) for x in bp]
+    if not an or not bn:
+        return {"kind": "unknown"}
+    if an == bn:
+        return {"kind": "exact"}
+    if ac[0] == bc[0]:
+        return {"kind": "dba" if an[0] == bn[0] else "entity"}
+    if set(ac) & set(bc):
+        return {"kind": "alias"}
+    best = max(SequenceMatcher(None, x, y).ratio() for x in ac for y in bc)
+    inside = any(len(x.split()) >= 2 and len(y.split()) >= 2 and (set(x.split()) <= set(y.split()) or set(y.split()) <= set(x.split()))
+                 for x in ac for y in bc)
+    if best >= NAME_SIMILAR or inside:
+        return {"kind": "similar"}
+    return {"kind": "none"}
+
+
+NAME_WHY = {
+    "dba": "Same legal name; one document also lists a d/b/a or alias the other does not.",
+    "entity": "Same name but the entity type differs (for example LLC and Inc).",
+    "alias": "A listed alias, d/b/a or related name matches; the relationship is plausible but not verified.",
+    "similar": "The names are close but not the same; they may be the same entity written differently.",
+}
+
+
+# ---------------------------------------------------------------- addresses (§8.2 SOV location match)
+def addr_key(s: str | None) -> dict:
+    t = re.sub(r"[.,]", " ", str(s or "").lower().replace("#", " unit "))
+    toks = re.sub(r"[^a-z0-9\- ]", " ", t).split()
+    unit = None
+    for i, w in enumerate(toks):
+        if w in UNIT_WORDS and i + 1 < len(toks):
+            unit = toks[i + 1]
+            del toks[i:i + 2]
+            break
+    zp = next((w[:5] for w in toks if re.fullmatch(r"\d{5}(-\d{4})?", w)), None)
+    number = toks[0] if toks and re.match(r"\d", toks[0]) else None
+    street: list[str] = []
+    for w in (toks[1:] if number else toks):
+        w = STREET_ABBR.get(w, w)
+        street.append(w)
+        if w in STREET_SUFFIX:
+            break
+    else:
+        street = street[:2]
+    return {"number": number, "street": street, "unit": unit, "zip": zp}
+
+
+MATCH_RANK = {"full": 3, "unit_unspecified": 2, "unit_mismatch": 1, "none": 0}
+
+
+def loc_match(a: dict, b: dict) -> str:
+    if not a["number"] or a["number"] != b["number"] or not a["street"] or a["street"] != b["street"]:
+        return "none"
+    if a["zip"] and b["zip"] and a["zip"] != b["zip"]:
+        return "none"
+    if a["unit"] == b["unit"]:
+        return "full"
+    return "unit_mismatch" if a["unit"] and b["unit"] else "unit_unspecified"
+
+
+# ---------------------------------------------------------------- endorsements and SOV facts
+def endorsement_list(db: Session, claim_id: str, dol: date | None) -> list[dict]:
+    """Each endorsement document with its effective date, change and location (read through services/facts.py)."""
+    out = []
+    for d in facts.docs_of(db, claim_id, "endorsement"):
+        f = facts.doc_fields(db, d)
+        summary = _fv(f, "change_summary") or ""
+        eff = g.parse_date(_fv(f, "effective_date"))
+        kind = ("delete" if re.search(r"delet|remov|terminat|cancel|no longer", summary, re.I) else
+                "add" if re.search(r"\badd(?:s|ed|ing|ition|itional)?\b", summary, re.I) else "modify")
+        refs = [r for k in ("endorsement_number", "effective_date", "change_summary", "location_address") for r in (f.get(k) or {}).get("refs", [])]
+        out.append({"document_id": d.id, "filename": d.filename, "number": _fv(f, "endorsement_number"), "effective": eff,
+                    "effective_text": _fv(f, "effective_date"), "summary": summary, "address": _fv(f, "location_address"),
+                    "kind": kind, "effective_on_dol": None if not (eff and dol) else eff <= dol, "refs": refs})
+    return out
+
+
+def sov_locations(db: Session, claim_id: str) -> list[dict]:
+    out = []
+    for r in facts.rows(db, claim_id, "sov", "locations"):
+        c = r.get("cells") or {}
+        line = ", ".join(x for x in (c.get("address"), c.get("city"), " ".join(y for y in (c.get("state"), c.get("zip")) if y)) if x)
+        out.append({"location_no": c.get("location_no"), "building_no": c.get("building_no"), "address": line, "refs": r.get("refs") or [],
+                    "output_id": r.get("output_id"), "document_id": r.get("document_id")})
+    return out
+
+
+def peril_class(fn: dict) -> str | None:
+    lt = (_fv(fn, "loss_type") or "").strip().lower()
+    if lt in PERIL_WORDS:
+        return lt
+    text = f"{_fv(fn, 'cause_of_loss') or ''} {lt}"
+    return next((k for k, pat in PERIL_WORDS.items() if re.search(pat, text, re.I)), None)
+
+
+def _entries(text: str | None) -> list[str]:
+    return [x.strip() for x in re.split(r"[;\n]", text or "") if x.strip()]
+
+
+def _amount(entry: str) -> str:
+    return re.sub(r"^[^$\d]*", "", entry) or entry
+
+
+def applicable_deductible(pol: dict, peril: str | None) -> dict:
+    """The deductible for this peril, with its basis. A peril-specific figure wins, then the all-other-perils entry, then
+    the per-occurrence deductible. Never assumed: no figure -> value None."""
+    by_peril = _entries(_fv(pol, "deductibles_by_peril"))
+    bp_refs = (pol.get("deductibles_by_peril") or {}).get("refs", [])
+    spec_field = PERIL_FIELDS.get(peril or "")
+    specific = []
+    if spec_field and _fv(pol, spec_field):
+        specific.append((f"{peril} deductible", _fv(pol, spec_field), (pol.get(spec_field) or {}).get("refs", [])))
+    pat = PERIL_WORDS.get(peril or "")
+    if pat:
+        for e in by_peril:
+            if re.search(pat, e, re.I) or (peril in ("wind", "hail") and re.search(r"wind|hail", e, re.I)):
+                specific.append((f"{peril} deductible (by peril)", _amount(e), bp_refs))
+                break
+    general = [("all other perils", _amount(e), bp_refs) for e in by_peril if re.search(r"all other|other perils|\baop\b|all perils", e, re.I)]
+    if _fv(pol, "deductible"):
+        general.append(("per occurrence", _fv(pol, "deductible"), (pol.get("deductible") or {}).get("refs", [])))
+    pick = (specific + general)[:1]
+    conflict = []
+    if len(specific) >= 2:
+        a, b = g.to_decimal(specific[0][1]), g.to_decimal(specific[1][1])
+        if a is not None and b is not None and a != b and "%" not in f"{specific[0][1]}{specific[1][1]}":
+            conflict = [specific[0][1], specific[1][1]]
+    specifics_exist = any(not re.search(r"all other|other perils|\baop\b", e, re.I) for e in by_peril) or any(
+        _fv(pol, f) for f in set(PERIL_FIELDS.values()))
+    return {"basis": pick[0][0] if pick else None, "value": pick[0][1] if pick else None, "refs": pick[0][2] if pick else [],
+            "conflict": conflict, "peril_unknown_with_specifics": (not peril) and specifics_exist}
+
+
+# ---------------------------------------------------------------- the checks
+def evaluate(db: Session, claim: Claim) -> dict:
+    """Run the §8.2 checks on the claim's extracted facts. Pure read: returns {checks, header, disposition, ...}; the rules
+    pass (run) writes it to the ledger, findings and claim, and the screen's API returns it."""
+    from app.services.rules import coverage as cov
+
+    fn, pol = facts.fields(db, claim.id, "fnol"), cov.without_bi(facts.fields(db, claim.id, "policy"))
+    have_pol = bool(pol)
+    insured = _fv(fn, "insured_name") or claim.insured_name
+    cause = _fv(fn, "cause_of_loss") or claim.cause_of_loss
+    desc = _fv(fn, "loss_description") or claim.description
+    addr = _fv(fn, "property_address") or claim.property_address
+    dol = g.parse_date(_fv(fn, "date_of_loss")) or claim.loss_date
+    ps, pe = g.parse_date(_fv(pol, "period_start")), g.parse_date(_fv(pol, "period_end"))
+    peril = peril_class(fn) or (claim.loss_type if claim.loss_type in PERIL_WORDS else None)
+    ends = endorsement_list(db, claim.id, dol)
+    ver = {"rule_version": ICR_RULE_VERSION, "config_version": CONFIG_VERSION}
+    checks: list[dict] = []
+
+    def add(code, label, outcome, *, value=None, reference=None, reason=None, refs=None, finding=None, key="", extra=None):
+        """finding = (title, severity) when this outcome needs a person; flags are 'high', reviews 'low' (services/rules)."""
+        checks.append({"code": code, "key": key, "label": label, "outcome": outcome, "value": value, "reference": reference,
+                       "reason": reason, "refs": refs or [], "finding": finding, "extra": {**(extra or {}), **ver}})
+
+    def finding_for(outcome, title):
+        return (title, "high" if outcome == "flag" else "low") if outcome in ("flag", "review") else None
+
+    # -- insured name
+    pn = _fv(pol, "named_insured")
+    nrefs = [r for f in (fn.get("insured_name"), pol.get("named_insured")) if f for r in f.get("refs", [])]
+    if not (insured and have_pol and pn):
+        add("ICR.insured_name", "Insured name: FNOL vs policy", "missing", value=insured, reference=pn, refs=nrefs,
+            reason="The FNOL insured or the policy's named insured has not been read yet.")
+    else:
+        k = compare_names(insured, pn)["kind"]
+        outcome = "pass" if k == "exact" else "flag" if k == "none" else "review"
+        reason = ("FNOL and policy name the same insured (punctuation and entity suffixes normalised)." if k == "exact" else
+                  "The FNOL insured does not match the policy's named insured or any listed alias: a material mismatch." if k == "none"
+                  else NAME_WHY[k] + " Confirm the entity relationship; this is not a hard failure.")
+        add("ICR.insured_name", "Insured name: FNOL vs policy", outcome, value=insured, reference=pn, reason=reason, refs=nrefs,
+            finding=finding_for(outcome, "Insured name differs between FNOL and policy" if outcome == "flag" else "Insured name matches only through an alias or d/b/a"),
+            extra={"kind": k, "facts": [{"label": "FNOL insured", "value": insured}, {"label": "Policy named insured", "value": pn}]})
+
+    # -- date of loss vs policy period (always one explicit row)
+    drefs = [r for f in (fn.get("date_of_loss"), pol.get("period_start"), pol.get("period_end")) if f for r in f.get("refs", [])]
+    term_ref = f"{ps.isoformat() if ps else '?'} to {pe.isoformat() if pe else '?'}"
+    inside = None
+    if dol and ps and pe:
+        inside = (dol > ps or (TERM_START_INCLUSIVE and dol == ps)) and (dol < pe or (TERM_END_INCLUSIVE and dol == pe))
+    if inside is None:
+        add("ICR.dol_term", "Date of loss within the policy period", "missing", value=dol and dol.isoformat(), reference=term_ref, refs=drefs,
+            reason="The date of loss or the policy period has not been read yet. " + TIMEZONE_ASSUMPTION)
+    elif inside:
+        add("ICR.dol_term", "Date of loss within the policy period", "pass", value=dol.isoformat(), reference=term_ref, refs=drefs,
+            reason=f"Loss {dol.isoformat()} is inside the term {term_ref} (start {'inclusive' if TERM_START_INCLUSIVE else 'exclusive'}, "
+                   f"end {'inclusive' if TERM_END_INCLUSIVE else 'exclusive'}). {TIMEZONE_ASSUMPTION}")
+    else:
+        ext = [e for e in ends if e["effective_on_dol"] is not False and re.search(EXTENSION_WORDS, e["summary"], re.I)]
+        out = "review" if ext else "flag"
+        why = (f"An endorsement ({', '.join(str(e['number'] or e['filename']) for e in ext)}) may extend the term; confirm whether it covers the loss date."
+               if ext else "No endorsement extends the term.")
+        add("ICR.dol_term", "Date of loss within the policy period", out, value=dol.isoformat(), reference=term_ref,
+            refs=drefs + [r for e in ext for r in e["refs"]],
+            reason=f"FNOL date of loss {dol.isoformat()} is outside the policy period {term_ref}. {why} {TIMEZONE_ASSUMPTION}",
+            finding=("Date of loss outside the policy period", "high" if out == "flag" else "low"),
+            extra={"ineligible_candidate": out == "flag", "facts": [{"label": "FNOL date of loss", "value": dol.isoformat()},
+                                                                    {"label": "Policy period", "value": term_ref}]})
+
+    # -- timing windows (review callouts only, never a flag)
+    for code, label, days, cap, word in (
+            ("ICR.timing_inception", "Near-inception timing", (dol - ps).days if dol and ps else None, NEAR_INCEPTION_DAYS, "after inception"),
+            ("ICR.timing_expiry", "Near-expiry timing", (pe - dol).days if dol and pe else None, NEAR_EXPIRY_DAYS, "before expiry")):
+        if days is None or not inside:
+            add(code, label, "na", reason="Needs an in-term date of loss and policy dates.", refs=drefs)
+        elif 0 <= days <= cap:
+            add(code, label, "review", value=f"{days} days {word}", reference=f"window {cap} days", refs=drefs,
+                reason=f"Date of loss {dol.isoformat()} is {days} day(s) {word} (window {cap} days). A timing alert for review; "
+                       "proximity alone does not invalidate coverage.",
+                finding=(f"Loss {days} day(s) {word}: timing alert", "low"),
+                extra={"facts": [{"label": "Date of loss", "value": dol.isoformat()}, {"label": "Policy period", "value": term_ref}]})
+        else:
+            add(code, label, "pass", value=f"{days} days {word}", reference=f"window {cap} days", refs=drefs)
+
+    # -- cause of loss vs exclusions, limitations and endorsements effective on the date of loss
+    clauses = [c for c in cov.clause_groups(db, claim.id) if not cov.is_bi(cov.clause_text(c))]
+    for c in clauses:
+        c["type"] = cov.clause_type(c)
+    crefs = [r for f in (fn.get("cause_of_loss"), fn.get("loss_type")) if f for r in f.get("refs", [])]
+    plabel = "Cause of loss vs policy exclusions and endorsements"
+    if not have_pol:
+        add("ICR.peril", plabel, "missing", value=cause, refs=crefs, reason="The policy has not been read yet.")
+    else:
+        pc = cov.peril_check(" ".join(x for x in (cause, desc) if x), clauses, ends)
+        if pc["outcome"] == "unable":
+            add("ICR.peril", plabel, "unable", value=cause, refs=crefs, reason=pc["reason"],
+                finding=("Cause of loss could not be checked against the policy wording", "low"))
+        else:
+            cl = pc["clause"]
+            add("ICR.peril", plabel, pc["outcome"], value=cause, reference=cl and f"{cl['ref']}: {cl['title']}",
+                refs=crefs + pc["refs"], reason=pc["reason"],
+                finding=finding_for(pc["outcome"], "Reported cause is excluded by the policy" if pc["outcome"] == "flag"
+                                    else "Cause of loss touches policy exclusion or limitation wording"),
+                extra={"ineligible_candidate": pc["outcome"] == "flag", "clause": cl and {k: cl[k] for k in ("ref", "title", "text", "kind")},
+                       "facts": [{"label": "Reported cause", "value": cause}] + ([{"label": f"Clause {cl['ref']}", "value": cl["text"] or cl["title"]}] if cl else [])})
+
+    # -- SOV location match, after endorsement additions / deletions effective on the date of loss
+    fk = addr_key(addr)
+    sov = sov_locations(db, claim.id)
+    srefs = list((fn.get("property_address") or {}).get("refs", []))
+    best, best_rank = None, -1
+    for s_ in sov:
+        m = loc_match(fk, addr_key(s_["address"]))
+        if MATCH_RANK[m] > best_rank:
+            best, best_rank = (s_, m), MATCH_RANK[m]
+    emat = [(e, loc_match(fk, addr_key(e["address"] or e["summary"]))) for e in ends]
+    emat = [(e, m) for e, m in emat if m in ("full", "unit_unspecified")]
+    adds = [e for e, _ in emat if e["kind"] == "add"]
+    dels = [e for e, _ in emat if e["kind"] == "delete" and e["effective_on_dol"] is not False]
+    sl = "SOV location match"
+    dol_txt = dol.isoformat() if dol else "?"
+    if not addr:
+        add("ICR.sov_location", sl, "missing", refs=srefs, reason="No loss location was read from the FNOL.")
+    elif not sov:
+        has_docs = bool(facts.docs_of(db, claim.id, "sov"))
+        add("ICR.sov_location", sl, "unable" if has_docs else "missing", value=addr, refs=srefs,
+            reason=("The statement of values was read but no location rows could be extracted." if has_docs else
+                    "No statement of values is on file, so the loss location cannot be matched to a scheduled location."),
+            finding=("Loss location could not be checked against a statement of values", "low"))
+    elif best_rank == 3 and not dels:
+        s_ = best[0]
+        add("ICR.sov_location", sl, "pass", value=addr, reference=s_["address"], refs=srefs + s_["refs"],
+            reason=f"Matches the scheduled location {s_['address']}.")
+    elif best_rank == 3:
+        e = dels[0]
+        add("ICR.sov_location", sl, "flag", value=addr, reference=best[0]["address"], refs=srefs + best[0]["refs"] + e["refs"],
+            reason=f"The location is on the SOV, but {e['number'] or e['filename']} (effective {e['effective_text'] or 'date not read'}) "
+                   "deletes it on or before the loss date.",
+            finding=("Loss location deleted by an endorsement before the loss", "high"),
+            extra={"ineligible_candidate": True, "before": f"On SOV: {best[0]['address']}", "after": f"Deleted by {e['number'] or e['filename']}"})
+    elif adds and any(e["effective_on_dol"] for e in adds):
+        e = next(e for e in adds if e["effective_on_dol"])
+        add("ICR.sov_location", sl, "pass", value=addr, reference=e["address"], refs=srefs + e["refs"],
+            reason=f"Not on the SOV, but added by {e['number'] or e['filename']} effective {e['effective'].isoformat()}, "
+                   f"on or before the date of loss {dol_txt}.", extra={"resolved_by": e["number"] or e["filename"]})
+    elif adds:
+        e = adds[0]
+        unknown = e["effective_on_dol"] is None
+        out = "review" if unknown else "flag"
+        add("ICR.sov_location", sl, out, value=addr, reference=e["address"], refs=srefs + e["refs"],
+            reason=(f"The location is added by {e['number'] or e['filename']}, but its effective date could not be read. "
+                    "Confirm it is on or before the date of loss." if unknown else
+                    f"The location is added by {e['number'] or e['filename']} effective {e['effective'].isoformat()}, after the date of loss "
+                    f"{dol_txt}. It was not scheduled on the loss date."),
+            finding=finding_for(out, "Loss location added by an endorsement after the loss" if out == "flag"
+                                else "Loss location added by an endorsement with no effective date"),
+            extra={"ineligible_candidate": out == "flag"})
+    elif best_rank in (1, 2):
+        s_, m = best
+        out = "review" if m == "unit_unspecified" else "flag"
+        add("ICR.sov_location", sl, out, value=addr, reference=s_["address"], refs=srefs + s_["refs"],
+            reason=("Same building as a scheduled location, but the unit is missing on one side: " if m == "unit_unspecified" else
+                    "The building is scheduled but not this unit, and no endorsement adds it: ") + f"FNOL {addr}; SOV {s_['address']}.",
+            finding=finding_for(out, "Loss unit is not on the SOV" if out == "flag" else "Loss location matches the SOV only to the building"),
+            extra={"ineligible_candidate": out == "flag",
+                   "facts": [{"label": "FNOL loss location", "value": addr}, {"label": "Closest SOV location", "value": s_["address"]}]})
+    else:
+        incomplete = any(e["address"] is None and e["effective_on_dol"] is not False for e in ends)
+        out = "review" if incomplete else "flag"
+        add("ICR.sov_location", sl, out, value=addr, reference=f"{len(sov)} scheduled location(s)", refs=srefs,
+            reason=("The location is not on the SOV, and an endorsement with no readable address may add it. Check the endorsement history."
+                    if incomplete else "The FNOL loss location is not on the statement of values and no endorsement adds it."),
+            finding=finding_for(out, "Loss location is not on the SOV"),
+            extra={"ineligible_candidate": out == "flag", "facts": [{"label": "FNOL loss location", "value": addr}] +
+                   [{"label": f"SOV location {s_['location_no'] or ''}".strip(), "value": s_["address"]} for s_ in sov[:6]]})
+
+    # -- endorsement changes relevant to this location, peril or date (before / after)
+    reported = cov.perils_in(" ".join(x for x in (cause, desc) if x))
+    shown = 0
+    for e in ends:
+        loc = bool(e["address"]) and loc_match(fk, addr_key(e["address"])) in ("full", "unit_unspecified")
+        perils = reported & cov.perils_in(e["summary"])
+        if not (loc or perils) or (e["effective_on_dol"] is False and not loc):
+            continue
+        shown += 1
+        name = e["number"] or e["filename"]
+        eff = e["effective"].isoformat() if e["effective"] else (e["effective_text"] or "date not read")
+        if loc:
+            before = "Location not on the statement of values" if (e["kind"] == "add" and best_rank < 3) else (
+                "Location scheduled" if e["kind"] != "add" else "Location already scheduled")
+            after = {"add": "Location added to the schedule", "delete": "Location deleted from the schedule"}.get(e["kind"], "Location terms changed")
+        else:
+            before, after = "Policy wording as issued", f"{', '.join(cov.PERIL_LABEL.get(p, p) for p in sorted(perils))} terms changed"
+        note = ("effective on or before the date of loss" if e["effective_on_dol"] else "effective after the date of loss: not applied"
+                if e["effective_on_dol"] is False else "effective date not read")
+        add("ICR.endorsement", f"Endorsement {name}: change affecting this claim", "review", value=f"{name} effective {eff}",
+            reference=e["summary"], key=e["document_id"], refs=e["refs"],
+            reason=f"{name}: {e['summary'] or 'change not read'} ({note}). Relevant to this claim's {'location' if loc else 'peril'}.",
+            finding=(f"Endorsement {name} changes this claim's {'location' if loc else 'peril'} terms", "low"),
+            extra={"before": before, "after": f"{after} ({note})", "clause": e["summary"], "endorsement": name, "effective": eff,
+                   "document_id": e["document_id"]})
+    if not shown:
+        add("ICR.endorsement", "Endorsements affecting this location, peril or date", "pass" if have_pol else "missing",
+            value=f"{len(ends)} endorsement document(s)",
+            reason="No endorsement changes this claim's location or peril on the date of loss." if have_pol else "The policy has not been read yet.")
+
+    # -- deductible by peril (not itself a claim-invalidity rule)
+    dd = applicable_deductible(pol, peril) if have_pol else None
+    if not have_pol:
+        add("ICR.deductible", "Applicable deductible", "missing", reason="The policy has not been read yet.")
+    elif dd["conflict"]:
+        add("ICR.deductible", "Applicable deductible", "review", value=dd["value"], reference=" vs ".join(dd["conflict"]), refs=dd["refs"],
+            reason=f"The policy shows conflicting {peril} deductibles ({' and '.join(dd['conflict'])}). Confirm which applies.",
+            finding=("Conflicting deductible in the policy", "low"))
+    elif dd["value"] is None or dd["peril_unknown_with_specifics"]:
+        add("ICR.deductible", "Applicable deductible", "review", reference=_fv(pol, "deductibles_by_peril"),
+            refs=(pol.get("deductibles_by_peril") or pol.get("deductible") or {}).get("refs", []),
+            reason=("The policy lists peril-specific deductibles but the cause of loss is not established, so none is assumed."
+                    if dd["peril_unknown_with_specifics"] and dd["value"] else
+                    "No deductible could be established from the policy for this peril. None is assumed."),
+            finding=("Applicable deductible could not be established", "low"))
+    else:
+        add("ICR.deductible", "Applicable deductible", "pass", value=dd["value"], reference=dd["basis"], refs=dd["refs"],
+            reason=f"{dd['value']} ({dd['basis']}) for a {peril or 'general'} loss, as printed in the policy.", extra={"basis": dd["basis"]})
+
+    # -- participation percentage: kept for the Adjuster comparison (PRD v2.1 §8.2, ICR-07)
+    part_raw = _fv(pol, "participation_pct")
+    part = g.to_decimal(part_raw)
+    prefs = (pol.get("participation_pct") or {}).get("refs", [])
+    if not have_pol:
+        add("ICR.participation", "Participation percentage", "missing", reason="The policy has not been read yet.")
+    elif part_raw in (None, ""):
+        add("ICR.participation", "Participation percentage", "missing",
+            reason="No participation percentage is printed in the policy schedule. It is not assumed.")
+    elif part is None or not PARTICIPATION_RANGE[0] < part <= PARTICIPATION_RANGE[1]:
+        add("ICR.participation", "Participation percentage", "review", value=part_raw, refs=prefs,
+            reason="The participation value could not be read as a percentage between 0 and 100.",
+            finding=("Participation percentage could not be verified", "low"))
+    else:
+        add("ICR.participation", "Participation percentage", "pass", value=f"{part.normalize():f}%", refs=prefs,
+            reason="Kept for comparison with the adjuster report's participation.")
+
+    # -- Business Income: excluded, never displayed or counted (PRD v2.1 §8.4)
+    bi = sum(1 for k in facts.fields(db, claim.id, "policy") if k in cov.BI_FIELDS)
+    add("ICR.business_income", "Business Income content excluded", "na",
+        reason="Business Income, Business Interruption and Loss of Rents are not considered in this workflow (PRD v2.1 §8.4)."
+               + (f" {bi} field(s) were left out of the outputs." if bi else ""))
+
+    # -- disposition (§8.5): only three rule outcomes make an ineligible candidate; everything else is Needs Review
+    trig = [c for c in checks if c["outcome"] == "flag" and c["extra"].get("ineligible_candidate")]
+    soft = [c for c in checks if c["outcome"] in ("flag", "review", "missing", "unable") and c not in trig]
+    if trig:
+        disp, reason = "ineligible_candidate", "; ".join(c["finding"][0] if c["finding"] else c["label"] for c in trig)
+    elif soft:
+        disp, reason = "needs_review", "; ".join(c["finding"][0] if c["finding"] else f"{c['label']}: not read yet" for c in soft)
+    else:
+        disp, reason = "eligible", "All required checks passed."
+    rf = lambda f: (f or {}).get("refs", [])  # noqa: E731
+    header = {
+        "claim_number": claim.id, "insured": insured, "cause": cause, "date_of_loss": dol and dol.isoformat(), "loss_location": addr,
+        "policy_start": ps and ps.isoformat(), "policy_end": pe and pe.isoformat(),
+        "deductible": None if not dd or dd["value"] is None else {"value": dd["value"], "basis": dd["basis"], "refs": dd["refs"]},
+        "participation": None if part_raw in (None, "") else {"value": part_raw, "percent": None if part is None else f"{part.normalize():f}", "refs": prefs},
+        "refs": {"insured": rf(fn.get("insured_name")), "cause": rf(fn.get("cause_of_loss")), "date_of_loss": rf(fn.get("date_of_loss")),
+                 "loss_location": rf(fn.get("property_address")), "policy_start": rf(pol.get("period_start")), "policy_end": rf(pol.get("period_end"))},
+    }
+    return {"checks": checks, "disposition": disp, "disposition_reason": reason[:290], "header": header, "has_facts": bool(fn or have_pol),
+            "config": {"config_version": CONFIG_VERSION, "rule_version": ICR_RULE_VERSION, "term_start_inclusive": TERM_START_INCLUSIVE,
+                       "term_end_inclusive": TERM_END_INCLUSIVE, "near_inception_days": NEAR_INCEPTION_DAYS,
+                       "near_expiry_days": NEAR_EXPIRY_DAYS, "timezone_assumption": TIMEZONE_ASSUMPTION}}
+
+
+def finding_code(c: dict) -> str:
+    return c["code"] + (f"[{c['key']}]" if c["key"] else "")
+
+
+def apply(db: Session, claim: Claim, res: dict, sink) -> None:
+    """Write an evaluation to the ledger and findings (sink), and propose the claim's disposition unless a person set it."""
+    for c in res["checks"]:
+        data = {"outcome": c["outcome"], "submitted": c["value"], "reference": c["reference"], **c["extra"]}
+        if c["finding"]:
+            title, sev = c["finding"]
+            sink.add(STAGE, c["code"], title, severity=sev, category="icr", detail=c["reason"], refs=c["refs"], data=data, key=c["key"])
+        else:
+            sink.check(STAGE, finding_code(c), c["label"], c["outcome"], value=c["value"], reference=c["reference"], reason=c["reason"],
+                       refs=c["refs"], data=c["extra"])
+    if claim.disposition_by is not None or claim.disposition == "processing_failed":
+        return  # a person's decision stands; the rules never overwrite it
+    old = (claim.disposition, claim.disposition_reason)
+    new = (res["disposition"], res["disposition_reason"])
+    if old != new:
+        claim.disposition, claim.disposition_reason, claim.disposition_at = new[0], new[1], now()
+        audit.record(db, "claim.disposition_proposed", claim_id=claim.id, entity="claim", entity_id=claim.id, stage_key=STAGE,
+                     before={"disposition": old[0], "reason": old[1]}, after={"disposition": new[0], "reason": new[1]},
+                     reason="Proposed by the Initial Claim Review rules; a person confirms.", rule_version=ICR_RULE_VERSION,
+                     config_version=CONFIG_VERSION)

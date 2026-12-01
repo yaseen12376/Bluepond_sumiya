@@ -10,13 +10,13 @@ from sqlalchemy.orm import Session
 
 from app.api.common import STATUS_LABELS, claim_card, exposure, get_claim, j
 from app.db import get_db, now
-from app.models import OPEN_FINDING, STAGES, AIOutput, AuditEvent, Claim, Finding, Job, User
+from app.models import FINDING_STATUSES, LEGACY_FINDING_STATUS, OPEN_FINDING, AIOutput, AuditEvent, Claim, Finding, Job, User, stage_key
 from app.services import audit, removal, workflow
 from app.services.auth import STAGE_PERM, can, current_user, require
 from app.services.jobs import runner
 
 router = APIRouter(prefix="/api", tags=["claims"])
-LABELS = dict(STAGES)
+from app.stages import LABELS  # noqa: E402
 
 
 @router.get("/dashboard")
@@ -124,9 +124,12 @@ class ClaimIn(BaseModel):
     reported_amount: Decimal | None = None
     contact: dict | None = None
     priority: str = "normal"
+    # Create New Claim read the dropped files first (services/prefill.py): {token, fields: {form field: {filled,
+    # opened, confirmed}}}. The staged files are filed and the readings stored; it is never a claim column.
+    prefill: dict | None = None
 
 
-EDITABLE = set(ClaimIn.model_fields) - {"id"}
+EDITABLE = set(ClaimIn.model_fields) - {"id", "prefill"}
 
 
 def _had_trail(db: Session, cid: str) -> bool:
@@ -148,14 +151,21 @@ def create_claim(body: ClaimIn, db: Session = Depends(get_db), user: User = Depe
                             if old.removed_at else f"Claim {cid} already exists")
     if _had_trail(db, cid):
         raise HTTPException(409, f"Claim {cid} was deleted permanently and its audit trail keeps the number. Use another number.")
-    data = body.model_dump(exclude={"id"})
+    data = body.model_dump(exclude={"id", "prefill"})
     c = Claim(id=cid, status="new", assigned_to=user.id, created_by=user.id, **data)
     db.add(c)
     workflow.ensure_stages(db, c)
     audit.record(db, "claim.created", user=user, claim_id=cid, entity="claim", entity_id=cid, after=j(data))
+    filed = None
+    if body.prefill:  # the documents read on the form are filed now, with their readings and the person's edits
+        from app.services import prefill as prefill_svc
+
+        filed = prefill_svc.file_claim(db, c, body.prefill, data, user)
     workflow.refresh(db, cid)
     db.commit()
-    return {"id": cid}
+    if filed is not None and "missing" not in filed:
+        prefill_svc.finish(str(body.prefill.get("token")))
+    return {"id": cid, **({"prefill": filed} if filed is not None else {})}
 
 
 @router.get("/claims/{claim_id}")
@@ -232,16 +242,15 @@ class StageAction(BaseModel):
 @router.post("/claims/{claim_id}/stages/{key}/complete")
 def complete_stage(claim_id: str, key: str, body: StageAction, db: Session = Depends(get_db), user: User = Depends(current_user)):
     c = get_claim(db, claim_id)
+    key = stage_key(key)
     if key not in LABELS:
         raise HTTPException(404, "Unknown stage")
     if not can(user, STAGE_PERM[key]):
         raise HTTPException(403, "Your role cannot sign off this stage")
     if c.locked:
         raise HTTPException(423, "Claim is closed and locked")
-    if key == "closure":
-        raise HTTPException(409, "Close the claim from the closure checklist")
     if key == "settlement":
-        raise HTTPException(409, "The settlement stage completes on final approval of the recommendation")
+        raise HTTPException(409, "Settlement & Closure completes when the claim is closed from its closure checklist")
     s = next(s for s in c.stages if s.key == key)
     blockers = db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == key, Finding.status.in_(OPEN_FINDING),
                                                 Finding.severity == "blocker")).all()
@@ -269,9 +278,12 @@ def complete_stage(claim_id: str, key: str, body: StageAction, db: Session = Dep
 @router.post("/claims/{claim_id}/stages/{key}/reopen")
 def reopen_stage(claim_id: str, key: str, body: StageAction, db: Session = Depends(get_db), user: User = Depends(current_user)):
     c = get_claim(db, claim_id)
+    key = stage_key(key)  # a v1 link still says coverage / financials / closure
     if not can(user, STAGE_PERM.get(key, "admin.manage")) or c.locked:
         raise HTTPException(403, "Not allowed")
-    s = next(s for s in c.stages if s.key == key)
+    s = next((s for s in c.stages if s.key == key), None)
+    if s is None:
+        raise HTTPException(404, "Unknown stage")
     before = s.status
     s.status, s.completed_at, s.completed_by = "in_progress", None, None
     audit.record(db, "stage.reopened", user=user, claim_id=claim_id, entity="stage", entity_id=key,
@@ -323,9 +335,12 @@ def c_locked(db: Session, claim_id: str) -> bool:
 
 
 class Disposition(BaseModel):
-    status: str  # confirmed | dismissed | waived | evidence_requested | open
+    """PRD v2.1 §15.2: accept | reject | resolve | waive | request information (under_review) | unable_to_verify |
+    not_applicable | reopen (open). v1 names (confirmed, dismissed, evidence_requested) are still accepted."""
+    status: str
     reason: str
     amount: Decimal | None = None
+    treatment: str | None = None  # "adjust": an accepted leakage finding becomes a settlement adjustment (§15.3)
 
 
 @router.post("/findings/{finding_id}/disposition")
@@ -337,16 +352,24 @@ def disposition(finding_id: str, body: Disposition, db: Session = Depends(get_db
         raise HTTPException(403, "Your role cannot disposition this item")
     if c_locked(db, f.claim_id):
         raise HTTPException(423, "Claim is closed and locked")
-    if body.status not in ("confirmed", "dismissed", "waived", "evidence_requested", "open"):
+    status = LEGACY_FINDING_STATUS.get(body.status, body.status)
+    if status not in FINDING_STATUSES:
         raise HTTPException(400, "Bad status")
     if len(body.reason.strip()) < 3:
         raise HTTPException(400, "A reason is required")
+    if body.treatment not in (None, "", "adjust", "none"):
+        raise HTTPException(400, "Unknown financial treatment")
+    # a v1 "confirmed" meant "accept and deduct" (the migration reads it the same way), so a legacy caller keeps it
+    wants = body.treatment if body.treatment is not None else ("adjust" if body.status == "confirmed" else None)
+    treatment = "adjust" if status == "accepted" and wants == "adjust" else None
     before = {"status": f.status, "disposition": f.disposition}
-    f.status = body.status
-    f.disposition = None if body.status == "open" else {"by": user.name, "user_id": user.id, "role": user.role, "at": now().isoformat(),
-                                                       "reason": body.reason, "amount": j(body.amount)}
+    f.status = status
+    f.disposition = None if status == "open" else {"by": user.name, "user_id": user.id, "role": user.role, "at": now().isoformat(),
+                                                  "reason": body.reason, "amount": j(body.amount), "treatment": treatment,
+                                                  **({"legacy_status": body.status} if body.status != status else {})}
     audit.record(db, "finding.dispositioned", user=user, claim_id=f.claim_id, entity="finding", entity_id=f.id, before=before,
-                 after={"status": f.status, "amount": j(body.amount)}, reason=body.reason)
+                 after={"status": f.status, "amount": j(body.amount), "treatment": treatment}, reason=body.reason,
+                 stage_key=f.stage_key, finding_id=f.id, rule_version=f.rule_version)
     workflow.refresh(db, f.claim_id)
     db.commit()
     return finding_view(f)

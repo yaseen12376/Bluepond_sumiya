@@ -11,9 +11,10 @@ from app.db import get_db
 from app.models import PACKET, AIOutput, Document, User
 from app.services import audit, intake, segments, storage, workflow
 from app.services.auth import current_user, require
-from app.services.docs import children, first_page, ordered, page_of, pages_of
+from app.services.docs import children, first_page, ordered, page_of, pages_of, pdf_path
 from app.services.jobs import enqueue
 from app.services.pipeline import enqueue_classify, route
+from app.vision import pagetext
 from app.vision.schemas import ALL_TYPES, TYPE_LABELS
 
 router = APIRouter(tags=["documents"])
@@ -81,6 +82,17 @@ def list_docs(claim_id: str, db: Session = Depends(get_db), user: User = Depends
     return [doc_view(d, cls.get(d.id), seg.get(d.id)) for d in docs]
 
 
+def shown_lines(lines: list[dict] | None, rot: tuple[int, float] | None) -> list[dict]:
+    """Stored lines with their boxes in the frame the page image is shown in (cite-v1). Text-layer rows were stored
+    in the PDF's unrotated frame, so on a page the PDF turns they are moved; OCR rows (conf set) were read from the
+    shown image and stay. The stored rows are not changed."""
+    if not rot:
+        return lines or []
+    r, k = rot
+    return [{**ln, "bbox": pagetext.shown_box(ln["bbox"], r, k)} if ln.get("conf") is None and ln.get("bbox") else ln
+            for ln in lines or []]
+
+
 @router.get("/api/documents/{doc_id}")
 def get_doc(doc_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     d = db.get(Document, doc_id)
@@ -88,8 +100,10 @@ def get_doc(doc_id: str, db: Session = Depends(get_db), user: User = Depends(cur
         raise HTTPException(404, "Document not found")
     v = doc_view(d, _latest_cls(db, [d.id]).get(d.id), _latest_cls(db, [d.id], "segmentation").get(d.id))
     # a segment shows its parent's pages with their real numbers, so citations (p57:L3) open the right page
+    rots = pagetext.rotations(pdf_path(db, d)) if d.kind != "image" else {}
     v["page_list"] = [{"number": p.number, "width": p.width, "height": p.height, "source": p.source,
-                       "image": f"/files/documents/{d.id}/pages/{p.number}", "lines": p.lines or []} for p in pages_of(db, d)]
+                       "image": f"/files/documents/{d.id}/pages/{p.number}", "lines": shown_lines(p.lines, rots.get(p.number))}
+                      for p in pages_of(db, d)]
     if d.parent_id:
         parent = db.get(Document, d.parent_id)
         v["parent"] = {"id": parent.id, "filename": parent.filename, "pages": parent.page_count} if parent else None
@@ -98,6 +112,59 @@ def get_doc(doc_id: str, db: Session = Depends(get_db), user: User = Depends(cur
         v["children"] = [{"id": k.id, "filename": k.filename, "kind": k.kind, "doc_type": k.effective_type, "status": k.status,
                           "page_from": k.page_from, "page_to": k.page_to} for k in kids]
     return v
+
+
+def _box(s: str | None) -> list[float] | None:
+    try:
+        b = [float(x) for x in (s or "").split(",")]
+    except ValueError:
+        return None
+    return b if len(b) == 4 else None
+
+
+@router.get("/api/documents/{doc_id}/cite")
+def cite(doc_id: str, page: int, value: str | None = None, lines: str | None = None, box: str | None = None,
+         db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Where a cited value is printed on one page (vision/pagetext.py, cite-v1), for the evidence viewer: the cited
+    lines' boxes in the shown frame and their text without reprinted words; on a drawing (a floor-plan sketch), the
+    label's own box, the labels around it and a one-line description. Read again from the PDF's text layer by rules;
+    nothing stored changes. `lines`: cited line ids, comma-separated; `box`: a cited box when there are no lines."""
+    d = db.get(Document, doc_id)
+    if not d:
+        raise HTTPException(404, "Document not found")
+    pg = page_of(db, d, page)
+    if pg is None:
+        raise HTTPException(404, "Page not found")
+    path = pdf_path(db, d)
+    rot = pagetext.rotations(path).get(page)
+    stored = shown_lines(pg.lines, rot)
+    by_id = {ln.get("id"): ln for ln in stored}
+    ids = [x for x in (lines or "").split(",") if x in by_id]
+    raw_box = _box(box)
+    hints = [by_id[i]["bbox"] for i in ids if by_id[i].get("bbox")]
+    if not hints and raw_box:
+        hints = [pagetext.shown_box(raw_box, *rot) if rot and pg.source == "text" else [round(v, 4) for v in raw_box]]
+    pt = pagetext.read(path, page) if path and pg.source == "text" else None
+    clean = pagetext.clean_lines(pt, pg.lines or [], ids) if pt else {}
+    out = {"version": pagetext.VERSION, "page": page, "rotation": rot[0] if rot else 0, "reprints_dropped": pt.dropped if pt else 0,
+           "lines": [{"id": i, "box": by_id[i].get("bbox"), "text": clean.get(i, by_id[i].get("text") or "")} for i in ids],
+           "boxes": hints, "drawing": None, "match": None, "near": [], "describe": None}
+    drawing = pt.drawing if pt and pt.words else pagetext.drawing_page({"lines": pg.lines})
+    if not drawing:
+        return out
+    if pt and pt.words:
+        m = pagetext.locate(pt, value, hints)
+        out["drawing"] = {"kind": pt.kind, "label": pagetext.kind_label(pt), "title": pt.title}
+        out["describe"] = pagetext.describe(pt, m)
+        if m:
+            out["match"] = {"text": " ".join(w.text for w in m.words), "label": m.label.text, "how": m.how,
+                            "box": [round(v, 4) for v in m.box]}
+            out["near"] = [{"text": lab.text, "box": [round(v, 4) for v in lab.box]} for lab in pagetext.nearby(pt, m)]
+            out["boxes"] = [out["match"]["box"]]
+    else:  # a scanned drawing: what OCR read is all there is
+        out["drawing"] = {"kind": "drawing", "label": "drawing", "title": None}
+        out["describe"] = f"A drawing, p. {page}"
+    return out
 
 
 class TypeFix(BaseModel):

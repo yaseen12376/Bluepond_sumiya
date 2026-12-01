@@ -13,6 +13,7 @@ import {
   Pencil,
   RotateCcw,
   TriangleExclamationPoint as TriangleAlert,
+  ScanSearch,
   ZoomOut,
 } from "lucide-react";
 import type { Observation, PhotoCheckT, PhotoGroup, PhotoT } from "../types";
@@ -20,7 +21,7 @@ import { titleCase } from "../format";
 import { useDismissBox, usePhotoEvidence, useReview } from "../hooks";
 import { isActive, useJobs } from "./jobs";
 import { isTyping, prefersReducedMotion, useHotkey, vars } from "./motion";
-import { boxStyle, ProofChip } from "./Evidence";
+import { boxStyle, ProofChip, useEvidence } from "./Evidence";
 import { PhotoClaims } from "./PhotoClaims";
 import { Button, cx, Disclosure, Empty, KV, Notice, Pill, ReasonModal, Spinner, Verdict } from "./ui";
 
@@ -95,6 +96,68 @@ function verdictBody(v: string): string {
 
 const boxWords = (o: Observation): string | null =>
   o.check === "unsure" ? "Not confirmed close up" : o.checked_by === "second" ? "Confirmed by a second model" : o.check === "kept" ? "Confirmed close up" : null;
+
+/* ---------- one image that holds several photos (photo-v5's collage split) ---------- */
+
+type PanelView = { k: number; rect: number[]; name: string; group: PhotoGroup | null };
+
+/** The photos of an image the split read one by one, in reading order; [] for a single photo. A reading stored before
+ * the split kept its list has each box's panel only, so the list is rebuilt from the boxes (a photo without boxes is
+ * then missing from it). */
+function panelsOf(a: PhotoT["analysis"]): PanelView[] {
+  if (!a) return [];
+  if (a.panels && a.panels.length > 1) return a.panels.map((p, i) => ({ k: i + 1, rect: p.rect, name: sentence(p.name), group: p.group }));
+  const seen = new Map<number, number[]>();
+  for (const o of [...a.observations, ...(a.withheld ?? [])]) if (o.panel && o.panel_rect?.length === 4 && !seen.has(o.panel)) seen.set(o.panel, o.panel_rect);
+  if (seen.size < 2) return [];
+  return [...seen].sort((x, y) => x[0] - y[0]).map(([k, rect]) => ({ k, rect, name: `Photo ${k}`, group: null }));
+}
+
+type Seam = { at: number; from: number; to: number };
+
+/** Where one photo meets the next: one line down the middle of each gutter (the inner edges of the panels, grouped
+ * when they lie within 4 % of each other), in 0-1 image coordinates. v: vertical lines at x = at; h: horizontal. */
+function seamsOf(panels: PanelView[]): { v: Seam[]; h: Seam[] } {
+  const v: Seam[] = [];
+  const h: Seam[] = [];
+  for (const { rect } of panels) {
+    const [x0, y0, x1, y1] = rect;
+    if (x0 > 0.02) v.push({ at: x0, from: y0, to: y1 });
+    if (x1 < 0.98) v.push({ at: x1, from: y0, to: y1 });
+    if (y0 > 0.02) h.push({ at: y0, from: x0, to: x1 });
+    if (y1 < 0.98) h.push({ at: y1, from: x0, to: x1 });
+  }
+  const join = (edges: Seam[]) => {
+    const out: Seam[] = [];
+    let run: Seam[] = [];
+    const flush = () => {
+      if (run.length) out.push({ at: run.reduce((t, e) => t + e.at, 0) / run.length, from: Math.min(...run.map((e) => e.from)), to: Math.max(...run.map((e) => e.to)) });
+      run = [];
+    };
+    for (const e of edges.sort((x, y) => x.at - y.at)) {
+      if (run.length && e.at - run[run.length - 1].at > 0.04) flush();
+      run.push(e);
+    }
+    flush();
+    return out;
+  };
+  return { v: join(v), h: join(h) };
+}
+
+let pen: CanvasRenderingContext2D | null = null;
+/** The width of a tag's text at 11.5px in the page's font (a canvas measure: no layout pass). */
+function tagWidth(text: string, weight = 400): number {
+  pen ??= document.createElement("canvas").getContext("2d");
+  if (!pen) return text.length * 6.6;
+  pen.font = `${weight} 11.5px ${getComputedStyle(document.body).fontFamily}`;
+  return pen.measureText(text).width;
+}
+
+/** A photo of a collage, in a few words for its tag and its heading: "2 areas", "no damage seen". */
+function panelWords(n: number, group: PhotoGroup | null): string {
+  if (n) return `${n} area${n === 1 ? "" : "s"}`;
+  return group === "look" ? "needs a look" : "no damage seen";
+}
 
 /* ---------- small parts ---------- */
 
@@ -204,6 +267,7 @@ export function PhotoViewer({
   /** Shown under the photo (the page's photo groups); on a phone it comes after the panel. */
   below?: ReactNode;
 }) {
+  const lens = useEvidence();
   const [own, setOwn] = useState<string | null>(null);
   const [hover, setHover] = useState<number | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
@@ -300,6 +364,14 @@ export function PhotoViewer({
   const q = photo.meta?.quality;
   const src = photo.source;
   const withheld = a?.withheld ?? [];
+  // a collage read photo by photo: dividers, a tag per photo, the other photos dimmed while a box is active
+  const panels = panelsOf(a);
+  const multi = panels.length > 1;
+  const seams = multi ? seamsOf(panels) : { v: [], h: [] };
+  const panelOf = (o: Observation | undefined) => (multi && o?.panel ? panels.find((p) => p.k === o.panel) : undefined);
+  const activePanel = active !== null ? panelOf(obs[active]) : undefined;
+  const drawnIn = (k: number) => drawn.filter(([, o]) => o.panel === k).length;
+  const overlay = showBoxes && multi && loaded === photo.image && size.w > 0;
 
   const evp = ev.data?.photos.find((x) => x.document_id === photo.document_id || x.copies.some((c) => c.document_id === photo.document_id));
   const notSeen = evp?.counts?.not_supported ?? 0;
@@ -327,6 +399,56 @@ export function PhotoViewer({
   const agreement = photo.agreement ? photo.agreement.replace(/\s*\(photo-v\d+\)/g, "") : "";
   const shownAgreement = agreement && (!photo.verdict || norm(verdictBody(photo.verdict)) !== norm(agreement)) ? agreement : "";
 
+  /** One marked area of the list: zoom on click, set aside while editing. */
+  const areaRow = (i: number, o: Observation) => {
+    const off = gone.has(i);
+    const words = off ? "Set aside by a reviewer" : boxWords(o);
+    return (
+      <li key={i} className="flex items-start gap-1">
+        <button
+          type="button"
+          disabled={off}
+          onMouseEnter={() => setHover(i)}
+          onMouseLeave={() => setHover(null)}
+          onFocus={() => setHover(i)}
+          onBlur={() => setHover(null)}
+          onClick={() => o.bbox && setFocus(focus === i ? null : i)}
+          aria-pressed={focus === i}
+          title={o.bbox && !off ? (focus === i ? "Zoomed in: click to zoom out" : "Zoom to this area") : undefined}
+          className={cx(
+            "flex min-w-0 flex-1 gap-3 rounded-lg px-2 py-2 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default",
+            off ? "opacity-55" : focus === i ? "bg-accent-soft" : hover === i ? "bg-surface-2" : "",
+          )}
+        >
+          <AreaBadge n={i + 1} sev={o.severity} unsure={o.check === "unsure"} off={off} />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-baseline gap-2">
+              <span className={cx("truncate text-[13.5px] font-medium text-fg", off && "line-through decoration-fg-3")}>
+                {titleCase(o.component)} · {titleCase(o.damage_type)}
+              </span>
+              <span className="ml-auto shrink-0 text-[12px] text-fg-3">{o.severity}</span>
+            </span>
+            {o.description && !off && <span className="mt-0.5 line-clamp-2 block text-[12.5px] text-fg-2">{o.description}</span>}
+            {o.also && o.also.length > 0 && !off && (
+              <span className="mt-0.5 block text-[12px] text-fg-3">Could also be {o.also.map((x) => titleCase(x.damage_type).toLowerCase()).join(", ")}</span>
+            )}
+            {words && (
+              <span className={cx("mt-1 flex items-center gap-1 text-[11.5px]", o.check === "unsure" && !off ? "text-warn" : "text-fg-3")}>
+                {o.check === "unsure" && !off ? <CircleDashed className="size-3" aria-hidden /> : o.check === "kept" && !off ? <Check className="size-3" aria-hidden /> : null}
+                {words}
+              </span>
+            )}
+          </span>
+        </button>
+        {editing && !off && (
+          <Button size="sm" variant="secondary" className="mt-1.5 shrink-0" onClick={() => setAsk({ n: i })}>
+            Not damage
+          </Button>
+        )}
+      </li>
+    );
+  };
+
   return (
     <div className="viewer-grid">
       {/* the photo, on a darkroom stage in both themes */}
@@ -339,12 +461,20 @@ export function PhotoViewer({
             <span className="text-[12px] tabular-nums opacity-70">
               {idx + 1} of {photos.length}
             </span>
+            {multi && (
+              <span className="rounded-full bg-white/[0.08] px-2 py-0.5 text-[11.5px] whitespace-nowrap" title="The image was split and each photo read on its own">
+                {panels.length} photos in one image
+              </span>
+            )}
             <div className="ml-auto flex items-center gap-0.5">
               <StageButton title={showBoxes ? "Hide the marked areas" : "Show the marked areas"} on={showBoxes} onClick={() => setShowBoxes((v) => !v)}>
                 {showBoxes ? <Eye className="size-4" /> : <EyeOff className="size-4" />}
               </StageButton>
               <StageButton title="Reset zoom" disabled={focus === null} onClick={() => setFocus(null)}>
                 <ZoomOut className="size-4" />
+              </StageButton>
+              <StageButton title="Open in Lens: zoom, pan, every photo and the original" onClick={() => lens({ refs: [{ document_id: photo.document_id, page: 1 }], documentId: photo.document_id, title: photo.filename })}>
+                <ScanSearch className="size-4" />
               </StageButton>
               <a href={photo.image} target="_blank" rel="noreferrer" title="Open full size" aria-label="Open full size" className="stage-btn grid size-8 place-items-center rounded-lg">
                 <ExternalLink className="size-4" />
@@ -375,6 +505,31 @@ export function PhotoViewer({
                     setLoaded(photo.image);
                   }}
                 />
+                {overlay && (
+                  <svg key={`p-${photo.document_id}`} aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible" viewBox={`0 0 ${size.w} ${size.h}`}>
+                    {panels.map((p) => {
+                      const [x0, y0, x1, y1] = p.rect;
+                      const dim = !!activePanel && activePanel.k !== p.k;
+                      return (
+                        <rect
+                          key={p.k}
+                          x={x0 * size.w}
+                          y={y0 * size.h}
+                          width={(x1 - x0) * size.w}
+                          height={(y1 - y0) * size.h}
+                          fill="#0e1117"
+                          style={{ opacity: dim ? 0.55 : 0, transition: "opacity 220ms var(--ease-standard)" }}
+                        />
+                      );
+                    })}
+                    {seams.v.map((l, j) => (
+                      <line key={`v${j}`} x1={l.at * size.w} x2={l.at * size.w} y1={l.from * size.h} y2={l.to * size.h} stroke="#fff" strokeOpacity={0.55} strokeWidth={1.5 * k} strokeDasharray={`${5 * k} ${5 * k}`} />
+                    ))}
+                    {seams.h.map((l, j) => (
+                      <line key={`h${j}`} y1={l.at * size.h} y2={l.at * size.h} x1={l.from * size.w} x2={l.to * size.w} stroke="#fff" strokeOpacity={0.55} strokeWidth={1.5 * k} strokeDasharray={`${5 * k} ${5 * k}`} />
+                    ))}
+                  </svg>
+                )}
                 {showBoxes && loaded === photo.image && size.w > 0 && drawn.length > 0 && (
                   <svg key={photo.document_id} className={cx("absolute inset-0 size-full overflow-visible", rejected && "opacity-45")} viewBox={`0 0 ${size.w} ${size.h}`}>
                     {drawn.map(([i, o], j) => {
@@ -423,6 +578,33 @@ export function PhotoViewer({
                     })}
                   </svg>
                 )}
+                {/* a tag at each photo's bottom-left, kept at screen size while zoomed (scale k), hidden while a box is active */}
+                {overlay &&
+                  panels.map((p) => {
+                    const [x0, , x1, y1] = p.rect;
+                    // a narrow photo (a phone, three photos in a row) drops the count, then "photo", rather than cut a word
+                    const words = panelWords(drawnIn(p.k), p.group);
+                    const room = (x1 - x0) * size.w - 16 - 22; // the tag's margin, then its padding
+                    const whole = tagWidth(p.name, 500);
+                    const name = whole <= room ? p.name : p.name.replace(/ photo$/i, "");
+                    const both = whole + 6 + tagWidth(words) <= room;
+                    return (
+                      <div
+                        key={`t-${p.k}`}
+                        aria-hidden
+                        className="pointer-events-none absolute origin-bottom-left"
+                        style={{ left: `${x0 * 100}%`, bottom: `${(1 - y1) * 100}%`, transform: `scale(${k})`, opacity: active !== null ? 0 : 1, transition: "opacity 200ms" }}
+                      >
+                        <span
+                          className="stage-tip m-2 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] leading-none whitespace-nowrap"
+                          style={{ maxWidth: Math.max(48, (x1 - x0) * size.w - 16) }}
+                        >
+                          <span className="truncate font-medium">{name}</span>
+                          {both && <span className="shrink-0 opacity-60">{words}</span>}
+                        </span>
+                      </div>
+                    );
+                  })}
                 {lit && loaded === photo.image && <div key={lit.join()} className="claim-box" style={boxStyle(lit, 0.004)} />}
               </div>
               {analyzing && (
@@ -439,6 +621,7 @@ export function PhotoViewer({
                   <span className="truncate">
                     <b className="font-semibold">{titleCase(obs[active].component)}</b> · {titleCase(obs[active].damage_type)} · {obs[active].severity}
                     {obs[active].check === "unsure" && <span className="opacity-70"> · not confirmed close up</span>}
+                    {activePanel && <span className="opacity-70"> · {activePanel.name.toLowerCase()}</span>}
                   </span>
                 </div>
               )}
@@ -566,54 +749,24 @@ export function PhotoViewer({
               {editing && <span className="text-[11.5px] text-fg-3">Set aside an area that is not damage</span>}
             </div>
             <ul className="-mx-2 mt-1.5 space-y-0.5">
-              {obs.map((o, i) => {
-                const off = gone.has(i);
-                const words = off ? "Set aside by a reviewer" : boxWords(o);
-                return (
-                  <li key={i} className="flex items-start gap-1">
-                    <button
-                      type="button"
-                      disabled={off}
-                      onMouseEnter={() => setHover(i)}
-                      onMouseLeave={() => setHover(null)}
-                      onFocus={() => setHover(i)}
-                      onBlur={() => setHover(null)}
-                      onClick={() => o.bbox && setFocus(focus === i ? null : i)}
-                      aria-pressed={focus === i}
-                      title={o.bbox && !off ? (focus === i ? "Zoomed in: click to zoom out" : "Zoom to this area") : undefined}
-                      className={cx(
-                        "flex min-w-0 flex-1 gap-3 rounded-lg px-2 py-2 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-default",
-                        off ? "opacity-55" : focus === i ? "bg-accent-soft" : hover === i ? "bg-surface-2" : "",
-                      )}
-                    >
-                      <AreaBadge n={i + 1} sev={o.severity} unsure={o.check === "unsure"} off={off} />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-baseline gap-2">
-                          <span className={cx("truncate text-[13.5px] font-medium text-fg", off && "line-through decoration-fg-3")}>
-                            {titleCase(o.component)} · {titleCase(o.damage_type)}
-                          </span>
-                          <span className="ml-auto shrink-0 text-[12px] text-fg-3">{o.severity}</span>
-                        </span>
-                        {o.description && !off && <span className="mt-0.5 line-clamp-2 block text-[12.5px] text-fg-2">{o.description}</span>}
-                        {o.also && o.also.length > 0 && !off && (
-                          <span className="mt-0.5 block text-[12px] text-fg-3">Could also be {o.also.map((x) => titleCase(x.damage_type).toLowerCase()).join(", ")}</span>
-                        )}
-                        {words && (
-                          <span className={cx("mt-1 flex items-center gap-1 text-[11.5px]", o.check === "unsure" && !off ? "text-warn" : "text-fg-3")}>
-                            {o.check === "unsure" && !off ? <CircleDashed className="size-3" aria-hidden /> : o.check === "kept" && !off ? <Check className="size-3" aria-hidden /> : null}
-                            {words}
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                    {editing && !off && (
-                      <Button size="sm" variant="secondary" className="mt-1.5 shrink-0" onClick={() => setAsk({ n: i })}>
-                        Not damage
-                      </Button>
-                    )}
-                  </li>
-                );
-              })}
+              {(multi
+                ? [
+                    ...panels.map((p) => ({ p, rows: obs.map((o, i) => [i, o] as [number, Observation]).filter(([, o]) => o.panel === p.k) })),
+                    // a box with no photo of the list (not expected): listed last, without a heading
+                    { p: null, rows: obs.map((o, i) => [i, o] as [number, Observation]).filter(([, o]) => !panels.some((p) => p.k === o.panel)) },
+                  ]
+                : [{ p: null, rows: obs.map((o, i) => [i, o] as [number, Observation]) }]
+              ).flatMap(({ p, rows }) => [
+                ...(p
+                  ? [
+                      <li key={`p${p.k}`} className={cx("flex items-baseline justify-between gap-2 px-2 pb-0.5 text-[12px]", p.k > 1 ? "pt-2.5" : "pt-1")}>
+                        <span className="font-medium text-fg-2">{p.name}</span>
+                        {!rows.length && <span className="text-fg-3">{panelWords(0, p.group)}</span>}
+                      </li>,
+                    ]
+                  : []),
+                ...rows.map(([i, o]) => areaRow(i, o)),
+              ])}
             </ul>
           </section>
         )}

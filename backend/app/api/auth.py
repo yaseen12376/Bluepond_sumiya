@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session
 from app.api.common import user_view
 from app.config import settings
 from app.db import get_db
-from app.models import ROLES, User
+from app.models import User
 from app.services import audit
-from app.services.auth import COOKIE, check_password, current_user, make_token
+from app.services.auth import COOKIE, check_password, current_user, make_token, role_label
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -49,5 +49,5 @@ def me(user: User = Depends(current_user)):
 @router.get("/demo-users")
 def demo_users(db: Session = Depends(get_db)):
     """Usernames and roles for the demo login picker (never passwords)."""
-    return [{"username": u.username, "name": u.name, "role": u.role, "role_label": ROLES[u.role], "title": u.title}
+    return [{"username": u.username, "name": u.name, "role": u.role, "role_label": role_label(u.role), "title": u.title}
             for u in db.scalars(select(User).where(User.active.is_(True)).order_by(User.id))]

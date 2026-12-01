@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
-import { Camera, FileText, Images } from "lucide-react";
+import { ArrowRight, Camera, FileText, Images } from "lucide-react";
 import { api } from "../../api";
-import type { AdjusterViewT, FieldT, FindingT, InventoryItemT, ReserveT } from "../../types";
+import type { AdjusterViewT, ComparisonT, FieldT, FindingT, InventoryItemT, ReserveT } from "../../types";
+import type { ExpertRow, ReportsViewT, ReportView, RowFlag, Side } from "../../types/adjuster";
+import { useAdjusterReports } from "../../queries/adjuster";
 import { andList, date, money, plural, titleCase } from "../../format";
 import { SourceButton } from "../../components/Evidence";
 import { FieldTable, FindingList, isOpenFinding } from "../../components/review";
@@ -12,7 +14,7 @@ import { sevColor } from "../../components/PhotoViewer";
 import { DecisionControl, type DecisionOption, OutcomeIcon, outcomeTone, VarianceGauge } from "../../components/decisions";
 import { NeedBlock, NeedRow, OutOf, scrollToDetails, StageScreen } from "../../components/StageScreen";
 import { vars } from "../../components/motion";
-import { Amount, btnClass, Card, cx, Empty, ErrorBox, Figure, Pill, Skeleton, Tabs } from "../../components/ui";
+import { Amount, btnClass, Card, cx, Disclosure, Empty, ErrorBox, Figure, Notice, Pill, Skeleton, Tabs } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
 
 const OPTIONS: DecisionOption[] = [
@@ -39,6 +41,9 @@ const GROUPS: { key: string; label: string; note?: string }[] = [
   { key: "scope", label: "Scope" },
   { key: "evidence", label: "Evidence gaps" },
   { key: "reserve", label: "Reserve" },
+  { key: "progression", label: "Report progression" },
+  { key: "experts", label: "Experts and fees" },
+  { key: "photos", label: "Photos and estimate scope", note: "Prompts from what the supplied images show. They describe visible conditions only." },
   {
     key: "authenticity",
     label: "Photo review signals",
@@ -54,8 +59,8 @@ function grouped(findings: FindingT[]) {
   ].filter((g) => g.items.length);
 }
 
-type TabKey = "report" | "inventory" | "reserve" | "findings";
-const TABS: TabKey[] = ["report", "inventory", "reserve", "findings"];
+type TabKey = "reports" | "report" | "inventory" | "reserve" | "findings";
+const TABS: TabKey[] = ["reports", "report", "inventory", "reserve", "findings"];
 
 function show(f: FieldT | undefined, kind?: "money" | "date"): string | null {
   if (!f?.value) return null;
@@ -107,6 +112,341 @@ function ReportSummary({ v, claimId }: { v: AdjusterViewT; claimId: string }) {
         })}
       </dl>
     </Card>
+  );
+}
+
+/* ---------- PRD v2.1 §9.3: Report 1 / 2 / 3, differences from the FNOL, Estimate of Loss, experts, progression ---------- */
+
+const flagTone = (f: RowFlag | null): "red" | "amber" | "slate" => (f ? (f.severity === "high" || f.severity === "blocker" ? "red" : "amber") : "slate");
+const sideText = (s: Side) => s.text || "Not stated";
+const reportDate = (r: ReportView) => (r.date ? date(r.date) : "no date");
+const issueCount = (r: ReportView) => r.vs_fnol.filter((d) => d.flag).length + r.experts.filter((e) => e.flag).length + r.referenced.filter((x) => x.flag).length;
+
+function SideBySide({ left, right, leftLabel, rightLabel, tone }: { left: Side; right: Side; leftLabel: string; rightLabel: string; tone: "amber" | "red" | "slate" }) {
+  const cells: [string, Side][] = [
+    [leftLabel, left],
+    [rightLabel, right],
+  ];
+  return (
+    <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
+      {cells.map(([label, s], i) => (
+        <div
+          key={i}
+          className={cx(
+            "min-w-0 rounded-lg px-3 py-2 ring-1 ring-inset",
+            i === 1 && tone !== "slate" ? (tone === "red" ? "bg-danger-soft ring-danger/20" : "bg-warn-soft ring-warn/20") : "bg-surface-2 ring-line",
+          )}
+        >
+          <div className="mb-0.5 flex items-center justify-between gap-2 text-[11.5px] text-fg-3">
+            {label}
+            {s.refs.length > 0 && <SourceButton refs={s.refs} title={label} value={s.text} />}
+          </div>
+          <div className="text-[13.5px] text-pretty text-fg">{sideText(s)}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ReportDiff({ r }: { r: ReportView }) {
+  const differ = r.vs_fnol.filter((d) => d.outcome !== "match" && d.outcome !== "unavailable");
+  const agree = r.vs_fnol.filter((d) => d.outcome === "match");
+  const unk = r.vs_fnol.filter((d) => d.outcome === "unavailable");
+  return (
+    <Card title={`${r.label} against the FNOL`} subtitle="Cause, date of loss, participation, location and damage scope" flush>
+      {differ.length === 0 ? (
+        <p className="px-5 py-4 text-sm text-fg-2">
+          Nothing differs from the FNOL{agree.length ? `: ${plural(agree.length, "point")} agree` : ""}
+          {unk.length ? `, ${plural(unk.length, "point")} could not be compared` : ""}.
+        </p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {differ.map((d, i) => (
+            <li key={d.key} className="reveal px-5 py-3.5" style={vars({ "--i": i })}>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <OutcomeIcon outcome={d.outcome as ComparisonT["outcome"]} />
+                <span className="text-[13.5px] font-medium text-fg">{d.label}</span>
+                <Pill tone={flagTone(d.flag)}>{d.outcome_label}</Pill>
+                {d.flag?.status && d.flag.status !== "open" && <Pill tone="slate">{titleCase(d.flag.status)}</Pill>}
+              </div>
+              <p className="mt-1 text-[13px] text-pretty text-fg-2">{d.summary}</p>
+              {d.key !== "scope" && (
+                <SideBySide left={d.fnol} right={d.adjuster} leftLabel={d.fnol.name ? titleCase(d.fnol.name) : "FNOL"} rightLabel={r.label} tone={flagTone(d.flag)} />
+              )}
+              {d.key === "scope" && d.details.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-1">
+                  {d.details.map((x, k) => (
+                    <span key={k} className={cx("mono-id text-[11.5px]", x.kind === "added" ? "text-warn" : "text-danger")}>
+                      {x.kind === "added" ? "+" : "−"} {x.item ?? x.text}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {(agree.length > 0 || unk.length > 0) && (
+        <div className="border-t border-line px-3 py-1.5">
+          <Disclosure plain title="View details" summary={`${agree.length} agree${unk.length ? `, ${unk.length} not comparable` : ""}`} bodyClassName="px-2 pb-2">
+            <ul className="space-y-1.5 text-[13px]">
+              {[...agree, ...unk].map((d) => (
+                <li key={d.key} className="flex flex-wrap items-baseline gap-x-2">
+                  <span className="font-medium text-fg">{d.label}</span>
+                  <span className="text-fg-2">{d.summary}</span>
+                  <SourceButton refs={[...d.fnol.refs, ...d.adjuster.refs]} title={d.label} value={d.adjuster.text} />
+                </li>
+              ))}
+            </ul>
+          </Disclosure>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function EstimateOfLoss({ v, sel }: { v: ReportsViewT; sel: string }) {
+  const e = v.estimate_of_loss;
+  const prog = v.progression.flatMap((s) => s.rows.filter((x) => x.key === "estimate_of_loss").map((x) => ({ to: s.to, row: x })));
+  return (
+    <Card title="Estimate of Loss" subtitle="The adjuster's own figure, kept apart from the estimate totals" className="h-full">
+      <ul className="space-y-2">
+        {e.items.map((it) => {
+          const p = prog.find((x) => x.to === it.key)?.row;
+          return (
+            <li key={it.key} className={cx("flex items-center justify-between gap-3", it.key === sel ? "text-fg" : "text-fg-2")}>
+              <span className="text-[13.5px]">{it.report}</span>
+              <span className="flex items-center gap-2">
+                {p?.changed && p.delta && (
+                  <span className={cx("num text-xs", p.material ? "text-warn" : "text-fg-3")}>
+                    {signed(p.delta)}
+                    {p.delta_pct ? ` · ${signedPct(p.delta_pct)}` : ""}
+                  </span>
+                )}
+                <span className="num text-[15px] font-semibold">{it.value ? money(it.value, true) : <span className="font-normal text-fg-3">Not stated</span>}</span>
+                {it.refs.length > 0 && <SourceButton refs={it.refs} title={`${it.report}: Estimate of Loss`} value={it.value ? money(it.value) : null} />}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {e.estimate && (
+        <div className="mt-4 border-t border-line pt-3">
+          <div className="flex items-baseline justify-between gap-3 text-[13px]">
+            <span className="text-fg-2">Estimate Report{e.estimate.version ? ` v${e.estimate.version}` : ""} RCV</span>
+            <span className="flex items-center gap-2">
+              <span className="num font-medium text-fg">{e.estimate.rcv ? money(e.estimate.rcv, true) : "—"}</span>
+              {e.estimate.refs.length > 0 && <SourceButton refs={e.estimate.refs} title="Estimate RCV" value={e.estimate.rcv ? money(e.estimate.rcv) : null} />}
+            </span>
+          </div>
+        </div>
+      )}
+      <p className="mt-3 text-xs text-pretty text-fg-3">{e.note}</p>
+    </Card>
+  );
+}
+
+const EXPERT_OUTCOME: Record<ExpertRow["outcome"], [string, "green" | "amber" | "slate"]> = {
+  match: ["Fee matches invoice", "green"],
+  differs: ["Differs from invoice", "amber"],
+  no_invoice: ["No invoice in file", "slate"],
+  no_fee: ["No fee stated", "slate"],
+};
+
+function Experts({ r }: { r: ReportView }) {
+  if (!r.experts.length) return null;
+  return (
+    <Card title="Experts" subtitle={`Named in ${r.label}. Nothing here shows an expert was formally appointed or paid.`} flush>
+      <div className="overflow-x-auto">
+        <table className="tbl w-full">
+          <thead>
+            <tr>
+              <th>Expert</th>
+              <th className="text-right">Fee stated</th>
+              <th className="text-right">Invoice</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {r.experts.map((e) => {
+              const [label, tone] = EXPERT_OUTCOME[e.outcome];
+              return (
+                <tr key={e.key} className="align-top">
+                  <td className="min-w-[200px]">
+                    <div className="font-medium text-fg">{e.name}</div>
+                    {e.role && <div className="text-xs text-fg-3">{e.role}</div>}
+                    {!e.deliverable && <div className="mt-0.5 text-[11.5px] text-fg-3">The expert&apos;s own report is not in the file</div>}
+                  </td>
+                  <td className="num text-right whitespace-nowrap">
+                    {e.fee ? money(e.fee, true) : <span className="text-fg-3">—</span>}
+                    <div className="mt-1 flex justify-end">
+                      <SourceButton refs={e.refs} title={`${e.name}: fee`} value={e.fee ? money(e.fee) : null} />
+                    </div>
+                  </td>
+                  <td className="num text-right whitespace-nowrap">
+                    {e.invoice?.total ? money(e.invoice.total, true) : <span className="text-fg-3">—</span>}
+                    {e.invoice && (
+                      <div className="mt-1 flex justify-end">
+                        <SourceButton refs={e.invoice.refs} documentId={e.invoice.document_id} title={`${e.name}: invoice`} value={e.invoice.total ? money(e.invoice.total) : null} />
+                      </div>
+                    )}
+                  </td>
+                  <td className="min-w-[150px]">
+                    <Pill tone={tone} dot>
+                      {label}
+                    </Pill>
+                    {e.outcome === "differs" && e.variance && <div className="num mt-1 text-xs text-warn">{signed(e.variance)} against the report</div>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
+}
+
+function Referenced({ r }: { r: ReportView }) {
+  if (!r.referenced.length) return null;
+  return (
+    <Card title="Reports cited" subtitle={`What ${r.label} refers to, and whether it is in the file`} flush>
+      <ul className="divide-y divide-line">
+        {r.referenced.map((x) => (
+          <li key={x.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-5 py-2.5">
+            <Pill tone={x.present ? "green" : "amber"} dot>
+              {x.present ? "In the file" : "Not in the file"}
+            </Pill>
+            <span className="min-w-0 flex-1 text-[13.5px] text-pretty text-fg">{x.text}</span>
+            {x.present && x.document && <span className="text-xs text-fg-3">{x.document.label}</span>}
+            <SourceButton refs={x.refs} title={`${r.label} cites`} value={x.text} />
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function Progression({ v }: { v: ReportsViewT }) {
+  const [i, setI] = useState(v.progression.length - 1);
+  const st = v.progression[i];
+  if (!st) return null;
+  const changed = st.rows.filter((x) => x.changed);
+  const same = st.rows.filter((x) => !x.changed);
+  return (
+    <Card
+      title="Report progression"
+      subtitle="What changed from one report to the next"
+      actions={
+        v.progression.length > 1 && (
+          <select aria-label="Step" className="input !w-auto !py-1" value={i} onChange={(e) => setI(Number(e.target.value))}>
+            {v.progression.map((s, k) => (
+              <option key={s.from + s.to} value={k}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        )
+      }
+      flush
+    >
+      {changed.length === 0 ? (
+        <p className="px-5 py-4 text-sm text-fg-2">{st.label}: no change in cause, date, participation, Estimate of Loss, reserves, scope or experts.</p>
+      ) : (
+        <ul className="divide-y divide-line">
+          {changed.map((x) => (
+            <li key={x.key} className="px-5 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[13.5px] font-medium text-fg">{x.label}</span>
+                {x.material && (
+                  <Pill tone="amber" dot>
+                    Material
+                  </Pill>
+                )}
+              </div>
+              <p className="mt-0.5 text-[13px] text-pretty text-fg-2">{x.summary}</p>
+              <div className="mt-1.5 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center">
+                <div className="min-w-0 rounded-lg bg-surface-2 px-3 py-1.5 text-[13px] text-fg-2">{sideText(x.before)}</div>
+                <ArrowRight className="hidden size-4 text-fg-3 sm:block" aria-hidden />
+                <div className="min-w-0 rounded-lg bg-surface-2 px-3 py-1.5 text-[13px] text-fg">{sideText(x.after)}</div>
+              </div>
+              <div className="mt-1.5 flex gap-1.5">
+                <SourceButton refs={x.before.refs} title={`${x.label}: before`} value={x.before.text} label="Before" />
+                <SourceButton refs={x.after.refs} title={`${x.label}: after`} value={x.after.text} label="After" />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {same.length > 0 && changed.length > 0 && (
+        <div className="border-t border-line px-3 py-1.5">
+          <Disclosure plain title="View details" summary={`${same.length} unchanged`} bodyClassName="px-2 pb-2 text-[13px] text-fg-2">
+            {same.map((x) => x.label).join(", ")}
+          </Disclosure>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function ReportsPanel({ claimId }: { claimId: string }) {
+  const q = useAdjusterReports(claimId);
+  const [pick, setPick] = useState<string | null>(null);
+  if (q.isPending) return <Skeleton className="h-64" />;
+  if (q.error || !q.data) return <ErrorBox error={q.error} />;
+  const v = q.data;
+  if (!v.reports.length) return <Empty title="No adjuster report yet">Report 1, 2 and 3 appear here once they are uploaded and read.</Empty>;
+  const sel = v.reports.find((r) => r.key === pick) ?? v.reports[v.reports.length - 1];
+  const missing = v.missing_reports;
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Adjuster reports">
+        {v.reports.map((r) => {
+          const n = issueCount(r);
+          return (
+            <button
+              key={r.key}
+              type="button"
+              role="tab"
+              aria-selected={r.key === sel.key}
+              onClick={() => setPick(r.key)}
+              className={cx(
+                "press rounded-xl px-3.5 py-2 text-left ring-1 ring-inset transition-colors",
+                r.key === sel.key ? "bg-accent-soft ring-accent/30" : "bg-surface ring-line hover:bg-surface-2",
+              )}
+            >
+              <span className="flex items-center gap-2 text-[13.5px] font-semibold text-fg">
+                {r.label}
+                {n > 0 && <span className="num rounded-full bg-warn-soft px-1.5 text-[11px] font-medium text-warn">{n}</span>}
+              </span>
+              <span className="block text-xs text-fg-3">
+                {reportDate(r)} · {r.status === "latest" ? "Latest" : "Superseded"}
+              </span>
+            </button>
+          );
+        })}
+        <Link to={`/claims/${claimId}/documents/${sel.document_id}`} className={cx(btnClass("secondary", "sm"), "ml-auto self-center")}>
+          <FileText className="size-3.5" aria-hidden /> Open {sel.label}
+        </Link>
+      </div>
+      {missing.length > 0 && (
+        <Notice tone="warn">
+          <span className="font-medium">Cited but not in the file: </span>
+          {missing.map((m) => `${m.text} (cited by ${m.report})`).join("; ")}. Request {missing.length === 1 ? "it" : "them"} from the adjuster.
+        </Notice>
+      )}
+      <div key={sel.key} className="anim-fade grid gap-4 lg:grid-cols-12 *:min-w-0">
+        <div className="space-y-4 lg:col-span-8">
+          <ReportDiff r={sel} />
+          <Experts r={sel} />
+          <Referenced r={sel} />
+        </div>
+        <div className="space-y-4 lg:col-span-4">
+          <EstimateOfLoss v={v} sel={sel.key} />
+        </div>
+      </div>
+      {v.progression.length > 0 && <Progression v={v} />}
+    </div>
   );
 }
 
@@ -387,8 +727,8 @@ export default function Adjuster() {
   const navigate = useNavigate();
   const canStage = useCanStage("adjuster");
   const [params, setParams] = useSearchParams();
-  const tab = (TABS.includes(params.get("tab") as TabKey) ? params.get("tab") : "report") as TabKey;
-  const setTab = (t: TabKey) => setParams(t === "report" ? {} : { tab: t }, { replace: true });
+  const tab = (TABS.includes(params.get("tab") as TabKey) ? params.get("tab") : "reports") as TabKey;
+  const setTab = (t: TabKey) => setParams(t === "reports" ? {} : { tab: t }, { replace: true });
   const [detailsOpen, setDetailsOpen] = useState(() => params.has("tab"));
   const openTab = (t: TabKey) => {
     setTab(t);
@@ -399,6 +739,7 @@ export default function Adjuster() {
     queryKey: ["claim", c.id, "adjuster"],
     queryFn: () => api.get<AdjusterViewT>(`/api/claims/${c.id}/adjuster`),
   });
+  const reportsQ = useAdjusterReports(c.id);
   if (q.isPending)
     return (
       <div className="space-y-5">
@@ -509,8 +850,8 @@ export default function Adjuster() {
               label="FNOL vs report"
               value={<OutOf n={matches} of={v.comparison.length} />}
               sub={differ ? `${plural(differ, "point differs", "points differ")}` : v.comparison.length ? "They agree" : "Nothing to compare yet"}
-              onClick={() => openTab("report")}
-              title="Show the comparison with the FNOL"
+              onClick={() => openTab("reports")}
+              title="Show each report against the FNOL"
             />
             <Figure
               i={2}
@@ -547,13 +888,15 @@ export default function Adjuster() {
               value={tab}
               onChange={setTab}
               tabs={[
-                { key: "report", label: "Report and FNOL" },
+                { key: "reports", label: "Reports", count: reportsQ.data?.reports.length || undefined },
+                { key: "report", label: "Report fields" },
                 { key: "inventory", label: "Inventory", count: v.inventory.length || undefined },
                 { key: "reserve", label: "Reserve" },
                 { key: "findings", label: "Findings", count: v.findings.length || undefined },
               ]}
             />
             <div key={tab} className="anim-fade">
+              {tab === "reports" && <ReportsPanel claimId={c.id} />}
               {tab === "report" && (
                 <div className="grid gap-4 lg:grid-cols-12 *:min-w-0">
                   <div className="lg:col-span-5">

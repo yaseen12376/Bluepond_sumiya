@@ -12,3 +12,6 @@
 backend/requirements.txt
 frontend/index.html
 .claude/
+# working notes in plain text (claims-v2 critique and decisions) and the browser checks' page snapshots and logs
+docs/**/*.txt
+.playwright-mcp/

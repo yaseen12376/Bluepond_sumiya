@@ -9,7 +9,9 @@ database (tests/conftest.py) and the three model calls stubbed (reader, photo qu
   of its sets are checked again (their rows name the same members); through the job runner, a photo-v5 reading that
   always fails is tried MAX_ATTEMPTS times, the photo is marked failed and never queued again (no GPU loop), and one
   that fails once is read on its retry and checked; a photo whose reading failed is named in the photo evidence with
-  a plain reason and in the run's message, until a later reading succeeds;
+  a plain reason and in the run's message, until a later reading succeeds; a person's decision on the older reading
+  holds the automatic photo-v5 reading until someone checks the photo, and a photo with a job pending (a re-process)
+  gets no second reading;
 - app[3] a photo number resolves the way the index linked the text, not claim-wide;
 - app[4] dismissing the box a verdict rests on makes the photo due again (and queues the run), also when the box is
   dismissed on the copy checked whose reading is reused from another copy;
@@ -572,6 +574,173 @@ def test_a_photo_whose_photo_v5_reading_failed_is_named_with_a_plain_reason_unti
     assert r["failed"] == [] and [p["document_id"] for p in r["photos"]] == [pid]
     assert r["photos"][0]["check"] == "full" and [c["verdict"] for c in r["photos"][0]["claims"]] == ["not_supported"]
     assert _claims_message(cid).startswith("1 photo(s) checked") and "reading failed" not in _claims_message(cid)
+    _settle_jobs(cid)
+
+
+def test_a_set_members_rows_stop_counting_in_its_set_once_its_reading_fails(client, monkeypatch, tmp_path):  # noqa: F811
+    """Round-3 check of app[2]: "Photos 3-4 show brown stains on the ceiling" differs from both photos (a set finding).
+    A person re-processes photo 3 and its photo-v5 reading fails MAX_ATTEMPTS times: the photo is marked failed and
+    named as left out ("no text is checked against this photo"), but its old rows stay live (only a check of its own
+    picture supersedes them) and set_findings still counted them, so the set finding rested on photo 3, also after
+    photo 4 was checked again without it (photo 4's row: photo 3 missing). The rows of a photo out of the check no
+    longer count, as its own findings already did not: the set waits for photo 3, then can't tell without it, and
+    raises nothing. The rows themselves are kept as they were."""
+    from app.models import Document
+    from app.services.jobs import MAX_ATTEMPTS
+
+    m = Models(monkeypatch, tmp_path)
+    m.readings["show brown stains on the ceiling"] = _one("show brown stains on the ceiling", part="ceiling",
+                                                          subject="the ceiling", words="brown stains",
+                                                          about="Photos 3-4", scope="together")
+    cid = _claim(client, "CLM-FXS1")
+    with SessionLocal() as db:
+        rep = _doc(db, cid, "adjuster_report", "report.pdf")
+        db.flush()
+        _page(db, rep, 1, ["Photos 3-4 show brown stains on the ceiling."])
+        p3 = _pic(db, cid, "P3.jpg", "ffffffff00000000")
+        p4 = _pic(db, cid, "P4.jpg", "0000ffff0000ffff")
+        db.flush()
+        _obs(db, cid, p3)
+        _obs(db, cid, p4)
+        db.commit()
+        p3_id, p4_id = p3.id, p4.id
+    assert _run(cid).startswith("2 photo(s) checked")
+    assert _drive(cid) == [("crosscheck", "done")]  # the rule checks the run queued
+    with SessionLocal() as db:
+        (s,) = ccs.set_findings(db, cid)
+    assert s["verdict"] == "set_not_supported" and sorted(s["per_photo"]) == sorted([p3_id, p4_id])
+    (f,) = _findings(cid)  # while both photos are in the check
+    assert f["title"] == "Photos 3 and 4: the photos differ from a statement about them"
+    kept = {r["id"]: (r["review_status"], r["content"]["verdict"], r["content"]["set_members"]) for r in _live(cid)}
+    read = PhotoRead(monkeypatch, fails=-1)
+    with SessionLocal() as db:  # api/documents.reprocess: ingest and classify then queue its photo job, as here
+        d = db.get(Document, p3_id)
+        d.status = "uploaded"
+        ev.queue_check(db, d)
+        db.commit()
+    assert _drive(cid) == [("photo", "queued")] * (MAX_ATTEMPTS - 1) + [("photo", "failed")]
+    with SessionLocal() as db:
+        assert db.get(Document, p3_id).status == "failed"
+        (s,) = ccs.set_findings(db, cid)
+    assert {r["id"]: (r["review_status"], r["content"]["verdict"], r["content"]["set_members"])
+            for r in _live(cid)} == kept  # photo 3's rows are not edited, only left out
+    assert s["verdict"] == "set_pending" and s["pending"] == [p3_id] and list(s["per_photo"]) == [p4_id]
+    assert _findings(cid) == []
+    r = client.get(f"/api/claims/{cid}/photo-evidence").json()
+    assert [x["document_id"] for x in r["failed"]] == [p3_id] and [x["verdict"] for x in r["sets"]] == ["set_pending"]
+    with SessionLocal() as db:  # what queues the claims run again: here photo 4 is checked again without photo 3
+        ccs.queue(db, cid)
+        db.commit()
+    assert _drive(cid)[0] == ("claims", "done")
+    (row4,) = _live(cid, doc_id=p4_id)
+    assert row4["content"]["set_members"] == [p4_id] and row4["content"]["set_missing"] == ["P3"]
+    with SessionLocal() as db:
+        (s,) = ccs.set_findings(db, cid)
+    assert s["verdict"] == "set_cannot_tell" and s["missing"] == ["P3"] and list(s["per_photo"]) == [p4_id]
+    assert _findings(cid) == [] and read.calls == MAX_ATTEMPTS and len(_live(cid, doc_id=p3_id)) == 1
+    _settle_jobs(cid)
+
+
+PHOTO_V3_BOX = {**PHOTO_V3, "observations": [
+    {"component": "ceiling", "damage_type": "water_staining", "severity": "moderate", "bbox": [0.1, 0.1, 0.4, 0.4],
+     "confidence": 0.8, "description": "brown stain"}]}
+
+
+def _photo_jobs(cid, pid) -> list[str]:
+    with SessionLocal() as db:
+        return list(db.scalars(select(Job.status).where(Job.claim_id == cid, Job.kind == "photo",
+                                                        Job.document_id == pid).order_by(Job.id)))
+
+
+@pytest.mark.parametrize("decision", ["reject", "accept", "dismiss"])
+def test_a_persons_decision_on_a_photo_read_before_photo_v5_holds_its_automatic_rereading_until_someone_checks_it(
+        client, monkeypatch, tmp_path, decision):  # noqa: F811
+    """Round-2 check of app[2]: the automatic photo-v5 reading of a photo read before photo-v5 superseded the older
+    reading with the person's decision on it ("No damage here", "Looks right", a box set aside): the new reading came
+    back unreviewed and its boxes counted again. Now it waits, the run says so, the older reading keeps its decision,
+    and the photo's own Check (the person asking) has it read and its statement checked."""
+    m = Models(monkeypatch, tmp_path)
+    m.readings["Brown water stains"] = _stains()
+    read = PhotoRead(monkeypatch, fails=0)
+    cid = _claim(client, f"CLM-FXQ4{decision[:2].upper()}")
+    with SessionLocal() as db:
+        _, p7 = _report_with_photo7(db, cid)
+        old = _obs(db, cid, p7, PHOTO_V3_BOX)
+        db.commit()
+        pid, old_id = p7.id, old.id
+    if decision == "dismiss":
+        r = client.post(f"/api/outputs/{old_id}/observations/0/dismiss", json={"reason": "a shadow, not damage"})
+    else:
+        r = client.post(f"/api/outputs/{old_id}/review", json={"action": decision, "reason": "seen in the photo"})
+    assert r.status_code == 200, r.text
+    for _ in range(2):  # every automatic run: the reading is held, never queued
+        assert _run(cid) == ("1 described photo(s) wait for their photo reading; their texts are checked after it; "
+                             "1 reviewed on an older reading are read again only when someone checks them")
+    assert "photo" not in [k for k, _ in _drive(cid)]  # nor in the runs the decision queued (rules, a box set aside)
+    assert _photo_jobs(cid, pid) == [] and read.calls == 0 and m.calls == {"read": 0, "ask": 0, "second": 0}
+    (kept,) = _live(cid, "image_observation", pid)
+    assert kept["id"] == old_id and kept["review_status"] == {"reject": "rejected", "accept": "accepted",
+                                                              "dismiss": "unreviewed"}[decision]
+    p, _ = _photo_view(client, cid, pid)
+    assert p["check"] == "waiting" and p["job"] is None
+    assert client.post(f"/api/documents/{pid}/photo-check").status_code == 200  # the person asks: it is read now
+    runs = _drive(cid)
+    assert [k for k, _ in runs].count("photo") == 1 and all(s == "done" for _, s in runs) and read.calls == 1
+    (row,) = _live(cid)
+    assert row["document_id"] == pid and row["content"]["verdict"] == "not_supported"
+    (now,) = _live(cid, "image_observation", pid)
+    assert now["content"]["pipeline"] == "v5"
+    with SessionLocal() as db:
+        assert db.get(AIOutput, old_id).review_status == "superseded"  # superseded once the person asked, never edited
+    _settle_jobs(cid)
+
+
+def test_a_check_asked_before_the_persons_decision_does_not_release_the_rereading(client, monkeypatch, tmp_path):  # noqa: F811
+    m = Models(monkeypatch, tmp_path)
+    m.readings["Brown water stains"] = _stains()
+    cid = _claim(client, "CLM-FXQ5")
+    with SessionLocal() as db:
+        _, p7 = _report_with_photo7(db, cid)
+        old = _obs(db, cid, p7, PHOTO_V3_BOX)
+        db.commit()
+        pid, old_id = p7.id, old.id
+    assert client.post(f"/api/documents/{pid}/photo-check").status_code == 200
+    r = client.post(f"/api/outputs/{old_id}/review", json={"action": "reject", "reason": "no damage"})
+    assert r.status_code == 200
+    assert "1 reviewed on an older reading" in _run(cid) and _photo_jobs(cid, pid) == []
+    _settle_jobs(cid)
+
+
+def test_a_photo_read_before_photo_v5_with_a_job_pending_gets_no_second_reading(client, monkeypatch, tmp_path):  # noqa: F811
+    """Round-2 check of app[2]: _queue_readings only looked for a pending photo job. A re-process of the photo (its
+    ingest queued, or running) let a claims run queue a photo-v5 reading next to it, so the photo was read twice (the
+    ingest's own photo job), the first time while its pages were being replaced. A photo job running is pending too:
+    enqueue's de-duplication only covers a queued one."""
+    from app.services.jobs import enqueue
+
+    Models(monkeypatch, tmp_path)
+    cid = _claim(client, "CLM-FXQ6")
+    with SessionLocal() as db:
+        _, p7 = _report_with_photo7(db, cid)
+        _obs(db, cid, p7, PHOTO_V3)
+        p7.status = "uploaded"  # api/documents.reprocess
+        ingest = enqueue(db, "ingest", cid, p7.id, message="Re-processing requested", priority=3)
+        db.commit()
+        pid, ingest_id = p7.id, ingest.id
+    waits = "1 described photo(s) wait for their photo reading; their texts are checked after it"
+    for status in ("queued", "running"):
+        with SessionLocal() as db:
+            db.get(Job, ingest_id).status = status
+            db.commit()
+        assert _run(cid) == waits and _photo_jobs(cid, pid) == []
+    with SessionLocal() as db:
+        db.get(Job, ingest_id).status = "done"
+        db.commit()
+    assert "(1 queued now)" in _run(cid) and _photo_jobs(cid, pid) == ["queued"]
+    with SessionLocal() as db:  # the reading runs: a claims run meanwhile queues no second one
+        db.scalars(select(Job).where(Job.document_id == pid, Job.kind == "photo")).one().status = "running"
+        db.commit()
+    assert _run(cid) == waits and _photo_jobs(cid, pid) == ["running"]
     _settle_jobs(cid)
 
 

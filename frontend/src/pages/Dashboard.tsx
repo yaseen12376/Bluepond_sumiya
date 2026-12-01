@@ -161,7 +161,7 @@ export default function Dashboard() {
           value={open.length}
           sub={`${money(k.reported_total)} reported`}
           action={<BriefcaseBusiness className="size-4 text-fg-3" aria-hidden />}
-          onClick={() => nav("/claims?status=open")}
+          onClick={() => nav("/workbench?status=open")}
         />
         <Figure
           id="home-waiting"
@@ -170,7 +170,7 @@ export default function Dashboard() {
           value={waiting}
           sub={`${num(k.open_exceptions)} exceptions · ${num(k.items_to_review)} AI items`}
           action={<TriangleAlert className={cx("size-4", waiting ? "text-warn" : "text-fg-3")} aria-hidden />}
-          onClick={() => nav("/claims?attention=1")}
+          onClick={() => nav("/workbench?attention=1")}
         />
         <Figure
           id="home-approval"
@@ -179,7 +179,7 @@ export default function Dashboard() {
           value={num(k.pending_approval)}
           sub={num(k.pending_approval) ? "Settlements at an approval level" : "No settlement waiting"}
           action={<Hourglass className="size-4 text-fg-3" aria-hidden />}
-          onClick={() => nav("/claims?status=pending_approval")}
+          onClick={() => nav("/workbench?status=pending_approval")}
         />
         <Figure
           id="home-settled"
@@ -188,7 +188,7 @@ export default function Dashboard() {
           value={d.by_status["Settled"] ?? 0}
           sub="Paid and confirmed by finance"
           action={<CircleCheckBig className="size-4 text-fg-3" aria-hidden />}
-          onClick={() => nav("/claims?status=settled")}
+          onClick={() => nav("/workbench?status=settled")}
         />
       </Figures>
 
@@ -199,7 +199,7 @@ export default function Dashboard() {
           subtitle={needs.length ? "Most urgent first" : undefined}
           actions={
             needs.length > 5 ? (
-              <Link to="/claims?attention=1" className="link text-[13px]">
+              <Link to="/workbench?attention=1" className="link text-[13px]">
                 All {needs.length}
               </Link>
             ) : undefined
@@ -212,7 +212,7 @@ export default function Dashboard() {
           title="Recently updated"
           flush
           actions={
-            <Link to="/claims" className="link inline-flex items-center gap-1 text-[13px]">
+            <Link to="/workbench" className="link inline-flex items-center gap-1 text-[13px]">
               All claims <ArrowRight className="size-3.5" />
             </Link>
           }

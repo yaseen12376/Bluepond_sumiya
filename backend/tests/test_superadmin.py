@@ -40,7 +40,7 @@ def test_super_admin_signs_in_with_every_permission(client):  # noqa: F811
     assert me["role"] == "super_admin" and me["role_label"] == "Super admin"
     assert me["perms"] == sorted(PERMS) and "claim.purge" in me["perms"]
     assert "superadmin" in {u["username"] for u in client.get("/api/auth/demo-users").json()}
-    for name in ("hannah", "sam", "michael", "admin"):  # nobody else can delete permanently
+    for name in ("hannah", "sam", "michael", "rachel"):  # nobody else can delete permanently
         login(client, name)
         assert "claim.purge" not in client.get("/api/auth/me").json()["perms"]
 
@@ -75,7 +75,7 @@ def test_super_admin_settles_a_claim_alone_and_each_skipped_control_is_recorded(
         r = client.post(f"{base}/settlement/approvals/{level}", json={"action": "approve", "comment": "Super admin test"})
         assert r.status_code == 200, r.text
     v = r.json()
-    assert v["calculation"]["status"] == "approved" and v["stage"]["status"] == "completed"
+    assert v["calculation"]["status"] == "approved" and v["stage"]["status"] == "in_progress"  # completes at closure (v2.1)
     with SessionLocal() as db:
         rules = {a.level: a.authority_rule for a in db.scalars(select(Approval).where(Approval.claim_id == cid))}
     assert rules[2].startswith("Super admin override") and "segregation of duties" in rules[2] and "routing" in rules[2]
@@ -137,8 +137,8 @@ def test_purge_deletes_rows_and_files_keeps_the_trail_and_never_reuses_the_numbe
 
     body = {"confirm": "CLM-SP1", "reason": "Test claim, delete for good"}
     assert client.post("/api/claims/CLM-SP1/purge", json=body).status_code == 403  # a handler cannot
-    login(client, "admin")
-    assert client.post("/api/claims/CLM-SP1/purge", json=body).status_code == 403  # nor the administrator
+    login(client, "rachel")
+    assert client.post("/api/claims/CLM-SP1/purge", json=body).status_code == 403  # nor Leadership
     login_super(client)
     assert client.post("/api/claims/CLM-SP1/purge", json={"confirm": "CLM-SP2"}).status_code == 400  # the number typed again
     r = client.post("/api/claims/CLM-SP1/purge", json=body)
@@ -166,9 +166,8 @@ def test_purge_deletes_rows_and_files_keeps_the_trail_and_never_reuses_the_numbe
     assert acts[0] == "claim.created" and acts[-1] == "claim.deleted"  # the audit trail stays
     deleted = trail("CLM-SP1")[-1]
     assert deleted.actor_role == "super_admin" and deleted.after["rows"]["documents"] == 2
-    csv_text = client.get("/api/reports/audit.csv?claim_id=CLM-SP1").content.decode("utf-8-sig")  # still exportable
-    assert "claim.created" in csv_text and "claim.deleted" in csv_text
-    assert client.get("/api/reports/audit.csv?claim_id=CLM-NONE").status_code == 404
+    rows = client.get("/api/audit/events?claim=CLM-SP1&page_size=200").json()["items"]  # still on the Audit Trail
+    assert {"claim.created", "claim.deleted"} <= {r["action"] for r in rows}
 
     # the number stays with its trail: typed again it is refused, and auto-numbering steps over it
     login(client, "hannah")

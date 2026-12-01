@@ -1,21 +1,18 @@
 /**
- * Reports (PRD §12): settlement, exception, AI quality, review productivity and audit reports, read from the same
+ * Leadership report tabs (PRD v2.1 §3.3): the settlement register, exceptions, AI quality and review productivity views,
+ * now shown as tabs of the Leadership Dashboard (the audit report moved to the central Audit Trail), read from the same
  * audited records the claim screens use. Money arrives as exact decimal strings and is only formatted here; Number()
  * is used for bar and ring geometry and the count-up, never for arithmetic on amounts.
  */
 import { useState, type ReactNode } from "react";
-import { Link, useSearchParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
+import { Link } from "react-router";
 import { BadgeCheck, Cpu, Download, FileArchive, FileText, Gauge, Landmark, ListChecks, Scale, ScrollText, Timer, Users } from "lucide-react";
 import { api } from "../api";
 import type { EvalRun, RegisterRow, ReportFile, ReportsT } from "../types";
-import { ACTION_VERB, ago, date, dateTime, money, pct, titleCase } from "../format";
-import { BarList, Donut, Ring, Skeleton, useMounted, vars, type Seg } from "../components/motion";
-import { Amount, btnClass, Card, cx, Empty, ErrorBox, Figure, Figures, Notice, PageHeader, Pill, Tabs, type TabDef } from "../components/ui";
+import { ago, dateTime, money, pct, titleCase } from "../format";
+import { BarList, Donut, Ring, useMounted, vars, type Seg } from "../components/motion";
+import { Amount, btnClass, Card, cx, Empty, Figure, Figures, Notice, Pill } from "../components/ui";
 import { Amt } from "../components/finance";
-
-const TAB_KEYS = ["settlement", "exceptions", "ai", "productivity", "audit"] as const;
-type TabKey = (typeof TAB_KEYS)[number];
 
 /** Hours as a short duration. */
 function dur(h: number | null | undefined): string {
@@ -196,7 +193,7 @@ function FileRow({ f, i }: { f: ReportFile; i: number }) {
   );
 }
 
-function SettlementTab({ d }: { d: ReportsT }) {
+export function SettlementTab({ d }: { d: ReportsT }) {
   const s = d.settlement;
   return (
     <div className="space-y-5">
@@ -295,7 +292,7 @@ function SplitBar({ parts, max }: { parts: { v: number; color: string; label: st
   );
 }
 
-function ExceptionsTab({ d }: { d: ReportsT }) {
+export function ExceptionsTab({ d }: { d: ReportsT }) {
   const x = d.exceptions;
   const leak = x.leakage;
   const max = Math.max(1, ...leak.by_category.map((c) => num(c.identified)));
@@ -471,7 +468,7 @@ function EvalCard({ e, i }: { e: EvalRun; i: number }) {
   );
 }
 
-function AiTab({ d }: { d: ReportsT }) {
+export function AiTab({ d }: { d: ReportsT }) {
   const a = d.ai;
   const [hover, setHover] = useState<string | null>(null);
   const segs: Seg[] = [
@@ -583,7 +580,7 @@ function AiTab({ d }: { d: ReportsT }) {
 
 /* ---------- review productivity report ---------- */
 
-function ProductivityTab({ d }: { d: ReportsT }) {
+export function ProductivityTab({ d }: { d: ReportsT }) {
   const p = d.productivity;
   const rw = p.rework;
   return (
@@ -674,145 +671,6 @@ function ProductivityTab({ d }: { d: ReportsT }) {
           <Empty title="No reviewer actions yet" />
         )}
       </Card>
-    </div>
-  );
-}
-
-/* ---------- audit report ---------- */
-
-function AuditTab({ d }: { d: ReportsT }) {
-  return (
-    <Card
-      title="Claim activity"
-      icon={<ScrollText className="size-4" />}
-      subtitle={`Latest ${d.activity.length} of ${d.events} events, newest first. The export has every event in order, with its before and after values.`}
-      actions={
-        d.can_export ? (
-          <a href="/api/reports/audit.csv" download className={btnClass("secondary", "sm")}>
-            <Download className="size-3.5" /> Export CSV
-          </a>
-        ) : (
-          <Pill tone="slate">Export: auditors, managers and admins</Pill>
-        )
-      }
-    >
-      {d.activity.length ? (
-        <ol className="relative space-y-3.5">
-          <span aria-hidden className="absolute top-2 bottom-2 left-[5px] w-px bg-line" />
-          {d.activity.map((e, i) => (
-            <li key={e.id} className="reveal relative flex gap-3 pl-0.5" style={vars({ "--i": Math.min(i, 10) })}>
-              <span className="relative mt-1.5 size-2.5 shrink-0 rounded-full bg-accent ring-4 ring-surface" />
-              <div className="min-w-0 flex-1 text-sm">
-                <p className="text-fg-2">
-                  <b className="font-medium text-fg">{e.actor ?? "System"}</b>
-                  {e.role && <span className="text-xs text-fg-3"> · {e.role}</span>} {ACTION_VERB[e.action] ?? titleCase(e.action.replace(".", " "))}
-                  {e.entity_id && e.entity !== "claim" && <span className="font-mono text-xs text-fg-3"> {e.entity_id}</span>}
-                </p>
-                {e.reason && <p className="mt-0.5 border-l-2 border-line pl-2 text-xs text-fg-3 italic">“{e.reason}”</p>}
-                <div className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-fg-3">
-                  <Link to={`/claims/${e.claim_id}`} className="link font-mono">
-                    {e.claim_id}
-                  </Link>
-                  <time title={`${dateTime(e.at)} UTC`}>{ago(e.at)}</time>
-                </div>
-              </div>
-            </li>
-          ))}
-        </ol>
-      ) : (
-        <Empty title="No activity yet" />
-      )}
-    </Card>
-  );
-}
-
-/* ---------- page ---------- */
-
-export default function Reports() {
-  const q = useQuery({ queryKey: ["reports"], queryFn: () => api.get<ReportsT>("/api/reports"), staleTime: 15_000 });
-  const [params, setParams] = useSearchParams();
-  const raw = params.get("tab");
-  const tab: TabKey = TAB_KEYS.find((k) => k === raw) ?? "settlement";
-  const setTab = (k: TabKey) =>
-    setParams(
-      (p) => {
-        p.set("tab", k);
-        return p;
-      },
-      { replace: true },
-    );
-  const d = q.data;
-
-  if (q.isPending)
-    return (
-      <div className="space-y-5">
-        <PageHeader title="Reports" sub="Loading the portfolio" />
-        <Skeleton className="h-[92px] rounded-xl" />
-        <Skeleton className="h-80 rounded-[14px]" />
-      </div>
-    );
-  if (!d) return <ErrorBox error={q.error} />;
-
-  const t = d.settlement.totals;
-  const lk = d.exceptions.leakage.total;
-  const p = d.portfolio;
-  const tabs: TabDef<TabKey>[] = [
-    { key: "settlement", label: "Settlement", count: d.settlement.rows.length },
-    { key: "exceptions", label: "Exceptions", count: d.exceptions.open, tone: d.exceptions.blocking ? "red" : d.exceptions.open ? "amber" : undefined },
-    { key: "ai", label: "AI quality", count: d.ai.waiting, tone: d.ai.waiting ? "amber" : undefined },
-    { key: "productivity", label: "Productivity" },
-    { key: "audit", label: "Audit trail", count: d.events },
-  ];
-  return (
-    <div className="space-y-5">
-      <PageHeader
-        title="Reports"
-        sub={
-          <>
-            {date(d.period.from)} to {date(d.period.to)} · all statuses · {d.currencies.join(", ")} · rule set {d.ruleset}, pending carrier approval ·
-            as of {dateTime(d.as_of)} UTC
-          </>
-        }
-        actions={
-          d.can_export && (
-            <a href="/api/reports/audit.csv" download className={btnClass("secondary")}>
-              <Download className="size-4" /> Audit trail CSV
-            </a>
-          )
-        }
-      />
-      <Figures>
-        <Figure
-          i={0}
-          id="rep-claims"
-          label="Claims in scope"
-          value={p.claims}
-          sub={`${p.open} open · ${p.settled} settled · ${p.closed} closed`}
-          title={p.by_status.map((x) => `${x.label} ${x.count}`).join(" · ") || undefined}
-        />
-        <Figure i={1} label="Approved settlements" value={<Amount value={money(t.approved, true)} />} sub={`${money(t.recommended)} recommended`} />
-        <Figure
-          i={2}
-          label="Paid, confirmed"
-          value={<Amount value={money(t.paid, true)} />}
-          sub={num(t.processing) ? `${money(t.processing)} still processing` : "Settled only once a payment is confirmed"}
-        />
-        <Figure
-          i={3}
-          label="Leakage under review"
-          value={<Amount value={money(lk.under_review, true)} />}
-          sub={`${money(lk.confirmed)} confirmed · not savings until a reviewer confirms it`}
-          title="Potential leakage is an investigative figure. Settlements deduct only reviewer-confirmed adjustments."
-        />
-      </Figures>
-      <Tabs tabs={tabs} value={tab} onChange={setTab} variant="underline" />
-      <div key={tab} className="anim-fade">
-        {tab === "settlement" && <SettlementTab d={d} />}
-        {tab === "exceptions" && <ExceptionsTab d={d} />}
-        {tab === "ai" && <AiTab d={d} />}
-        {tab === "productivity" && <ProductivityTab d={d} />}
-        {tab === "audit" && <AuditTab d={d} />}
-      </div>
     </div>
   );
 }

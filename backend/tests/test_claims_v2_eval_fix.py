@@ -208,7 +208,11 @@ def test_a_fit_made_by_older_code_never_scores_the_test_split(out, monkeypatch):
                                  "require_crop": False, "require_second": False}), encoding="utf-8")
     real_score = e.score
     monkeypatch.setattr(e, "score", lambda *a, **k: pytest.fail("the test split was scored with an old fit"))
-    for fitted_with in (None, {**e.code_versions(), "check": "check-1"}):
+    # the stamp of a fit made before the eval's own rules were recorded (29 Nov 16:19: the same check, reader and amend
+    # versions, but fitted on amend_read's readings with second answers to other questions, and C1 at 1.01 / -0.01)
+    before_eval = {k: v for k, v in e.code_versions().items() if k != "eval"}
+    assert e.code_versions()["eval"] == e.EVAL_VERSION and before_eval != e.code_versions()
+    for fitted_with in (None, {**e.code_versions(), "check": "check-1"}, before_eval):
         if fitted_with:
             d = json.loads(stale.read_text(encoding="utf-8"))
             stale.write_text(json.dumps({**d, "fitted_with": fitted_with}), encoding="utf-8")
@@ -702,6 +706,62 @@ def test_two_readings_of_one_statement_share_its_second_answer(out, monkeypatch)
     assert e.current_second([ua, ub], reads, stored) == {k: stored[k]}  # scored for both readings
 
 
+def test_a_second_answer_to_any_readings_exact_question_serves_the_statement(out, monkeypatch):
+    # 29 Nov check: held to the statement's first reading, an answer to another reading's exact question was asked
+    # again (thrown away), and an --only run, whose set text brings another reading first, and the next full run asked
+    # one statement back and forth on every run. It serves every reading while it answers one of them.
+    def mk(damage, photos=("P1",), scope="one"):
+        return claim(quote="Stains and mould on the ceiling", photos=list(photos), scope=scope,
+                     conditions=[{"words": "Stains and mould", "damage": damage, "kind": "look"}])
+
+    ab, ba = ["water_staining", "possible_microbial_growth"], ["possible_microbial_growth", "water_staining"]
+    calls = []
+
+    def ask_second(image, claims, model=None, prov=None):
+        calls.append([(image.decode(), tuple(c["conditions"][0]["damage"])) for c in claims])
+        return [{"model": e.second_model(), "v1": yn(0.95), "conds": [{"v3": yn(0.05)}]} for _ in claims]
+
+    monkeypatch.setattr(e.cc, "ask_second", ask_second)
+    monkeypatch.setattr(e, "_image", lambda name, photos: name.encode())
+    # two readings in two orders; the cache holds the second reading's answer
+    ua = unit(1, photos={"P1": "p.jpg"}, text="Photo 1: Stains and mould on the ceiling.")
+    ub = unit(2, photos={"P1": "p.jpg"}, text="Stains and mould on the ceiling (Photo 1).")
+    ca, cb = mk(ab), mk(ba)
+    reads = {e.read_key(ua): reading([ca]), e.read_key(ub): reading([cb])}
+    k = e.ckey("p.jpg", ca)
+    asked, second = {k: {"ans": answers(ca, **NO), "subj": SUBJ}}, {k: sec(cb)}
+    assert not e.second_current(ca, second[k]) and e.second_current(cb, second[k])
+    assert e.missing([ua, ub], reads, asked, second, {"p.jpg": {}})["second"] == []
+    assert e.current_second([ua, ub], reads, second) == second
+    (out / "ask.json").write_text(json.dumps(asked), encoding="utf-8")
+    (out / "second.json").write_text(json.dumps(second), encoding="utf-8")
+    e.stage_second(["p.jpg"], {}, [ua, ub], reads)
+    assert calls == [] and json.loads((out / "second.json").read_text(encoding="utf-8")) == second  # kept as it was
+    # an answer to an order no reading prints any more is asked again, about the first reading
+    reads_now = {e.read_key(ua): reading([ca]), e.read_key(ub): reading([mk(ab)])}
+    assert e.missing([ua, ub], reads_now, asked, second, {"p.jpg": {}})["second"] == [k]
+    assert e.current_second([ua, ub], reads_now, second) == {}
+    e.stage_second(["p.jpg"], {}, [ua, ub], reads_now)
+    assert calls == [[("p.jpg", tuple(ab))]]
+    # --only a.jpg brings the set text's reading of b.jpg's statement first; the full run reads another first
+    calls.clear()
+    u_b = unit(3, photos={"P1": "b.jpg"}, text="Photo 1 - Stains and mould on the ceiling.")
+    u_set = unit(4, photos={"P1": "a.jpg", "P2": "b.jpg"}, text="Photos 1 and 2: Stains and mould on the ceiling.")
+    reads2 = {e.read_key(u_b): reading([mk(ba)]), e.read_key(u_set): reading([mk(ab, ("P1", "P2"), "together")])}
+    full, only = [u_b, u_set], [u_set]
+    asked2 = {}
+    for u in full:
+        for _, name, _, c in e.claims_on(u, reads2):
+            asked2.setdefault(e.ckey(name, c), {"ans": answers(c, **NO), "subj": SUBJ})
+    (out / "ask.json").write_text(json.dumps(asked2), encoding="utf-8")
+    (out / "second.json").write_text("{}", encoding="utf-8")
+    for us in (only, full, only, full):
+        e.stage_second(["a.jpg", "b.jpg"], {}, us, reads2)
+    assert calls == [[("a.jpg", tuple(ab))], [("b.jpg", tuple(ab))]]  # each statement asked once
+    stored = json.loads((out / "second.json").read_text(encoding="utf-8"))
+    assert e.missing(full, reads2, asked2, stored, {"a.jpg": {}, "b.jpg": {}})["second"] == []
+
+
 # ---------------------------------------------------------------- readings: today's code on the reader's raw answers
 def _raw(quote="Brown water stains on the ceiling"):
     return {"first": {"notes": "", "not_visual": [], "claims": [{
@@ -797,3 +857,64 @@ def test_scoring_counts_a_reading_not_made_by_todays_reader_as_a_text_to_read_ag
             e.main(["--stage", "score", *argv])
         assert "2 text(s) with no usable reading" in str(x.value) and "run --stage read" in str(x.value), argv
     assert not list(out.glob("*_results.json"))
+
+
+def test_the_evals_repair_notes_are_the_ones_read_unit_asks_about(monkeypatch):
+    # _first_notes stands for the notes read_unit's repair prompt carries: pinned to read_unit itself (a stand-in
+    # provider records the repair prompt; no model is called)
+    sent = []
+
+    class Prov:
+        def chat_json(self, *, model, system, prompt, schema=None, task="", **kw):
+            sent.append((task, prompt))
+            return json.loads(json.dumps((RAW_BAD if task == "claims_read" else _raw())["first"])), {"model": model}
+
+    monkeypatch.setattr("app.vision.providers.ollama.OllamaProvider", lambda *a, **k: Prov())
+    (u,) = _read_units(1)
+    r = cr.read_unit(u["text"], kind=u["kind"], refs=u["refs"], target=u["target"], model="m")
+    (prompt,) = [p for task, p in sent if task == "claims_repair"]
+    asked = prompt.split("had these problems:\n", 1)[1].split("\nRead the text again", 1)[0].split("\n")
+    assert [x.removeprefix("- ") for x in asked] == e._first_notes(u, r["raw"]) != []
+
+
+def test_a_reading_whose_repair_answered_other_notes_is_read_again(out, monkeypatch):
+    # 30 Nov check: a repair is asked with the notes the checks write at read time. Once the checks change, a cached
+    # repair may answer other notes: read_current and missing() kept it, and settle_raw marked it repaired for today's
+    # notes (a repair asked about one statement was kept as the repair of two). An entry keeps the notes its repair was
+    # asked with, and the text is read again when today's checks write others; one stored before keeps no record.
+    units = _read_units(4)
+    k = [e.read_key(u) for u in units]
+    now = e._first_notes(units[0], RAW_BAD)  # the first answer's quote is not in the text: copy it exactly
+    assert now and all(e._first_notes(u, RAW_BAD) == now for u in units)
+    repaired = {"first": RAW_BAD["first"], "repair": _raw()["first"]}
+    base = {"model": "qwen3.5:4b", "prompt_version": cr.READER_PROMPT_VERSION}
+    cache = {k[0]: {"read": {"claims": [], "raw": repaired}, **base,
+                    "repair_notes": ['"stains" is not word for word in the text: copy the quote exactly.']},  # others
+             k[1]: {"read": {"claims": [], "raw": repaired}, **base, "repair_notes": now},  # today's notes
+             k[2]: {"read": {"claims": [], "raw": repaired}, **base},  # stored before the notes were kept
+             # today's checks want no repair of this first answer: settle_raw never reads the repair
+             k[3]: {"read": {"claims": [], "raw": {"first": _raw()["first"], "repair": _raw()["first"]}}, **base,
+                    "repair_notes": ["another note"]}}
+    assert [e.read_current(u, cache[x]) for u, x in zip(units, k)] == [False, True, True, True]
+    v5c = {f"photo{i}.jpg": {} for i in range(4)}
+    got = e.amended(units, cache)
+    assert set(got) == set(k)  # the GPU stages may still reuse it; scoring never does
+    assert e.missing(units, got, {}, {}, v5c)["read"] == ["t:0"]
+    (out / "reads.json").write_text(json.dumps(cache), encoding="utf-8")
+    calls = []
+
+    def read_unit(text, *, kind, refs=None, target=None, context="", model=None, think=False):
+        calls.append(text)
+        raw = {"first": RAW_BAD["first"], "repair": _raw()["first"]}  # asked about today's notes
+        r = cr.settle_raw(text, kind=kind, refs=refs, target=target, raw=raw)
+        return {**r, "raw": raw, "meta": {"model": "qwen3.5:4b", "prompt_version": cr.READER_PROMPT_VERSION}}
+
+    monkeypatch.setattr(e.cr, "read_unit", read_unit)
+    e.stage_read(units, None)
+    assert calls == [units[0]["text"]]
+    stored = json.loads((out / "reads.json").read_text(encoding="utf-8"))
+    assert stored[k[0]]["repair_notes"] == now and e.read_current(units[0], stored[k[0]])
+    assert {x: stored[x] for x in k[1:]} == {x: cache[x] for x in k[1:]}  # kept as they were
+    e.stage_read(units, None)
+    assert len(calls) == 1  # nothing left to read
+    assert e.missing(units, e.amended(units, stored), {}, {}, v5c)["read"] == []

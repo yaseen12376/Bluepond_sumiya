@@ -132,6 +132,14 @@ class Settings:
     photo_quick_model = os.environ.get("PHOTO_QUICK_MODEL", "").strip()  # empty: MODEL_PHOTO
     photo_second_model = os.environ.get("PHOTO_SECOND_MODEL", "").strip()  # empty: no second opinion
     photo_read_side = _int("PHOTO_READ_SIDE", 1024)  # long side (px) of the full read's image
+    # 30 Nov 2026 (CLM-90011 p.4: one image holding two photos side by side). Measured on dev: 24 two-photo collages,
+    # damage panels missed 8 -> 3, no new false boxes; the 49 single dev photos read the same (none split). HANDOFF 38.
+    photo_panels = os.environ.get("PHOTO_PANELS", "off").strip().lower() in ("on", "1", "true", "yes")
+    # 30 Nov 2026 (CLM-90011 p.4: a lamp's reflection on a glossy floor read as standing water): a close-up
+    # multiple-choice check that can only drop or downgrade a standing_water box. FAILED its dev smoke test: it answered
+    # "reflection" (>= 0.96) for every floor, the flooded storage room and a matte tile floor too, so it would drop
+    # real water. Leave it off (HANDOFF 38).
+    photo_water_check = os.environ.get("PHOTO_WATER_CHECK", "off").strip().lower() in ("on", "1", "true", "yes")
     ruleset = "RS-DEMO-1"
     # the claims the made-up demo price list (services/pricing.py ITEMS) may check: the seeded demo claim. Every other
     # claim's unit prices are checked against applicable public records only, and a line no applicable record covers is

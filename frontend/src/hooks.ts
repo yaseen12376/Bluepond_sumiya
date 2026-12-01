@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./api";
 import type { DescriptionsT, DocT, FindingT, PhotoEvidenceViewT, PhotoT } from "./types";
+import type { FindingStatus, Treatment } from "./types/v21";
 import { errText, toast } from "./components/ui";
 
 export function useDocs(claimId: string) {
@@ -109,8 +110,13 @@ export function useAcceptPhotos(claimId: string) {
 export function useDisposition(claimId: string) {
   const refresh = useRefreshClaim(claimId);
   return useMutation({
-    mutationFn: (v: { id: string; status: string; reason: string; amount?: string }) =>
-      api.post<FindingT>(`/api/findings/${v.id}/disposition`, { status: v.status, reason: v.reason, amount: v.amount || null }),
+    mutationFn: (v: { id: string; status: FindingStatus; reason: string; amount?: string; treatment?: Treatment }) =>
+      api.post<FindingT>(`/api/findings/${v.id}/disposition`, {
+        status: v.status,
+        reason: v.reason,
+        amount: v.amount || null,
+        ...(v.treatment ? { treatment: v.treatment } : {}),
+      }),
     onSuccess: () => {
       refresh();
       toast("Decision recorded in the audit trail");
@@ -137,7 +143,7 @@ export function useAcceptProposals(claimId: string) {
 export function useDecision(claimId: string) {
   const refresh = useRefreshClaim(claimId);
   return useMutation({
-    mutationFn: (v: { stage: "coverage" | "adjuster"; subject: string; decision: string; rationale?: string }) =>
+    mutationFn: (v: { stage: "initial_review" | "adjuster"; subject: string; decision: string; rationale?: string }) =>
       api.post<{ subject: string; decision: unknown }>(`/api/claims/${claimId}/decisions`, v),
     onSuccess: (_d, v) => {
       refresh();

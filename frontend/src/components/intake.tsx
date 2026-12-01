@@ -1,12 +1,15 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowRight, Ban, CircleCheck, Columns3, FileImage, FileSpreadsheet, FileText, FileType, Info, Mail, Sigma, TriangleAlert } from "lucide-react";
+import { ArrowRight, Ban, CircleCheck, CloudUpload, Columns3, FileImage, FileSpreadsheet, FileText, FileType, Info, LoaderCircle, Mail, RefreshCw, Sigma, TriangleAlert, X } from "lucide-react";
 import type { DocDetail, DocT, FieldT, RowT, SovSummaryT } from "../types";
-import { dateTime, fmtValue } from "../format";
+import type { BulkResult, IntakeItemT } from "../types/intake";
+import { ago, dateTime, fileSize, fmtValue } from "../format";
 import { DOC_TYPES } from "../docTypes";
+import { useBatchProgress, useBulkUpload, useIntakeItems, useItemAction, useMailStatus, useScan, type ItemAction } from "../queries/intake";
+import { Dropzone, uploadKind } from "./Dropzone";
 import { vars } from "./motion";
 import { RowsTable } from "./review";
-import { Card, cx, KV, Pill } from "./ui";
+import { Button, Card, cx, Disclosure, ErrorBox, Field, KV, Loading, Notice, Pill, ReasonModal, toast, type Tone as UiTone } from "./ui";
 
 /** How an email, sheet or Word file is read: through its PDF reading copy. */
 export function copyText(d: DocT): string {
@@ -240,5 +243,326 @@ export function SovLinks({ docs, claimId }: { docs: DocT[]; claimId: string }) {
         );
       })}
     </div>
+  );
+}
+
+/* ---------- PRD v2.1 §7 Claim Intake: bulk upload and the email queue ---------- */
+
+const OUTCOME_TONE: Record<string, UiTone> = { duplicate: "amber", unreadable: "red", conflict: "orange", failed: "red", unclassified: "amber" };
+const OUTCOME_LABEL: Record<string, string> = {
+  duplicate: "Duplicate",
+  unreadable: "Unreadable",
+  conflict: "Claim number conflict",
+  failed: "Failed",
+  unclassified: "Unclassified",
+};
+
+type Exception = { key: string; filename: string; kind: string; message: string; documentId?: string | null; hint?: string };
+
+/** Bulk upload: the claim number is the only thing typed. Normal files are linked automatically; only exceptions show. */
+export function BulkPanel() {
+  const [claimNo, setClaimNo] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [result, setResult] = useState<BulkResult | null>(null);
+  const bulk = useBulkUpload();
+  const progress = useBatchProgress(result?.claim_id, result?.since);
+
+  const add = (incoming: File[]) =>
+    setFiles((cur) => {
+      const seen = new Set(cur.map((f) => `${f.name}:${f.size}`));
+      return [...cur, ...incoming.filter((f) => !seen.has(`${f.name}:${f.size}`))];
+    });
+  const bytes = files.reduce((n, f) => n + f.size, 0);
+  const ready = claimNo.trim().length >= 4 && files.length > 0;
+
+  const send = () =>
+    bulk.mutate(
+      { claimNumber: claimNo.trim(), files },
+      {
+        onSuccess: (r) => {
+          setResult(r);
+          setFiles([]);
+          toast(r.claim_created ? `${r.claim_id} created and submitted` : `Files added to ${r.claim_id}`);
+        },
+      },
+    );
+
+  // exceptions: what the upload itself rejected or held, then what reading found (unclassified, failed, duplicates)
+  const exceptions: Exception[] = [];
+  const seen = new Set<string>();
+  for (const f of result?.files ?? []) {
+    if (!f.needs_action) continue;
+    const k = `${f.filename}|${f.outcome}`;
+    seen.add(`${f.filename}|${f.outcome}`);
+    exceptions.push({
+      key: k + exceptions.length,
+      filename: f.filename,
+      kind: f.outcome,
+      message: f.message,
+      documentId: f.document_id,
+      hint: f.outcome === "conflict" ? "Held in the Email intake queue: assign it to the right claim there." : undefined,
+    });
+  }
+  for (const n of progress.data?.needs_action ?? []) {
+    if (n.kind === "duplicate" && seen.has(`${n.filename}|duplicate`)) continue;
+    exceptions.push({ key: n.document_id, filename: n.filename, kind: n.kind, message: n.message, documentId: n.document_id });
+  }
+  const reading = progress.data && progress.data.pending > 0 ? progress.data : null;
+
+  return (
+    <Card title="Bulk upload" subtitle="Enter the claim number and drop the documents. Everything else is read from them.">
+      <div className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
+          <Field label="Claim number" required hint="An existing claim is used; a new number creates a provisional claim.">
+            <input
+              className="input"
+              value={claimNo}
+              placeholder="CLM-78452"
+              autoComplete="off"
+              disabled={bulk.isPending}
+              onChange={(e) => setClaimNo(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && ready && send()}
+            />
+          </Field>
+          <div className="min-w-0 self-end text-sm text-fg-2">
+            {files.length ? (
+              <span>
+                <span className="font-medium text-fg">{files.length} file{files.length === 1 ? "" : "s"}</span> · {fileSize(bytes)}
+                <button type="button" className="ml-2 text-accent underline underline-offset-2" onClick={() => setFiles([])}>
+                  Clear
+                </button>
+              </span>
+            ) : (
+              <span className="text-fg-3">No files chosen yet</span>
+            )}
+          </div>
+        </div>
+        <Dropzone onFiles={add} disabled={bulk.isPending} compact={!!files.length} />
+        {files.length > 0 && (
+          <ul className="max-h-40 divide-y divide-line overflow-auto rounded-lg ring-1 ring-line ring-inset">
+            {files.map((f) => (
+              <li key={f.name + f.size} className="flex items-center gap-2 px-3 py-1.5 text-sm">
+                <KindIcon kind={uploadKind(f) ?? undefined} />
+                <span className="min-w-0 flex-1 truncate">{f.name}</span>
+                <span className="text-xs text-fg-3">{fileSize(f.size)}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${f.name}`}
+                  className="text-fg-3 hover:text-fg"
+                  onClick={() => setFiles((c) => c.filter((x) => x !== f))}
+                >
+                  <X className="size-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {bulk.isError && <ErrorBox error={bulk.error} className="mr-auto" />}
+          <Button disabled={!ready} loading={bulk.isPending} onClick={send}>
+            <CloudUpload className="size-4" /> Upload{files.length ? ` ${files.length} file${files.length === 1 ? "" : "s"}` : ""}
+          </Button>
+        </div>
+
+        {result && (
+          <div className="anim-fade space-y-3 border-t border-line pt-4">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+              <span className="font-display text-[15px] font-semibold text-fg">{result.claim_id}</span>
+              <span className="text-fg-2">
+                {result.counts.filed + result.counts.duplicate} filed
+                {result.claim_created ? " · provisional claim created" : ""}
+                {result.submitted ? " · submitted for processing" : ""}
+              </span>
+              <Link to={`/claims/${result.claim_id}`} className="ml-auto inline-flex items-center gap-1 text-accent hover:underline">
+                Open claim <ArrowRight className="size-3.5" />
+              </Link>
+            </div>
+            {reading && (
+              <div className="flex items-center gap-2 text-sm text-fg-2">
+                <LoaderCircle className="size-4 animate-spin text-accent" /> Reading {reading.done} of {reading.total}
+              </div>
+            )}
+            {exceptions.length === 0 ? (
+              <Notice tone="ok">
+                {reading ? "No file needs you so far." : "Every file was linked automatically. Nothing needs you."}
+              </Notice>
+            ) : (
+              <div>
+                <div className="mb-1.5 text-xs font-semibold tracking-wide text-fg-3 uppercase">Needs you · {exceptions.length}</div>
+                <ul className="divide-y divide-line rounded-lg ring-1 ring-line ring-inset">
+                  {exceptions.map((x) => (
+                    <li key={x.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
+                      <KindIcon kind={undefined} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-fg">{x.filename}</div>
+                        <div className="text-xs text-fg-2">{x.hint ?? x.message}</div>
+                      </div>
+                      <Pill tone={OUTCOME_TONE[x.kind] ?? "slate"}>{OUTCOME_LABEL[x.kind] ?? x.kind}</Pill>
+                      {x.documentId && (
+                        <Link to={`/claims/${result.claim_id}/documents/${x.documentId}`} className="text-xs text-accent hover:underline">
+                          Open
+                        </Link>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+const WHERE: Record<string, string> = { subject: "subject", filename: "file name", body: "message", attachment: "attachment text" };
+
+/** Email intake: poller status, "Check inbox now" and the Ambiguous Intake queue with its three actions. */
+export function EmailPanel() {
+  const status = useMailStatus();
+  const items = useIntakeItems();
+  const scan = useScan();
+  const act = useItemAction();
+  const [dialog, setDialog] = useState<{ item: IntakeItemT; action: ItemAction } | null>(null);
+  const s = status.data;
+  const queue = items.data ?? [];
+
+  const check = () =>
+    scan.mutate(undefined, {
+      onSuccess: (r) => {
+        const c = r.counts;
+        const total = c.attached + c.ambiguous + c.duplicate + c.failed;
+        toast(total ? `${c.attached} attached, ${c.ambiguous} to review${c.duplicate ? `, ${c.duplicate} duplicate` : ""}${c.failed ? `, ${c.failed} failed` : ""}` : "Inbox checked: nothing new");
+      },
+    });
+
+  const run = (reason: string, value: string) => {
+    if (!dialog) return;
+    const body: Record<string, string> = { reason };
+    if (dialog.action !== "discard") body.claim_id = value;
+    act.mutate(
+      { id: dialog.item.id, action: dialog.action, body },
+      {
+        onSuccess: (r) => {
+          setDialog(null);
+          toast(dialog.action === "discard" ? "Discarded" : `Filed to ${r.claim_id}`);
+        },
+      },
+    );
+  };
+
+  const first = dialog?.item.candidates[0]?.claim_id ?? "";
+  return (
+    <Card
+      title="Email intake"
+      subtitle="Claim emails are read automatically. Anything that cannot be tied to exactly one claim waits here."
+      actions={
+        <Button variant="secondary" size="sm" loading={scan.isPending} onClick={check}>
+          <RefreshCw className="size-3.5" /> Check inbox now
+        </Button>
+      }
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-fg-2">
+          <span className="inline-flex items-center gap-1.5">
+            <span className={cx("size-2 rounded-full", s?.running ? "bg-ok" : "bg-fg-3")} />
+            {s ? (s.running ? `Watching every ${s.interval_seconds}s` : "Checks run on request") : "Loading"}
+          </span>
+          {s && <span>Folder{s.imap.enabled ? " + IMAP" : ""}: {s.imap.enabled ? s.imap.host : "IMAP off"}</span>}
+          {s?.last_run && <span>Last check {ago(s.last_run)}</span>}
+          {s?.last_result && (
+            <span>
+              Last: {s.last_result.attached} attached · {s.last_result.ambiguous} to review
+              {s.last_result.duplicate ? ` · ${s.last_result.duplicate} duplicate` : ""}
+              {s.last_result.failed ? ` · ${s.last_result.failed} failed` : ""}
+            </span>
+          )}
+        </div>
+        {s?.last_error && <Notice tone="warn">Mailbox problem: {s.last_error}</Notice>}
+
+        {items.isLoading ? (
+          <Loading label="Loading the queue" />
+        ) : queue.length === 0 ? (
+          <Notice tone="ok">Nothing waiting. Emails with one known claim number are attached automatically.</Notice>
+        ) : (
+          <div>
+            <div className="mb-1.5 text-xs font-semibold tracking-wide text-fg-3 uppercase">Ambiguous intake · {queue.length}</div>
+            <ul className="space-y-2">
+              {queue.map((it) => (
+                <li key={it.id} className="rounded-lg p-3 ring-1 ring-line ring-inset">
+                  <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+                    <Mail className="mt-0.5 size-4 shrink-0 text-fg-3" aria-hidden />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-medium text-fg">{it.subject || "(no subject)"}</div>
+                      <div className="truncate text-xs text-fg-3">
+                        {it.sender ?? "unknown sender"}
+                        {it.received_at ? ` · ${dateTime(it.received_at)}` : ""}
+                        {it.attachments.length ? ` · ${it.attachments.length} attachment${it.attachments.length === 1 ? "" : "s"}` : ""}
+                      </div>
+                    </div>
+                    <Pill tone="amber">{it.channel === "upload" ? "Claim number conflict" : "Needs a claim"}</Pill>
+                  </div>
+                  <div className="mt-2 text-sm text-fg-2">{it.reason}</div>
+                  {it.candidates.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {it.candidates.map((c) => (
+                        <span key={c.claim_id} className="rounded-md bg-surface-3 px-2 py-0.5 text-xs text-fg-2 ring-1 ring-line ring-inset">
+                          {c.claim_id} · in {WHERE[c.where] ?? c.where}
+                          {c.known ? "" : " · not in system"}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {it.body_excerpt && it.channel !== "upload" && (
+                    <Disclosure title="Message" plain className="mt-2">
+                      <p className="max-h-40 overflow-auto text-xs whitespace-pre-wrap text-fg-2">{it.body_excerpt}</p>
+                      {it.attachments.length > 0 && (
+                        <ul className="mt-2 text-xs text-fg-3">
+                          {it.attachments.map((a) => (
+                            <li key={a.sha256}>
+                              {a.filename} · {fileSize(a.size)}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </Disclosure>
+                  )}
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button size="sm" onClick={() => setDialog({ item: it, action: "assign" })}>
+                      Assign to claim
+                    </Button>
+                    <Button size="sm" variant="secondary" onClick={() => setDialog({ item: it, action: "create-claim" })}>
+                      Create claim
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setDialog({ item: it, action: "discard" })}>
+                      Discard
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+
+      <ReasonModal
+        open={!!dialog}
+        title={dialog?.action === "assign" ? "Assign to a claim" : dialog?.action === "create-claim" ? "Create a claim from this item" : "Discard this item"}
+        description={
+          dialog?.action === "discard"
+            ? "The original stays stored; nothing is attached to any claim."
+            : "The email and its attachments are filed to the claim and it is submitted for processing."
+        }
+        valueLabel={dialog?.action === "discard" ? undefined : dialog?.action === "create-claim" ? "New claim number (leave the suggestion or change it)" : "Claim number"}
+        initialValue={first}
+        reasonRequired
+        confirmLabel={dialog?.action === "discard" ? "Discard" : dialog?.action === "create-claim" ? "Create and file" : "Assign"}
+        confirmVariant={dialog?.action === "discard" ? "danger" : "primary"}
+        busy={act.isPending}
+        error={act.error}
+        onClose={() => setDialog(null)}
+        onSubmit={run}
+      />
+    </Card>
   );
 }

@@ -36,15 +36,27 @@ from app.vision.grounding import MODEL_CONF
 from app.vision.providers.ollama import provider
 from app.vision.schemas import CLASSIFY_SCHEMA, DOC_DESCRIPTIONS, DOC_TYPES
 
-PROMPT_VERSION = "classify-v4"
+PROMPT_VERSION = "classify-v6"  # v5: PRD v2.1 classes (sov, endorsement, supporting report, SOL, settlement letter)
 SUPPORT = 0.3  # a long document whose model type has its wording on >= 30% of the pages keeps the model's confidence
 OVERRULED_CONF = 0.75  # the FNOL wording overruled the model: below the review bar
 RULES = [  # (pattern on the first lines of page 1, class) - first match wins
     (r"first notice of loss|\bfnol\b|notice of loss|property loss notice", "fnol"),
+    (r"statement of loss|proof of loss", "statement_of_loss"),
+    (r"settlement letter|settlement offer|letter of settlement|release of all claims", "settlement_letter"),
     (r"\binvoice\b", "invoice"),
+    (r"statement of values|schedule of values|\bsov\b", "sov"),
+    (r"this endorsement changes|policy change endorsement|\bendorsements?\s+(no\.?\s*|number\s*|#\s*)?end-?\d",
+     "endorsement"),
+    (r"plumbing (inspection|report)|plumber'?s? report|leak detection|drying log|moisture (map|log|report)|"
+     r"fire (department|incident) report|police report|weather (report|data)|mold (assessment|report)|"
+     r"technician'?s? report", "supporting_report"),
     (r"\bestimate\b", "estimate"),
     (r"adjuster|field inspection report|inspection report", "adjuster_report"),
     (r"engineer", "engineering_report"),
+    # an adjusting firm's letterhead or a numbered report heading ("Supplemental Report (Report 2)"); after the engineer
+    # rule, so an engineer's report addressed to an adjusting firm stays an engineering report
+    (r"adjusting (group|company|services|firm|associates|bureau)|"
+     r"(preliminary|supplemental|interim|status|final|first) report \(report \d", "adjuster_report"),
     (r"declarations|policy (form|jacket)|coverage form|commercial property policy", "policy"),
     (r"payment advice|remittance|\bdear\b|re:", "correspondence"),
 ]
@@ -53,11 +65,18 @@ FAMILIES = {
     "fnol": r"first notice of loss|notice of loss|date of loss|reported by|loss description|fnol",
     "policy": r"declarations|policy period|named insured|coverage form|endorsement|exclusions?\b|limits? of insurance|"
               r"policy conditions|insuring agreement|this policy",
-    "adjuster_report": r"adjuster|field inspection|inspection report|site inspection|recommended reserve|damage inventory",
+    "adjuster_report": r"adjuster|adjusting (group|company|services|firm)|field inspection|inspection report|site inspection|"
+                       r"recommended reserve|damage inventory|estimate of loss|(preliminary|supplemental) report",
     "estimate": r"\bestimate\b|\brcv\b|\bacv\b|depreciation|overhead and profit|o&p|line item",
     "invoice": r"\binvoice\b|bill to|amount due|balance due|remit to|invoice (no|number|date)",
     "engineering_report": r"engineer|structural|p\.e\.|professional engineer|engineering",
     "correspondence": r"\bdear\b|sincerely|regards|\bre:|payment advice|remittance|letter",
+    "sov": r"statement of values|schedule of values|total insured value|\btiv\b",
+    "endorsement": r"this endorsement|endorsement (no|number)|effective date of (this )?endorsement",
+    "supporting_report": r"plumb(er|ing)|leak detection|moisture (reading|map|log)|drying log|dehumidifier|"
+                         r"fire department|police report|technician",
+    "statement_of_loss": r"statement of loss|proof of loss|net (claim|payable)|less (the )?deductible|prior payments?",
+    "settlement_letter": r"settlement (letter|offer|amount)|release (of|and)|net settlement",
 }
 FAMILY_RX = {k: re.compile(v, re.I) for k, v in FAMILIES.items()}
 SHARE_PRIOR = 0.6  # one type's wording on >= 60% of the pages is a prior on its own
@@ -115,6 +134,16 @@ def keyword_prior(doc: DocContent, counts: dict[str, int] | None = None) -> str 
     if share and len(doc.pages) > LONG:
         return share
     return title_prior(doc) or share
+
+
+PRICED_ROWS = 4  # PRD v2.1 §7.5: an estimate repeats priced lines (quantity / unit price / amount)
+PRICE_RX = re.compile(r"(?<![\w.])\$?\d[\d,]*\.\d{2}(?!\d)")
+
+
+def priced_rows(doc: DocContent) -> int:
+    """Lines carrying two or more money-like numbers (a unit price and an amount, or an amount and a quantity): the
+    repeated itemised structure an estimate has and a narrative report with a one-page summary does not."""
+    return sum(1 for l in doc.lines if len(PRICE_RX.findall(l.text)) >= 2)
 
 
 def needs_image(doc: DocContent) -> bool:
@@ -223,6 +252,12 @@ def classify(doc: DocContent, model: str | None = None, *, text_model: str | Non
     review = conf < 0.8 or (dt == "other" and n > LONG) or meta.get("salvaged") is not None
     meta["prompt_version"] = PROMPT_VERSION
     reason = out.get("reason", "")
+    if dt == "estimate" and not use_image and prior != "correspondence" and priced_rows(doc) < PRICED_ROWS:
+        # (a short cover letter the model called an estimate is already held at 0.6 for review by the prior above)
+        # PRD v2.1 §7.5: "Estimate of Loss", RCV or ACV wording is not an estimate; it needs a repeated priced schedule
+        reason = (f"Called an estimate, but only {priced_rows(doc)} priced line(s) found (an estimate repeats quantity / "
+                  f"unit price / amount rows); typed adjuster report for a person to confirm. {reason}").strip()
+        dt, review, conf = "adjuster_report", True, min(conf, 0.6)
     if overruled:
         reason = f"The pages read as a first notice of loss ({fn.reason()}); the model answered {overruled}."
     return {"doc_type": dt, "confidence": round(conf, 3), "model_confidence": out.get("confidence"), "keyword_prior": prior,

@@ -4,6 +4,10 @@ without missing the photos that do?
   python -m app.eval.triage --config v3 [--tag NAME] [--read-side 1024]      today's pipeline
   python -m app.eval.triage --config v5-a [--read-side 1280] [--only report]  photo-v5 (CONFIGS below)
   python -m app.eval.triage --claim CLM-90009 [--config v5-a]                  reviewers' clicks (counts only)
+  python -m app.eval.triage --set collage --config v5-a+p                      two photos in one image (see below)
+
+v5-a+p (panels on), v5-a+w (water check on) and v5-a+pw (both) are v5-a with the 30 Nov 2026 switches (PHOTO_PANELS,
+PHOTO_WATER_CHECK) turned on for the run; every other config runs with both off, whatever backend/.env says.
 
 Inputs (openly licensed photos and fictional documents, nothing from a real claim):
 - seed/photos_triage (python -m seed.fetch_photos --set triage, labels.json): 25 photos that show no damage (elevators,
@@ -25,6 +29,16 @@ Scores, per set and overall (a shown box: photo-v5 shows kept and unsure boxes; 
 - report: photos whose caption is the page heading, captions as they should be, copies reused.
 Results: data/eval/triage_<tag>.json.
 
+--set collage (30 Nov 2026, CLM-90011 p.4: one image holding two photos side by side, the full read put both boxes in
+the left half): 24 two-up collages built in memory from the upload photos above, the same every run (seeded; both photos
+resized to one height of 600 px, a gutter of 0 or 8 px white): 8 damage + clean, 8 clean + damage, 4 damage + damage of
+different damage families, 4 clean + clean. Scored per panel (the panel's place is known from how the collage was
+built): a shown box whose centre lies in panel k is "right panel" when panel k's labelled damage families include its
+family, "wrong panel" when only the other panel's do, "false" when neither does; a damage panel without any shown box is
+"missed". Also the whole image's group by kind of pair (clean + clean should be context; a pair with damage should not
+be context: "hidden"), and in how many collages the panel step found the two photos. Results:
+data/eval/triage_collage_<tag>.json.
+
 --claim compares the stored photo outputs of a claim with its reviewers' clicks ("Looks right" = accepted, "No
 damage here" = rejected, a dismissed box = a Correction "observation:<n>"), from data/app.db opened read-only, and
 prints counts only. With --config it also re-runs that config on the clicked photos (nothing is written).
@@ -32,11 +46,15 @@ prints counts only. With --config it also re-runs that config on the clicked pho
 from __future__ import annotations
 
 import argparse
+import io
 import json
+import random
 import sqlite3
 import sys
 import time
 from pathlib import Path
+
+from PIL import Image
 
 from app import gpu_lock
 from app.config import settings
@@ -58,6 +76,10 @@ CONFIGS = {
     "v5-b": {"pipeline": "v5", "quick": MINICPM, "read": QWEN, "second": None},
     "v5-c": {"pipeline": "v5", "quick": QWEN, "read": QWEN, "second": MINICPM},
     "v5-d": {"pipeline": "v5", "quick": QWEN, "read": QWEN, "second": GEMMA},
+    # 30 Nov 2026: v5-a with the panel step (one image, several photos) and/or the water check (a reflection is not water)
+    "v5-a+p": {"pipeline": "v5", "quick": QWEN, "read": QWEN, "second": None, "panels": True},
+    "v5-a+w": {"pipeline": "v5", "quick": QWEN, "read": QWEN, "second": None, "water_check": True},
+    "v5-a+pw": {"pipeline": "v5", "quick": QWEN, "read": QWEN, "second": None, "panels": True, "water_check": True},
 }
 COPY_DISTANCE = 6  # pHash bits: the same picture (services/evidence.COPY_DISTANCE)
 
@@ -121,7 +143,8 @@ def run_photo(cfg: dict, data: bytes, ctx: dict | None, printed: list[dict] | No
     if reuse is not None:
         return photo_v5.reuse(reuse, ctx)
     return photo_v5.analyze_photo_v5(data, context=ctx, printed=printed, quick_model=cfg["quick"],
-                                     read_model=cfg["read"], second_model=cfg["second"], read_side=read_side)
+                                     read_model=cfg["read"], second_model=cfg["second"], read_side=read_side,
+                                     panels=bool(cfg.get("panels")), water_check=bool(cfg.get("water_check")))
 
 
 def outcome(r: dict, pipeline: str) -> dict:
@@ -220,6 +243,173 @@ def run(config: str, read_side: int, only: str | None, limit: int | None) -> dic
     return res
 
 
+# ---------------------------------------------------------------- collages: two photos in one image (--set collage)
+COLLAGE_SEED = 30112026  # fixed: the same 24 collages every run
+COLLAGE_HEIGHT = 600     # both photos are resized to this height
+COLLAGE_GUTTERS = (0, 8)  # px of white between the photos, alternating
+COLLAGE_KINDS = (("damage+clean", 8), ("clean+damage", 8), ("damage+damage", 4), ("clean+clean", 4))
+
+
+def _families(types) -> set[str]:
+    return {FAMILY.get(t, "other") for t in types}
+
+
+def _cycle(pool: list, n: int, rng: random.Random) -> list:
+    """n items from the pool in a seeded order, each once before any is used again."""
+    out: list = []
+    while len(out) < n:
+        out += rng.sample(pool, len(pool))
+    return out[:n]
+
+
+def collage_pairs(labels: list[dict], seed: int = COLLAGE_SEED) -> list[tuple[str, dict, dict]]:
+    """(kind, left label, right label) of the collages, from labels.json: the same every run. damage + damage pairs
+    share no damage family (so a box can be told to be on the wrong photo)."""
+    rng = random.Random(seed)
+    dmg = sorted((x for x in labels if x["damage"]), key=lambda x: x["file"])
+    clean = sorted((x for x in labels if not x["damage"]), key=lambda x: x["file"])
+    n_dmg = sum(n for k, n in COLLAGE_KINDS if k in ("damage+clean", "clean+damage"))  # one damage photo each
+    n_clean = sum(n * (2 if k == "clean+clean" else 1) for k, n in COLLAGE_KINDS if "clean" in k)
+    dpool = iter(_cycle(dmg, n_dmg, rng))
+    cpool = iter(_cycle(clean, n_clean, rng))
+    disjoint = [(a, b) for i, a in enumerate(dmg) for b in dmg[i + 1:]
+                if not _families(a["types"]) & _families(b["types"])]
+    out: list[tuple[str, dict, dict]] = []
+    for kind, n in COLLAGE_KINDS:
+        if kind == "damage+damage":
+            picks = rng.sample(disjoint, n)
+            out += [(kind, *(p if rng.random() < 0.5 else p[::-1])) for p in picks]
+        else:
+            for _ in range(n):
+                a, b = ((next(dpool), next(cpool)) if kind == "damage+clean" else
+                        (next(cpool), next(dpool)) if kind == "clean+damage" else (next(cpool), next(cpool)))
+                out.append((kind, a, b))
+    return out
+
+
+def make_collage(left: bytes, right: bytes, gutter: int) -> tuple[bytes, list[list[float]]]:
+    """The two photos side by side at one height with `gutter` px of white between them (JPEG, in memory), and each
+    photo's x range (0-1) in the result."""
+    ims = []
+    for data in (left, right):
+        im = vdoc.open_image(data)
+        ims.append(im.resize((max(1, round(im.width * COLLAGE_HEIGHT / im.height)), COLLAGE_HEIGHT), Image.LANCZOS))
+    W = ims[0].width + gutter + ims[1].width
+    canvas = Image.new("RGB", (W, COLLAGE_HEIGHT), (255, 255, 255))
+    canvas.paste(ims[0], (0, 0))
+    canvas.paste(ims[1], (ims[0].width + gutter, 0))
+    buf = io.BytesIO()
+    canvas.save(buf, "JPEG", quality=90)
+    return buf.getvalue(), [[0.0, round(ims[0].width / W, 4)], [round((ims[0].width + gutter) / W, 4), 1.0]]
+
+
+def collage_items() -> list[dict]:
+    labels = json.loads((TRIAGE / "labels.json").read_text(encoding="utf-8"))
+    out = []
+    for i, (kind, a, b) in enumerate(collage_pairs(labels)):
+        gutter = COLLAGE_GUTTERS[i % len(COLLAGE_GUTTERS)]
+        data, xs = make_collage((TRIAGE / a["file"]).read_bytes(), (TRIAGE / b["file"]).read_bytes(), gutter)
+        panels = [{"file": x["file"], "damage": x["damage"], "types": x["types"], "families": sorted(_families(x["types"])),
+                   "x": rng_x} for x, rng_x in zip((a, b), xs)]
+        out.append({"set": "collage", "id": f"c{i + 1:02d} {kind}", "data": data, "kind": kind, "gutter": gutter,
+                    "panels": panels, "ctx": {"where": "upload", "filename": f"IMG_{2000 + i + 1}.jpg"}})
+    return out
+
+
+def _panel_at(bbox, panels: list[dict]) -> int | None:
+    """The index of the panel a box's centre lies in (in a gutter: the nearest panel); None for a box with no place."""
+    if not bbox or len(bbox) != 4:
+        return None
+    cx = (bbox[0] + bbox[2]) / 2
+    inside = [i for i, p in enumerate(panels) if p["x"][0] <= cx <= p["x"][1]]
+    if inside:
+        return inside[0]
+    return min(range(len(panels)), key=lambda i: min(abs(cx - panels[i]["x"][0]), abs(cx - panels[i]["x"][1])))
+
+
+def collage_row(item: dict, r: dict, pipeline: str = "v5") -> dict:
+    """One collage's result as a row: each shown box (photo-v5: kept and unsure; photo-v3: every observation) with the
+    panel its centre lies in and its class: "right" (that panel's labelled families include the box's family), "wrong"
+    (only the other panel's do), "false" (neither's), "unplaced" (the box has no place); and per panel how many boxes it
+    got."""
+    panels = [{**p, "boxes": 0} for p in item["panels"]]
+    obs = r.get("observations") or []
+    shown = obs if pipeline == "v3" else [o for o in obs if o.get("check") in ("kept", "unsure")]
+    boxes = []
+    for o in shown:
+        k = _panel_at(o.get("bbox"), panels)
+        fam = FAMILY.get(o.get("damage_type"), "other")
+        if k is None:
+            cls = "unplaced"
+        else:
+            panels[k]["boxes"] += 1
+            own = set(panels[k]["families"])
+            other = set().union(*(set(p["families"]) for i, p in enumerate(panels) if i != k))
+            cls = "right" if fam in own else "wrong" if fam in other else "false"
+        boxes.append({"damage_type": o.get("damage_type"), "check": o.get("check"), "bbox": o.get("bbox"),
+                      "panel": None if k is None else k + 1, "panel_found": o.get("panel"), "family": fam, "cls": cls})
+    group = r.get("group") if pipeline != "v3" else ("damage" if obs else "context")
+    return {"set": "collage", "id": item["id"], "kind": item["kind"], "gutter": item["gutter"], "panels": panels,
+            "boxes": boxes, "group": group, "look": group == "look",
+            "found": len((r.get("meta") or {}).get("panels") or []),  # photos the panel step found (0: read whole)
+            "withheld": len(r.get("withheld") or []), "subject": r.get("subject")}
+
+
+def score_collage(rows: list[dict]) -> dict:
+    """The collage set's counts (rows from collage_row, plus "seconds"; a row with "error" counts as an error only)."""
+    ok = [r for r in rows if "error" not in r]
+    boxes = [b for r in ok for b in r["boxes"]]
+    n = {c: sum(1 for b in boxes if b["cls"] == c) for c in ("right", "wrong", "false", "unplaced")}
+    dmg = [p for r in ok for p in r["panels"] if p["damage"]]
+    clean = [p for r in ok for p in r["panels"] if not p["damage"]]
+    missed = [p for p in dmg if not p["boxes"]]
+    on_clean = [p for p in clean if p["boxes"]]
+    has_dmg = [r for r in ok if r["kind"] != "clean+clean"]
+    hidden = [r for r in has_dmg if r["group"] == "context"]  # a pair with damage filed as no damage
+    pct = (lambda a, b: round(100 * a / b, 1) if b else None)
+    groups: dict[str, dict[str, int]] = {}
+    for r in ok:
+        g = groups.setdefault(r["kind"], {})
+        g[r["group"] or "-"] = g.get(r["group"] or "-", 0) + 1
+    secs = [r["seconds"] for r in ok if r.get("seconds") is not None]
+    return {"collages": len(rows), "errors": len(rows) - len(ok), "boxes": len(boxes), **{f"{k}_panel": v for k, v in n.items()
+            if k in ("right", "wrong")}, "false": n["false"], "unplaced": n["unplaced"],
+            "right_panel_pct": pct(n["right"], len(boxes)), "wrong_panel_pct": pct(n["wrong"], len(boxes)),
+            "false_pct": pct(n["false"], len(boxes)), "damage_panels": len(dmg), "missed": f"{len(missed)}/{len(dmg)}",
+            "missed_pct": pct(len(missed), len(dmg)), "clean_panels": len(clean),
+            "clean_panels_with_a_box": f"{len(on_clean)}/{len(clean)}",
+            "hidden_collages": f"{len(hidden)}/{len(has_dmg)}", "groups": groups,
+            "panels_found": f"{sum(1 for r in ok if r['found'] >= 2)}/{len(ok)}",
+            "s_per_collage": round(sum(secs) / len(secs), 1) if secs else None,
+            "missed_list": [f"{r['id']} #{i + 1}" for r in ok for i, p in enumerate(r["panels"])
+                            if p["damage"] and not p["boxes"]],
+            "wrong_list": [f"{r['id']} {b['damage_type']}" for r in ok for b in r["boxes"] if b["cls"] == "wrong"]}
+
+
+def run_collage(config: str, read_side: int, limit: int | None = None) -> dict:
+    """The collage set through one config (one collage at a time, as the app runs photos). Needs the models: run it
+    only on the GPU."""
+    cfg = CONFIGS[config]
+    items = collage_items()[:limit] if limit else collage_items()
+    rows = []
+    for it in items:
+        printed = _printed(vdoc.load_image(it["data"], ocr=True).pages[0].lines) if cfg["pipeline"] == "v5" else None
+        t0 = time.time()
+        try:
+            r = run_photo(cfg, it["data"], it["ctx"], printed, read_side)
+        except Exception as e:  # noqa: BLE001  (a failed call counts against the config)
+            rows.append({"id": it["id"], "kind": it["kind"], "error": f"{type(e).__name__}: {e}"[:300],
+                         "seconds": round(time.time() - t0, 2)})
+            print(f"  {it['id']:30s} FAILED {rows[-1]['error'][:80]}", flush=True)
+            continue
+        row = collage_row(it, r, cfg["pipeline"])
+        row.update(seconds=round(time.time() - t0, 2), verdict=r.get("verdict"), checks=r.get("checks"))
+        rows.append(row)
+        cls = ",".join(f"{b['cls']}@{b['panel']}" for b in row["boxes"]) or "no box"
+        print(f"  {it['id']:30s} {row['group'] or '-':8s} found={row['found']} {cls} {row['seconds']:5.1f}s", flush=True)
+    return {"config": config, "models": cfg, "read_side": read_side, "collage": score_collage(rows), "rows": rows}
+
+
 # ---------------------------------------------------------------- reviewers' clicks on a real claim (counts only)
 def claim_mode(claim_id: str, config: str | None, read_side: int, db_path: Path | None = None) -> dict:
     """Stored photo outputs against the reviewers' clicks. The database is opened read-only; only counts are kept."""
@@ -284,6 +474,8 @@ def main(argv=None) -> None:
     ap.add_argument("--tag", help="results file name (default: the config, plus the read side when not 1024)")
     ap.add_argument("--read-side", type=int, default=1024, help="long side of the full read's image (1024 or 1280)")
     ap.add_argument("--only", choices=("upload", "report"))
+    ap.add_argument("--set", dest="photo_set", choices=("triage", "collage"), default="triage",
+                    help="triage: the upload photos and the report (default); collage: 24 two-up collages (see the top)")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--claim", help="compare a claim's reviewer clicks with its photo outputs (counts only)")
     a = ap.parse_args(argv)
@@ -300,6 +492,19 @@ def main(argv=None) -> None:
         ap.error("--config is required (or --claim)")
     if not (TRIAGE / "labels.json").exists():
         ap.error("no test photos: python -m seed.fetch_photos --set triage")
+    if a.photo_set == "collage":
+        if a.only:
+            ap.error("--only goes with the triage set, not the collage set")
+        tag = a.tag or (a.config + ("" if a.read_side == 1024 else f"_{a.read_side}"))
+        with gpu_lock.hold(f"eval triage collage ({tag})"):
+            res = run_collage(a.config, a.read_side, a.limit)
+        out = settings.data_dir / "eval" / f"triage_collage_{tag}.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(res, indent=1, default=str), encoding="utf-8")
+        print("collage:", json.dumps({k: v for k, v in res["collage"].items() if not k.endswith("_list")}),
+              flush=True)
+        print(f"-> {out}", flush=True)
+        return
     if a.only != "upload" and not (REPORT / "truth.json").exists():
         from seed.generate_figures import build_fire_report
         build_fire_report()

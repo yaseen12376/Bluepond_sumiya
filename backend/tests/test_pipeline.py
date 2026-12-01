@@ -71,7 +71,7 @@ def test_flow(client, monkeypatch):
     monkeypatch.setattr(ollama.OllamaProvider, "ensure_only", lambda self, m: None)
     assert client.post("/api/auth/login", json={"username": "hannah", "password": "nope"}).status_code == 401
     me = login(client, "hannah")
-    assert me["role"] == "claims_handler" and "claim.create" in me["perms"]
+    assert me["role"] == "adjuster" and "claim.create" in me["perms"]
     cid = client.post("/api/claims", json={"id": "CLM-T1", "insured_name": "Riverside Retail LLC", "policy_number": "PN-456721",
                                             "property_address": "123 Lakeview Ave, Chicago, IL 60614", "loss_type": "water"}).json()["id"]
     r = client.post(f"/api/claims/{cid}/documents", files=[("files", ("fnol.pdf", FNOL.read_bytes(), "application/pdf"))])
@@ -105,9 +105,7 @@ def test_flow(client, monkeypatch):
     f2 = {f["name"]: f for f in client.get(f"/api/claims/{cid}/initial-review").json()["fields"]}["contact_phone"]
     assert f2["value"] == "(312) 555-0199" and f2["machine_value"] == "(312) 555-0148" and len(f2["history"]) == 1
 
-    # auditor is read-only
-    login(client, "olivia")
-    assert client.post(f"/api/outputs/{oid}/review", json={"action": "accept"}).status_code == 403
+    login(client, "michael")  # PRD v2.1: Leadership opens the same claim
     assert client.get(f"/api/claims/{cid}").status_code == 200
 
     detail = client.get(f"/api/claims/{cid}").json()

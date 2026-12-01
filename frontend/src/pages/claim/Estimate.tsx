@@ -11,12 +11,13 @@ import {
   ExternalLink,
   FileText,
   GitCompareArrows,
+  Hourglass,
   Landmark,
   ListChecks,
   Tag,
 } from "lucide-react";
 import { api } from "../../api";
-import type { DeltaChangeT, DeltaT, EstFlagT, EstimateVersionT, EstimateViewT, PricedLineT, PriceRecordT, PublicPricesT, ScopeRowT } from "../../types";
+import type { DeltaChangeT, DeltaT, EstFlagT, EstimateVersionT, EstimateViewT, PricedLineT, PriceRecordT, PublicPricesT, ScopeRowT, ScopeWaitsT } from "../../types";
 import { date, money, plural, titleCase } from "../../format";
 import { SourceButton } from "../../components/Evidence";
 import { FindingActions, isOpenFinding } from "../../components/review";
@@ -26,12 +27,28 @@ import { Amt, CategoryBreakdown, FLAG, FlagChip, ReadMethod, Signed } from "../.
 import { vars } from "../../components/motion";
 import { Amount, btnClass, cx, Empty, ErrorBox, Figure, Notice, Pill, Skeleton, Tabs } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
+import { AllLines } from "../../components/estimate/AllLines";
+import { AddFindingModal, EditLineModal, SaveBar } from "../../components/estimate/ActionPanel";
+import { ChangesOnly } from "../../components/estimate/ChangesOnly";
+import { useEstDraft } from "../../components/estimate/draft";
+import { EstimateHeader } from "../../components/estimate/EstimateHeader";
+import { Breakdown, isUnsure, NeedGroup, ProofLine, UnsureLines } from "../../components/estimate/Breakdown";
+import { itemName, lineNo, lineTitle } from "../../components/estimate/names";
+import { openExceptions, RuleExceptions, RuleLedger } from "../../components/estimate/RuleResults";
+import { useEstimateReview, useSaveEstimateChanges } from "../../queries/estimate";
+import type { EstLineT } from "../../types/estimate";
 
-type Tab = "lines" | "discrepancies" | "duplicates" | "scope" | "prices" | "changes" | "totals";
-const TABS: Tab[] = ["lines", "discrepancies", "duplicates", "scope", "prices", "changes", "totals"];
+type Tab = "lines" | "rules" | "discrepancies" | "duplicates" | "scope" | "prices" | "changes" | "totals";
+const TABS: Tab[] = ["lines", "rules", "discrepancies", "duplicates", "scope", "prices", "changes", "totals"];
 const COLORS = Object.fromEntries(Object.entries(FLAG).map(([k, v]) => [k, v.color]));
 const qty = (v: string | null) => (v === null ? "—" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 }));
-const flagId = (f: EstFlagT) => `flag-${f.category}-${f.code ?? f.line.row}`;
+/** A flag's anchor and list key, by its line's id: a line is the `line` of at most one flag of each category. Keyed by
+ * code until 30 Nov, so two price flags on one item priced in two rooms, or a line without a code whose row number
+ * matched another line's code, shared an id, and a chip could open the other line's card. */
+const flagId = (f: EstFlagT) => `flag-${f.category}-${f.line.output_id}`;
+/** How a title names an estimate line: "Line 12 · Remove drywall" (components/estimate/names.ts). A line read without a
+ * code was titled "null on the estimate", and a recap row "Row 223" (30 Nov). */
+const lineName = lineTitle;
 
 function VersionBar({
   v,
@@ -136,9 +153,9 @@ function Reconciliation({ v }: { v: EstimateViewT }) {
 function LineFlags({ flags, onShow }: { flags: EstFlagT[]; onShow: (f: EstFlagT) => void }) {
   if (!flags.length) return <span className="text-slate-300">—</span>;
   return (
-    <div className="flex flex-wrap justify-end gap-1">
+    <div className="flex flex-wrap justify-end gap-1 max-md:gap-2">
       {flags.map((f) => (
-        <FlagChip key={f.category} category={f.category} onClick={() => onShow(f)} className={cx(!isOpenFinding(f.finding?.status ?? "open") && "opacity-60")} />
+        <FlagChip key={`${f.category}-${f.line.output_id}`} category={f.category} onClick={() => onShow(f)} title={f.title} status={f.finding?.status ?? "open"} hit />
       ))}
     </div>
   );
@@ -155,12 +172,13 @@ function changeText(c: DeltaChangeT | undefined): { text: string; tone: string }
 
 function LinesTable({
   version,
-  flagsByCode,
+  flagsByLine,
   delta,
   onShow,
 }: {
   version: EstimateVersionT;
-  flagsByCode: Map<string, EstFlagT[]>;
+  /** the current version's flags by line output id (Estimate: flagsByLine) */
+  flagsByLine: Map<string, EstFlagT[]>;
   delta: DeltaT | null;
   onShow: (f: EstFlagT) => void;
 }) {
@@ -187,7 +205,7 @@ function LinesTable({
         </thead>
         <tbody>
           {version.lines.map((l, i) => {
-            const fl = flagsByCode.get(l.code ?? "") ?? [];
+            const fl = flagsByLine.get(l.output_id) ?? [];
             const ch = changeText(changes.get(l.code ?? ""));
             const open = fl.some((f) => isOpenFinding(f.finding?.status ?? "open"));
             return (
@@ -293,16 +311,17 @@ function FlagCard({ f, claimId, canAct, lit, i, anchor = true }: { f: EstFlagT; 
         <div className="min-w-[240px] flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <FlagChip category={f.category} />
-            <span className="mono-id rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-fg-2">{f.code}</span>
-            <span className={cx("font-medium", open ? "text-fg" : "text-fg-2")}>{f.line.description}</span>
+            <span className="mono-id rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-fg-2">{lineNo(f.line)}</span>
+            <span className={cx("font-medium", open ? "text-fg" : "text-fg-2")}>{itemName(f.line)}</span>
+            {f.line.room && <span className="text-[12px] text-fg-3">{f.line.room}</span>}
           </div>
           <p className="mt-1 text-[13px] text-pretty text-fg-2">{f.title}</p>
           {f.repeats && f.repeats.length > 0 && (
             <div className="mt-1.5 flex flex-wrap items-center gap-1 text-xs text-fg-3">
               <span>Also on {plural(f.repeats.length, "other line")}, one decision for all:</span>
               {f.repeats.map((x) => (
-                <span key={x.output_id} className="mono-id rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-fg-2">
-                  {x.code ?? x.row}
+                <span key={x.output_id} className="mono-id rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-fg-2" title={x.room ?? undefined}>
+                  {lineNo(x)}
                 </span>
               ))}
             </div>
@@ -323,7 +342,7 @@ function FlagCard({ f, claimId, canAct, lit, i, anchor = true }: { f: EstFlagT; 
           </dl>
           <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs text-fg-3">
             <span className="chip">{f.rule}</span>
-            <SourceButton refs={f.line.refs} documentId={f.line.document_id} title={`${f.code} on the estimate`} value={f.submitted} label="Estimate line" />
+            <SourceButton refs={f.line.refs} documentId={f.line.document_id} title={`${lineName(f.line)} on the estimate`} value={f.submitted} label="Estimate line" />
             {otherRefs.length > 0 && <SourceButton refs={otherRefs} title={f.source} value={f.reference} label="Comparison source" />}
           </div>
           {fd?.disposition && (
@@ -367,9 +386,9 @@ function LineMini({ l, label }: { l: PricedLineT; label: string }) {
     <div className="min-w-0 flex-1 rounded-xl bg-surface-2 p-4 shadow-[0_0_0_1px_var(--bd)]">
       <div className="eyebrow">{label}</div>
       <div className="mt-1.5 flex items-center gap-2">
-        <span className="mono-id rounded-md bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-2 ring-1 ring-line ring-inset">{l.code}</span>
-        <span className="truncate font-medium text-ink" title={l.description ?? undefined}>
-          {l.description}
+        <span className="mono-id rounded-md bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-2 ring-1 ring-line ring-inset">{lineNo(l)}</span>
+        <span className="truncate font-medium text-ink" title={[l.description, l.room].filter(Boolean).join(" · ") || undefined}>
+          {itemName(l)}
         </span>
       </div>
       <div className="mt-2 flex items-baseline justify-between gap-3 text-[13px] text-slate-600">
@@ -379,13 +398,28 @@ function LineMini({ l, label }: { l: PricedLineT; label: string }) {
         <Amt v={l.total} strong />
       </div>
       <div className="mt-2">
-        <SourceButton refs={l.refs} documentId={l.document_id} title={`${l.code}: ${l.description}`} value={money(l.total, true)} />
+        <SourceButton refs={l.refs} documentId={l.document_id} title={lineTitle(l)} value={money(l.total, true)} />
       </div>
     </div>
   );
 }
 
-function Duplicates({ flags, claimId, canAct }: { flags: EstFlagT[]; claimId: string; canAct: boolean }) {
+/** `lit`: the pair a flag chip in the line list opened, outlined for a moment: 4 px out, so the outline clears the two
+ * line boxes and the buttons under them. `anchor`: off where the same pairs are listed twice on the page ("Needs you"),
+ * so each id stays unique. */
+function Duplicates({
+  flags,
+  claimId,
+  canAct,
+  lit = null,
+  anchor = true,
+}: {
+  flags: EstFlagT[];
+  claimId: string;
+  canAct: boolean;
+  lit?: string | null;
+  anchor?: boolean;
+}) {
   if (!flags.length)
     return (
       <Empty icon={<Copy className="size-6" />} title="No duplicate lines">
@@ -395,7 +429,15 @@ function Duplicates({ flags, claimId, canAct }: { flags: EstFlagT[]; claimId: st
   return (
     <ul className="space-y-4 p-5">
       {flags.map((f, i) => (
-        <li key={flagId(f)} className="reveal" style={vars({ "--i": i })}>
+        <li
+          key={flagId(f)}
+          id={anchor ? flagId(f) : undefined}
+          className={cx(
+            "reveal scroll-mt-12 rounded-xl outline-2 outline-offset-4 transition-[outline-color] duration-700",
+            lit === flagId(f) ? "outline-accent/50" : "outline-transparent",
+          )}
+          style={vars({ "--i": i })}
+        >
           <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-center">
             {f.other && <LineMini l={f.other} label="Earlier line" />}
             <Copy aria-hidden className="size-4 shrink-0 self-center text-fg-3" />
@@ -422,8 +464,20 @@ const SCOPE: Record<ScopeRowT["status"], { label: string; tone: "green" | "slate
   not_covered: { label: "Decided not covered", tone: "red" },
 };
 
-function ScopeCheck({ rows }: { rows: ScopeRowT[] }) {
+function ScopeCheck({ rows, waits }: { rows: ScopeRowT[]; waits?: ScopeWaitsT | null }) {
   const out = rows.filter((r) => r.status !== "in_scope" && r.status !== "general").length;
+  if (waits)
+    return (
+      <div className="flex items-start gap-3 px-5 py-5">
+        <span aria-hidden className="mt-px grid size-6 shrink-0 place-items-center rounded-full bg-surface-3 text-fg-3">
+          <Hourglass className="size-3.5" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-[14px] font-medium text-fg">{waits.title}</p>
+          <p className="mt-0.5 text-[13px] text-pretty text-fg-2">{waits.detail}</p>
+        </div>
+      </div>
+    );
   return (
     <>
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-3 text-xs text-slate-500">
@@ -820,6 +874,13 @@ export default function Estimate() {
     queryFn: () => api.get<EstimateViewT>(`/api/claims/${c.id}/estimate`),
   });
   const v = q.data;
+  // PRD v2.1 §11: the review view (legacy rules, changes only, action panel) beside the existing checks below
+  const rvq = useEstimateReview(c.id, params.get("v"), params.get("cmp"));
+  const rv = rvq.data;
+  const draft = useEstDraft(rv?.lines ?? []);
+  const save = useSaveEstimateChanges(c.id);
+  const [editing, setEditing] = useState<EstLineT | null>(null);
+  const [adding, setAdding] = useState(false);
   const current = v?.versions.find((x) => x.current) ?? v?.versions.at(-1);
   const version = v?.versions.find((x) => x.label === params.get("v")) ?? current;
   const vIdx = v && version ? v.versions.indexOf(version) : -1;
@@ -828,13 +889,17 @@ export default function Estimate() {
     () => (v && version ? (v.deltas.find((d) => d.from === compareLabel && d.to === version.label) ?? null) : null),
     [v, version, compareLabel],
   );
-  const flagsByCode = useMemo(() => {
+  // each flag on the lines it covers, by line id: a scope flag also covers its item's repeats in the other rooms, and a
+  // duplicate both lines of its pair. Keyed by code until 30 Nov, when every line without a code shared the key "" and
+  // so showed every flag of every other such line. The flags are the current version's, like "Needs you".
+  const flagsByLine = useMemo(() => {
     const m = new Map<string, EstFlagT[]>();
-    // a scope flag covers its item's repeats in the other rooms too: each of those lines shows it
     if (version?.current)
-      for (const f of v?.flags ?? [])
-        for (const code of new Set([f.code, ...(f.repeats ?? []).map((x) => x.code)].map((c) => c ?? "")))
-          m.set(code, [...(m.get(code) ?? []), f]);
+      for (const f of v?.flags ?? []) {
+        const ids = [f.line.output_id, ...(f.repeats ?? []).map((x) => x.output_id)];
+        if (f.category === "duplicate" && f.other) ids.push(f.other.output_id);
+        for (const id of new Set(ids)) m.set(id, [...(m.get(id) ?? []), f]);
+      }
     return m;
   }, [v, version]);
 
@@ -884,13 +949,17 @@ export default function Estimate() {
   const openOthers = others.filter(isOpen);
   const openDups = dups.filter(isOpen);
   const openFlags = openOthers.length + openDups.length;
-  const failing = v.reconciliation.filter((x) => x.ok === false);
+  // lines-v1: only what is not sure needs a person. The lines whose reading is in doubt (qty × price ≠ total, an amount
+  // not printed where the line points), each kind of flag as one group with its money, the legacy rule exceptions last
+  const unsure = rv && version?.current !== false ? rv.lines.filter(isUnsure) : [];
+  // the per-line arithmetic check ("check 3") names the lines "Readings to check" lists with their reason: it is not a
+  // printed total of its own while those lines are listed
+  const failing = v.reconciliation.filter((x) => x.ok === false && !(x.code === "lines" && unsure.length > 0));
   const reconciled = v.reconciliation.filter((x) => x.ok === true).length;
   const scopeOut = v.scope.filter((r) => r.status !== "in_scope" && r.status !== "general").length;
   const h = version?.header;
   const t = v.summary.total;
   const done = isDone(v.stage.status);
-  const flaggedLines = version ? version.lines.filter((l) => flagsByCode.has(l.code ?? "")).length : 0;
 
   const lead = !version
     ? "No estimate on this claim yet. When a repair estimate is uploaded and read, its line items, totals and version changes appear here."
@@ -905,6 +974,18 @@ export default function Estimate() {
         .join(" ");
 
   let k = 0;
+  const ruleCount = rv ? openExceptions(rv) : 0;
+  const canEdit = canAct && !!rv?.can_edit;
+  const potential = (cat: string) => v.summary.by_category.find((x) => x.category === cat)?.under_review ?? null;
+  const flagGroups = (["out_of_scope", "price", "quantity"] as const)
+    .map((cat) => ({ cat, flags: openOthers.filter((f) => f.category === cat), amount: potential(cat) }))
+    .filter((g) => g.flags.length > 0)
+    .sort((a, b) => Number(b.amount ?? 0) - Number(a.amount ?? 0));
+  const GROUP: Record<string, string> = {
+    out_of_scope: "Not in the adjuster's damage inventory",
+    price: "Unit price above the price reference",
+    quantity: "Quantity above the measured scope",
+  };
   const needs = !version ? (
     <ul>
       <NeedRow
@@ -921,35 +1002,79 @@ export default function Estimate() {
   ) : (
     <>
       {failing.length > 0 && (
-        <ul>
-          {failing.map((x) => (
-            <NeedRow
-              key={x.code}
-              tone="danger"
-              i={k++}
-              title={`${x.label} does not match the lines`}
-              detail={`Printed ${money(x.printed, true)}, computed from the lines ${money(x.computed, true)}. ${x.basis}`}
-              proof={x.refs.length > 0 ? <SourceButton refs={x.refs} title={x.label} value={money(x.printed, true)} /> : null}
-            />
-          ))}
-        </ul>
+        <NeedGroup
+          label="Printed totals that do not match the lines"
+          count={plural(failing.length, "total")}
+          color="var(--color-danger)"
+          initiallyOpen
+          i={k++}
+        >
+          <ul>
+            {failing.map((x) => (
+              <NeedRow
+                key={x.code}
+                tone="danger"
+                title={x.code === "lines" ? "On some lines, quantity × unit price does not give the total" : `${x.label} does not match the lines`}
+                detail={
+                  x.printed === null && x.computed === null
+                    ? `${x.basis}.`
+                    : `Printed ${money(x.printed, true)}, computed from the lines ${money(x.computed, true)}. ${x.basis}`
+                }
+                proof={x.refs.length > 0 ? <SourceButton refs={x.refs} title={x.label} value={money(x.printed, true)} /> : null}
+              />
+            ))}
+          </ul>
+        </NeedGroup>
       )}
-      {openOthers.length > 0 && (
-        <ul className="divide-y divide-line">
-          {openOthers.map((f) => (
-            <FlagCard key={flagId(f)} f={f} claimId={c.id} canAct={canAct} lit={false} i={k++} anchor={false} />
-          ))}
-        </ul>
-      )}
+      {flagGroups.map((g, gi) => (
+        <NeedGroup
+          key={g.cat}
+          label={GROUP[g.cat]}
+          count={plural(g.flags.length, "flag")}
+          amount={g.amount}
+          color={FLAG[g.cat].color}
+          initiallyOpen={gi === 0 || g.flags.length <= 2}
+          i={k++}
+        >
+          <ul className="divide-y divide-line">
+            {g.flags.map((f, j) => (
+              <FlagCard key={flagId(f)} f={f} claimId={c.id} canAct={canAct} lit={false} i={j} anchor={false} />
+            ))}
+          </ul>
+        </NeedGroup>
+      ))}
       {openDups.length > 0 && (
-        <div>
-          <div className="px-5 pt-3.5 text-[12.5px] font-medium text-fg-2 sm:px-6">Lines that may repeat each other</div>
-          <Duplicates flags={openDups} claimId={c.id} canAct={canAct} />
-        </div>
+        <NeedGroup
+          label="Lines that may repeat each other"
+          count={plural(openDups.length, "pair")}
+          amount={potential("duplicate")}
+          color={FLAG.duplicate.color}
+          initiallyOpen={!flagGroups.length || openDups.length <= 2}
+          i={k++}
+        >
+          <Duplicates flags={openDups} claimId={c.id} canAct={canAct} anchor={false} />
+        </NeedGroup>
+      )}
+      {rv && unsure.length > 0 && (
+        <NeedGroup
+          label="Readings to check"
+          count={plural(unsure.length, "line")}
+          note={rv.proof?.ok ? <span className="text-[12px] text-fg-3">· the lines still add up to the printed total</span> : undefined}
+          color="var(--color-accent)"
+          initiallyOpen={unsure.length <= 8 && !flagGroups.length}
+          i={k++}
+        >
+          <UnsureLines lines={unsure} canEdit={canEdit} draft={draft} onEdit={setEditing} />
+        </NeedGroup>
+      )}
+      {rv && ruleCount > 0 && (
+        <NeedGroup label="Rule checks" count={plural(ruleCount, "exception")} color="var(--color-warn)" initiallyOpen={!flagGroups.length && !openDups.length} i={k++}>
+          <RuleExceptions d={rv} claimId={c.id} canEdit={canEdit} draft={draft} onEdit={setEditing} />
+        </NeedGroup>
       )}
     </>
   );
-  const needsCount = !version ? 1 : failing.length + openFlags;
+  const needsCount = !version ? 1 : failing.length + openFlags + ruleCount + unsure.length;
 
   return (
     <StageScreen
@@ -966,43 +1091,30 @@ export default function Estimate() {
       needs={needs}
       needsCount={needsCount}
       allClear={done ? null : `Nothing here needs you. Every flag is decided and the totals match the lines.`}
-      figures={
-        version && (
+      before={
+        rv && rv.versions.length > 0 ? (
           <>
-            <Figure
-              i={0}
-              label="ACV"
-              value={h?.acv?.value ? <Amount value={money(h.acv.value, true)} /> : <span className="text-fg-3">Not printed</span>}
-              sub={h?.rcv?.value ? `RCV ${money(h.rcv.value)} less ${money(h?.depreciation?.value)} depreciation` : undefined}
-              onClick={() => openTab("totals")}
-              title="Show the totals check"
-            />
-            <Figure
-              i={1}
-              label="Potential variance"
-              value={<Amount value={money(t.under_review, true)} />}
-              sub={`${plural(openFlags, "flag")} open · ${money(t.confirmed)} confirmed`}
-              onClick={() => openTab("discrepancies")}
-              title="ACV impact of open flags. Not savings until a reviewer confirms them."
-            />
-            <Figure
-              i={2}
-              label="Line items"
-              value={version.lines.length}
-              sub={flaggedLines ? `${flaggedLines} flagged` : version.current ? "None flagged" : "Checks run on the current version"}
-              onClick={() => openTab("lines")}
-              title="Show every line"
-            />
-            <Figure
-              i={3}
-              label="Totals reconcile"
-              value={<OutOf n={reconciled} of={v.reconciliation.length} />}
-              sub={failing.length ? `${failing.length} do not` : v.reconciliation.length ? "Printed totals match the lines" : "No printed totals"}
-              onClick={() => openTab("totals")}
-              title="Show the totals check"
-            />
+            <EstimateHeader d={rv} onVersion={(l) => set({ v: l === current?.label ? null : l, cmp: null })} onCompare={(l) => set({ cmp: l || "none" })} />
+            <ProofLine proof={rv.proof} setAside={rv.set_aside} waits={v.scope_waits} />
           </>
-        )
+        ) : undefined
+      }
+      after={
+        rv && (rv.breakdown || rv.diff) ? (
+          <>
+            {rv.breakdown && <Breakdown b={rv.breakdown} lines={rv.lines} />}
+            {rv.diff && (
+              <ChangesOnly
+                diff={rv.diff}
+                onViewAll={() => {
+                  set({ tab: null });
+                  setDetailsOpen(true);
+                  scrollToDetails();
+                }}
+              />
+            )}
+          </>
+        ) : undefined
       }
       detailsSummary={version ? "Every line, every flag, the scope and price checks, version changes and the totals" : undefined}
       detailsOpen={detailsOpen}
@@ -1010,21 +1122,14 @@ export default function Estimate() {
       details={
         version ? (
           <>
-            <VersionBar
-              v={v}
-              version={version}
-              compare={delta ? compareLabel : ""}
-              claimId={c.id}
-              onVersion={(l) => set({ v: l === current?.label ? null : l, cmp: null })}
-              onCompare={(l) => set({ cmp: l })}
-            />
             <section className="card overflow-hidden">
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line px-4 py-3">
                 <Tabs<Tab>
                   value={tab}
                   onChange={(key) => set({ tab: key === "lines" ? null : key })}
                   tabs={[
-                    { key: "lines", label: "Line items", count: version.lines.length },
+                    { key: "lines", label: "All line items", count: rv?.lines.length ?? version.lines.length },
+                    ...(rv ? [{ key: "rules" as Tab, label: "Rule results", count: rv.rules.length }] : []),
                     { key: "discrepancies", label: "Discrepancies", count: others.length || undefined },
                     { key: "duplicates", label: "Duplicates", count: dups.length || undefined },
                     { key: "scope", label: "Scope", count: scopeOut || undefined },
@@ -1036,10 +1141,25 @@ export default function Estimate() {
                 {!version.current && tab !== "lines" && tab !== "changes" && <span className="text-xs text-warn">Checks run on the current version ({current?.label})</span>}
               </div>
               <div key={tab} className="anim-fade">
-                {tab === "lines" && <LinesTable version={version} flagsByCode={flagsByCode} delta={delta} onShow={show} />}
+                {tab === "lines" &&
+                  (rv ? (
+                    <AllLines
+                      lines={rv.lines}
+                      canEdit={canEdit}
+                      draft={draft}
+                      onEdit={setEditing}
+                      onAddFinding={() => setAdding(true)}
+                      context={rv.context}
+                      flagsByLine={flagsByLine}
+                      onShowFlag={show}
+                    />
+                  ) : (
+                    <LinesTable version={version} flagsByLine={flagsByLine} delta={delta} onShow={show} />
+                  ))}
+                {tab === "rules" && rv && <RuleLedger rules={rv.rules} />}
                 {tab === "discrepancies" && <Discrepancies flags={others} claimId={c.id} canAct={canAct} lit={lit} />}
-                {tab === "duplicates" && <Duplicates flags={dups} claimId={c.id} canAct={canAct} />}
-                {tab === "scope" && <ScopeCheck rows={v.scope} />}
+                {tab === "duplicates" && <Duplicates flags={dups} claimId={c.id} canAct={canAct} lit={lit} />}
+                {tab === "scope" && <ScopeCheck rows={v.scope} waits={v.scope_waits} />}
                 {tab === "prices" && <Prices v={v} />}
                 {tab === "changes" && <Changes deltas={v.deltas} />}
                 {tab === "totals" && (
@@ -1065,6 +1185,14 @@ export default function Estimate() {
         ) : null
       }
       bar={
+        <>
+        {rv && (
+          <>
+            <SaveBar draft={draft} lines={rv.lines} busy={save.isPending} error={save.error} onSave={(reason) => save.mutate({ draft: draft.draft, reason }, { onSuccess: draft.clear })} />
+            <EditLineModal line={editing} onClose={() => setEditing(null)} draft={draft} />
+            <AddFindingModal open={adding} onClose={() => setAdding(false)} lines={rv.lines} onAdd={draft.addFinding} />
+          </>
+        )}
         <StageBar
           claimId={c.id}
           stage="estimate"
@@ -1080,6 +1208,7 @@ export default function Estimate() {
             </span>
           }
         />
+        </>
       }
     />
   );

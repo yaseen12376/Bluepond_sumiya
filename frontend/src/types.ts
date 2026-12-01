@@ -1,8 +1,10 @@
+import type { Role } from "./types/v21";
+
 export interface User {
   id: string;
   username: string;
   name: string;
-  role: string;
+  role: Role;
   role_label: string;
   title: string | null;
   initials: string;
@@ -303,10 +305,24 @@ export interface Observation {
   /** photo-v5: how the steps agree about this box, in words ("seen in the full read, confirmed close up"). */
   agreement?: string;
   checked_by?: "close_up" | "second";
+  /** photo-v5 with the collage split (PHOTO_PANELS=on): which photo of the image the box is in (1-based, reading order)
+   * and that photo's 0-1 rect in the whole image. Absent on a single photo. */
+  panel?: number;
+  panel_rect?: number[];
 }
 
 /** photo-v5: the photo's answer, decided by code from the steps. null when the photo is not analysed yet. */
 export type PhotoGroup = "damage" | "look" | "context";
+
+/** One photo of an image that holds several (photo-v5's collage split), in reading order. */
+export interface PhotoPanelT {
+  /** 0-1 box in the whole image: x0, y0, x1, y1. */
+  rect: number[];
+  /** That photo's own answer. */
+  group: PhotoGroup;
+  /** Where it sits, in words: "left photo", "top-right photo"; "photo 2" when two would share a name. */
+  name: string;
+}
 
 /** One step of the photo read, for "How the AI read this". */
 export interface PhotoCheckT {
@@ -423,9 +439,12 @@ export interface PhotoT {
     pipeline?: "v5";
     scene?: string;
     /** Boxes the close-up check found no damage in: kept for the audit trail, never shown as damage. */
-    withheld?: { component: string; damage_type: string; severity: string; description: string; bbox: number[] | null; reason: string }[];
+    withheld?: { component: string; damage_type: string; severity: string; description: string; bbox: number[] | null; reason: string; panel?: number; panel_rect?: number[] }[];
     /** Set when this photo is a copy of one already read: its result is reused. */
     copy_of?: string | null;
+    /** The collage split: the photos this image holds (2 to 4). Absent on a single photo, and on readings stored before
+     * 30 Nov 12:55 (their boxes still carry `panel` and `panel_rect`). */
+    panels?: PhotoPanelT[];
   } | null;
   confidence: number | null;
   model: string | null;
@@ -751,6 +770,8 @@ export interface PricedLineT {
   method: string;
   needs_review: boolean;
   review_status: string;
+  /** the room cell the reader found (est.line_view), when the table has one */
+  room?: string | null;
 }
 
 export interface EstimateVersionT {
@@ -942,6 +963,14 @@ export interface ScopeRowT {
   note: string | null;
 }
 
+/** The scope check waits while no damage item is in the file: no adjuster report yet (`report` false), or none of its
+ * damage items was read. One note, not a finding: there is nothing to decide. */
+export interface ScopeWaitsT {
+  title: string;
+  detail: string;
+  report: boolean;
+}
+
 export interface EstimateViewT {
   stage: StageStateT;
   versions: EstimateVersionT[];
@@ -951,6 +980,7 @@ export interface EstimateViewT {
   flags: EstFlagT[];
   benchmarks: BenchmarkT[];
   scope: ScopeRowT[];
+  scope_waits?: ScopeWaitsT | null;
   /** The demo reference (made up), used where no applicable public record covers a line. */
   pricing_source: { name: string; region: string; effective: string; note: string };
   pricing_sources: PriceSourceT[];
@@ -986,6 +1016,81 @@ export interface FinFlagT {
   match?: string;
   estimate_code?: string;
   finding: FindingT | null;
+  /** leak-v1: the charge beside what it is checked against, and how the amount is worked out (components/Compare.tsx). */
+  compare?: CompareT | null;
+  /** Every amount the figure uses is printed where its line points (true), one is not: the model's reading (false), or
+   * not checked (null). A reading still counts as potential leakage, and says so. */
+  amount_printed?: boolean | null;
+  /** On a charge not in the estimate: the one finding of its invoice covers this many charges. */
+  group?: { lines: number; amount: string; unprinted: string; unprinted_lines: number };
+}
+
+/** One line on a side of a comparison, with which of its amounts its page prints (true), does not (false) or was not
+ * checked (null). `score` on the estimate lines nearest a charge that matches none: the share of words in common. */
+export interface CmpLineT {
+  output_id: string;
+  document_id: string;
+  row: number;
+  code: string | null;
+  description: string | null;
+  name: string;
+  room: string | null;
+  unit: string | null;
+  qty: string | null;
+  unit_price: string | null;
+  total: string | null;
+  printed: { qty?: boolean | null; unit_price?: boolean | null; total?: boolean | null };
+  refs: Ref[];
+  score?: number;
+}
+
+export interface CmpValueT {
+  label: string;
+  value: string | null;
+  money?: boolean;
+  printed: boolean | null;
+}
+
+export interface CmpSideT {
+  role: string;
+  label: string;
+  document_id: string | null;
+  lines: CmpLineT[];
+  values: CmpValueT[];
+  note: string | null;
+  refs: Ref[];
+}
+
+/** One step of the amount: `op` before it ("−", "×", "="), a quantity when `qty` (with its unit), else money. */
+export interface CmpStepT {
+  label: string;
+  value: string | null;
+  unit: string | null;
+  qty: boolean;
+  op: string | null;
+  printed: boolean | null;
+  result: boolean;
+}
+
+export interface CompareT {
+  left: CmpSideT;
+  right: CmpSideT | null;
+  closest?: CmpLineT[];
+  steps: CmpStepT[];
+  same?: string;
+}
+
+/** "Needs you" on the invoices screen, grouped by kind (leak-v1): `items` index FinancialsViewT.flags, open ones only,
+ * largest first; the charges not in the estimate also by the one finding per invoice that covers them. */
+export interface LeakGroupT {
+  category: FinFlagT["category"];
+  label: string;
+  items: number[];
+  decisions: number;
+  amount: string;
+  unprinted: string;
+  unprinted_items: number;
+  findings?: { key: string; invoice: string | null; document_id: string; items: number[]; amount: string; unprinted: string; unprinted_items: number }[];
 }
 
 export interface InvoiceT {
@@ -1012,7 +1117,7 @@ export interface ReconRowT {
   document_id: string;
   line: PricedLineT;
   estimate: (Partial<PricedLineT> & { code: string | null; description: string | null; total: string | null }) | null;
-  status: "match" | "variance" | "not_in_estimate" | "duplicate";
+  status: "match" | "variance" | "not_in_estimate" | "separate_scope" | "duplicate";
   variance?: string[];
   score?: number;
 }
@@ -1063,6 +1168,9 @@ export interface FinancialsViewT {
   invoices: InvoiceT[];
   reconciliation: ReconRowT[];
   flags: FinFlagT[];
+  /** leak-v1: the open flags grouped for "Needs you" (absent from an older server). `unprinted`: the part of `amount`
+   * the invoices do not print where their lines point (the model's reading). */
+  needs?: { groups: LeakGroupT[]; decisions: number; flags: number; amount: string; unprinted: string; unprinted_items: number };
   leakage: { by_category: CategoryAmountsT[]; total: AmountsByStatusT };
   summary: {
     estimate: { label: string | null; document_id: string | null; rcv: string | null; overhead_profit: string | null; refs: Ref[]; basis: string };

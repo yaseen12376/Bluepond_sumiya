@@ -12,9 +12,9 @@ from app.api.claims import finding_view
 from app.api.common import get_claim, j
 from app.api.documents import doc_view
 from app.db import get_db
-from app.models import ROLES, Decision, Finding, User
+from app.models import Decision, Finding, User, stage_key
 from app.services import audit, facts
-from app.services.auth import STAGE_PERM, can, current_user
+from app.services.auth import STAGE_PERM, can, current_user, role_label
 from app.services.jobs import enqueue, runner
 from app.services.rules import adjuster as adj_rules
 from app.services.rules import coverage as cov_rules
@@ -22,9 +22,9 @@ from app.vision.schemas import FIELDS
 
 router = APIRouter(prefix="/api", tags=["stages"])
 HINTS = {n: d for t in FIELDS.values() for n, d in t}
-DECISIONS = {"coverage": {"covered", "not_covered", "needs_review", "not_applicable"},
+DECISIONS = {"initial_review": {"covered", "not_covered", "needs_review", "not_applicable"},
              "adjuster": {"confirmed", "rejected", "needs_evidence"}}
-NEEDS_REASON = {"coverage": DECISIONS["coverage"], "adjuster": {"rejected", "needs_evidence"}}
+NEEDS_REASON = {"initial_review": DECISIONS["initial_review"], "adjuster": {"rejected", "needs_evidence"}}
 
 
 def _fields(fs: dict) -> list[dict]:
@@ -39,7 +39,7 @@ def _recheck(db: Session, claim_id: str) -> None:
 def decision_view(d: Decision, users: dict[str, User]) -> dict:
     u = users.get(d.user_id)
     return {"id": d.id, "subject": d.subject, "decision": d.decision, "rationale": d.rationale, "refs": d.source_refs or [],
-            "by": u.name if u else d.user_id, "role": ROLES.get(u.role, u.role) if u else None, "at": j(d.created_at)}
+            "by": u.name if u else d.user_id, "role": role_label(u.role) if u else None, "at": j(d.created_at)}
 
 
 def decisions_for(db: Session, claim_id: str, stage: str) -> dict[str, dict]:
@@ -76,14 +76,14 @@ def adjuster_review(claim_id: str, db: Session = Depends(get_db), user: User = D
 def coverage_review(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     c = get_claim(db, claim_id)
     b = cov_rules.build(db, c)
-    dec = decisions_for(db, claim_id, "coverage")
+    dec = decisions_for(db, claim_id, "initial_review")
     for i in b["items"]:
         i["decision"] = dec.get(i["subject"])
     policy_doc = next(iter(facts.docs_of(db, claim_id, "policy")), None)
-    return {"claim_id": claim_id, "stage": _stage(c, "coverage"), "can_decide": can(user, "coverage.review"),
+    return {"claim_id": claim_id, "stage": _stage(c, "initial_review"), "can_decide": can(user, "coverage.review"),
             "policy_document": doc_view(policy_doc) if policy_doc else None, "fields": _fields(b["policy"]),
             "term": b["term"], "cause": b["cause"], "items": b["items"], "clauses": b["clauses"], "counts": b["counts"],
-            "decided": sum(1 for i in b["items"] if i["decision"]), "findings": _findings(db, claim_id, "coverage"),
+            "decided": sum(1 for i in b["items"] if i["decision"]), "findings": _findings(db, claim_id, "initial_review"),
             "rule_version": b["rule_version"]}
 
 
@@ -105,10 +105,11 @@ SETTLED_PROPOSAL = ("covered", "not_covered", "not_applicable")  # "needs review
 @router.post("/claims/{claim_id}/decisions")
 def record_decision(claim_id: str, body: DecisionIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     c = get_claim(db, claim_id)
+    body.stage = stage_key(body.stage)  # a v1 client still says "coverage"
     if body.stage not in DECISIONS:
         raise HTTPException(400, "Decisions are recorded for the coverage and adjuster stages")
     if not can(user, STAGE_PERM[body.stage]):
-        raise HTTPException(403, f"Your role ({ROLES[user.role]}) cannot decide {body.stage} items")
+        raise HTTPException(403, f"Your role ({role_label(user.role)}) cannot decide {body.stage} items")
     if c.locked:
         raise HTTPException(423, "Claim is closed and locked")
     if body.decision != "clear" and body.decision not in DECISIONS[body.stage]:
@@ -116,7 +117,7 @@ def record_decision(claim_id: str, body: DecisionIn, db: Session = Depends(get_d
     reason = (body.rationale or "").strip()
     if body.decision in NEEDS_REASON[body.stage] and not reason:
         raise HTTPException(400, "A rationale is required for this decision")
-    if body.stage == "coverage":
+    if body.stage == "initial_review":
         item = next((i for i in cov_rules.build(db, c)["items"] if i["subject"] == body.subject), None)
         proposal = item and {"status": item["proposal"]["status"], "rationale": item["proposal"]["rationale"], "rule": item["proposal"]["rule"]}
         refs = item and item["proposal"]["refs"]
@@ -156,14 +157,14 @@ def accept_proposals(claim_id: str, body: AcceptIn, db: Session = Depends(get_db
     one rationale; each still gets its own decision row and audit event. Items the rules left as "needs review", or that
     someone decided in the meantime, are skipped and reported back."""
     c = get_claim(db, claim_id)
-    if not can(user, STAGE_PERM["coverage"]):
-        raise HTTPException(403, f"Your role ({ROLES[user.role]}) cannot decide coverage items")
+    if not can(user, STAGE_PERM["initial_review"]):
+        raise HTTPException(403, f"Your role ({role_label(user.role)}) cannot decide coverage items")
     if c.locked:
         raise HTTPException(423, "Claim is closed and locked")
     reason = body.rationale.strip()
     if len(reason) < 3:
         raise HTTPException(400, "A rationale is required for this decision")
-    decided = set(db.scalars(select(Decision.subject).where(Decision.claim_id == claim_id, Decision.stage_key == "coverage",
+    decided = set(db.scalars(select(Decision.subject).where(Decision.claim_id == claim_id, Decision.stage_key == "initial_review",
                                                             Decision.superseded.is_(False))))
     want = set(body.subjects)
     items = [i for i in cov_rules.build(db, c)["items"]
@@ -172,7 +173,7 @@ def accept_proposals(claim_id: str, body: AcceptIn, db: Session = Depends(get_db
         raise HTTPException(409, "None of these items has an undecided proposal to accept")
     for i in items:
         p = i["proposal"]
-        db.add(Decision(claim_id=claim_id, stage_key="coverage", subject=i["subject"], decision=p["status"], rationale=reason,
+        db.add(Decision(claim_id=claim_id, stage_key="initial_review", subject=i["subject"], decision=p["status"], rationale=reason,
                         source_refs=p["refs"] or [], user_id=user.id))
         audit.record(db, "decision.recorded", user=user, claim_id=claim_id, entity="decision", entity_id=f"coverage:{i['subject']}",
                      after={"decision": p["status"], "accepted_proposal": True,

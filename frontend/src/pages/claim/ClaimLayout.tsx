@@ -5,6 +5,7 @@ import {
   Archive,
   ArrowLeft,
   ArrowRight,
+  Download,
   Ellipsis,
   FileSearch,
   Lock,
@@ -19,7 +20,8 @@ import { useAuth, useUser } from "../../auth";
 import { useDocs, useRefreshClaim, useUpload } from "../../hooks";
 import { pushRecent } from "../../navstate";
 import type { ClaimDetail } from "../../types";
-import { date, STAGE_ROUTES, titleCase } from "../../format";
+import { date, titleCase } from "../../format";
+import { stageRoute } from "../../stages";
 import { DeleteClaimModal } from "../../components/DeleteClaim";
 import { EvidenceProvider } from "../../components/Evidence";
 import { InsightsDrawer, useInsights, useInsightSummary } from "../../components/insights";
@@ -99,7 +101,7 @@ function ClaimSkeleton() {
 function nextStepTo(c: ClaimDetail, path: string): string | null {
   const na = c.next_action;
   if (na.kind === "done" || na.kind === "wait" || !na.stage) return null;
-  const to = `/claims/${c.id}/${STAGE_ROUTES[na.stage] ?? ""}`;
+  const to = `/claims/${c.id}/${stageRoute(na.stage)}`;
   return path === to ? null : to;
 }
 
@@ -147,7 +149,7 @@ function RemovedClaim({ id, canRestore }: { id: string; canRestore: boolean }) {
               <RotateCcw className="size-4" /> Restore claim
             </Button>
           )}
-          <Link to="/claims?removed=1" className={btnClass("secondary")}>
+          <Link to="/workbench?removed=1" className={btnClass("secondary")}>
             <ArrowLeft className="size-4" /> Removed claims
           </Link>
         </div>
@@ -207,7 +209,7 @@ export default function ClaimLayout() {
         icon={<FileSearch className="size-6" />}
         title={`No claim ${id}`}
         action={
-          <Link to="/claims" className={btnClass("secondary")}>
+          <Link to="/workbench" className={btnClass("secondary")}>
             <ArrowLeft className="size-4" /> All claims
           </Link>
         }
@@ -262,7 +264,7 @@ export default function ClaimLayout() {
       qc.removeQueries({ queryKey: ["claim", c.id] });
       void qc.invalidateQueries({ queryKey: ["claims"] });
       void qc.invalidateQueries({ queryKey: ["dashboard"] });
-      nav("/claims");
+      nav("/workbench");
     } catch (e) {
       setRemoveError(e);
     } finally {
@@ -279,6 +281,14 @@ export default function ClaimLayout() {
       onSelect: () => setShowInsights(true),
     },
   ];
+  actions.push({
+    id: "audit-checklist",
+    label: "Download Audit Checklist",
+    icon: <Download />,
+    hint: "Excel workbook of every check on this claim",
+    href: `/api/claims/${c.id}/audit-checklist.xlsx`,
+    download: true,
+  });
   if (can("claim.remove") || can("claim.purge")) actions.push({ divider: true, id: "d1" });
   if (can("claim.remove"))
     actions.push({ id: "remove", label: "Remove claim", icon: <Archive />, hint: "Restorable from Removed", onSelect: () => setShowRemove(true) });
@@ -426,7 +436,7 @@ export default function ClaimLayout() {
         }}
         onSubmit={(reason) => void remove(reason)}
       />
-      <DeleteClaimModal claimId={c.id} open={showDelete} onClose={() => setShowDelete(false)} onDeleted={() => nav("/claims")} />
+      <DeleteClaimModal claimId={c.id} open={showDelete} onClose={() => setShowDelete(false)} onDeleted={() => nav("/workbench")} />
     </EvidenceProvider>
   );
 }

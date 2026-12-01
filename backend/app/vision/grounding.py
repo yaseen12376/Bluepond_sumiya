@@ -26,16 +26,18 @@ MONEY_HINTS = ("amount", "total", "limit", "deductible", "rcv", "acv", "deprecia
 # Amounts that are always taken off: printed as "($15,270.00)", "-15,270.00" or "15,270.00" depending on the form.
 # They are compared and stored as magnitudes (the raw text is kept), so a sign the model copies or drops cannot flip
 # the settlement arithmetic (qwen3.5:9b returned -15270.00 for the estimate's depreciation, which passed the old check).
-DEDUCTIONS = {"depreciation", "deductible", "amount", "prior_payments", "amount_paid"}
+DEDUCTIONS = {"depreciation", "deductible", "amount", "prior_payments", "amount_paid", "rec_depreciation",
+              "nonrec_depreciation", "deductible_water", "deductible_wind_hail"}
 
 
 MONEY_NAMES = {"building_value", "contents_value", "bi_value", "other_value", "tiv",  # statement-of-values columns
-               "op", "remove", "replace"}  # estimate columns: O&P, and Xactimate's remove / replace prices
+               "op", "remove", "replace",  # estimate columns: O&P, and Xactimate's remove / replace prices
+               "profit", "net_claim", "net_payable", "estimate_of_loss", "prior_payments", "estimate_basis_amount"}
 
 
 def kind_of(name: str) -> str:
     n = name.lower()
-    if n in ("qty", "quantity", "hours", "dep_pct"):
+    if n in ("qty", "quantity", "hours", "dep_pct", "report_sequence") or n.endswith("_pct"):
         return "number"
     if n in MONEY_NAMES:
         return "money"

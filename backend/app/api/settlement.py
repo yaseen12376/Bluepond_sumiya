@@ -14,7 +14,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.claims import finding_view
@@ -24,11 +24,11 @@ from app.config import settings
 from app.db import get_db, new_id, now
 from app.models import (
     OPEN_FINDING,
-    ROLES,
     Approval,
     AuditEvent,
     Calculation,
     Claim,
+    Document,
     Finding,
     Payment,
     User,
@@ -36,10 +36,11 @@ from app.models import (
 from app.money import usd
 from app.services import audit, pricing, report, workflow
 from app.services import settlement as stl
-from app.services.auth import can, current_user, is_super, require
+from app.services.auth import can, current_user, is_super, require, role_label
 from app.services.rules import estimate as est_rules
 from app.services.rules import financial as fin_rules
 from app.services.rules import finding_id
+from app.services.rules import sol as sol_rules
 from app.vision import grounding as g
 
 router = APIRouter(prefix="/api", tags=["settlement"])
@@ -70,7 +71,7 @@ def _name(users: dict[str, User], uid: str | None) -> str | None:
 
 def _amount(f: Finding) -> Decimal:
     d = f.disposition or {}
-    v = d.get("amount") if f.status == "confirmed" and d.get("amount") not in (None, "") else f.amount
+    v = d.get("amount") if f.status == "accepted" and d.get("amount") not in (None, "") else f.amount
     return Decimal(str(v)) if v not in (None, "") else D0
 
 
@@ -81,15 +82,64 @@ def by_status(fs: list[Finding]) -> dict:
     for f in fs:
         if f.status == "resolved":
             continue  # the condition is no longer present
-        k = {"open": "potential", "evidence_requested": "evidence_requested", "confirmed": "confirmed"}.get(f.status, "dismissed")
+        k = {"open": "potential", "under_review": "evidence_requested", "accepted": "confirmed"}.get(f.status, "dismissed")
         out[k] += _amount(f)
-        n["open" if f.status in OPEN_FINDING else "confirmed" if f.status == "confirmed" else "closed"] += 1
+        n["open" if f.status in OPEN_FINDING else "confirmed" if f.status == "accepted" else "closed"] += 1
     return {**{k: est_rules.money(v) for k, v in out.items()}, "under_review": est_rules.money(out["potential"] + out["evidence_requested"]),
             "identified": est_rules.money(sum(out.values(), D0)), "counts": n}
 
 
 def _join(flags: list[dict], fs: dict[str, Finding], fid) -> list[dict]:
     return [{**f, "finding": finding_view(fs[k]) if (k := fid(f)) in fs else None} for f in flags]
+
+
+LEAK_GROUP = {"quantity": "Quantity above the estimate", "price": "Price above the estimate",
+              "out_of_scope": "Not in the estimate", "duplicate": "Possible duplicates",
+              "total": "Invoice totals that do not add up"}
+
+
+def _open_flag(f: dict) -> bool:
+    s = (f.get("finding") or {}).get("status") or "open"
+    return s in OPEN_FINDING or s == "evidence_requested"
+
+
+def _amt(f: dict) -> Decimal:
+    return Decimal(f["amount"]) if f.get("amount") else D0
+
+
+def _part(flags: list[dict], idx: list[int]) -> dict:
+    """The money of some flags (indexes): all of it, and the part whose amount the page does not print (the model's
+    reading: counted as potential leakage, and marked)."""
+    loose = [i for i in idx if flags[i].get("amount_printed") is False and _amt(flags[i])]
+    return {"amount": est_rules.money(sum((_amt(flags[i]) for i in idx), D0)),
+            "unprinted": est_rules.money(sum((_amt(flags[i]) for i in loose), D0)), "unprinted_items": len(loose)}
+
+
+def leak_groups(flags: list[dict]) -> dict:
+    """"Needs you" on the invoices screen, grouped the way a reviewer decides (leak-v1, 30 Nov 2026): by kind of
+    variance, the largest potential amount first, each group's flags largest first, and the charges not in the estimate
+    by the one finding per invoice that covers them. `items` are indexes into `flags`; open flags only. The sums are
+    worked out here: the browser never adds money. {groups, decisions, flags, amount, unprinted, unprinted_items}"""
+    by: dict[str, list[int]] = {}
+    for i, f in enumerate(flags):
+        if _open_flag(f):
+            by.setdefault(f["category"], []).append(i)
+    out: list[dict] = []
+    for cat, idx in by.items():
+        idx = sorted(idx, key=lambda i: -_amt(flags[i]))
+        keys = [(flags[i].get("finding") or {}).get("id") or f"{cat}:{flags[i]['document_id']}:{flags[i]['row']}" for i in idx]
+        grp = {"category": cat, "label": LEAK_GROUP.get(cat, cat), "items": idx, "decisions": len(set(keys)), **_part(flags, idx)}
+        if cat == "out_of_scope":
+            subs: dict[str, list[int]] = {}
+            for i, k in zip(idx, keys):
+                subs.setdefault(k, []).append(i)
+            grp["findings"] = [{"key": k, "invoice": flags[ix[0]]["invoice"], "document_id": flags[ix[0]]["document_id"],
+                                "items": ix, **_part(flags, ix)} for k, ix in subs.items()]
+            grp["findings"].sort(key=lambda s: -Decimal(s["amount"] or 0))
+        out.append(grp)
+    out.sort(key=lambda g: (g["category"] == "total", -Decimal(g["amount"] or 0)))
+    every = [i for g in out for i in g["items"]]
+    return {"groups": out, "decisions": sum(g["decisions"] for g in out), "flags": len(every), **_part(flags, every)}
 
 
 # ---------------------------------------------------------------- Screen 7: estimate analysis
@@ -111,14 +161,15 @@ def estimate_view(claim_id: str, db: Session = Depends(get_db), user: User = Dep
     cur = b["current"]
     fs = {f.id: f for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == "estimate")
                                          .order_by(Finding.created_at))}
-    flags = _join(b["flags"], fs, lambda f: finding_id(claim_id, f"EST.{f['category']}", f"{cur['document'].id}:{f['code']}")) if cur else []
+    flags = _join(b["flags"], fs, lambda f: finding_id(claim_id, f"EST.{f['category']}", est_rules.flag_key(f))) if cur else []
     cats: dict[str, list[Finding]] = {}
     for f in fs.values():
         if f.category in est_rules.CATEGORY:
             cats.setdefault(f.category, []).append(f)
     return {"stage": _stage(c, "estimate"), "versions": [version_view(v, v is cur) for v in b["versions"]],
             "current": cur["label"] if cur else None, "reconciliation": b["reconciliation"], "deltas": b["deltas"],
-            "flags": flags, "benchmarks": b["benchmarks"], "scope": b["scope"], "pricing_source": pricing.SOURCE,
+            "flags": flags, "benchmarks": b["benchmarks"], "scope": b["scope"], "scope_waits": b["scope_waits"],
+            "pricing_source": pricing.SOURCE,
             "pricing_sources": pricing.sources_view(), "pricing_version": pricing.VERSION, "region_policy": pricing.policy(),
             "loss_state": b["loss_state"]["state"], "loss_state_from": b["loss_state"]["from"],
             "loss_state_refs": b["loss_state"]["refs"], "demo_list": pricing.demo_list_for(c.id),
@@ -133,13 +184,15 @@ def estimate_view(claim_id: str, db: Session = Depends(get_db), user: User = Dep
 
 
 # ---------------------------------------------------------------- Screen 8: invoices & financial validation
-def _inv_status(chk: dict, fl: list[dict], dup: dict | None, lines: list) -> str:
+def _inv_status(chk: dict, fl: list[dict], dup: dict | None, lines: list, pending: bool = False) -> str:
     if dup:
         return "duplicate"
     if chk["ok"] is False:
         return "total_mismatch"
     if not lines:
         return "unread"
+    if pending:  # PRD v2.1 §12.2: no estimate or supported scope yet, so the reconciliation waits
+        return "pending"
     return "variance" if any(f["category"] != "total" for f in fl) else "matched"
 
 
@@ -156,7 +209,7 @@ def financials_view(claim_id: str, db: Session = Depends(get_db), user: User = D
     c = get_claim(db, claim_id)
     users = _users(db)
     b = fin_rules.build(db, c)
-    fs = {f.id: f for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == "financials")
+    fs = {f.id: f for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == "supporting")
                                          .order_by(Finding.created_at))}
     # the charges of one invoice that are not in the estimate share one finding (fin_rules.finding_key)
     flags = _join(b["flags"], fs, lambda f: finding_id(claim_id, f"FIN.{f['category']}", fin_rules.finding_key(f)))
@@ -171,7 +224,7 @@ def financials_view(claim_id: str, db: Session = Depends(get_db), user: User = D
         submitted += inv["total"] if inv["total"] is not None else lt
         invoices.append({"document_id": d.id, "filename": d.filename, "number": inv["number"], "vendor": inv["vendor"],
                          "date": j(inv["date"]), "total": est_rules.money(inv["total"]), "lines_total": chk["lines_total"],
-                         "total_ok": chk["ok"], "status": _inv_status(chk, fl, dup, inv["lines"]), "ocr": d.ocr_used,
+                         "total_ok": chk["ok"], "status": _inv_status(chk, fl, dup, inv["lines"], b["pending"]), "ocr": d.ocr_used,
                          "lines": [est_rules.line_view(x) for x in inv["lines"]], "fields": _fields(inv["fields"]),
                          "flags": len(fl), "flag_amount": est_rules.money(sum((Decimal(f["amount"]) for f in fl if f["amount"]
                                                                                 and f["category"] != "total"), D0)),
@@ -213,10 +266,33 @@ def financials_view(claim_id: str, db: Session = Depends(get_db), user: User = D
                                                "adjustments", "net", "currency")},
         "issues": [i for i in live["issues"] if i["kind"] == "input" or i["code"] in ("payment_evidence", "reconcile")],
     }
-    return {"stage": _stage(c, "financials"), "invoices": invoices, "reconciliation": b["reconciliation"], "flags": flags,
+    return {"stage": _stage(c, "supporting"), "invoices": invoices, "reconciliation": b["reconciliation"], "flags": flags,
+            "needs": leak_groups(flags),
             "leakage": leak, "summary": summary, "payment_evidence": fin_rules.payment_evidence(db, c),
             "prior_payments": [payment_view(p, users) for p in prior], "findings": [finding_view(f) for f in fs.values()],
-            "estimate_label": cur["label"] if cur else None, "rule_version": b["rule_version"],
+            "estimate_label": cur["label"] if cur else None, "rule_version": b["rule_version"], "pending_reconciliation": b["pending"],
+            "can_review": can(user, "financial.review"), "locked": c.locked}
+
+
+@router.get("/claims/{claim_id}/supporting")
+def supporting_view(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Supporting reports by peril (one line each), missing-evidence callouts, invoices pending reconciliation and expert
+    invoices (PRD v2.1 §12). The invoice and leakage detail stays on /financials."""
+    c = get_claim(db, claim_id)
+    sb = fin_rules.supporting_build(db, c)
+    fs = {f.id: f for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == "supporting",
+                                                            Finding.code.in_(("FIN.expert_fee", "FIN.expert_untied"))))}
+    # a fee difference is raised once, in Adjuster Findings beside the report that states the fee (rules/financial.py)
+    adj = db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.code == "ADJ.expert_fee_vs_invoice")).all()
+    for e in sb["expert_invoices"]:
+        if e["status"] == "fee_differs":
+            d = db.get(Document, e["document_id"])
+            f = next((x for x in adj if d and d.filename in (x.detail or "")), None) or (adj[0] if len(adj) == 1 else None)
+        else:
+            f = fs.get(finding_id(claim_id, "FIN.expert_untied", e["document_id"]))
+        e["finding"] = finding_view(f) if f else None
+    pending = fin_rules.build(db, c)
+    return {**sb, "pending_reconciliation": pending["pending_invoices"], "stage": _stage(c, "supporting"),
             "can_review": can(user, "financial.review"), "locked": c.locked}
 
 
@@ -277,7 +353,7 @@ def approval_view(db: Session, calc: Calculation, chain: list[Approval], a: Appr
     need = stl.required_authority(a.level, len(chain), Decimal(calc.result["net"]))
     cands = stl.candidates(db, calc, chain, a.level) if a.status in ("pending", "not_started") and calc.status == "submitted" else []
     return {"level": a.level, "label": a.label, "status": a.status, "status_label": APPROVAL_LABEL.get(a.status, a.status),
-            "by": u.name if u else None, "by_id": a.user_id, "role": ROLES.get(u.role) if u else None, "title": u.title if u else None,
+            "by": u.name if u else None, "by_id": a.user_id, "role": role_label(u.role) if u else None, "title": u.title if u else None,
             "authority_limit": j(u.authority_limit) if u else None, "comment": a.comment, "decided_at": j(a.decided_at),
             "amount": j(a.amount), "authority_rule": a.authority_rule, "required_authority": j(need),
             "candidates": [{"id": x.id, "name": x.name, "title": x.title, "authority_limit": j(x.authority_limit)} for x in cands]}
@@ -311,7 +387,8 @@ def _file_event(e: AuditEvent | None, users: dict[str, User], key: str = "path")
     return {"at": j(e.at), "by": e.actor_name, "path": a.get(key), "sha256": a.get("sha256"), "state": a.get("state")}
 
 
-def closure_state(db: Session, c: Claim, calc: Calculation | None, live_fp: str, pays: list[Payment], users: dict[str, User]) -> dict:
+def closure_state(db: Session, c: Claim, calc: Calculation | None, live_fp: str, pays: list[Payment], users: dict[str, User],
+                  sb: dict | None = None) -> dict:
     docs = {d.effective_type for d in c.documents if d.active}
     missing = [lbl for t, lbl in REQUIRED_DOCS if t not in docs]
     open_f = db.scalars(select(Finding).where(Finding.claim_id == c.id, Finding.status.in_(OPEN_FINDING))).all()
@@ -323,7 +400,12 @@ def closure_state(db: Session, c: Claim, calc: Calculation | None, live_fp: str,
     rep = _file_event(_event(db, c.id, "report.generated"), users)
     report_ok = bool(rep and rep["state"] == key)
     closed = _event(db, c.id, "claim.closed")
+    sb = sb if sb is not None else sol_rules.build(db, c)
+    lat, lt = sb["latest"], sb["letter"]
+    identified = [f"Statement of Loss {lat['label']}" if lat else None, f"settlement letter {lt['number'] or lt['filename']}" if lt else None]
     checklist = [
+        {"key": "sol_letter", "label": "Latest SOL and settlement letter identified", "ok": True,
+         "detail": (", ".join(x for x in identified if x) + " identified") if any(identified) else "No Statement of Loss or settlement letter was supplied"},
         {"key": "approved", "label": "Settlement approved", "ok": approved,
          "detail": f"Calculation {calc.id} approved" if approved else ("Approved, but the inputs changed since: recalculate" if calc and calc.status == "approved"
                                                                       else "Final approval not recorded yet")},
@@ -341,15 +423,57 @@ def closure_state(db: Session, c: Claim, calc: Calculation | None, live_fp: str,
          if rep else "Not generated yet"},
     ]
     return {"checklist": checklist, "ready": all(x["ok"] for x in checklist), "state_key": key,
+            "pack_contents": pack_contents(db, c, sb, open_f),
             "non_blocking": [{"finding_id": f.id, "title": f.title, "stage": f.stage_key, "severity": f.severity}
                              for f in open_f if f not in blocking],
             "report": rep and {**rep, "current": report_ok}, "pack": _file_event(closed, users, "pack"),
             "closed_at": j(c.closed_at), "reopened": _file_event(_event(db, c.id, "claim.reopened"), users)}
 
 
+def pack_contents(db: Session, c: Claim, sb: dict, open_f: list[Finding]) -> list[dict]:
+    """What the closed-claim pack holds (PRD v2.1 §23.5), with what is on file for this claim."""
+    docs = [d for d in c.documents if d.active]
+    n = lambda t: sum(d.effective_type == t for d in docs)  # noqa: E731
+    nf = db.scalar(select(func.count()).select_from(Finding).where(Finding.claim_id == c.id)) or 0
+    nd = db.scalar(select(func.count()).select_from(Finding).where(Finding.claim_id == c.id, Finding.status.notin_(OPEN_FINDING))) or 0
+    return [
+        {"key": "report", "label": "Final review report", "detail": "PDF, generated before closure"},
+        {"key": "index", "label": "Source-document index", "detail": f"{len(docs)} documents with their hashes"},
+        {"key": "policy", "label": "Policy and endorsement references", "detail": f"{n('policy')} policy, {n('endorsement')} endorsement"},
+        {"key": "adjuster", "label": "Adjuster findings", "detail": f"{n('adjuster_report')} adjuster report(s)"},
+        {"key": "estimates", "label": "Estimate versions and deltas", "detail": f"{n('estimate')} version(s)"},
+        {"key": "photos", "label": "Photo findings", "detail": f"{n('photo')} photo(s)"},
+        {"key": "invoices", "label": "Invoices", "detail": f"{n('invoice')} invoice(s)"},
+        {"key": "sol", "label": "Statement of Loss", "detail": f"{sb['latest']['label']} and {len(sb['versions']) - 1} earlier" if sb["latest"] else "Not supplied"},
+        {"key": "approval", "label": "Settlement approval", "detail": "Calculation, approval chain and authority rules"},
+        {"key": "payment", "label": "Payment confirmation", "detail": "Amount, date, payee, reference and confirmation source"},
+        {"key": "history", "label": "Finding disposition history", "detail": f"{nf} findings, {nd} decided; {len(open_f)} open at closure"},
+    ]
+
+
+def pay_states(sb: dict, pays: list[Payment]) -> list[dict]:
+    """Offer, payment requested and payment confirmed are separate states (PRD v2.1 §14.1, SC-07)."""
+    lt = sb["letter"]
+    req = [p for p in pays if p.status in ("requested", "sent", "confirmed", "verified")]
+    conf = next((p for p in pays if p.status in ("confirmed", "verified")), None)
+    return [
+        {"key": "offer", "label": "Settlement offer", "state": "done" if lt else "none",
+         "detail": f"Letter {lt['number'] or lt['filename']}: net {money_text(lt['net'])}" if lt else "No settlement letter on file"},
+        {"key": "requested", "label": "Payment requested", "state": "done" if req else "none",
+         "detail": f"{req[0].payment_ref} for {money_text(req[0].amount)}" if req else "Not requested yet. A request is not proof of payment."},
+        {"key": "confirmed", "label": "Payment confirmed", "state": "done" if conf else ("waiting" if req else "none"),
+         "detail": f"Reference {conf.external_ref}, paid {j(conf.paid_on)}" if conf else ("Waiting for a verified confirmation" if req else "Not paid")},
+    ]
+
+
+def money_text(v) -> str:
+    return usd(v) if v not in (None, "") else "—"
+
+
 def settlement_state(db: Session, c: Claim, user: User) -> dict:
     users = _users(db)
     live = stl.compute(db, c)
+    sb = sol_rules.build(db, c)
     fp = live["inputs"]["fingerprint"]
     calc = stl.latest(db, c.id)
     calcs = db.scalars(select(Calculation).where(Calculation.claim_id == c.id, Calculation.kind == "settlement")
@@ -366,10 +490,14 @@ def settlement_state(db: Session, c: Claim, user: User) -> dict:
                         "approvals": [{"level": a.level, "label": a.label, "status_label": APPROVAL_LABEL.get(a.status, a.status),
                                        "by": _name(users, a.user_id), "comment": a.comment, "decided_at": j(a.decided_at)} for a in chain]})
     return {"claim_id": c.id, "locked": c.locked, "status": c.status, "currency": c.currency or "USD",
-            "stage": _stage(c, "settlement"), "closure_stage": _stage(c, "closure"), "prereqs": stl.prereqs(c), "live": live,
+            "stage": _stage(c, "settlement"), "closure_stage": _stage(c, "settlement"), "prereqs": stl.prereqs(c), "live": live,
             "calculation": calc_view(db, calc, users, fp) if calc else None, "history": history,
             "payments": [payment_view(p, users) for p in pays], "prior_payments": [payment_view(p, users) for p in prior],
-            "payment_evidence": fin_rules.payment_evidence(db, c), "closure": closure_state(db, c, calc, fp, pays, users),
+            "payment_evidence": fin_rules.payment_evidence(db, c), "closure": closure_state(db, c, calc, fp, pays, users, sb),
+            "sol": {"latest": sb["latest"], "ambiguity": sb["ambiguity"], "counts": sb["counts"], "has_sol": sb["has_sol"]},
+            "letter": sb["letter"], "states": pay_states(sb, pays),
+            "authority": stl.authority_matrix(db, Decimal(calc.result["net"]) if calc else (Decimal(live["result"]["net"]) if live["result"] else None),
+                                              calc.created_by if calc else user.id),
             "approvers": [{"id": u.id, "name": u.name, "title": u.title, "authority_limit": j(u.authority_limit)} for u in stl.approvers(db)],
             "manager_band": j(stl.MANAGER_BAND), "ruleset": settings.ruleset,
             "me": {"id": user.id, "name": user.name, "role": user.role, "authority_limit": j(user.authority_limit)},
@@ -384,7 +512,7 @@ def settlement_state(db: Session, c: Claim, user: User) -> dict:
 
 def close_without_payment(user: User) -> bool:
     """A claims manager approves closing without a settlement payment (or the testing super admin, recorded)."""
-    return user.role == "claims_manager" or is_super(user)
+    return can(user, "settlement.final_approve") or is_super(user)
 
 
 @router.get("/claims/{claim_id}/settlement")
@@ -509,6 +637,10 @@ def decide(claim_id: str, level: int, body: ApprovalIn, db: Session = Depends(ge
         raise HTTPException(400, "Add a comment explaining the decision")
     net = Decimal(calc.result["net"])
     final = level == len(chain)
+    if final and not can(user, "settlement.final_approve"):
+        if not sup:
+            raise HTTPException(403, "The final settlement approval is given by a Leadership user")
+        skipped.append("final approval by Leadership")
     if body.action == "approve":
         live = stl.compute(db, c)
         if live["inputs"]["fingerprint"] != calc.inputs.get("fingerprint"):
@@ -531,9 +663,7 @@ def decide(claim_id: str, level: int, body: ApprovalIn, db: Session = Depends(ge
     if body.action == "approve":
         a.status, a.amount = "approved", net
         if final:
-            calc.status = "approved"
-            s = next(s for s in c.stages if s.key == "settlement")
-            s.status, s.completed_at, s.completed_by, s.note = "completed", now(), user.id, None
+            calc.status = "approved"  # Settlement & Closure stays open until payment is confirmed and the claim closes
         else:
             nxt = next(x for x in chain if x.level == level + 1)
             nxt.status = "pending"
@@ -560,7 +690,7 @@ class PayRequestIn(BaseModel):
 def request_payment(claim_id: str, body: PayRequestIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """SET-05: a payment request only after final approval, on an approval whose inputs still hold."""
     if not (can(user, "settlement.recommend") or can(user, "payment.record")):
-        raise HTTPException(403, f"Your role ({ROLES[user.role]}) cannot request payments")
+        raise HTTPException(403, f"Your role ({role_label(user.role)}) cannot request payments")
     c = get_claim(db, claim_id)
     locked_guard(c)
     calc = stl.latest(db, claim_id)
@@ -701,7 +831,7 @@ def close_claim(claim_id: str, body: CloseIn, db: Session = Depends(get_db), use
     rep = _stored((cl["report"] or {}).get("path"))
     pack = report.build_pack(db, c, {**v, "non_payment_reason": npr or None}, rep)
     c.locked, c.status, c.closed_at = True, "closed", now()
-    s = next(s for s in c.stages if s.key == "closure")
+    s = next(s for s in c.stages if s.key == "settlement")
     s.status, s.completed_at, s.completed_by, s.note = "completed", now(), user.id, None
     audit.record(db, "claim.closed", user=user, claim_id=claim_id, entity="claim", entity_id=claim_id,
                  before={"status": v["status"]}, after={"status": "closed", "locked": True, "pack": report.rel(pack),
@@ -709,7 +839,7 @@ def close_claim(claim_id: str, body: CloseIn, db: Session = Depends(get_db), use
                                                        "non_payment_reason": npr or None,
                                                        "acknowledged": [x["finding_id"] for x in cl["non_blocking"]],
                                                        **({"override": "super_admin"} if npr and is_super(user)
-                                                          and user.role != "claims_manager" else {})},
+                                                          and user.role != "leadership" else {})},
                  reason=(body.reason or "").strip() or None)
     db.commit()
     return settlement_state(db, c, user)
@@ -729,7 +859,7 @@ def reopen_claim(claim_id: str, body: ReopenIn, db: Session = Depends(get_db), u
     if len(reason) < 10:
         raise HTTPException(400, "Give a reason of at least 10 characters")
     c.locked, c.status, c.closed_at = False, "in_review", None
-    s = next(s for s in c.stages if s.key == "closure")
+    s = next(s for s in c.stages if s.key == "settlement")
     s.status, s.completed_at, s.completed_by = "in_progress", None, None
     workflow.refresh(db, claim_id)
     audit.record(db, "claim.reopened", user=user, claim_id=claim_id, entity="claim", entity_id=claim_id,

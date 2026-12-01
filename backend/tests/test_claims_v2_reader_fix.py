@@ -149,7 +149,10 @@ def test_a_negated_sound_word_states_no_absence(text):
 
 
 @pytest.mark.parametrize("text", ["The carpet has yet to dry (Photo 5).", "The carpet was left to dry (Photo 5).",
-                                  "The carpet will take days to dry out (Photo 5)."])
+                                  "The carpet will take days to dry out (Photo 5).",
+                                  # round 2: an adverb or a hyphen between, and "dry" as a time to come
+                                  "The carpet needs to fully dry (Photo 5).", "The carpet was left to air-dry (Photo 5).",
+                                  "Fans will run until the carpet is dry (Photo 5)."])
 def test_dry_as_a_process_is_no_sound_state(text):
     c = one(text, text.split(" (")[0], part="floor", subject="the carpet", conds=[("dry", ["wet_saturated_material"])])
     assert c["assertion"] == "present" and types(c) == {"wet_saturated_material"}
@@ -283,6 +286,11 @@ def test_a_repair_that_flips_polarity_needs_its_own_quote_to_say_so():
     ("baseboard_trim", "Rust on the door jamb", "the door jamb", "door"),
     ("ceiling", "Staining on the top of the car", "the top of the car", "elevator"),
     ("cabinet_counter", "Corrosion on the circuit board", "the circuit board", "equipment"),
+    # round 4: the model's subject alone never keeps a room part the text's own words do not name
+    ("floor", "Rust on the brake drum", "the floor by the brake drum", "equipment"),
+    ("wall", "Corrosion on the hoist motor", "the wall near the hoist motor", "equipment"),
+    ("floor", "Debris on the car top", "the floor near the car top", "elevator"),
+    ("ceiling", "Brown stains", "the ceiling tiles", "ceiling"),  # words that name no part: the subject's stays
 ])
 def test_the_glossary_reads_the_subjects_head_never_a_place_word_after_it(part, quote, subject, want):
     assert cr._part_checks(part, quote, subject)[0] == want
@@ -332,7 +340,9 @@ def test_a_damage_row_that_cites_several_photos_is_about_them_together():
 
 
 # ---------------------------------------------------------------- verdict[0]: electrical words lock the statement
-@pytest.mark.parametrize("quote", ["Scorch marks on the outlet cover", "Rust on the sump pump", "Corroded bus bars"])
+@pytest.mark.parametrize("quote", ["Scorch marks on the outlet cover", "Rust on the sump pump", "Corroded bus bars",
+                                   # round 4: the rest of PART_GUIDE's electrical part
+                                   "Burn marks around the light switch", "Rust on the conduit along the ceiling"])
 def test_electrical_and_machinery_words_mark_a_statement_domain(quote):
     c = one(f"{quote} (Photo 2).", quote, part="wall", subject="the wall")
     assert c["domain"]
@@ -367,4 +377,212 @@ def test_read_unit_keeps_the_models_raw_answers_and_settles_them(monkeypatch):
 
 
 def test_the_versions_moved_on():
-    assert cr.READER_PROMPT_VERSION == "reader-2" and cr.AMEND_VERSION == "amend-2"
+    assert cr.READER_PROMPT_VERSION == "reader-2" and cr.AMEND_VERSION.startswith("amend-")
+
+
+# ---------------------------------------------------------------- round 3 (29 Nov): the adversarial sweep
+def test_an_exception_named_beside_a_sound_state_is_not_an_absence_of_that_exception():
+    # "intact apart from a small stain" read as an absence was asked about stains: a stain flagged the text that admits one
+    c = one("The floor is intact apart from a small stain (Photo 1).", "The floor is intact", "absent", part="floor")
+    assert not c["checkable"] and "stain" not in " ".join(x["words"] for x in c["conditions"])
+
+
+@pytest.mark.parametrize("text, quote, words, damage", [
+    ("The room is otherwise dry (Photo 2).", "The room is otherwise dry", "dry", []),
+    ("Dry except for the corner (Photo 2).", "Dry", "Dry", []),
+    ("The shaft was clean, aside from some dust (Photo 2).", "The shaft was clean", "clean", []),
+    ("No staining, apart from the ceiling tile (Photo 2).", "No staining", "staining", ["water_staining"]),
+])
+def test_a_specific_absence_said_with_an_exception_is_not_checked(text, quote, words, damage):
+    c = one(text, quote, "absent", conds=[(words, damage)])
+    assert not c["checkable"] and c["why_not"] == "said apart from something the text names"
+
+
+def test_a_plain_absence_next_to_another_clause_stays_checked():
+    c = one("The wall is stained, but the ceiling is dry (Photo 2).", "the ceiling is dry", "absent",
+            conds=[("dry", ["standing_water"])], part="ceiling")
+    assert c["checkable"] and c["assertion"] == "absent"
+
+
+@pytest.mark.parametrize("pol", ["present", "absent"])
+@pytest.mark.parametrize("text, quote", [
+    ("There is hardly any staining on the wall (Photo 1).", "staining on the wall"),
+    ("There is almost no staining on the wall (Photo 1).", "almost no staining on the wall"),
+    ("Little to no mould is visible (Photo 1).", "Little to no mould"),
+])
+def test_hardly_any_is_neither_a_presence_nor_an_absence(text, quote, pol):
+    c = one(text, quote, pol, conds=[("staining", ["water_staining"])])
+    assert not c["checkable"]  # (a wrong-polarity reading is refused for its polarity first; the right one for the amount)
+
+
+@pytest.mark.parametrize("text, quote, damage", [
+    ("The water was not removed (Photo 1).", "The water was not removed", ["standing_water"]),
+    ("The wall has not been dried (Photo 1).", "The wall has not been dried", ["wet_saturated_material"]),
+    ("The rust was not treated (Photo 1).", "The rust was not treated", ["rust_corrosion"]),
+])
+def test_a_negation_of_work_done_is_not_an_absence_of_the_thing(text, quote, damage):
+    c = one(text, quote, "absent", conds=[("x", damage)])
+    assert not c["checkable"]
+
+
+def test_neither_nor_is_a_negation():
+    t = "Neither the wall nor the ceiling shows staining (Photo 2)."
+    q = "Neither the wall nor the ceiling shows staining"
+    assert one(t, q, "absent", conds=[("staining", ["water_staining"])])["checkable"]
+    wrong = one(t, q, "present", conds=[("staining", ["water_staining"])])
+    assert not (wrong["checkable"] and wrong["assertion"] == "present")  # the wrong polarity never reaches the photo
+
+
+def test_the_round_three_checks_are_idempotent():
+    # a settled statement carries this version's stamp, and amend returns a stamped statement as it is: the stamp is
+    # taken off so each check really runs again, on its own output (round 4: the old assert compared a no-op with itself)
+    for t, q, a in [("The floor is intact apart from a small stain (Photo 1).", "The floor is intact", "absent"),
+                    ("There is hardly any staining on the wall (Photo 1).", "staining on the wall", "present"),
+                    ("The water was not removed (Photo 1).", "The water was not removed", "absent"),
+                    ("The carpet is not yet dry (Photo 1).", "The carpet is not yet dry", "absent"),
+                    ("There is no doubt that mould is on the wall (Photo 1).", "mould is on the wall", "absent"),
+                    ("The floor appeared dry (Photo 1).", "The floor appeared dry", "present")]:
+        c = one(t, q, a, conds=[("x", ["water_staining"])])
+        once = cr.amend(t, {k: v for k, v in c.items() if k != "amended"})
+        assert once == c, q  # settle's own amend, run again on what it kept
+        assert cr.amend(t, {k: v for k, v in once.items() if k != "amended"}) == once, q
+
+
+# ---------------------------------------------------------------- round 2 (29 Nov): checks that had no test
+def test_could_not_determine_or_verify_is_a_note_not_a_check():
+    for text in ("We could not determine whether the ceiling is intact (Photo 6).",
+                 "The inspector was not able to verify that the floor is dry (Photo 6)."):
+        for assertion in ("present", "absent"):
+            c = one(text, text.split(" (")[0], assertion, part="ceiling", subject="the ceiling")
+            assert not c["checkable"], (text, assertion)
+            assert c["not_documented"] or assertion == "present", (text, assertion)
+            assert cc.settle_claim(c, SEEN, SUBJ, ROOM, cc.TH, SECOND_YES)["verdict"] == "not_checked"
+
+
+@pytest.mark.parametrize("assertion", ["present", "absent"])
+@pytest.mark.parametrize("text, quote, words, damage", [
+    ("It is not clear whether mould is present on the wall (Photo 1).",
+     "It is not clear whether mould is present on the wall", "mould", ["possible_microbial_growth"]),
+    ("It is not known if staining is present on the ceiling (Photo 1).",
+     "It is not known if staining is present on the ceiling", "staining", ["water_staining"]),
+])
+def test_not_clear_whether_is_uncertainty_never_an_absence_that_flags(text, quote, words, damage, assertion):
+    c = one(text, quote, assertion, conds=[(words, damage)])
+    assert c["hedged"] and cc.settle_claim(c, SEEN, SUBJ, ROOM, cc.TH, SECOND_YES)["verdict"] != "not_supported"
+
+
+@pytest.mark.parametrize("words", ["mould", ""])
+def test_an_absence_typed_other_is_read_from_its_own_words(words):
+    # "the ceiling shows no mould" typed "other" was asked about any visible damage
+    c = one("The ceiling shows no mould (Photo 9).", "The ceiling shows no mould", "absent", part="ceiling",
+            subject="the ceiling", conds=[(words, ["other"])])
+    assert types(c) == {"possible_microbial_growth"}
+
+
+@pytest.mark.parametrize("assertion", ["past_action", "present"])
+@pytest.mark.parametrize("text", ["The drywall was not removed (Photo 5).", "The drywall will be removed (Photo 5).",
+                                  "The drywall has yet to be removed (Photo 5).",
+                                  # round 4: one adverb between the modal and "removed"
+                                  "The drywall must first be removed (Photo 5).",
+                                  "The drywall will then be removed (Photo 5).",
+                                  "The drywall should still be removed (Photo 5)."])
+def test_a_removal_denied_or_still_to_come_leaves_nothing_missing(text, assertion):
+    c = one(text, text.split(" (")[0], assertion)
+    assert "missing_material" not in types(c) and not c["checkable"]
+
+
+@pytest.mark.parametrize("assertion", ["past_action", "present"])
+@pytest.mark.parametrize("text", ["The drywall was removed and replaced (Photo 5).", "Crews removed it (Photo 5).",
+                                  "The carpet was removed, dried and reinstalled (Photo 5).", "They were removed (Photo 5)."])
+def test_a_removal_put_back_or_named_by_a_pronoun_leaves_nothing_to_check(text, assertion):
+    c = one(text, text.split(" (")[0], assertion)
+    assert c["assertion"] == "past_action" and not c["checkable"]
+
+
+@pytest.mark.parametrize("text, quote, words, damage, kept", [
+    ("It is not clear whether mould is present on the wall (Photo 1).", "mould is present on the wall", "mould",
+     ["possible_microbial_growth"], False),
+    ("Damage includes but is not limited to staining on the ceiling (Photo 1).", "staining on the ceiling", "staining",
+     ["water_staining"], False),
+    ("There was no evidence of mould on the wall (Photo 1).", "mould on the wall", "mould", ["possible_microbial_growth"],
+     True),
+    ("We found no rust on the wall (Photo 1).", "rust on the wall", "rust", ["rust_corrosion"], True),
+])
+def test_a_repair_to_absent_needs_a_negation_with_only_its_noun_phrase_between(text, quote, words, damage, kept):
+    raw = {"first": reading(quote, conds=[(words, damage)]), "repair": reading(quote, "absent", conds=[(words, damage)])}
+    r = cr.settle_raw(text, kind="report", refs=["P1"], target=None, raw=raw)
+    c = r["claims"][0]
+    if kept:
+        assert r["repaired"] and c["assertion"] == "absent" and c["checkable"]
+    else:
+        assert r["repair_failed"] and not c["checkable"]
+        assert cc.settle_claim(c, SEEN, SUBJ, ROOM, cc.TH, SECOND_YES)["verdict"] == "not_checked"
+
+
+# ---------------------------------------------------------------- round 4 (29 Nov): what the round 3 review missed
+@pytest.mark.parametrize("text, words, damage", [
+    ("The carpet is not yet dry (Photo 5).", "dry", ["wet_saturated_material"]),
+    ("The carpet is no longer dry (Photo 5).", "dry", ["wet_saturated_material"]),
+    ("The subfloor was never dry (Photo 5).", "dry", ["wet_saturated_material"]),
+    ("None of the carpet is dry (Photo 5).", "dry", ["wet_saturated_material"]),
+    ("The floor is not clean (Photo 5).", "clean", ["debris"]),
+])
+def test_an_absence_read_from_a_denied_sound_state_is_not_checked(text, words, damage):
+    # "the carpet is not yet dry" says the carpet is wet: read absent with "dry" typed wet, it was asked whether the
+    # carpet looks wet, and the wet carpet flagged the text that states it
+    c = one(text, text.split(" (")[0], "absent", part="floor", subject="the carpet", refs=("P5",),
+            conds=[(words, damage)])
+    assert not c["checkable"] and c["why_not"] == f"the words say it is not {words}"
+    assert cc.settle_claim(c, SEEN, SUBJ, ROOM, cc.TH, SECOND_YES)["verdict"] == "not_checked"
+
+
+def test_a_repair_to_the_absence_of_a_denied_sound_state_is_not_checked():
+    # the right present reading is doubtful (its words hold a negation); the repair note asks for the absent one, which
+    # was kept checkable and flagged the wet carpet
+    text, q = "The carpet is not yet dry (Photo 5).", "The carpet is not yet dry"
+    raw = {"first": reading(q, part="floor", subject="the carpet", conds=[("not yet dry", ["wet_saturated_material"])]),
+           "repair": reading(q, "absent", part="floor", subject="the carpet", conds=[("dry", ["wet_saturated_material"])])}
+    r = cr.settle_raw(text, kind="report", refs=["P5"], target=None, raw=raw)
+    assert r["repaired"] and r["claims"][0]["assertion"] == "absent" and not r["claims"][0]["checkable"]
+
+
+@pytest.mark.parametrize("text, quote, words, damage", [
+    ("There is no doubt that mould is on the wall (Photo 1).", "mould is on the wall", "mould",
+     ["possible_microbial_growth"]),
+    ("There is no doubt that mould is on the wall (Photo 1).", "There is no doubt that mould is on the wall", "mould",
+     ["possible_microbial_growth"]),
+    ("Damage includes but is not limited to staining on the ceiling (Photo 1).",
+     "Damage includes but is not limited to staining on the ceiling", "staining", ["water_staining"]),
+    ("No one disputes the staining on the ceiling (Photo 1).", "No one disputes the staining on the ceiling", "staining",
+     ["water_staining"]),
+    ("Mould has not been ruled out on the wall (Photo 1).", "Mould has not been ruled out on the wall", "Mould",
+     ["possible_microbial_growth"]),
+    ("Staining is not only on the ceiling but on the wall (Photo 1).", "Staining is not only on the ceiling", "Staining",
+     ["water_staining"]),
+    ("No more than a trace of mould remains (Photo 1).", "No more than a trace of mould remains", "mould",
+     ["possible_microbial_growth"]),
+])
+def test_a_pseudo_negation_states_no_absence(text, quote, words, damage):
+    # read absent first, these were checked and flagged the damage they state
+    c = one(text, quote, "absent", conds=[(words, damage)])
+    assert c["doubtful"] and not c["checkable"]
+    assert cc.settle_claim(c, SEEN, SUBJ, ROOM, cc.TH, SECOND_YES)["verdict"] == "not_checked"
+
+
+@pytest.mark.parametrize("text, quote, words, damage, part", [
+    ("The carpet is dry (Photo 5).", "The carpet is dry", "dry", ["wet_saturated_material"], "floor"),
+    ("There is no standing water on the floor (Photo 5).", "There is no standing water on the floor", "standing water",
+     ["standing_water"], "floor"),
+    ("There is no staining on the ceiling (Photo 5).", "There is no staining on the ceiling", "staining",
+     ["water_staining"], "ceiling"),
+])
+def test_a_plain_absence_is_still_checked(text, quote, words, damage, part):
+    c = one(text, quote, "absent", part=part, subject=f"the {part}", refs=("P5",), conds=[(words, damage)])
+    assert c["checkable"] and c["assertion"] == "absent"
+
+
+def test_a_machinery_statement_read_on_a_room_part_is_locked():
+    # the model's subject "the floor by the brake drum" kept the floor, which unlocked a statement about the brake
+    c = one("Rust on the brake drum (Photo 2).", "Rust on the brake drum", part="floor", subject="the floor by the brake drum",
+            conds=[("Rust", ["rust_corrosion"])], refs=("P2",))
+    assert c["part"] == "equipment" and c["part"] in cc.DOMAIN_PARTS

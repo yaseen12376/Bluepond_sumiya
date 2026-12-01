@@ -26,10 +26,23 @@ Steps; the code decides, never the model:
    undamaged?). keep = a damage type seen and "clean" answered no; drop = none seen and "clean" answered yes;
    anything else is unsure.
 5. Second opinion, for unsure boxes only (PHOTO_SECOND_MODEL): the same questions to another model.
+5b. Water check (30 Nov 2026, PHOTO_WATER_CHECK, off by default): a kept or unsure standing_water box gets a 4-option
+   multiple-choice question about its close-up (a reflection on a dry glossy surface, a wet sheen, a puddle, cannot
+   tell), asked in two option orders and averaged. CLM-90011 p.4: a lamp's reflection on a glossy floor was read as
+   standing water, and the close-up check confirmed it. The code decides (WATER_DROP, WATER_DOUBT) and the check can
+   only drop a box or make a kept one unsure, never keep or upgrade one.
 6. Settle (settle): damage = at least one kept box; look = an unsure box, steps that disagree (the quick look saw
    damage that the full read or the close-up check did not confirm), or a caption that does not match a damage photo (the full read says no, or says partly while none of the damage the caption names is of
    a family a kept box shows: caption_mismatch); context = no damage. Dropped boxes go to `withheld` with the reason:
    kept for audit, never shown or used downstream.
+0. Panels (30 Nov 2026, PHOTO_PANELS, off by default): one image can hold several photos (CLM-90011 p.4: two photos
+   side by side; the full read put both boxes in the left half, "burn char" on a blue unit while the charring was in
+   the right photo). With the switch on, vision/panels.find_panels (code, no model) finds the photos; each is cut out of
+   the original and goes through steps 2 to 6 as its own photo (its full read is told which panel of how many it is),
+   then ONE result of the usual shape is stored: every box mapped back to the whole image (with "panel" and
+   "panel_rect"), the group the worst of the panels' (look, then damage, then context). The step only splits a
+   composite: a single photo (or any doubt: find_panels says []) takes today's path unchanged. Nothing it does creates
+   or upgrades damage: each panel is judged by the same steps as a photo.
 The confidence shown comes from the steps agreeing ("seen in the full read, confirmed close up"), never from the
 model's rating of itself. Photo text describes visible damage only: never cause, coverage or safety."""
 from __future__ import annotations
@@ -42,6 +55,7 @@ from pathlib import Path
 from PIL import Image
 
 from app.config import settings
+from app.vision import panels as panel_finder
 from app.vision import photo_claims as pc
 from app.vision.document import image_for_model, open_image
 from app.vision.grounding import MODEL_CONF
@@ -66,6 +80,19 @@ SEVERITY = {"minor": 1, "moderate": 2, "severe": 3}
 SHOWN_CONF = {"close_up": 0.9, "second": 0.8, "second_look": 0.8, "unsure": 0.5}  # shown confidence = how the steps agree
 SECOND_SIDE = 1280  # the second look's long side: faint stains show at 1280 px that the full read missed at 1024
 PART_LABEL = {**pc.COMPONENT_LABEL, "elevator": "elevator", "appliance": "appliance", "furniture": "furniture"}
+# Water check (step 5b): the damage types it looks at, and the two bars the code holds the averaged answers to
+WATER_TYPES = ("standing_water",)
+WATER_DROP = 0.6   # a box is dropped when p(reflection) is at least this and beats p(wet) + p(puddle)
+WATER_DOUBT = 0.4  # a kept box becomes unsure when p(reflection) is at least this
+WATER_MEANINGS = {"reflection": "light reflected by a dry, glossy or polished surface (the surface itself is dry)",
+                  "wet": "a wet sheen (the surface itself is wet)",
+                  "puddle": "a puddle or standing water on the surface",
+                  "cannot_tell": "cannot tell from this close-up"}
+# the two option orders: every meaning but the last option changes place (the last stays "cannot tell")
+WATER_ORDERS = (("reflection", "wet", "puddle", "cannot_tell"), ("puddle", "reflection", "wet", "cannot_tell"))
+WATER_LETTERS = ("A", "B", "C", "D")
+WATER_REASON = "the close-up looks like light reflected by a dry surface, not water"
+WATER_DOUBT_TEXT = "seen in the full read; the close-up may show a reflection, not water"
 
 SYSTEM = """You look at photos from an insurance claim file for a claim examiner. Many of these photos show no damage
 at all: building fronts, hallways, elevators, lobbies, signs, panels, labels, documents and rooms in good condition.
@@ -154,11 +181,13 @@ def context_text(ctx: dict | None, printed=None) -> str:
     text = printed_text(printed)
     if text:
         bits.append(f'Text printed in the photo itself (read by OCR): "{text}".')
+    note = _clean(ctx.get("panel_note") or "", 240)  # the panel step's own sentence (30 Nov 2026): not claim-file words
     if not bits:
-        return ""
-    return ("Context from the claim file (its own words, not verified): " + " ".join(bits) + " A caption can be wrong, "
-            "or can be a page heading rather than a description of this photo. Never report damage because a text names "
-            "it: report only damage you can see in the photo.")
+        return note
+    out = ("Context from the claim file (its own words, not verified): " + " ".join(bits) + " A caption can be wrong, "
+           "or can be a page heading rather than a description of this photo. Never report damage because a text names "
+           "it: report only damage you can see in the photo.")
+    return out + " " + note if note else out
 
 
 def names_damage(ctx: dict | None) -> bool:
@@ -320,10 +349,68 @@ def check_boxes(image: bytes, boxes: list[dict], model: str | None = None) -> tu
     return answers, meta
 
 
+def water_prompt(order: tuple[str, ...]) -> str:
+    """The water check's question for one option order: about this crop only, neutral (it never says what the full
+    read named), the options as letters."""
+    lines = "\n".join(f"{WATER_LETTERS[i]}) {WATER_MEANINGS[m]}" for i, m in enumerate(order))
+    return ("This image is a close-up of one small area cut from a photo. Look at the shiny, bright or wet-looking part "
+            "of it, if there is one. Which option describes that part best, judging from this close-up only?\n"
+            f"{lines}\nAnswer with the letter.")
+
+
+def water_lookalike(image: bytes, boxes: list[dict], model: str | None = None, calls: list[dict] | None = None) -> list[dict]:
+    """Step 5b: one result per box, {"p": {"reflection", "wet", "puddle", "cannot_tell"}, "orders": [one raw answer per
+    option order]}. Each box is cropped from the original (crop_box) and asked a 4-option multiple-choice question about
+    its close-up in two option orders (WATER_ORDERS, so a liking for one letter cancels); provider.probe returns the
+    options' probabilities and they are averaged per meaning. An order whose probabilities could not be read counts as
+    its answer alone (one-hot), or not at all when it gave none; no order read: cannot_tell 1.0. `calls`: the probe
+    calls' meta is appended when given."""
+    model = model or settings.model_photo
+    img = open_image(image)
+    out = []
+    for b in boxes:
+        crop = crop_box(img, b.get("bbox"))
+        orders, mass = [], []
+        for order in WATER_ORDERS:
+            d, meta = provider.probe(model=model, prompt=water_prompt(order), options=list(WATER_LETTERS), images=[crop],
+                                     system=SYSTEM, task="water_check")
+            if calls is not None:
+                calls.append({**_call(meta), "step": "water_check"})
+            by_letter = {k: float(v) for k, v in (d.get("p") or {}).items() if k in WATER_LETTERS}
+            if not any(by_letter.values()) and d.get("answer") in WATER_LETTERS:
+                by_letter = {d["answer"]: 1.0}
+            p = {m: round(by_letter.get(WATER_LETTERS[i], 0.0), 4) for i, m in enumerate(order)}
+            ans = d.get("answer") if d.get("answer") in WATER_LETTERS else None
+            orders.append({"order": list(order), "answer": ans, "meaning": order[WATER_LETTERS.index(ans)] if ans else None,
+                           "p": p})
+            if any(p.values()):
+                mass.append(p)
+        avg = ({m: round(sum(p[m] for p in mass) / len(mass), 4) for m in WATER_MEANINGS} if mass
+               else {m: 1.0 if m == "cannot_tell" else 0.0 for m in WATER_MEANINGS})
+        out.append({"p": avg, "orders": orders})
+    return out
+
+
+def water_verdict(check: str, p: dict) -> str | None:
+    """What the water check does to a standing-water box (code, not a model): "dropped" when the close-up reads as a
+    reflection (p(reflection) at least WATER_DROP and above p(wet) + p(puddle)); "unsure" when a kept box's p(reflection)
+    is at least WATER_DOUBT; else None, the box unchanged. Only removes or downgrades: an unsure box never becomes
+    kept."""
+    r, w, pu = p.get("reflection", 0.0), p.get("wet", 0.0), p.get("puddle", 0.0)
+    if check not in ("kept", "unsure"):
+        return None
+    if r >= WATER_DROP and r > w + pu:
+        return "dropped"
+    if check == "kept" and r >= WATER_DOUBT:
+        return "unsure"
+    return None
+
+
 def verify(image: bytes, boxes: list[dict], read_model: str, second_model: str | None, checks: list[dict],
-           calls: list[dict]) -> None:
+           calls: list[dict], water_check: bool = False) -> None:
     """Steps 4 and 5 on a read's boxes, in place: each box's check (kept, dropped or unsure) with the answers that
-    decided it; the second model only on the unsure ones."""
+    decided it; the second model only on the unsure ones. Then, with `water_check`, step 5b on the kept or unsure
+    standing-water boxes (it can only drop or downgrade)."""
     t0 = time.time()
     answers, meta = check_boxes(image, boxes, read_model)
     calls.append(_call(meta))
@@ -342,6 +429,20 @@ def verify(image: bytes, boxes: list[dict], read_model: str, second_model: str |
             if v != "unsure":
                 o.update(check=v, checked_by="second")
         checks.append({"step": "second_opinion", "model": second_model, "answer": _count_text(unsure),
+                       "seconds": round(time.time() - t0, 1)})
+    water = [o for o in boxes if water_check and o.get("damage_type") in WATER_TYPES and o.get("check") in ("kept", "unsure")]
+    if water:
+        t0 = time.time()
+        for o, res in zip(water, water_lookalike(image, water, read_model, calls)):
+            o["water_check"] = res
+            v = water_verdict(o["check"], res["p"])
+            res["verdict"] = v or "unchanged"
+            if v:
+                o.update(check=v, checked_by="water_check")
+        n = {k: sum(1 for o in water if o["water_check"]["verdict"] == k) for k in ("dropped", "unsure", "unchanged")}
+        checks.append({"step": "water_check", "model": read_model,
+                       "answer": f"{len(water)} water area{'' if len(water) == 1 else 's'} checked: " +
+                                 ", ".join(f"{k} {v}" for k, v in n.items() if v),
                        "seconds": round(time.time() - t0, 1)})
 
 
@@ -447,11 +548,14 @@ def _call(meta: dict) -> dict:
     return {k: meta.get(k) for k in (*CALL_KEYS, "step", "crops") if meta.get(k) is not None}
 
 
-def analyze_photo_v5(image: bytes, context: dict | None = None, printed=None, quick_model: str | None = None,
-                     read_model: str | None = None, second_model: str | None = None, read_side: int | None = None) -> dict:
-    """photo-v5 for one photo: the stored content (photo-v3's fields, plus group, verdict, agreement, severity, checks
-    and withheld) and meta. `printed`: the photo's OCR rows; `context`: pipeline.photo_context."""
+def _analyze_one(image: bytes, context: dict | None, printed, quick_model: str | None, read_model: str | None,
+                 second_model: str | None, read_side: int | None, water_check: bool | None,
+                 keep: dict | None = None) -> dict:
+    """photo-v5 for one photo (steps 2 to 6): the stored content (photo-v3's fields, plus group, verdict, agreement,
+    severity, checks and withheld) and meta. `keep`: when a dict is given, the steps' answers settle() was run on
+    (quick, read, captioned, cap_fams) are put in it, for the panel step to settle a panel again."""
     read_model = read_model or settings.model_photo
+    water_check = settings.photo_water_check if water_check is None else water_check
     quick_model = quick_model or settings.photo_quick_model or read_model
     second_model = second_model if second_model is not None else settings.photo_second_model
     read_side = read_side or settings.photo_read_side
@@ -479,7 +583,7 @@ def analyze_photo_v5(image: bytes, context: dict | None = None, printed=None, qu
         boxes = read["observations"][:MAX_CROPS]
         read["observations"] = boxes
         if boxes:
-            verify(image, boxes, read_model, second_model, checks, calls)
+            verify(image, boxes, read_model, second_model, checks, calls, water_check)
         elif quick["damage_visible"] == "yes":  # the steps disagree: step 3b, a second, closer read (SECOND_LEAD)
             t0 = time.time()
             again, meta = full_read(image, read_model, max(read_side, SECOND_SIDE), context, printed, second=True)
@@ -492,26 +596,32 @@ def analyze_photo_v5(image: bytes, context: dict | None = None, printed=None, qu
             boxes = again["observations"][:MAX_CROPS]
             if boxes:
                 again["observations"] = boxes
-                verify(image, boxes, read_model, second_model, checks, calls)
+                verify(image, boxes, read_model, second_model, checks, calls, water_check)
                 read = {**again, "second_look": True}  # its subject, caption answer and summary saw the damage too
             else:
                 read["second_look"] = False
     captioned = has_caption(context)
     s = settle(quick, read, captioned, caption_families(context))
+    if keep is not None:
+        keep.update(quick=quick, read=read, captioned=captioned, cap_fams=caption_families(context))
     shown, withheld = [], []
     for o in (read or {}).get("observations") or []:
         if o["check"] == "dropped":
             why = ("the close-up check found no damage there" if o.get("checked_by") == "close_up"
+                   else WATER_REASON if o.get("checked_by") == "water_check"
                    else "a second model found no damage there either")
             withheld.append({**{k: o.get(k) for k in ("component", "damage_type", "severity", "description", "bbox",
                                                        "box_raw", "model_confidence", "close_up", "second_opinion")},
-                             "reason": why})
+                             **({"water_check": o["water_check"]} if "water_check" in o else {}), "reason": why})
             continue
         by_second = o.get("checked_by") == "second"
         looked_again = bool((read or {}).get("second_look"))
         where = "a second, closer read" if looked_again else "the full read"
         o["agreement"] = (f"seen in {where}, not confirmed close up" if o["check"] == "unsure"
                           else f"seen in {where}, confirmed close up" + (" by a second model" if by_second else ""))
+        if o["check"] == "unsure" and o.get("checked_by") == "water_check":
+            o["agreement"] = WATER_DOUBT_TEXT if not looked_again else WATER_DOUBT_TEXT.replace("the full read",
+                                                                                                "a second, closer read")
         o["confidence"] = SHOWN_CONF["unsure" if o["check"] == "unsure" else "second" if by_second else
                                      "second_look" if looked_again else "close_up"]
         o.setdefault("also", [])
@@ -522,6 +632,8 @@ def analyze_photo_v5(image: bytes, context: dict | None = None, printed=None, qu
             "second_model": second_model or None, "read_side": read_side, "calls": calls,
             "latency_s": round(sum(c.get("latency_s") or 0 for c in calls), 2),
             "box_format": box_format(read_model), "context_sent": bool(read and read["context_text"])}
+    if any(c["step"] == "water_check" for c in checks):
+        meta["water_check"] = True
     return {"pipeline": "v5", "group": group, "verdict": s["verdict"], "agreement": s["agreement"],
             "severity": s["severity"], "is_damage_photo": group == "damage",
             "damage_visible": (read or quick)["damage_visible"], "subject": (read or quick)["subject"], "scene": scene,
@@ -535,6 +647,219 @@ def analyze_photo_v5(image: bytes, context: dict | None = None, printed=None, qu
             "summary": (read or {}).get("summary", "") or quick["subject"], "guardrail_flags": flags,
             "quick_look": {k: quick[k] for k in ("subject", "scene", "damage_visible")}, "checks": checks,
             "copy_of": None, "review": group == "look", "meta": meta}
+
+
+# ---------------------------------------------------------------- step 0: panels (one image, several photos)
+_PANEL_COLS = {1: [""], 2: ["left", "right"], 3: ["left", "middle", "right"], 4: ["far left", "centre left", "centre right",
+                                                                                    "far right"]}
+_PANEL_ROWS = {1: [""], 2: ["top", "bottom"], 3: ["top", "middle", "bottom"], 4: ["top", "upper middle", "lower middle",
+                                                                                   "bottom"]}
+CAPTION_RANK = {"yes": 3, "partly": 2, "unclear": 1, "no": 0}  # the best caption answer across panels
+PANEL_MIN_PX = 16  # a panel narrower than this (in the original's pixels) is a doubt: the photo is read whole
+
+
+def _levels(values: list[float], gap: float = 0.12) -> tuple[list[int], int]:
+    """The rank of each value among the clusters the values form (a value within `gap` of the previous one joins it)."""
+    out, rank, last = [0] * len(values), -1, None
+    for i in sorted(range(len(values)), key=lambda j: values[j]):
+        if last is None or values[i] - last > gap:
+            rank += 1
+        out[i], last = rank, values[i]
+    return out, rank + 1
+
+
+def panel_names(rects: list) -> list[str]:
+    """Where each panel sits, in words: "left photo", "right photo", "top photo", "middle photo", "top-left photo"... (by
+    where the panel's centre lies among the others'); if two would share a name, every panel is "photo k"."""
+    cols, nc = _levels([(r[0] + r[2]) / 2 for r in rects])
+    rows, nr = _levels([(r[1] + r[3]) / 2 for r in rects])
+    names = []
+    for c, r in zip(cols, rows):
+        h = _PANEL_COLS.get(nc, [""] * nc)[c]
+        v = _PANEL_ROWS.get(nr, [""] * nr)[r]
+        names.append((f"{v}-{h}" if v and h else v or h or "only") + " photo")
+    return names if len(set(names)) == len(names) else [f"photo {k}" for k in range(1, len(rects) + 1)]
+
+
+def panel_note(name: str, k: int, n: int) -> str:
+    """The one sentence a panel's full read is given about where its picture comes from (neutral: nothing about damage)."""
+    return f"This picture is the {name} (panel {k} of {n}) of one image that holds {n} photos printed together."
+
+
+def _map_box(bbox, rect):
+    """A panel's own 0-1 box in whole-image 0-1 coordinates: x = x0 + x_rel * (x1 - x0), the same for y."""
+    if not bbox or len(bbox) != 4:
+        return bbox
+    x0, y0, x1, y1 = rect
+    return [round(x0 + bbox[0] * (x1 - x0), 4), round(y0 + bbox[1] * (y1 - y0), 4),
+            round(x0 + bbox[2] * (x1 - x0), 4), round(y0 + bbox[3] * (y1 - y0), 4)]
+
+
+def _printed_in(printed, rect):
+    """The OCR rows whose centre lies inside a panel (rows without a place go to every panel)."""
+    if not printed:
+        return printed
+    out = []
+    for l in printed:
+        bb = l.get("bbox") if isinstance(l, dict) else getattr(l, "bbox", None)
+        if bb and len(bb) == 4 and not (rect[0] <= (bb[0] + bb[2]) / 2 <= rect[2] and rect[1] <= (bb[1] + bb[3]) / 2 <= rect[3]):
+            continue
+        out.append(l)
+    return out
+
+
+def _crop_panel(img: Image.Image, rect) -> bytes | None:
+    """The panel cut out of the original (JPEG), or None when it would be tiny."""
+    W, H = img.size
+    box = (max(0, round(rect[0] * W)), max(0, round(rect[1] * H)), min(W, round(rect[2] * W)), min(H, round(rect[3] * H)))
+    if box[2] - box[0] < PANEL_MIN_PX or box[3] - box[1] < PANEL_MIN_PX:
+        return None
+    buf = io.BytesIO()
+    img.crop(box).save(buf, "JPEG", quality=95)
+    return buf.getvalue()
+
+
+def _cap(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _look_reason(r: dict) -> str:
+    v = r.get("verdict") or ""
+    return (v[len("Needs a look: "):] if v.startswith("Needs a look: ") else v).rstrip(".")
+
+
+def _worst(values, order: tuple[str, ...]) -> str:
+    """The first of `order` that any value equals (yes before unclear before no, for instance)."""
+    return next((o for o in order if o in values), order[-1])
+
+
+def combine_panels(parts: list[dict], context: dict | None, printed) -> dict:
+    """ONE stored result of the usual shape from the panels' own results (code, not a model). `parts`: one dict per
+    panel, in reading order: k (1-based), rect (0-1, whole image), name, r (analyze's output for that panel) and the
+    steps' answers (quick, read, captioned, cap_fams) it was settled on.
+    - observations and withheld: every panel's boxes mapped to whole-image coordinates, each with its "panel" (1-based)
+      and "panel_rect"; box_raw stays the panel's own;
+    - group: look if any panel is a look (the reasons joined, each named by its panel), else damage if any panel shows
+      damage, else context; severity the worst; damage_visible yes if any panel says yes;
+    - caption_mismatch only when every panel that shows damage mismatches: a panel sent to a look only because the
+      caption does not fit it, while the caption fits another panel's damage, is settled again without the caption;
+    - checks and calls of every panel (each step's answer says its panel); "panels" (stored with the reading, for the
+      photo viewer's divider and labels) and meta["panels"] list each panel's rect, group and name in reading order."""
+    n = len(parts)
+    shows = [p for p in parts if p["r"]["observations"]]
+    all_mismatch = bool(shows) and all(p["r"]["caption_mismatch"] for p in shows)
+    for p in parts:
+        r = p["r"]
+        if r["caption_mismatch"] and not all_mismatch:  # the caption fits another panel: not this panel's problem
+            s = settle(p["quick"], p["read"], False)
+            scene = r["scene"]
+            r.update(group=s["group"], verdict=s["verdict"], agreement=s["agreement"], severity=s["severity"],
+                     caption_mismatch=False, is_damage_photo=s["group"] == "damage", review=s["group"] == "look",
+                     image_kind="document" if scene == "document_sign" else ("damage_photo" if s["group"] == "damage"
+                                                                              else "other"))
+    rs = [p["r"] for p in parts]
+    group = "look" if any(r["group"] == "look" for r in rs) else "damage" if any(r["group"] == "damage" for r in rs) \
+        else "context"
+    lead = next(p for p in parts if p["r"]["group"] == group)["r"]
+    subjects = [r.get("subject") or "no description" for r in rs]
+    subject = f"{n} photos in one image: " + "; ".join(subjects)
+    if group == "look":
+        verdict = "Needs a look: " + "; and ".join(f"{p['name']}: {_look_reason(p['r'])}" for p in parts
+                                                   if p["r"]["group"] == "look") + "."
+    elif group == "damage":
+        seen = list(dict.fromkeys(f"{pc.DAMAGE_LABEL.get(o['damage_type'], 'damage')} on the {_part(o)} ({p['name']})"
+                                  for p in parts if p["r"]["group"] == "damage" for o in p["r"]["observations"]
+                                  if o.get("check") == "kept"))
+        verdict = "Visible damage: " + "; ".join(seen[:3]) + ("; and more" if len(seen) > 3 else "") + "."
+    else:
+        verdict = verdict_text("context", [], subject, "")
+    sev = max((r.get("severity") for r in rs if r.get("severity") in SEVERITY), key=SEVERITY.get, default=None)
+    observations, withheld, checks, calls = [], [], [], []
+    for p in parts:
+        r, rect = p["r"], p["rect"]
+        for o in r["observations"]:
+            observations.append({**o, "bbox": _map_box(o.get("bbox"), rect), "panel": p["k"], "panel_rect": rect})
+        for w in r["withheld"]:
+            withheld.append({**w, "bbox": _map_box(w.get("bbox"), rect), "panel": p["k"], "panel_rect": rect})
+        checks += [{**c, "answer": f"{p['name']}: {c.get('answer')}"} for c in r["checks"]]
+        calls += [{**c, "panel": p["k"]} for c in (r.get("meta") or {}).get("calls") or []]
+    captioned = has_caption(context)
+    matches = [r.get("caption_match") for r in rs if r.get("caption_match") in CAPTION_RANK]
+    caption_match = max(matches, key=CAPTION_RANK.get) if matches else ("unclear" if captioned else "none")
+    base_text = context_text(context, printed)
+    read_any = any(p["read"] is not None for p in parts)
+    flags = list(dict.fromkeys(f for r in rs for f in r.get("guardrail_flags") or []))
+    quick_scene = next(p for p in parts if p["r"]["group"] == group)["r"]["quick_look"]["scene"]
+    meta = {**(rs[0].get("meta") or {}), "calls": calls, "latency_s": round(sum(c.get("latency_s") or 0 for c in calls), 2),
+            "context_sent": bool(read_any and base_text),
+            "panels": [{"rect": p["rect"], "group": p["r"]["group"], "name": p["name"]} for p in parts]}
+    if any((p["r"].get("meta") or {}).get("water_check") for p in parts):
+        meta["water_check"] = True
+    scene = lead["scene"]
+    return {"pipeline": "v5", "group": group, "verdict": verdict,
+            "agreement": " ".join(f"{_cap(p['name'])}: {p['r']['agreement']}" for p in parts), "severity": sev,
+            "is_damage_photo": group == "damage",
+            "damage_visible": _worst([r["damage_visible"] for r in rs], ("yes", "unclear", "no")), "subject": subject,
+            "scene": scene, "image_kind": "document" if scene == "document_sign" else ("damage_photo" if group == "damage"
+                                                                                      else "other"),
+            "area": "; ".join(dict.fromkeys(r["area"] for r in rs if r.get("area"))), "caption_match": caption_match,
+            "caption_note": " ".join(f"{_cap(p['name'])}: {p['r']['caption_note']}" for p in parts
+                                     if p["r"].get("caption_note")),
+            "caption_mismatch": all_mismatch,
+            "context": {**(context or {}), "text": base_text} if read_any and base_text else None,
+            "image_quality": next((r["image_quality"] for r in rs if r.get("image_quality")), None),
+            "observations": observations, "withheld": withheld,
+            "merged_duplicates": sum(r.get("merged_duplicates") or 0 for r in rs),
+            "limitations": _once([x for r in rs for x in r.get("limitations") or []]),
+            "summary": " ".join(f"{_cap(p['name'])}: {p['r']['summary']}" for p in parts if p["r"].get("summary")),
+            "guardrail_flags": flags,
+            "quick_look": {"subject": f"{n} photos in one image: " + "; ".join(r["quick_look"]["subject"] or "no description"
+                                                                              for r in rs),
+                           "scene": quick_scene,
+                           "damage_visible": _worst([r["quick_look"]["damage_visible"] for r in rs],
+                                                    ("yes", "unclear", "no"))},
+            "checks": checks, "panels": meta["panels"], "copy_of": None, "review": group == "look", "meta": meta}
+
+
+def _analyze_panels(image: bytes, rects: list, context: dict | None, printed, quick_model, read_model, second_model,
+                    read_side, water_check) -> dict | None:
+    """Steps 2 to 6 on each panel cut out of the original, then combine_panels. None: a panel would be tiny, so the
+    caller reads the image whole."""
+    img = open_image(image)
+    crops = [_crop_panel(img, r) for r in rects]
+    if any(c is None for c in crops):
+        return None
+    n, names, parts = len(rects), panel_names(rects), []
+    for k, (rect, name, data) in enumerate(zip(rects, names, crops), 1):
+        rect = [round(float(v), 4) for v in rect]
+        keep: dict = {}
+        r = _analyze_one(data, {**(context or {}), "panel_note": panel_note(name, k, n)}, _printed_in(printed, rect),
+                         quick_model, read_model, second_model, read_side, water_check, keep)
+        parts.append({"k": k, "rect": rect, "name": name, "r": r, **keep})
+    return combine_panels(parts, context, printed)
+
+
+def analyze_photo_v5(image: bytes, context: dict | None = None, printed=None, quick_model: str | None = None,
+                     read_model: str | None = None, second_model: str | None = None, read_side: int | None = None,
+                     water_check: bool | None = None, panels: bool | None = None) -> dict:
+    """photo-v5 for one image: the stored content (photo-v3's fields, plus group, verdict, agreement, severity, checks
+    and withheld) and meta. `printed`: the image's OCR rows; `context`: pipeline.photo_context. `water_check`: step 5b
+    (None: settings.photo_water_check, off by default). `panels`: step 0 (None: settings.photo_panels, off by default):
+    an image that holds 2 to 4 photos is read as separate photos and ONE result is stored (combine_panels); an image
+    find_panels does not split is read exactly as it would be with the switch off."""
+    panels = settings.photo_panels if panels is None else panels
+    rects: list = []
+    if panels:
+        try:
+            rects = list(panel_finder.find_panels(image) or [])
+        except Exception:  # noqa: BLE001  (a failing detector never fails the photo: it is read whole)
+            rects = []
+    if 2 <= len(rects) <= 4:
+        out = _analyze_panels(image, rects, context, printed, quick_model, read_model, second_model, read_side,
+                              water_check)
+        if out is not None:
+            return out
+    return _analyze_one(image, context, printed, quick_model, read_model, second_model, read_side, water_check)
 
 
 def _count_text(boxes: list[dict]) -> str:

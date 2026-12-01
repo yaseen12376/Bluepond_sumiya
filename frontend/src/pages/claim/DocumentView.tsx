@@ -5,10 +5,10 @@ import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Download, Images, Row
 import { api } from "../../api";
 import { useAuth } from "../../auth";
 import type { DocDetail, DocT, FieldT, LineT, StageViewT } from "../../types";
-import { dateTime, fileSize, fmtValue, STAGE_ROUTES, titleCase } from "../../format";
+import { dateTime, fileSize, fmtValue, titleCase } from "../../format";
+import { stageLabel, stageRoute } from "../../stages";
 import { DOC_STAGE, DOC_TYPES, PACKET } from "../../docTypes";
 import { boxStyle, cellLabel } from "../../components/Evidence";
-import { STAGE_LABEL } from "../../components/ClaimTable";
 import { isTyping, useHotkey, vars } from "../../components/motion";
 import { ReviewActions } from "../../components/review";
 import { copyText, EmailCard, SovCard } from "../../components/intake";
@@ -406,8 +406,8 @@ export default function DocumentView() {
             subtitle="Select a field to highlight its source lines"
             flush
             actions={
-              <Link to={`/claims/${c.id}/${STAGE_ROUTES[stageKey] ?? ""}`} className="link inline-flex items-center gap-1 text-xs">
-                Review in {STAGE_LABEL[stageKey]} <ArrowRight className="size-3" />
+              <Link to={`/claims/${c.id}/${stageRoute(stageKey)}`} className="link inline-flex items-center gap-1 text-xs">
+                Review in {stageLabel(stageKey)} <ArrowRight className="size-3" />
               </Link>
             }
           >

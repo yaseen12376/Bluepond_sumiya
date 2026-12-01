@@ -17,15 +17,16 @@ thresholds and the ablation ladder are refit from stored answers without a GPU c
   read    each text read once by the claim reader (claims_for_photo picks the statements about its photo). An entry
           keeps the reader's raw answers and prompt version, so today's code checks settle them again without a model
           call (claim_reader.reuse_read); a text is read again when its entry has no raw answers, another prompt
-          version, or answers today's checks want repaired with no repair asked (claim_reader.settle_raw)
+          version, answers today's checks want repaired with no repair asked (claim_reader.settle_raw), or a repair
+          asked about other notes than today's checks write (an entry keeps them since 30 Nov: _repair_today)
   ask     every question about every checkable statement (claim_check.ask_photo). A cached answer counts only while
           it answers today's questions (the same v2 options and letters, both v3 wordings, v4 asked exactly when the
           text states an amount, c0; today's photo model and image side where the entry records them); an entry keeps
           the photo model, the check version and the image side it was asked with
-  second  the second model on the statements a loose rule calls flag candidates (claim_check.candidate), on each
-          statement's first reading. An answer counts only while it answers today's questions: each entry keeps a
-          hash of the model, the image side and the prompts (second_q); one stored before 29 Nov has none and is
-          asked again
+  second  the second model on the statements a loose rule calls flag candidates (claim_check.candidate). An answer
+          counts only while it answers today's questions about one of the statement's readings: each entry keeps a
+          hash of the model, the image side and the prompts (second_q); one stored before 29 Nov 16:19 has none and
+          is asked again. A statement with no such answer is asked about its first reading
   score   verdicts (claim_check.settle_claim; settle_set for a set of photos) per text: flagged / partly / accepted
           / not in photo / not checked / can't tell, per label; flag precision with its 95% Wilson lower bound; the
           ablation ladder (each rung at its own thresholds fitted on dev, once --fit has made them). It stops first
@@ -55,6 +56,11 @@ SEED = Path(__file__).resolve().parents[2] / "seed"
 OUT = settings.data_dir / "eval" / "claim_check"
 LABELS = ("true", "false", "unseen", "none")
 FIT_VERSION = "t2-fit"  # what a dev fit stamps on its thresholds; a split other than dev is scored only with those
+# what the eval's own scoring reads, recorded by a dev fit (code_versions). eval-2 (29 Nov): only today's reader's
+# readings are scored, a second answer counts only while it answers today's questions, and C1 turns v2 off outside
+# TH's margins. A fit made before it carries the same check, reader and amend versions, yet was fitted on readings
+# amend_read gave (no raw answers), with second answers to other questions, and C1 at other bars.
+EVAL_VERSION = "eval-2"
 NO_TH = ("the test photos are scored once, with the thresholds fitted on dev: pass --th "
          "data/eval/claim_check/thresholds_fit.json")
 
@@ -166,11 +172,34 @@ def stage_v5(names: list[str], photos: dict) -> None:
 
 def read_current(u: dict, entry: dict | None) -> bool:
     """Can today's code use this cached reading of a unit? It keeps the reader's raw answers, under today's prompt
-    version, and today's checks want no repair that was never asked (claim_reader.settle_raw)."""
+    version, and today's checks want no repair that was never asked (claim_reader.settle_raw), nor read a repair that
+    was asked about other notes (_repair_today)."""
     read = (entry or {}).get("read") or {}
     if not read.get("raw") or entry.get("prompt_version") != cr.READER_PROMPT_VERSION:
         return False
-    return cr.settle_raw(u["text"], kind=u["kind"], refs=u["refs"], target=u["target"], raw=read["raw"]) is not None
+    return (cr.settle_raw(u["text"], kind=u["kind"], refs=u["refs"], target=u["target"], raw=read["raw"]) is not None
+            and _repair_today(u, entry))
+
+
+def _first_notes(u: dict, raw: dict) -> list[str]:
+    """The notes today's checks write about the reader's first answer: what read_unit's repair call carries today (it
+    asks one exactly when there are any; a test pins this to read_unit itself)."""
+    return cr.repair_notes(cr.settle(u["text"], kind=u["kind"], refs=u["refs"], target=u["target"],
+                                     data=raw.get("first") or {}))
+
+
+def _repair_today(u: dict, entry: dict | None) -> bool:
+    """Was the cached repair answer, where today's checks read one, asked about the notes they write today? A repair
+    prompt carries the notes of its day: once the checks change, a stored repair may answer other notes, and
+    settle_raw still keeps it, marked repaired for today's (30 Nov check: a repair asked about one statement was kept as
+    the repair of two). stage_read keeps the notes each repair was asked with ("repair_notes", since 30 Nov), and such a
+    text is read again when today's differ. An entry stored before keeps no record and counts as it did (the 29 Nov
+    GPU read: its texts are compared with the reader of that day by hand, or their notes stamped on them)."""
+    raw = ((entry or {}).get("read") or {}).get("raw") or {}
+    if raw.get("repair") is None or "repair_notes" not in (entry or {}):
+        return True
+    now = _first_notes(u, raw)
+    return not now or now == entry["repair_notes"]  # no notes today: settle_raw never reads the repair
 
 
 def _read_today(entry: dict | None) -> bool:
@@ -196,6 +225,8 @@ def stage_read(units: list[dict], model: str | None) -> None:
         cache[k] = {"read": {x: v for x, v in r.items() if x != "meta"}, "seconds": round(time.time() - t0, 1),
                     "model": meta.get("model"),
                     "prompt_version": meta.get("prompt_version") or cr.READER_PROMPT_VERSION}
+        if r["raw"].get("repair") is not None:  # the notes its repair was asked with (_repair_today)
+            cache[k]["repair_notes"] = _first_notes(u, r["raw"])
         _save(OUT / "reads.json", cache)
         n = sum(len(cr.claims_for_photo(r, key)) for key in u["photos"])
         print(f"read {n} claim(s) {cache[k]['seconds']:5.1f}s {u['text'][:90]}", flush=True)
@@ -271,17 +302,26 @@ def _todo(n: str, units: list[dict], reads: dict, done, want=None) -> list[tuple
     return todo
 
 
-def _first_statements(units: list[dict], reads: dict, n: str | None = None) -> dict[str, dict]:
-    """{statement key: its first checkable statement (unit order)}, about photo n or any photo. A statement's second
-    answer is asked, checked and scored as its first reading's: ckey sorts a condition's damage types, so two readings
-    of one statement may print them in two orders in q_v3, and each asking its own question would overwrite the
-    other's answer on every run (the ask stage's 29 Nov gap that never closed)."""
-    out: dict[str, dict] = {}
+def _statements(units: list[dict], reads: dict, n: str | None = None) -> dict[str, list[dict]]:
+    """{statement key: its checkable statements, in unit order}, about photo n or any photo. ckey sorts a condition's
+    damage types, so two readings of one statement may print them in two orders in q_v3: each asking its own question
+    would overwrite the other's answer on every run (the ask stage's 29 Nov gap that never closed). So one second
+    answer serves every reading of a statement, as one ask answer does (_v2_current): it counts while it answers
+    today's questions about one of them (_second_ok), and a statement none of them has an answer to is asked about its
+    first reading. Held to the first reading alone, an answer to another reading's exact question was asked again
+    whenever another reading came first (an --only run, whose set texts bring other readings first, or a reading that
+    stopped being checkable), and the next full run asked it back (29 Nov check)."""
+    out: dict[str, list[dict]] = {}
     for u in units:
         for _, name, _, c in claims_on(u, reads):
             if (n is None or name == n) and c.get("checkable", True):
-                out.setdefault(ckey(name, c), c)
+                out.setdefault(ckey(name, c), []).append(c)
     return out
+
+
+def _first_statements(units: list[dict], reads: dict, n: str | None = None) -> dict[str, dict]:
+    """{statement key: its first checkable statement (unit order)}: the reading a second answer is asked about."""
+    return {k: cs[0] for k, cs in _statements(units, reads, n).items()}
 
 
 # ---------------------------------------------------------------- the second model's questions
@@ -313,10 +353,16 @@ def second_current(c: dict, entry: dict | None) -> bool:
             and len(entry.get("conds") or []) == len(c.get("conditions") or []))
 
 
+def _second_ok(cs: list[dict], entry: dict | None) -> bool:
+    """Does this cached second answer answer today's questions about one of these readings of a statement (an exact
+    question: second_current)? Then it serves them all (_statements)."""
+    return any(second_current(c, entry) for c in cs)
+
+
 def current_second(units: list[dict], reads: dict, second: dict) -> dict:
     """The cached second answers scoring may read: {statement key: answer} where the answer answers today's questions
-    about the statement's first reading (_first_statements, second_current). Any other is never scored."""
-    return {k: second[k] for k, c in _first_statements(units, reads).items() if second_current(c, second.get(k))}
+    about one of the statement's readings (_statements, _second_ok). Any other is never scored."""
+    return {k: second[k] for k, cs in _statements(units, reads).items() if _second_ok(cs, second.get(k))}
 
 
 def stage_ask(names: list[str], photos: dict, units: list[dict], reads: dict) -> None:
@@ -335,14 +381,15 @@ def stage_ask(names: list[str], photos: dict, units: list[dict], reads: dict) ->
 
 
 def stage_second(names: list[str], photos: dict, units: list[dict], reads: dict) -> None:
-    """The second model on each flag candidate (by current ask answers) with no answer to today's questions: the
-    first reading of each statement (_first_statements). Each answer is stored with its questions' hash (second_q)."""
+    """The second model on each flag candidate (by current ask answers) whose cached answer answers today's questions
+    about none of its readings (_second_ok), asked about its first reading. Each answer is stored with its questions'
+    hash (second_q)."""
     asked = _load(OUT / "ask.json")
     cache = _load(OUT / "second.json")
     for n in names:
-        todo = [(k, c) for k, c in _first_statements(units, reads, n).items()
-                if not second_current(c, cache.get(k)) and ask_current(c, asked.get(k))
-                and cc.candidate(c, asked[k]["ans"], asked[k]["subj"])]
+        todo = [(k, cs[0]) for k, cs in _statements(units, reads, n).items()
+                if not _second_ok(cs, cache.get(k)) and ask_current(cs[0], asked.get(k))
+                and cc.candidate(cs[0], asked[k]["ans"], asked[k]["subj"])]
         if not todo:
             continue
         t0 = time.time()
@@ -635,28 +682,30 @@ _GAP_WHAT = {"read": "text(s) with no usable reading by today's reader",
 
 def missing(units: list[dict], reads: dict, asked: dict, second: dict, v5c: dict) -> dict[str, list[str]]:
     """What scoring needs and the cache lacks (`reads` as amended() gives them): texts with no usable reading (none,
-    or one not made by today's reader: no raw answers, or another prompt version, _read_today), checkable statements
+    or one not made by today's reader: no raw answers, or another prompt version, _read_today, or a repair asked about
+    other notes, _repair_today), checkable statements
     with no answers to today's questions (ask_current), flag candidates (cc.candidate) with no second answer to
-    today's questions (second_current, on the statement's first reading), photos with no photo-v5 reading. Scored, a
-    gap silently reads as Not checkable or Can't tell, loses a flag on the rungs that need the second model, or
-    describes another reading path than today's (29 Nov review: amend-1 had orphaned 50 cached answers), so main()
-    stops instead, on every split."""
-    no_read, no_ask, no_second, seen = [], set(), set(), set()
+    today's questions about any of their readings (_second_ok, as stage_second and current_second read it), photos
+    with no photo-v5 reading. Scored, a gap silently reads as Not checkable or Can't tell, loses a flag on the rungs
+    that need the second model, or describes another reading path than today's (29 Nov review: amend-1 had orphaned
+    50 cached answers), so main() stops instead, on every split."""
+    no_read, no_ask, stmts = [], set(), {}
     for u in units:
-        if not _read_today(reads.get(read_key(u))):
+        entry = reads.get(read_key(u))
+        if not _read_today(entry) or not _repair_today(u, entry):
             no_read.append(u["id"])
             continue
         for _, name, _, c in claims_on(u, reads):
             if not c.get("checkable", True):
                 continue
             k = ckey(name, c)
-            entry = asked.get(k)
-            first = k not in seen  # the statement's first reading decides its second answer (_first_statements)
-            seen.add(k)
-            if not ask_current(c, entry):
+            stmts.setdefault(k, []).append(c)
+            if not ask_current(c, asked.get(k)):
                 no_ask.add(k)
-            elif first and cc.candidate(c, entry["ans"], entry["subj"]) and not second_current(c, second.get(k)):
-                no_second.add(k)
+    # one second answer per statement, serving all its readings (_statements); a statement's readings share its ask
+    # answer and so whether it is a flag candidate
+    no_second = {k for k, cs in stmts.items() if k not in no_ask
+                 and cc.candidate(cs[0], asked[k]["ans"], asked[k]["subj"]) and not _second_ok(cs, second.get(k))}
     no_v5 = sorted({n for u in units for n in u["photos"].values()} - set(v5c))
     return {"read": no_read, "ask": sorted(no_ask), "second": sorted(no_second), "v5": no_v5}
 
@@ -675,8 +724,10 @@ def gap_message(gap: dict) -> str:
 
 def code_versions() -> dict:
     """Today's code versions: the check, the reader's prompt and claims versions, the amendments (which decide the
-    statement keys). A dev fit records them, and a split other than dev is scored only with a fit made under them."""
-    return {"check": cc.VERSION, "reader": cr.READER_PROMPT_VERSION, "claims": cr.VERSION, "amend": cr.AMEND_VERSION}
+    statement keys), the eval's own scoring rules (EVAL_VERSION). A dev fit records them, and a split other than dev is
+    scored only with a fit made under them."""
+    return {"check": cc.VERSION, "reader": cr.READER_PROMPT_VERSION, "claims": cr.VERSION, "amend": cr.AMEND_VERSION,
+            "eval": EVAL_VERSION}
 
 
 def run_info(split: str, units: list[dict], reads: dict, asked: dict, second: dict) -> dict:

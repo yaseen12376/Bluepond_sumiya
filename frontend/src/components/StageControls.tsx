@@ -4,25 +4,13 @@ import { ArrowRight, CircleCheck, Lock, RotateCcw, TriangleExclamationPoint as T
 import { api, ApiError } from "../api";
 import { useAuth } from "../auth";
 import { useRefreshClaim } from "../hooks";
-import { dateTime, STAGE_ROUTES } from "../format";
-import { STAGE_LABEL, STAGE_ORDER, STAGE_SHORT } from "./ClaimTable";
+import { dateTime } from "../format";
+import { normStage, stageLabel, stagePerm, stageRoute, stageShort, STAGE_ORDER } from "../stages";
 import { ActionBar, btnClass, Button, ErrorBox, errText, Field, Modal, Notice, ReasonModal, toast } from "./ui";
-
-/** Mirrors backend STAGE_PERM: who may sign off (and review AI items in) each stage. */
-export const STAGE_PERM: Record<string, string> = {
-  intake: "intake.review",
-  initial_review: "intake.review",
-  coverage: "coverage.review",
-  adjuster: "adjuster.review",
-  estimate: "estimate.review",
-  financials: "financial.review",
-  settlement: "settlement.recommend",
-  closure: "claim.close",
-};
 
 export function useCanStage(stage: string): boolean {
   const { can } = useAuth();
-  return can(STAGE_PERM[stage] ?? "admin.manage");
+  return can(stagePerm(stage));
 }
 
 export const isDone = (status: string) => status === "completed" || status === "waived";
@@ -56,9 +44,9 @@ export function StageBar({
   const [reopenErr, setReopenErr] = useState<unknown>(null);
   const [reopening, setReopening] = useState(false);
   const done = isDone(status);
-  const next = STAGE_ORDER[STAGE_ORDER.indexOf(stage) + 1];
-  const nextHref = next && STAGE_ROUTES[next] !== STAGE_ROUTES[stage] ? `/claims/${claimId}/${STAGE_ROUTES[next]}` : null;
-  const label = STAGE_LABEL[stage] ?? stage;
+  const next = STAGE_ORDER[STAGE_ORDER.indexOf(normStage(stage)) + 1];
+  const nextHref = next ? `/claims/${claimId}/${stageRoute(next)}` : null;
+  const label = stageLabel(stage);
 
   const complete = async (override: boolean) => {
     setBusy(true);
@@ -101,8 +89,8 @@ export function StageBar({
   // phones get the short stage names: the full ones run past a phone's width (27 Nov)
   const nextName = next && (
     <>
-      <span className="sm:hidden">{STAGE_SHORT[next]}</span>
-      <span className="max-sm:hidden">{STAGE_LABEL[next]}</span>
+      <span className="sm:hidden">{stageShort(next)}</span>
+      <span className="max-sm:hidden">{stageLabel(next)}</span>
     </>
   );
 

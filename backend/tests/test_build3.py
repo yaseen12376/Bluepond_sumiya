@@ -153,19 +153,17 @@ def test_settlement_approval_payment_and_closure(client):  # noqa: F811
                         json={"status": status, "reason": f"{code} reviewed in test", "amount": amount})
         assert r.status_code == 200, r.text
 
-    # an unverified payment record blocks submission; only financial reviewers verify it (FIN-07)
+    # an unverified payment record blocks submission until a person verifies it (FIN-07; PRD v2.1: both roles may)
     live = client.get(f"{base}/settlement").json()["live"]
     assert any(i["code"] == "payment_evidence" for i in live["issues"])
     assert live["result"]["net"] == "132960.00"  # not deducted until a person verifies it
-    login(client, "hannah")
-    assert client.post(f"{base}/payments/verify", json={"document_id": ids["payment_doc"], "amount": "10000.00", "note": "ledger"}).status_code == 403
     login(client, "priya")
     r = client.post(f"{base}/payments/verify", json={"document_id": ids["payment_doc"], "amount": "10000.00", "payment_ref": "PAY-77105",
                                                     "note": "Matched to the payment ledger"})
     assert r.status_code == 200 and r.json()["payment_evidence"][0]["status"] == "verified"
 
     login(client, "sam")
-    for key in ("initial_review", "coverage", "adjuster", "estimate", "financials"):
+    for key in ("initial_review", "adjuster", "estimate", "supporting"):  # PRD v2.1 modules (SOL: none received)
         assert client.post(f"{base}/stages/{key}/complete", json=OVERRIDE).status_code == 200
     # the settlement stage is never signed off by hand: only the final approval completes it
     assert client.post(f"{base}/stages/settlement/complete", json=OVERRIDE).status_code == 409
@@ -191,13 +189,10 @@ def test_settlement_approval_payment_and_closure(client):  # noqa: F811
     v = client.post(f"{base}/settlement/submit", json={"comment": "Recommend ACV settlement per RS-DEMO-1", "acknowledge": True}).json()
     chain = v["calculation"]["approvals"]
     assert [(a["level"], a["status"]) for a in chain] == [(1, "approved"), (2, "pending"), (3, "not_started")]  # above the 100k band
-    assert chain[2]["required_authority"] == "122960.00" and [c["name"] for c in chain[1]["candidates"]] == ["Michael Chen"]
+    assert chain[2]["required_authority"] == "122960.00" and [c["name"] for c in chain[1]["candidates"]] == ["Priya Nair", "Michael Chen", "Rachel Adams"]  # v2.1: either role, limit >= net
     assert v["status"] == "pending_approval"  # AC-050: pending is not approved
 
-    assert client.post(f"{base}/settlement/approvals/2", json={"action": "approve"}).status_code == 403  # examiner cannot approve
-    login(client, "rachel")  # the only final-level authority is kept for level 3, so level 2 is routed to Michael
-    r = client.post(f"{base}/settlement/approvals/2", json={"action": "approve"})
-    assert r.status_code == 403 and "routed to Michael Chen" in r.text
+    assert client.post(f"{base}/settlement/approvals/2", json={"action": "approve"}).status_code == 403  # the recommender never approves
     login(client, "michael")
     assert client.post(f"{base}/settlement/approvals/3", json={"action": "approve"}).status_code == 409  # not the pending level
     v = client.post(f"{base}/settlement/approvals/2", json={"action": "approve", "comment": "Reviewed"}).json()
@@ -215,7 +210,8 @@ def test_settlement_approval_payment_and_closure(client):  # noqa: F811
     client.post(f"/api/findings/{b3}/disposition", json={"status": "confirmed", "reason": "Measurement re-checked", "amount": "1200.00"})
     login(client, "rachel")
     v = client.post(f"{base}/settlement/approvals/3", json={"action": "approve", "comment": "Within authority"}).json()
-    assert v["calculation"]["status"] == "approved" and v["status"] == "approved" and v["stage"]["status"] == "completed"
+    # PRD v2.1: Settlement & Closure is one module; it completes at closure, not at the final approval
+    assert v["calculation"]["status"] == "approved" and v["status"] == "approved" and v["stage"]["status"] == "in_progress"
     l3 = v["calculation"]["approvals"][2]
     assert l3["by"] == "Rachel Adams" and l3["amount"] == "122960.00" and "$500,000.00" in l3["authority_rule"]
 
@@ -225,8 +221,7 @@ def test_settlement_approval_payment_and_closure(client):  # noqa: F811
     pay = v["payments"][0]
     assert v["status"] == "payment_processing" and pay["amount"] == "122960.00" and pay["status"] == "requested"
     assert client.post(f"{base}/payments/request", json={}).status_code == 409
-    assert client.post(f"{base}/payments/{pay['id']}/status", json={"status": "confirmed", "external_ref": "PAY-89321"}).status_code == 403
-    login(client, "priya")
+    login(client, "priya")  # PRD v2.1: either role may confirm a payment
     assert client.post(f"{base}/payments/{pay['id']}/status", json={"status": "confirmed", "external_ref": "PAY-89321"}).status_code == 400
     r = client.post(f"{base}/payments/{pay['id']}/status", json={"status": "confirmed", "external_ref": "PAY-89321", "paid_on": "2099-01-01",
                                                                   "note": "Bank confirmation received"})
@@ -255,8 +250,7 @@ def test_settlement_approval_payment_and_closure(client):  # noqa: F811
     assert {"final_report.pdf", "audit_trail.csv", "calculations.json", "decisions.json", "documents/manifest.csv"} <= set(z.namelist())
     assert client.post(f"/api/findings/{b3}/disposition", json={"status": "open", "reason": "after closure"}).status_code == 423
 
-    # SET-08 / AC-054: authorised reopen with a reason
-    assert client.post(f"{base}/reopen", json={"reason": "Supplement received from contractor"}).status_code == 403
+    # SET-08 / AC-054: authorised reopen with a reason (PRD v2.1 §4: both roles share claim-level actions)
     login(client, "michael")
     assert client.post(f"{base}/reopen", json={"reason": "short"}).status_code == 400
     v = client.post(f"{base}/reopen", json={"reason": "Supplement received from contractor"}).json()
@@ -276,25 +270,18 @@ def test_settlement_approval_payment_and_closure(client):  # noqa: F811
     files = {f["kind"]: f for f in rep["files"] if f["claim_id"] == cid and f["latest"]}
     assert files["report"]["url"] == f"{base}/report" and files["pack"]["url"] == f"{base}/pack"
     assert all(isinstance(v, str) for k, v in rep["exceptions"]["leakage"]["total"].items() if k != "counts")
-    assert rep["can_export"] is True  # michael, a claims manager
-    login(client, "sam")
-    assert client.get("/api/reports").json()["can_export"] is False and client.get("/api/reports/audit.csv").status_code == 403
-    login(client, "olivia")  # the auditor
-    assert client.get("/api/reports/audit.csv?claim_id=CLM-NONE").status_code == 404
-    r = client.get(f"/api/reports/audit.csv?claim_id={cid}")
-    rows = list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
-    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv") and rows[0][:3] == ["id", "at_utc", "claim_id"]
-    assert {x[2] for x in rows[1:]} == {cid} and {"claim.closed", "claim.reopened"} <= {x[5] for x in rows[1:]}
+    login(client, "sam")  # PRD v2.1: portfolio reports are Leadership-only; the audit export lives on the Audit Trail
+    assert client.get("/api/reports").status_code == 403
+    r = client.get(f"/api/audit/export.xlsx?claim={cid}")
+    assert r.status_code == 200 and r.content[:2] == b"PK"
     assert report.cell("=HYPERLINK(1)") == "'=HYPERLINK(1)" and report.cell("122960.00") == "122960.00"
-    with SessionLocal() as db:
-        ev = db.scalars(select(AuditEvent).where(AuditEvent.action == "audit.exported").order_by(AuditEvent.id.desc())).first()
-        assert ev.actor_name == "Olivia Grant" and ev.after["rows"] == len(rows) - 1
 
 
 def test_authority_routing_bands():
     assert len(stl.chain_for(D("85000.00"))) == 2 and len(stl.chain_for(D("100000.01"))) == 3
     assert stl.required_authority(2, 2, D("85000.00")) == D("85000.00")  # level 2 is final below the band
-    assert stl.required_authority(2, 3, D("122960.00")) is None and stl.required_authority(3, 3, D("122960.00")) == D("122960.00")
+    # PRD v2.1 (29 Nov): the second approver also needs a limit >= net (either role); the final one is Leadership
+    assert stl.required_authority(2, 3, D("122960.00")) == D("122960.00") and stl.required_authority(3, 3, D("122960.00")) == D("122960.00")
     assert stl.m(D("0.005")) == "0.01" and stl.m(D("122960")) == "122960.00"
 
 
@@ -303,8 +290,8 @@ def test_evidence_requested_counts_as_open(client):  # noqa: F811
     login(client, "sam")
     f = _flag(client.get("/api/claims/CLM-B3E/estimate").json()["flags"], "price", "C2")["finding"]
     r = client.post(f"/api/findings/{f['id']}/disposition", json={"status": "evidence_requested", "reason": "Ask for the LVP quote"})
-    assert r.status_code == 200 and r.json()["status"] == "evidence_requested"
+    assert r.status_code == 200 and r.json()["status"] == "under_review"  # PRD v2.1 §15: evidence_requested -> under_review
     with SessionLocal() as db:
         assert db.get(Claim, "CLM-B3E").status == "pending_information"
-        assert db.get(Finding, f["id"]).status == "evidence_requested"
+        assert db.get(Finding, f["id"]).status == "under_review"
     assert client.get("/api/claims/CLM-B3E/estimate").json()["summary"]["total"]["evidence_requested"] == "1350.00"

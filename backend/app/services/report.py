@@ -36,7 +36,8 @@ MUTED = colors.HexColor("#5b6678")
 RULE = colors.HexColor("#d9dee7")
 TINT = colors.HexColor("#f3f5f9")
 LABELS = dict(STAGES)
-STATUS = {"confirmed": "Confirmed", "dismissed": "Dismissed", "waived": "Waived", "resolved": "Resolved", "open": "Open"}
+STATUS = {"accepted": "Accepted", "rejected": "Rejected", "waived": "Waived", "resolved": "Resolved", "open": "Open",
+          "under_review": "Under review", "unable_to_verify": "Unable to verify", "not_applicable": "Not applicable"}
 
 
 def report_dir(claim_id: str) -> Path:
@@ -139,6 +140,21 @@ def build_report(db: Session, claim: Claim, view: dict) -> Path:
     else:
         story.append(Paragraph("No settlement calculation was approved for this claim.", st["b"]))
 
+    # Statement of Loss and settlement letter (PRD v2.1 §13, §14.1, §23.5)
+    sol, letter = view.get("sol") or {}, view.get("letter")
+    if sol.get("latest") or letter:
+        story += _h("Statement of Loss and settlement letter", st)
+        lat = sol.get("latest")
+        rows = [["Document", "Reference", "Net payable", "Note"]]
+        if lat:
+            rows.append(["Statement of Loss " + lat["label"], lat.get("sol_number") or lat["filename"], money(lat["net"]),
+                         (sol.get("ambiguity") or "latest version") + f"; {sol['counts']['flag']} flag, {sol['counts']['review']} review"])
+        if letter:
+            diff = letter.get("difference_vs_sol")
+            rows.append(["Settlement letter", letter.get("number") or letter["filename"], money(letter["net"]),
+                         f"gross {money(letter['gross'])}; difference from the SOL net {money(diff)}" if diff not in (None, "0.00") else "agrees with the SOL net"])
+        story.append(_table(rows, [1.7 * inch, 1.5 * inch, 1.0 * inch, 2.8 * inch], st, (2,)))
+
     # approvals
     story += _h("Approvals", st)
     chain = calc.get("approvals") or []
@@ -181,7 +197,7 @@ def build_report(db: Session, claim: Claim, view: dict) -> Path:
     fs = db.scalars(select(Finding).where(Finding.claim_id == claim.id).order_by(Finding.stage_key, Finding.created_at)).all()
     retired = [f for f in fs if f.status == "resolved" and (f.disposition or {}).get("by") == "system"]
     fs = [f for f in fs if f not in retired]
-    money_fs = [f for f in fs if f.stage_key in ("estimate", "financials") and f.amount is not None]
+    money_fs = [f for f in fs if f.stage_key in ("estimate", "supporting") and f.amount is not None]
     if money_fs:
         story += _h("Estimate and invoice variances", st)
         rows = [["Stage", "Variance", "Amount", "Status", "Reviewer note"]]
@@ -313,6 +329,21 @@ def build_pack(db: Session, claim: Claim, view: dict, report_path: Path) -> Path
                                                "corrected": c.corrected_value, "reason": c.reason, "by": users.get(c.user_id),
                                                "at": c.created_at}
                                               for c in db.scalars(select(Correction).where(Correction.claim_id == claim.id).order_by(Correction.id))]))
+        # PRD v2.1 §23.5: SOL, letter, estimate versions and invoices as structured records
+        from app.services.rules import estimate as est_rules
+        from app.services.rules import financial as fin_rules
+        from app.services.rules import sol as sol_rules
+
+        sb = sol_rules.build(db, claim)
+        z.writestr("statement_of_loss.json", _dump({"latest": sb["latest"], "versions": sb["versions"], "bridge": sb["bridge"],
+                                                    "ambiguity": sb["ambiguity"], "participation": sb["participation"]}))
+        z.writestr("settlement_letter.json", _dump(sb["letter"]))
+        z.writestr("estimate_versions.json", _dump([{"label": v["label"], "document_id": v["document"].id,
+                                                      "header": {k: est_rules.money(est_rules.hval(v, k)) for k, _ in est_rules.HEADER},
+                                                      "lines": len(v["lines"])} for v in est_rules.versions(db, claim)]))
+        z.writestr("invoices.json", _dump([{"document_id": i["document"].id, "number": i["number"], "vendor": i["vendor"],
+                                             "date": i["date"], "total": i["total"], "lines": len(i["lines"])}
+                                            for i in fin_rules.invoices(db, claim)]))
         manifest = []
         for d in docs:
             if d.is_segment:  # a page range of a file already in the pack: listed, not copied again

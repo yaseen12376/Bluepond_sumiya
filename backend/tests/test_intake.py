@@ -330,7 +330,7 @@ def test_email_sheet_and_word_intake(client, monkeypatch):
         assert csv_tiv.source_refs[0]["cell"] == "CSV!A8:K8"
     word_doc = by["letter.docx"]
     assert word_doc["kind"] == "docx" and word_doc["meta"]["docx"]["renderer"] == "python" and word_doc["pages"] >= 1
-    stage = client.get(f"/api/claims/{cid}/stage/coverage").json()
+    stage = client.get(f"/api/claims/{cid}/stage/initial_review").json()
     g = next(x for x in stage["groups"] if x["doc_type"] == "sov" and x["document"]["id"] == sov["id"])
     assert g["table"] == "locations" and g["rows_total"] == 3 and {f["name"] for f in g["fields"]} >= {"total_tiv", "locations"}
     # the same PDF uploaded on its own repeats the attachment; reading the email again files nothing new

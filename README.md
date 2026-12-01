@@ -46,17 +46,19 @@ Rehearse the demo, then put the claim back the way it was. Stop the server first
 
 ## Demo users
 
-| User | Role | Can |
+PRD v2.1 has two roles. They share every claim-level action (review, decisions, reconciliations, payments, closure, exports). Leadership also sees the **Leadership Dashboard** and gives the **final** settlement approval.
+
+| User | Role (authority limit) | Lands on |
 |---|---|---|
-| `hannah` | Claims handler | Open claims, upload documents, intake review |
-| `alex` | Claims adjuster | Adjuster and estimate review |
-| `sam` | Senior claims examiner (authority $25,000) | Every review stage, the settlement recommendation, closure |
-| `priya` | Finance reviewer | Verify prior payments, request, send and confirm payments |
-| `michael` | Claims manager (authority $100,000) | Approve, close, reopen |
-| `rachel` | Claims manager (authority $500,000) | Approve, including the final level for large amounts |
-| `admin` | Administrator | The Admin page: users, the local AI and its models, the rule set |
-| `olivia` | Auditor | Read-only |
-| `superadmin` | Super admin, for testing (only while `SUPERADMIN=on`) | Everything, alone: skips the settlement controls (each skip is logged) and can delete claims permanently |
+| `rachel` | Leadership, Claims Director ($500,000) | Leadership Dashboard |
+| `michael` | Leadership, Claims Manager ($150,000) | Leadership Dashboard |
+| `priya` | Adjuster, Financial Adjuster ($150,000) | Workbench |
+| `sam` | Adjuster, Senior Claims Adjuster ($25,000) | Workbench |
+| `alex` | Adjuster, Field Adjuster ($25,000) | Workbench |
+| `hannah` | Adjuster, Intake Adjuster ($10,000) | Workbench |
+| `superadmin` | Super admin, for testing (only while `SUPERADMIN=on`) | Everything, alone: skips the settlement controls (each skip is logged), platform administration, permanent deletion |
+
+**Approvals:** anyone recommends. Above $100,000 a second approver of either role whose limit covers the net signs. The final approval is a Leadership user whose limit covers the net. The recommender never approves, and nobody signs two levels. The v1 accounts `admin` and `olivia` are inactive: administration is platform operations (the super admin).
 
 The sign-in page lists the demo users as a row of avatars; a click fills in the username only. The super admin has its own row, marked *Testing*. Its password is `SUPERADMIN_PASSWORD` in `backend/.env`.
 
@@ -75,7 +77,7 @@ Every screen opens on its answer and on what needs a decision. The proof is one 
    - **Bottom line:** where the claim stands, in a few sentences.
    - **Needs your decision:** the top open items, each with its amount, one proof chip and its actions inline.
    - The key figures and the damage photos, then **Everything else** (checks passed, documents, timeline, contact, AI steps), folded.
-   - The header holds the 8-segment stage bar (a click opens that stage) and the one next step.
+   - The header holds the 7-segment stage bar (a click opens that stage) and the one next step.
 3. **Documents:** open the estimate or the FNOL. Click a field and the page scrolls to its cited line, highlighted. Try **Find in document** (Enter jumps to the next match).
 4. **Photos:** filed as **Damage** (grouped by area), **Needs a look** (the checks disagreed, so a person decides) and **Context** (no damage, folded).
    - Open a photo: its verdict, severity and one proof chip, with **Looks right**, **No damage here** and **Edit**.
@@ -90,7 +92,7 @@ Every stage page has the same shape: a one-line summary, **Needs you** (open ite
 5. **Initial Review:** FNOL fields with the original value, source and confidence. Every field verifies against its cited line except the claim number.
    - This FNOL is a scan that prints no claim number, so the field shows as *missing* rather than a guess.
    - If a model copies the policy number from the page footer into that field, a rule flags it as a *conflict*.
-6. **Policy & Coverage:** a page-cited coverage proposal for each damage item. The microbial-growth line is *needs review* because of the mold sub-limit. Record a decision with a rationale.
+6. **Policy & coverage** checks are part of **Initial Claim Review** (PRD v2.1 §8): insured name, peril vs exclusions, date of loss vs the policy term, deductible by peril. The page shows the eligibility result and only the exceptions.
 7. **Adjuster Findings:** FNOL vs adjuster (cause matches, scope expanded), evidence gaps, and photo authenticity *signals* such as *Photo dated before the loss*. These are review prompts, not accusations.
 
 Each stage ends with **Complete & proceed**. Open non-blocking flags do not stop it: they carry over to Settlement as exceptions, which you acknowledge when you submit the recommendation and when you close the claim. **Override and sign off** appears only if something would stop the stage: a blocking issue, an AI value nobody has reviewed, or a document still processing. It asks for a reason, which goes into the audit trail, and the stage shows as *Waived*.
@@ -104,7 +106,7 @@ Each stage ends with **Complete & proceed**. Open non-blocking flags do not stop
    - **F4** debris haul-off repeats F1: **Confirm issue** ($1,500)
 
    **All details** keeps the full tabs: line items, discrepancies, duplicate items, scope, prices, *Changes v1 → v2* (computed by the server) and totals.
-9. **Invoices & Financials:** potential leakage ($12,500 flagged) is shown apart from confirmed adjustments. **Needs you** holds two items:
+9. **Supporting Reports & Invoices:** potential leakage ($12,500 flagged) is shown apart from confirmed adjustments. **Needs you** holds two items:
    - Invoice line INV-C-2216 is a *Duplicate*: the debris removal was billed twice. **Confirm issue**. A duplicate charge blocks settlement until someone decides it.
    - **Verify payment** on the prior $10,000 payment (reference `PAY-77105`).
 
@@ -112,7 +114,7 @@ Each stage ends with **Complete & proceed**. Open non-blocking flags do not stop
 
 The page opens on the settlement amount and its five steps (Calculated, Submitted, Approved, Paid, Closed). **Needs you** always holds the next one. The approvals timeline sits below it, and the history is under **All details**.
 
-10. **Settlement & Approval** (as `sam`): **Calculate recommendation**. Each step cites its source:
+10. **Settlement & Closure** (as `sam`): **Calculate recommendation**. Each step cites its source:
     ```
       RCV                              182,400.00
     − recoverable depreciation (held)   18,240.00   = ACV 164,160.00
@@ -122,14 +124,45 @@ The page opens on the settlement amount and its five steps (Calculated, Submitte
     = net settlement                   122,960.00   (RS-DEMO-1, half-up to 0.01; open flags are not deducted)
     ```
     Then **Submit for approval**: tick the acknowledgement of the open non-blocking exceptions and add a note. Level 1 is the examiner's own recommendation.
-11. Sign in as **`michael`**: approve level 2. His limit is $100,000, so he cannot give the final approval. The router keeps level 2 away from Rachel because she is the only approver who can sign level 3.
-12. Sign in as **`rachel`**: approve level 3 (final). While it waits, the step reads "Needs authority of at least $122,960.00". Once she approves, the rule records that her $500,000 authority covers it. Segregation of duties: nobody approves their own recommendation, and nobody approves two levels.
-13. Sign in as **`priya`**: **Request payment**, then **Mark sent** (platform reference), then **Confirm paid** (date and evidence). The claim moves from *Payment processing* to *Settled* only at confirmation.
+11. Sign in as **`michael`**: approve level 2 (second approval). Priya, Michael or Rachel could sign it: each limit covers $122,960.00. **Who can sign each level** in the Approvals card says why.
+12. Sign in as **`rachel`**: approve level 3 (final, Leadership). While it waits, the step reads "Needs authority of at least $122,960.00". Once she approves, the rule records that her $500,000 authority covers it. Segregation of duties: nobody approves their own recommendation, and nobody approves two levels. Settlement & Closure stays open until the claim is closed.
+13. Sign in as **`priya`** (any user may do this): **Request payment**, then **Mark sent** (platform reference), then **Confirm paid** (date and evidence). The claim moves from *Payment processing* to *Settled* only at confirmation.
 14. Sign in as **`sam`**: **Generate report** (PDF), then **Close claim**.
     - The report holds the calculation with its sources, each approval and its authority rule, the payment, reviewer decisions, variances and the closure checklist. Its times are UTC.
     - The closure checklist covers approval, payment, documents, exceptions and the report. You tick the acknowledgement of the non-blocking exceptions, and the claim locks.
 15. Download **Claim pack (ZIP)**. It holds the report, decisions, calculations, payments, audit trail, and documents with their checksums.
-16. *(Optional)* As **`michael`**: **Reopen claim** with a reason. The claim unlocks and goes back to the closure checks. The pack from the first closure stays in the record.
+16. *(Optional)* **Reopen claim** with a reason (any user). The claim unlocks and goes back to the closure checks. The pack from the first closure stays in the record.
+
+## PRD v2.1 showcase: CLM-78500 (about 10 minutes)
+
+**CLM-78500**, Elmwood Medical Suites LLC: a burst supply line at 455 Elm Street, Unit 2, Chicago. It has 18 documents: FNOL, policy, SOV, endorsement END-03, two adjuster reports, a plumber report, a drying log, estimate v1 and v2, four invoices, a payment advice, SOL v1 and v2, and a settlement letter. Each was planted to exercise a v2.1 module. Everything below came from the local models reading the files and the rules checking them; nothing is typed in. Seed it with `python -m seed.seed --v21 --process`. Two small claims come with it: **CLM-78501** (date of loss outside the policy term) and **CLM-78502** (near inception, name mismatch).
+
+1. **Landing by role.** Sign in as **`rachel`**: the **Leadership Dashboard** shows portfolio KPIs, leakage identified vs addressed, by category and by month. Click a metric: it opens the Workbench, filtered. Sign in as **`sam`**: the **Workbench** opens on its queues. CLM-78500 is in **Needs Review** with its reason; CLM-78501 is under **Ineligible / Hold**.
+2. *(Optional, live)* **Intake.** Copy `backend/samples/inbox/claim_78500_invoice.eml` and `unknown_claim.eml` into `backend/data/inbox/`, then **Intake › Check inbox now**. The first files its attachment to CLM-78500 from the claim number in the subject. The second has no claim number and goes to **Ambiguous intake** (assign, create or discard, each audited). Bulk upload on the same page asks for the claim number only.
+3. **Initial Claim Review:** *Needs review*, with three reasons and nothing else on top:
+   - the insured name matches only through a d/b/a alias;
+   - the loss is 12 days before the policy expires (a timing alert, never a denial);
+   - endorsement END-03 adds Unit 2, so the SOV location is resolved by the endorsement.
+   The policy's Business Income section is left out. **View extracted details** holds the rest. On CLM-78501 the result is *Ineligible candidate*; only a person confirms it.
+4. **Adjuster Findings:** the **Report 1 / Report 2** selector.
+   - Report 2 changes the cause (a burst supply pipe becomes a long-term leak at the fitting), the date of loss (18 to 17 September), the participation (60% vs the policy's 50%) and the Estimate of Loss ($96,000 to $112,500). The Estimate of Loss is kept apart from the estimate's totals.
+   - **Experts:** Dana Whitfield, P.E. (structural engineer), with a stated fee of $3,850. Whitfield Engineering's invoice is $4,350, so the panel shows a $500 difference, raised once. Her own report is not in the file yet, and the panel says so.
+   - **Photos:** "Estimate lists 2 water heaters; none evidenced in the supplied images", plus the carpet, dishwasher and paint scope prompts. Lens (the eye icon) opens a photo full width with zoom and its AI observation. It never states cause, age or coverage.
+5. **Estimate Review:** the default view shows **changes only**, v1 to v2. **View All Line Items** holds the rest.
+   - Each of the 10 legacy rules fires: lines over $10,000 (2, 4, 12, 21); a manual bid with O&P (21); 72 labour hours (20); an open item (7); an administrative expense (23); poor condition without depreciation (2); a specialist (22); O&P at 24.9% (a legacy baseline only); tax on labour in Illinois (18); carpet replacement (4).
+   - Lines 14 and 15 replace *and* detach-and-reset the same dishwasher.
+   - Totals reconcile: RCV $107,962.95 (each line carries its own tax and O&P) and ACV $85,532.37. Depreciation is kept by kind: recoverable `( )` $8,890.50 and non-recoverable `< >` $13,540.08, $22,430.58 in all.
+   - **Export findings (.xlsx)**.
+6. **Supporting Reports & Invoices:** the plumber report and the drying log, one line each, under the water peril.
+   - Two contractor invoices bill quantities above the estimate.
+   - The mitigation invoice (19 charges) and the engineer's invoice match no estimate line. They are **separate scope**: reconciled with the drying log and with the adjuster report, not flagged charge by charge.
+   - The $15,000 prior payment (PAY-88310) is not verified yet.
+7. **Statement of Loss:** the latest version is v2.
+   - It applies a $5,000 deductible; the policy's water deductible is $10,000.
+   - Its net is $2,500 above the net rebuilt from the app's figures.
+   - The engineer's fee may be counted twice: once in SOL expenses and once in an estimate line.
+8. **Settlement & Closure:** the settlement letter's net is $1,250 below SOL v2's net of $32,207.94 (gross $47,207.94, less $15,000 prior). The letter does not itemise the difference. Release terms are listed for a person to read, never interpreted.
+9. **Audit.** In the claim's **⋯** menu, **Download Audit Checklist**: one sheet per part, with every check by stage *including the passes*, the explicit date-of-loss row, findings and changes, and the calculation bridge. The **Audit Trail** page filters by claim, date, stage, event and actor, and offers **Export Audit Trail (.xlsx)**.
 
 ### Testing alone, as the super admin
 

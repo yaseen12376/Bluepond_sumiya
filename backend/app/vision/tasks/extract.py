@@ -30,7 +30,7 @@ from app.vision.providers.ollama import provider
 from app.vision.route import Call
 from app.vision.schemas import CRITICAL, FIELDS, TABLES, TYPE_LABELS, extraction_schema, sparse_schema
 
-PROMPT_VERSION = "extract-v3"
+PROMPT_VERSION = "extract-v4"  # v4: experts as "name, firm, discipline, fee" (PRD v2.1 §12.3)
 MAX_GROUP_CHARS = route.MAX_GROUP_CHARS
 MAX_SPLITS = 3
 MAX_CONTINUE = 8  # follow-up calls for one cut-off table, each starting after the last complete row
@@ -250,7 +250,7 @@ def table_plan(doc: DocContent, doc_type: str) -> dict:
                 aligned[n] = tablerows.aligned_lines(by_no[n], m, skip=skip)
                 headers[n] = tablerows.header_line(m)
             expected[n] = sum(1 for r in rr.rows if r["page"] == n and r["review"]) + len(rr.strays.get(n, ()))
-        plan.update(rows=[_keep_cols(r, cols) for r in rr.rows], done=done, skip=skip, table_pages=tpages, aligned=aligned,
+        plan.update(rows=[_keep_cols(r, [*cols, "dep_kind"]) for r in rr.rows], done=done, skip=skip, table_pages=tpages, aligned=aligned,
                     expected=expected, headers=headers, method="rows+model" if tpages else "rows", summary=rr.summary())
         return plan
     old = layout.grounded_rows(doc, cols)

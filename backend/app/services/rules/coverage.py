@@ -1,4 +1,4 @@
-"""Policy & coverage review (PRD 5.5, COV-01..07). Rules propose a coverage status per damage or expense item and
+"""Policy & coverage review (PRD 5.5, COV-01..07; PRD v2.1 §8.2-§8.3). Rules propose a coverage status per damage or expense item and
 review each clause's relevance, always with the policy and evidence refs they used. Proposals are recommendations
 (AC-028); a reviewer's decision is stored separately in `decisions` and never overwrites the proposal (COV-05)."""
 from __future__ import annotations
@@ -79,11 +79,11 @@ def cause_profile(fn: dict, adj: dict) -> dict:
 
 
 def build(db: Session, claim: Claim) -> dict:
-    fn, pol = facts.fields(db, claim.id, "fnol"), facts.fields(db, claim.id, "policy")
+    fn, pol = facts.fields(db, claim.id, "fnol"), without_bi(facts.fields(db, claim.id, "policy"))
     a = adj_rules.build(db, claim) if facts.docs_of(db, claim.id, "adjuster_report") else None
     adj = a["fields"] if a else {}
     cause = cause_profile(fn, adj)
-    clauses = clause_groups(db, claim.id)
+    clauses = [c for c in clause_groups(db, claim.id) if not is_bi(clause_text(c))]  # PRD v2.1 §8.4
     by_type = {}
     for c in clauses:
         c["type"] = clause_type(c)
@@ -161,15 +161,6 @@ def build(db: Session, claim: Claim) -> dict:
                       "proposal": {"status": "covered" if (mit and cause["sudden"]) else "needs_review", "refs": (desc.get("refs") or []) + (wd["refs"][:3] if wd else []),
                                    "rationale": (f"{mit['summary']} (endorsement {wd['ref'] if wd else 'wording'})" if mit else
                                                  "Mitigation is reported; no mitigation wording was extracted to cite.")}})
-    bi = pol.get("business_income") or {}
-    if bi.get("value"):
-        not_bought = bool(re.search(r"not (?:purchased|covered|included)|excluded|\bnone\b", bi["value"], re.I))
-        items.append({"subject": "policy:business_income", "source": "policy", "item_id": None, "label": "Business income / interruption",
-                      "location": "Declarations", "detail": bi["value"], "category": "business_income",
-                      "category_label": CATEGORY["business_income"][0], "limit": None, "evidence_refs": bi.get("refs") or [],
-                      "proposal": {"status": "not_applicable" if not_bought else "needs_review", "refs": bi.get("refs") or [],
-                                   "rationale": f"Declarations: business income {bi['value'].lower()}. No business income loss is claimed."
-                                   if not_bought else "Business income cover exists; check whether a loss of income is claimed."}})
     for i in items:
         i["proposal"]["label"] = STATUS_LABEL[i["proposal"]["status"]]
         i["proposal"]["rule"] = settings.ruleset
@@ -216,11 +207,88 @@ def run(db: Session, claim_id: str, sink) -> None:
     mold = next((i for i in b["items"] if i["subject"] == "photo:microbial"), None)
     if mold and b["fm"]:
         lim = mold["limit"]
-        sink.add("coverage", "COV.mold_sublimit", "Possible microbial growth: fungus sub-limit may apply", severity="medium",
+        sink.add("initial_review", "COV.mold_sublimit", "Possible microbial growth: fungus sub-limit may apply", severity="medium",
                  category="coverage", detail=mold["proposal"]["rationale"] + " Reviewer decides; nothing is excluded automatically.",
                  refs=mold["proposal"]["refs"], data={"limit": lim["amount"] if lim else None, "endorsement": b["fm"]["ref"]})
-    unassigned = [i for i in b["items"] if i["source"] == "adjuster" and i["category"] in (None, "split")]
-    if unassigned:
-        sink.add("coverage", "COV.unmapped_items", f"{len(unassigned)} damage item(s) need a coverage category", severity="medium",
-                 category="coverage", detail=", ".join(f"{i['item_id']} {i['label']}" for i in unassigned),
-                 refs=[r for i in unassigned for r in i["evidence_refs"]][:6])
+
+
+# ---------------------------------------------------------------- PRD v2.1 §8.2 peril check, §8.4 Business Income
+BI_RE = r"business income|business interruption|loss of rents?|rental income|rental value|bi"
+BI_FIELDS = {"business_income", "total_bi", "bi_value", "bi_limit"}
+# perils an exclusion or limitation can name. "water" is deliberately absent: almost every loss in this book is a water
+# loss, so only the specific water perils (flood, sewer back-up, seepage) can match an exclusion.
+PERILS = {
+    "flood": FLOOD, "sewer": r"sewer|drains?|sump|back(?:ed|ing)? up", "mold": MOLD,
+    "seepage": r"seep|repeated(?:ly)? leak|continuous|long[- ]term|gradual|over (?:a )?(?:period|time)|14 days",
+    "wear": r"wear and tear|deteriorat|corrosion|rust|age[- ]related", "earthquake": r"earthquake|earth movement|landslide|sinkhole",
+    "freeze": r"freez|frozen", "fire": r"fire|smoke|burn|flame|lightning", "wind": r"wind|tornado|hurricane|gust",
+    "hail": r"hail", "theft": r"theft|burglar|stolen|break-?in|vandal", "collapse": r"collaps",
+}
+# Exclusions whose application depends on facts (duration, ensuing loss, condition): ambiguous wording goes to a person
+# (PRD v2.1 §8.2), the others are an excluded-peril candidate.
+AMBIGUOUS_PERILS = {"seepage", "wear", "mold", "collapse", "sewer"}
+PERIL_LABEL = {"flood": "flood / surface water", "sewer": "sewer or drain back-up", "mold": "fungus / mould", "seepage": "continuous seepage",
+               "wear": "wear and tear", "earthquake": "earth movement", "freeze": "freezing", "fire": "fire", "wind": "wind",
+               "hail": "hail", "theft": "theft", "collapse": "collapse"}
+
+
+def is_bi(text: str | None) -> bool:
+    return bool(re.search(BI_RE, text or "", re.I))
+
+
+def without_bi(fields: dict) -> dict:
+    """Policy / FNOL facts without Business Income content (PRD v2.1 §8.4): no BI field reaches an output or a metric."""
+    return {k: v for k, v in fields.items() if k not in BI_FIELDS and not is_bi(str(v.get("value") or "")) or k == "named_insured"}
+
+
+def clause_text(c: dict) -> str:
+    return " ".join([c.get("title") or ""] + [p.get("summary") or "" for p in c["parts"]])
+
+
+def perils_in(text: str | None) -> set[str]:
+    return {k for k, pat in PERILS.items() if re.search(pat, text or "", re.I)}
+
+
+def peril_check(cause: str | None, clauses: list[dict], endorsements: list[dict]) -> dict:
+    """The reported cause against the policy's exclusion / limitation clauses and the endorsements effective on the date
+    of loss. Returns {outcome: pass | flag | review | unable, reason, perils, clause, refs}. Only a cause the clauses name
+    specifically is flagged; ambiguous wording is a review; nothing is ever decided from the absence of a clause."""
+    if not (cause or "").strip():
+        return {"outcome": "unable", "reason": "No cause of loss was read from the FNOL.", "perils": [], "clause": None, "refs": []}
+    if not clauses and not endorsements:
+        return {"outcome": "unable", "reason": "No exclusion or endorsement wording was read from the policy, so the cause cannot "
+                "be checked against it.", "perils": sorted(perils_in(cause)), "clause": None, "refs": []}
+    reported = perils_in(cause)
+    hits = []
+    for c in clauses:
+        if c["type"] not in ("exclusion", "condition", "endorsement"):
+            continue
+        text = clause_text(c)
+        common = reported & perils_in(text)
+        if not common:
+            continue
+        limits = c["type"] == "endorsement" or bool(re.search(r"sub-?limit|limitation|limited to|except as", text, re.I))
+        hits.append({"ref": c["ref"], "title": c["title"], "perils": sorted(common), "kind": "limitation" if limits else "exclusion",
+                     "text": " ".join(p["summary"] or "" for p in c["parts"]).strip(), "refs": c["refs"][:3]})
+    for e in endorsements:
+        if e.get("effective_on_dol") is False:
+            continue
+        common = reported & perils_in(e.get("summary"))
+        if common:
+            hits.append({"ref": e.get("number") or e.get("filename"), "title": "Endorsement " + (e.get("number") or ""), "perils": sorted(common),
+                         "kind": "limitation", "text": e.get("summary") or "", "refs": e.get("refs", [])[:3]})
+    if not hits:
+        return {"outcome": "pass", "perils": sorted(reported), "clause": None, "refs": [],
+                "reason": "No exclusion, limitation or endorsement wording in the policy names the reported cause."}
+    excl = [h for h in hits if h["kind"] == "exclusion"]
+    lim = [h for h in hits if h["kind"] == "limitation"]
+    top = (excl or lim)[0]
+    names = ", ".join(PERIL_LABEL.get(p, p) for p in top["perils"])
+    refs = [r for h in hits for r in h["refs"]]
+    if excl and not lim and not (set(top["perils"]) <= AMBIGUOUS_PERILS):
+        return {"outcome": "flag", "perils": top["perils"], "clause": top, "refs": refs,
+                "reason": f"The reported cause reads as {names}; {top['ref']} ({top['title']}) excludes it. Excluded-peril candidate: "
+                          "a coverage reviewer decides before any adverse action."}
+    why = ("a limitation or endorsement may change how it applies" if lim else "the exclusion depends on facts the FNOL does not settle")
+    return {"outcome": "review", "perils": top["perils"], "clause": top, "refs": refs,
+            "reason": f"The reported cause touches {names} ({top['ref']}, {top['title']}); {why}. Ambiguous wording goes to coverage review."}

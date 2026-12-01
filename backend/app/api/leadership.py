@@ -1,0 +1,174 @@
+"""Leadership Dashboard (PRD v2.1 §3.3, §4, §20): portfolio KPIs, leakage identified vs addressed, cycle time; every metric
+drills through to a filtered Workbench.
+
+Leadership only (`portfolio.view`): an Adjuster gets 403. Definitions, so a figure never disagrees with a claim:
+- leakage identified  = the potential amounts on findings (a finding that is no longer present is left out); it is NOT savings;
+- leakage addressed   = findings a reviewer accepted with financial treatment "adjust" (the amount that changes the settlement);
+- under review        = still open or evidence requested; dismissed = rejected, waived, unable to verify, not applicable;
+- month               = the month the claim was received; Business Income findings are excluded everywhere.
+Money is a Decimal string; durations are hours/days (floats, never money). `drill` is a Workbench query string.
+"""
+from __future__ import annotations
+
+import statistics
+from collections import Counter
+from decimal import Decimal
+from urllib.parse import urlencode
+
+from fastapi import APIRouter, Depends
+from sqlalchemy.orm import Session
+
+from app.api import reports as rep
+from app.api.common import j
+from app.config import settings
+from app.db import get_db, now
+from app.models import OPEN_FINDING, STAGES, Claim, Finding, User
+from app.money import fmt
+from app.services import queues
+from app.services.auth import require
+
+router = APIRouter(prefix="/api/leadership", tags=["leadership"], dependencies=[Depends(require("portfolio.view"))])
+D0 = Decimal("0")
+UNDER = ("open", "under_review")
+DISMISSED = ("rejected", "waived", "unable_to_verify", "not_applicable")
+
+
+def drill(queue: str = "all", **kw: str | None) -> str:
+    p = {"queue": queue, **{k: v for k, v in kw.items() if v}}
+    return "/workbench?" + urlencode(p)
+
+
+def _amt(f: Finding) -> Decimal:
+    """The potential amount of a finding; once accepted, the amount the reviewer confirmed."""
+    d = f.disposition or {}
+    v = d.get("amount") if f.status == "accepted" and d.get("amount") not in (None, "") else f.amount
+    return Decimal(str(v)) if v not in (None, "") else D0
+
+
+def addressed(f: Finding) -> bool:
+    """Accepted with financial treatment 'adjust': the only state that changes money (PRD §15)."""
+    return f.status == "accepted" and (f.disposition or {}).get("treatment") == "adjust"
+
+
+def split(fs: list[Finding]) -> dict:
+    """Identified vs addressed, with the states between kept apart. Findings without an amount carry no money."""
+    out = {"identified": D0, "under_review": D0, "addressed": D0, "accepted_no_adjustment": D0, "dismissed": D0}
+    n = {"findings": 0, "under_review": 0, "addressed": 0}
+    for f in fs:
+        if f.status == "resolved":
+            continue  # the condition is no longer present
+        a = _amt(f)
+        if a <= 0:
+            continue
+        out["identified"] += a
+        n["findings"] += 1
+        if f.status in UNDER:
+            out["under_review"] += a
+            n["under_review"] += 1
+        elif addressed(f):
+            out["addressed"] += a
+            n["addressed"] += 1
+        elif f.status == "accepted":
+            out["accepted_no_adjustment"] += a
+        elif f.status in DISMISSED:
+            out["dismissed"] += a
+    return {**{k: fmt(v) for k, v in out.items()}, "counts": n}
+
+
+def _median(xs: list[float]) -> float | None:
+    return round(statistics.median(xs), 2) if xs else None
+
+
+def build_summary(db: Session) -> dict:
+    ctx = queues.load(db)
+    f0 = queues.Filters()
+    live = ctx.claims
+    open_ = [c for c in live if c.status not in queues.CLOSED]
+    all_f = [f for c in live for f in ctx.findings.get(c.id, [])]
+    counts = queues.counts(ctx, f0, None)
+    anchor = now()
+
+    cats: dict[str, list[Finding]] = {}
+    for f in all_f:
+        cats.setdefault(f.category or "other", []).append(f)
+    by_category = []
+    for k, fs in cats.items():
+        s = split(fs)
+        if s["counts"]["findings"] or any(x.status in OPEN_FINDING for x in fs):
+            by_category.append({"category": k, "label": queues.category_label(k), "open_findings": sum(x.status in OPEN_FINDING for x in fs),
+                                **s, "drill": drill("all", category=k)})
+    by_category.sort(key=lambda r: (-Decimal(r["identified"]), r["label"]))
+
+    months: dict[str, list[Claim]] = {}
+    for c in live:
+        months.setdefault(c.created_at.strftime("%Y-%m"), []).append(c)
+    trend = []
+    for m in sorted(months)[-12:]:
+        s = split([f for c in months[m] for f in ctx.findings.get(c.id, [])])
+        trend.append({"month": m, "claims": len(months[m]), "identified": s["identified"], "addressed": s["addressed"],
+                      "drill": drill("all", month=m)})
+
+    adjusters = []
+    for key, name, username in [*((u.id, u.name, u.username) for u in ctx.users.values() if u.role == "adjuster"), (None, "Unassigned", "unassigned")]:
+        cs = [c for c in live if c.assigned_to == key]
+        if not cs:
+            continue
+        oc = [c for c in cs if c.status not in queues.CLOSED]
+        s = split([f for c in cs for f in ctx.findings.get(c.id, [])])
+        nr = sum("needs_review" in queues.memberships(ctx, c, None) for c in oc)
+        closed = [(c.closed_at - c.created_at).total_seconds() / 86400 for c in cs if c.closed_at]
+        adjusters.append({"id": key, "name": name, "claims": len(cs), "open": len(oc), "needs_review": nr,
+                          "flags": sum(len(queues._open(ctx, c.id)) for c in oc), "identified": s["identified"], "addressed": s["addressed"],
+                          "median_cycle_days": _median(closed), "drill": drill("all", adjuster=username),
+                          "drill_review": drill("needs_review", adjuster=username)})
+    adjusters.sort(key=lambda r: (-r["open"], r["name"]))
+
+    closed_days = [(c.closed_at - c.created_at).total_seconds() / 86400 for c in live if c.closed_at]
+    stages = []
+    for key, label in STAGES:
+        hrs = []
+        for c in live:
+            for s in c.stages:
+                if s.key == key and s.status == "completed" and s.started_at and s.completed_at and s.completed_at >= s.started_at:
+                    hrs.append((s.completed_at - s.started_at).total_seconds() / 3600)
+        stages.append({"stage": key, "label": label, "median_hours": _median(hrs), "timed": len(hrs),
+                       "waiting": sum(1 for c in open_ if queues.norm_stage(queues.workflow_stage(c)) == key),
+                       "drill": drill("all", stage=key)})
+    ages = [(anchor - c.created_at).total_seconds() / 86400 for c in open_]
+    overdue = sum(1 for c in open_ if "needs_review" in queues.memberships(ctx, c, None) and queues.review_info(db, ctx, c)["overdue"])
+
+    allsplit = split(all_f)
+    reopened = [c for c in live if c.id in ctx.reopened]
+    return {
+        "as_of": j(anchor), "ruleset": settings.ruleset, "currencies": sorted({c.currency or "USD" for c in live}) or ["USD"],
+        "kpis": {
+            "claims": {"value": len(live), "open": len(open_), "closed": len(live) - len(open_), "drill": drill("all")},
+            "needs_review": {"value": counts["needs_review"], "overdue": overdue, "drill": drill("needs_review")},
+            "ineligible_hold": {"value": counts["ineligible_hold"], "drill": drill("ineligible_hold")},
+            "processing_issues": {"value": counts["processing_issues"], "drill": drill("processing_issues")},
+            "open_exposure": {"amount": fmt(sum((c.reported_amount for c in open_ if c.reported_amount is not None), D0)), "drill": drill("all")},
+            "reopened": {"value": len(reopened), "drill": drill("all", reopened="1")},
+        },
+        "leakage": {**allsplit, "note": "Identified is the potential amount flagged on findings, not savings. Addressed is what a reviewer accepted "
+                                        "with a settlement adjustment.", "drill": drill("all"), "drill_review": drill("needs_review")},
+        "by_category": by_category, "trend": trend,
+        "review_mix": [{"queue": k, "label": lbl, "count": counts[k], "drill": drill(k)} for k, lbl in queues.QUEUES if k != "my_queue"],
+        "by_adjuster": adjusters,
+        "cycle": {"closed_claims": len(closed_days), "median_days_to_close": _median(closed_days),
+                  "median_open_age_days": _median(ages), "stages": stages, "overdue_reviews": overdue,
+                  "review_sla_days": queues.REVIEW_SLA_DAYS},
+        "reopen": {"claims": len(reopened), "rate": round(len(reopened) / len(live), 4) if live else None, "drill": drill("all", reopened="1")},
+        "flag_mix": dict(Counter(f.severity for f in all_f if f.status in OPEN_FINDING)),
+    }
+
+
+@router.get("/summary")
+def summary(db: Session = Depends(get_db)):
+    return build_summary(db)
+
+
+@router.get("/reports")
+def reports(db: Session = Depends(get_db), user: User = Depends(require("portfolio.view"))):
+    """The settlement register, AI quality and productivity views folded in from the old Reports page."""
+    return rep.build(db)
+

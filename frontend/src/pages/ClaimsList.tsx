@@ -6,7 +6,8 @@ import { api } from "../api";
 import { useAuth } from "../auth";
 import type { ClaimCard, RemovedClaimT } from "../types";
 import { dateTime, titleCase } from "../format";
-import { ClaimTable, isOpenClaim, needsOf, STAGE_LABEL } from "../components/ClaimTable";
+import { ClaimTable, isOpenClaim, needsOf } from "../components/ClaimTable";
+import { stageLabel } from "../stages";
 import { DeleteClaimModal } from "../components/DeleteClaim";
 import { setListHref, setWorkList } from "../navstate";
 import { Button, Card, cx, Empty, ErrorBox, errText, PageHeader, Pill, Skeleton, toast } from "../components/ui";
@@ -96,13 +97,13 @@ export default function ClaimsList() {
   // "Claims" (sidebar, breadcrumb, G then C) comes back to this list as it is now, and a claim opened from it steps
   // through these rows in this order (‹ 3 of 7 ›, J and K)
   const listName =
-    [attention && "Needs you", status && (status === "open" ? "Open" : titleCase(status)), stage && (STAGE_LABEL[stage] ?? stage), q && `“${q}”`]
+    [attention && "Needs you", status && (status === "open" ? "Open" : titleCase(status)), stage && (stageLabel(stage)), q && `“${q}”`]
       .filter(Boolean)
       .join(" · ") || "All claims";
   const listLabel = sort === "updated" ? listName : `${listName} · by ${SORT_SHORT[sort] ?? sort}`;
   const qs = params.toString();
   useEffect(() => {
-    if (!removedView) setListHref(qs ? `/claims?${qs}` : "/claims");
+    if (!removedView) setListHref(qs ? `/workbench?${qs}` : "/workbench");
   }, [qs, removedView]);
   useEffect(() => {
     if (!removedView && all.data) setWorkList(rows.map((r) => r.id), listLabel);
@@ -117,7 +118,7 @@ export default function ClaimsList() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title={removedView ? "Removed claims" : "Claims"}
+        title={removedView ? "Removed claims" : "Workbench"}
         sub={
           removedView
             ? "Taken off the list, kept with their documents and audit trail, and restorable"
@@ -191,7 +192,7 @@ export default function ClaimsList() {
           )}
           {stage && !removedView && (
             <span className="anim-pop inline-flex h-[34px] items-center gap-1 rounded-lg bg-accent-soft pr-1.5 pl-3 text-[13px] font-medium text-accent">
-              {STAGE_LABEL[stage] ?? stage}
+              {stageLabel(stage)}
               <button type="button" aria-label="Clear the stage filter" onClick={() => set({ stage: null })} className="rounded p-0.5 hover:bg-surface/60">
                 <X className="size-3.5" />
               </button>

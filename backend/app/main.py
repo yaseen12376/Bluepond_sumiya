@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import auth, brief, claims, documents, evidence, reports, review, settlement, stages, system
+from app.api import adjuster, audit, estimate, intake, leadership, sol, standards, workbench  # PRD v2.1 modules
 from app.config import settings
 from app.db import init_db
 from app.services import gpu
@@ -73,13 +74,21 @@ async def lifespan(app: FastAPI):
     if settings.run_jobs:
         runner.start()
         recheck_open_claims()
+        from app.services import mailbox  # PRD v2.1 §7.1 email intake (MAILBOX_POLL=off disables the thread)
+
+        mailbox.start()
     yield
+    if settings.run_jobs:
+        from app.services import mailbox
+
+        mailbox.stop()
     runner.stop()
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
 for r in (auth.router, claims.router, documents.router, review.router, stages.router, settlement.router, reports.router,
-          system.router, evidence.router, brief.router):
+          system.router, evidence.router, brief.router, intake.router, workbench.router, leadership.router,
+          audit.router, adjuster.router, estimate.router, sol.router, standards.router):
     app.include_router(r)
 
 

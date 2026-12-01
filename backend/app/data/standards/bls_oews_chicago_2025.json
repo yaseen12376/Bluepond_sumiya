@@ -1,0 +1,29 @@
+{
+ "source": "BLS OEWS",
+ "reference_period": "May 2025",
+ "area_code": "16980",
+ "area_name": "Chicago-Naperville-Elgin, IL-IN-WI",
+ "api": "https://api.bls.gov/publicAPI/v1/timeseries/data/",
+ "status": "not_retrieved",
+ "status_note": "Request could not be serviced, as the daily threshold for total number of requests allocated to the user with registration key  has been reached.; Request could not be serviced, as the daily threshold for total number of requests allocated to the user with registration key  has been reached.",
+ "retrieved_at": "2026-11-29T17:02:07Z",
+ "occupations": {},
+ "responses": [
+  {
+   "status": "REQUEST_NOT_PROCESSED",
+   "responseTime": 0,
+   "message": [
+    "Request could not be serviced, as the daily threshold for total number of requests allocated to the user with registration key  has been reached."
+   ],
+   "Results": {}
+  },
+  {
+   "status": "REQUEST_NOT_PROCESSED",
+   "responseTime": 0,
+   "message": [
+    "Request could not be serviced, as the daily threshold for total number of requests allocated to the user with registration key  has been reached."
+   ],
+   "Results": {}
+  }
+ ]
+}

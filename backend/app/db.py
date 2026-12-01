@@ -84,6 +84,10 @@ def init_db() -> None:
         _add_missing_columns(c)
         for t in AUDIT_TRIGGERS:
             c.execute(text(t))
+    from app.migrate_v21 import migrate  # PRD v2.1 roles / stages / finding lifecycle, once per database
+
+    with SessionLocal() as db:
+        migrate(db)
 
 
 def _add_missing_columns(conn) -> None:

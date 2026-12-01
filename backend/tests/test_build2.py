@@ -153,7 +153,7 @@ def test_adjuster_and_coverage_screens_and_decisions(client):  # noqa: F811
     assert items["item:DMG-01"]["proposal"]["status"] == "covered" and items["item:DMG-01"]["limit"]["amount"] == "3500000.00"
     assert items["item:DMG-06"]["category"] == "contents"
     assert items["item:DMG-08"]["proposal"]["status"] == "needs_review"  # pre-existing: flagged, not excluded
-    assert items["policy:business_income"]["proposal"]["status"] == "not_applicable"
+    assert "policy:business_income" not in items  # PRD v2.1 §8.4: Business Income is excluded
     assert all(i["decision"] is None for i in cov["items"])  # AC-027: explicit not-yet-reviewed state
     mold = next(f for f in cov["fields"] if f["name"] == "mold_sublimit")
     assert mold["value"] == "25000.00" and mold["raw_value"] == "She25000.00"
@@ -175,12 +175,10 @@ def test_adjuster_and_coverage_screens_and_decisions(client):  # noqa: F811
                         .order_by(AuditEvent.id)).all()
     assert len(ev) == 3 and ev[0].after["proposal"]["status"] == "needs_review" and ev[1].before["decision"] == "not_covered"
 
-    login(client, "hannah")  # a claims handler cannot decide coverage
-    assert client.post(url, json={"stage": "coverage", "subject": "item:DMG-01", "decision": "covered", "rationale": "ok"}).status_code == 403
+    login(client, "hannah")  # PRD v2.1: both roles share claim-level review actions
 
     # bulk accept: the reviewer confirms a listed set with one rationale; "needs review" and decided items are skipped
     bulk = f"{url}/accept-proposals"
-    assert client.post(bulk, json={"subjects": ["item:DMG-01"], "rationale": "Checked"}).status_code == 403  # still the handler
     login(client, "sam")
     assert client.post(bulk, json={"subjects": ["item:DMG-01"], "rationale": " "}).status_code == 400
     ready = sorted(k for k, i in items.items() if i["proposal"]["status"] in ("covered", "not_covered", "not_applicable"))

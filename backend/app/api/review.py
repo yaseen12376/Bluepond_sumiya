@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func, select
@@ -8,11 +10,14 @@ from sqlalchemy.orm import Session
 from app.api.claims import finding_view
 from app.api.common import get_claim, j
 from app.db import get_db, now
-from app.models import AIOutput, Correction, Decision, Document, Finding, User
+from app.models import DISPOSITIONS, OPEN_FINDING, AIOutput, Correction, Decision, Document, Finding, User
 from app.services import audit, facts, workflow
 from app.services import insights as insights_svc
 from app.services.auth import STAGE_PERM, can, current_user
+from app.stages import STAGE_DOCS
 from app.services.jobs import enqueue
+from app.services.rules import coverage as cov_rules
+from app.services.rules import finding_id
 from app.services.rules import initial as initial_rules
 from app.vision.grounding import to_decimal
 from app.vision.schemas import FIELDS
@@ -47,7 +52,7 @@ def initial_review(claim_id: str, db: Session = Depends(get_db), user: User = De
             "fields": [{"name": k, "label": _label(k), "hint": FIELD_LABELS.get(k), **v} for k, v in fn.items()],
             "validations": vals, "completeness": comp, "summary": summary(db, c, fn, vals, comp),
             "fnol_candidate": next((v["candidate"] for v in vals if v.get("candidate")), None),
-            "blocking": [v for v in vals if v["blocking"] and not (v["finding"] and v["finding"]["status"] in ("waived", "dismissed"))]}
+            "blocking": [v for v in vals if v["blocking"] and not (v["finding"] and v["finding"]["status"] in ("waived", "rejected", "not_applicable"))]}
 
 
 class FnolChoice(BaseModel):
@@ -278,8 +283,7 @@ def photos(claim_id: str, db: Session = Depends(get_db), user: User = Depends(cu
     return res
 
 
-STAGE_TYPES = {"intake": ["other"], "initial_review": ["fnol"], "coverage": ["policy", "sov"], "adjuster": ["adjuster_report", "engineering_report"],
-               "estimate": ["estimate"], "financials": ["invoice", "correspondence"], "settlement": [], "closure": []}
+STAGE_TYPES = {s: sorted(t) for s, t in STAGE_DOCS.items()} | {"intake": ["other"], "settlement": ["settlement_letter"]}
 ROW_CAP = 500
 
 
@@ -339,3 +343,113 @@ def review_queue(claim_id: str, db: Session = Depends(get_db), user: User = Depe
         AIOutput.claim_id == claim_id, AIOutput.needs_review.is_(True), AIOutput.review_status == "unreviewed")
         .group_by(AIOutput.stage_key, AIOutput.output_type)).all()
     return [{"stage": s, "type": t, "count": n} for s, t, n in rows]
+
+
+# ---------------------------------------------------------------- PRD v2.1 §8 Initial Claim Review screen
+def _field_rows(fs: dict) -> list[dict]:
+    return [{"name": k, "label": _label(k), "value": v.get("value"), "document_id": v.get("document_id"),
+             "document_name": v.get("document_name"), "page": v.get("page"), "refs": v.get("refs") or []} for k, v in fs.items()]
+
+
+def _result_label(d: str | None) -> str:
+    return {"eligible": "Eligible - Proceed", "needs_review": "Needs Review", "ineligible_candidate": "Ineligible - Rule Confirmed candidate",
+            "ineligible_confirmed": "Ineligible - Rule Confirmed", "on_hold": "On Hold", "processing_failed": "Processing Failed"}.get(d or "", "Not assessed yet")
+
+
+def _iso(s: str | None) -> date | None:
+    return date.fromisoformat(s) if s else None
+
+
+@router.get("/claims/{claim_id}/icr")
+def icr(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The Initial Claim Review result (PRD v2.1 §8.6): the compact result and counts, only the exceptions with their proof
+    and finding, the disposition, and the extracted details to fold. Business Income content is never included (§8.4)."""
+    c = get_claim(db, claim_id)
+    res = initial_rules.evaluate(db, c)
+    fnd = {f.id: f for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == "initial_review"))}
+    exceptions, pending, checks = [], [], []
+    for ck in res["checks"]:
+        f = fnd.get(finding_id(claim_id, ck["code"], ck["key"]))
+        fv = finding_view(f) if f and ck["finding"] else None
+        checks.append({"code": initial_rules.finding_code(ck), "label": ck["label"], "outcome": ck["outcome"], "value": ck["value"],
+                       "reference": ck["reference"], "reason": ck["reason"]})
+        if ck["outcome"] in ("flag", "review") or (ck["finding"] and ck["outcome"] in ("missing", "unable")):
+            ex = ck["extra"]
+            exceptions.append({"code": initial_rules.finding_code(ck), "label": ck["label"], "title": ck["finding"][0] if ck["finding"] else ck["label"],
+                               "outcome": "flag" if ck["outcome"] == "flag" else "review", "state": ck["outcome"], "reason": ck["reason"],
+                               "value": ck["value"], "reference": ck["reference"], "refs": ck["refs"], "facts": ex.get("facts"),
+                               "before": ex.get("before"), "after": ex.get("after"), "clause": ex.get("clause"),
+                               "ineligible_candidate": bool(ex.get("ineligible_candidate")), "finding": fv,
+                               "open": fv is None or fv["status"] in OPEN_FINDING})
+        elif ck["outcome"] in ("missing", "unable"):
+            pending.append({"code": ck["code"], "label": ck["label"], "reason": ck["reason"]})
+    flags = sum(1 for e in exceptions if e["outcome"] == "flag" and e["open"])
+    reviews = sum(1 for e in exceptions if e["outcome"] == "review" and e["open"])
+    by = db.get(User, c.disposition_by) if c.disposition_by else None
+    fn, pol = facts.fields(db, claim_id, "fnol"), cov_rules.without_bi(facts.fields(db, claim_id, "policy"))
+    sov_f = {k: v for k, v in facts.fields(db, claim_id, "sov").items() if k not in cov_rules.BI_FIELDS}
+    ends = [{**e, "effective": e["effective"] and e["effective"].isoformat()}
+            for e in initial_rules.endorsement_list(db, claim_id, _iso(res["header"]["date_of_loss"]))]
+    stage = next(s for s in c.stages if s.key == "initial_review")
+    shown = c.disposition or res["disposition"]
+    return {
+        "claim_id": claim_id, "stage": {"status": stage.status}, "can_disposition": can(user, "claim.disposition") and not c.locked,
+        "result": {"disposition": shown, "label": _result_label(shown),
+                   "reason": c.disposition_reason if c.disposition else res["disposition_reason"], "set_by_person": c.disposition_by is not None,
+                   "by": by.name if by else None, "at": j(c.disposition_at), "hold_until": c.hold_until.isoformat() if c.hold_until else None,
+                   "proposed": {"disposition": res["disposition"], "label": _result_label(res["disposition"]), "reason": res["disposition_reason"]},
+                   "flags": flags, "reviews": reviews, "total_flags": sum(1 for e in exceptions if e["outcome"] == "flag"),
+                   "total_reviews": sum(1 for e in exceptions if e["outcome"] == "review"), "passed": sum(1 for x in checks if x["outcome"] == "pass"),
+                   "checked": len(checks)},
+        "header": res["header"], "config": res["config"], "exceptions": exceptions, "pending": pending, "checks": checks,
+        "details": {"fnol": _field_rows(fn), "policy": _field_rows(pol), "sov_fields": _field_rows(sov_f),
+                    "sov_locations": [{k: v for k, v in s_.items() if k != "output_id"} for s_ in initial_rules.sov_locations(db, claim_id)],
+                    "endorsements": ends},
+    }
+
+
+# a person's decision on the claim's eligibility (PRD v2.1 §8.5, §6.4)
+DISPOSITION_CHOICES = {"eligible", "needs_review", "ineligible_confirmed", "on_hold", "auto"}
+
+
+class DispositionIn(BaseModel):
+    disposition: str  # eligible | needs_review | ineligible_confirmed | on_hold | auto (hand the claim back to the rules)
+    reason: str
+    hold_until: date | None = None
+
+
+@router.post("/claims/{claim_id}/disposition")
+def set_disposition(claim_id: str, body: DispositionIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Confirm or override the proposed disposition. A reason is required, the decision is audited with the machine's
+    proposal beside it, and once a person has set it the rules no longer change it (until it is handed back with `auto`)."""
+    c = get_claim(db, claim_id)
+    if not can(user, "claim.disposition"):
+        raise HTTPException(403, "Your role cannot confirm a disposition")
+    if c.locked:
+        raise HTTPException(423, "Claim is closed and locked")
+    if body.disposition not in DISPOSITION_CHOICES:
+        raise HTTPException(400, f"Unknown disposition '{body.disposition}'")
+    reason = (body.reason or "").strip()
+    if not reason:
+        raise HTTPException(400, "A reason is required")
+    if body.hold_until and body.disposition != "on_hold":
+        raise HTTPException(400, "A hold date only applies to On Hold")
+    res = initial_rules.evaluate(db, c)
+    before = {"disposition": c.disposition, "reason": c.disposition_reason, "by": c.disposition_by,
+              "hold_until": c.hold_until.isoformat() if c.hold_until else None}
+    proposal = {"disposition": res["disposition"], "reason": res["disposition_reason"]}
+    if body.disposition == "auto":
+        c.disposition, c.disposition_reason, c.disposition_by, c.disposition_at, c.hold_until = (
+            res["disposition"], res["disposition_reason"], None, now(), None)
+    else:
+        c.disposition, c.disposition_reason, c.disposition_by, c.disposition_at = body.disposition, reason[:300], user.id, now()
+        c.hold_until = body.hold_until if body.disposition == "on_hold" else None
+    audit.record(db, "claim.disposition_set" if body.disposition != "auto" else "claim.disposition_released", user=user, claim_id=claim_id,
+                 entity="claim", entity_id=claim_id, stage_key="initial_review", before=before,
+                 after={"disposition": c.disposition, "reason": c.disposition_reason, "by": c.disposition_by,
+                        "hold_until": c.hold_until.isoformat() if c.hold_until else None, "machine_proposal": proposal},
+                 reason=reason, rule_version=initial_rules.ICR_RULE_VERSION, config_version=initial_rules.CONFIG_VERSION)
+    workflow.refresh(db, claim_id)
+    db.commit()
+    return {"disposition": c.disposition, "label": DISPOSITIONS.get(c.disposition or "", c.disposition), "reason": c.disposition_reason,
+            "hold_until": c.hold_until.isoformat() if c.hold_until else None, "set_by_person": c.disposition_by is not None}

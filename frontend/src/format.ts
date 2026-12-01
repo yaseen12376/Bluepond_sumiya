@@ -79,17 +79,6 @@ export function fileSize(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export const STAGE_ROUTES: Record<string, string> = {
-  intake: "documents",
-  initial_review: "initial-review",
-  coverage: "coverage",
-  adjuster: "adjuster",
-  estimate: "estimate",
-  financials: "financials",
-  settlement: "settlement",
-  closure: "settlement",
-};
-
 /** Audit actions as verb phrases ("Sam Taylor signed off ..."): the claim timeline and the reports page. */
 export const ACTION_VERB: Record<string, string> = {
   "claim.created": "created the claim",

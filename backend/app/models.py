@@ -11,22 +11,42 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db import Base, Money, now
 
-ROLES = {
-    "claims_handler": "Claims Handler", "claims_adjuster": "Claims Adjuster", "claims_examiner": "Claims Examiner",
-    "finance_reviewer": "Finance Reviewer", "claims_manager": "Claims Manager / Approver",
-    "administrator": "Administrator", "auditor": "Auditor / Read-only Reviewer",
+ROLES = {  # PRD v2.1 §4: exactly two interactive roles (+ the testing super admin)
+    "leadership": "Leadership", "adjuster": "Adjuster",
     "super_admin": "Super admin",  # testing only: every permission (services/auth.can), settings.superadmin
 }
+# v1 role names still on old user rows / audit rows -> the v2.1 role (None: no longer an interactive role)
+LEGACY_ROLE = {"claims_manager": "leadership", "claims_handler": "adjuster", "claims_adjuster": "adjuster",
+               "claims_examiner": "adjuster", "finance_reviewer": "adjuster", "administrator": None, "auditor": None}
 SUPER = "super_admin"
-STAGES = [  # (key, label) - the 8-step tracker
-    ("intake", "Claim Intake"), ("initial_review", "Initial Review"), ("coverage", "Policy & Coverage"),
-    ("adjuster", "Adjuster Findings"), ("estimate", "Estimate Analysis"), ("financials", "Invoices & Financials"),
-    ("settlement", "Settlement & Approval"), ("closure", "Closure"),
+STAGES = [  # (key, label) - PRD v2.1 §5: the 7 claim modules
+    ("intake", "Claim Intake"), ("initial_review", "Initial Claim Review"), ("adjuster", "Adjuster Findings"),
+    ("estimate", "Estimate Review & Reconciliation"), ("supporting", "Supporting Reports & Invoices"),
+    ("sol", "Statement of Loss"), ("settlement", "Settlement & Closure"),
 ]
+# v1 stage keys still on audit rows (append-only) and migrated data -> the v2.1 module that absorbed them
+LEGACY_STAGE = {"coverage": "initial_review", "financials": "supporting", "closure": "settlement"}
+
+
+def stage_key(key: str | None) -> str | None:
+    """The v2.1 stage key for any key, old or new (old audit rows keep their v1 keys forever)."""
+    return LEGACY_STAGE.get(key, key) if key else key
+
+
 STAGE_STATUSES = ["not_started", "queued", "in_progress", "needs_review", "blocked", "completed", "failed", "waived"]
 CLAIM_STATUSES = ["new", "intake_processing", "in_review", "pending_information", "pending_approval", "approved",
                   "payment_processing", "settled", "on_hold", "closed"]
-OPEN_FINDING = ("open", "evidence_requested")  # still needs a person: counts as open everywhere
+# PRD v2.1 §6.4: the claim's validity / eligibility disposition (set by the Initial Claim Review rules; a person
+# confirms an adverse one). It drives the Workbench queues.
+DISPOSITIONS = {"eligible": "Eligible - Proceed", "needs_review": "Needs Review",
+                "ineligible_candidate": "Ineligible - Rule Candidate", "ineligible_confirmed": "Ineligible - Rule Confirmed",
+                "on_hold": "On Hold", "processing_failed": "Processing Failed"}
+# PRD v2.1 §15.1 finding lifecycle; v1 names on old rows / old clients map onto it
+FINDING_STATUSES = ["open", "under_review", "accepted", "rejected", "resolved", "waived", "unable_to_verify",
+                    "not_applicable"]
+LEGACY_FINDING_STATUS = {"evidence_requested": "under_review", "confirmed": "accepted", "dismissed": "rejected"}
+OPEN_FINDING = ("open", "under_review")  # still needs a person: counts as open everywhere
+CHECK_OUTCOMES = ["pass", "flag", "review", "missing", "unable", "na"]  # rule_checks.outcome (PRD §3.1, §23.4)
 REVIEW_STATUSES = ["unreviewed", "accepted", "corrected", "rejected", "superseded"]
 # documents that no longer take part in the claim: an exact copy, a file that could not be read, or a segment that a
 # re-split or "treat as one document" replaced (kept, with its outputs superseded, never deleted)
@@ -75,6 +95,12 @@ class Claim(Base):
     removed_at: Mapped[datetime | None] = mapped_column(DateTime)
     removed_by: Mapped[str | None] = mapped_column(String(40))  # users.id; None when the system removed it
     removed_reason: Mapped[str | None] = mapped_column(String(240))
+    # PRD v2.1 §6.4 (DISPOSITIONS): machine-proposed by the Initial Claim Review rules, confirmed by a person
+    disposition: Mapped[str | None] = mapped_column(String(30))
+    disposition_reason: Mapped[str | None] = mapped_column(String(300))
+    disposition_by: Mapped[str | None] = mapped_column(String(40))  # users.id once a person confirmed it, else None
+    disposition_at: Mapped[datetime | None] = mapped_column(DateTime)
+    hold_until: Mapped[date | None] = mapped_column(Date)  # on hold: next review date
     stages: Mapped[list[Stage]] = relationship(back_populates="claim", cascade="all, delete-orphan", order_by="Stage.seq")
     documents: Mapped[list[Document]] = relationship(back_populates="claim", cascade="all, delete-orphan")
 
@@ -199,6 +225,15 @@ class AuditEvent(Base):
     after: Mapped[dict | None] = mapped_column(JSON)
     reason: Mapped[str | None] = mapped_column(Text)
     at: Mapped[datetime] = mapped_column(DateTime, default=now, index=True)
+    # PRD v2.1 §15.4 provenance (nullable: rows before 29 Nov have none)
+    stage_key: Mapped[str | None] = mapped_column(String(30))
+    actor_type: Mapped[str | None] = mapped_column(String(10))  # user | system
+    correlation_id: Mapped[str | None] = mapped_column(String(60))  # processing job id / request id
+    model: Mapped[str | None] = mapped_column(String(80))
+    rule_version: Mapped[str | None] = mapped_column(String(40))
+    config_version: Mapped[str | None] = mapped_column(String(80))
+    source_ref: Mapped[dict | None] = mapped_column(JSON)  # {document_id, page, lines|bbox|row|image}
+    finding_id: Mapped[str | None] = mapped_column(String(40))
 
 
 class Job(Base):
@@ -345,3 +380,141 @@ class JobLease(Base):
     pid_started: Mapped[float | None] = mapped_column(Float)  # with the pid: a reused pid is not the same process
     claimed_at: Mapped[datetime] = mapped_column(DateTime, default=now)
     heartbeat_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+# ---------------------------------------------------------------- PRD v2.1 (29 Nov 2026)
+class SchemaMeta(Base):
+    """One-time data migrations already applied to this database (db.migrate_v21)."""
+    __tablename__ = "schema_meta"
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str | None] = mapped_column(String(200))
+    at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class IntakeItem(Base):
+    """An email (or other intake source) that could not be tied to exactly one claim: PRD §7.1 Unassigned /
+    Ambiguous Intake queue. Nothing is attached to a claim until a person assigns it."""
+    __tablename__ = "intake_items"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(20))  # folder | imap | upload
+    status: Mapped[str] = mapped_column(String(20), default="ambiguous")  # ambiguous|assigned|discarded|attached|failed|duplicate
+    reason: Mapped[str | None] = mapped_column(String(300))
+    message_id: Mapped[str | None] = mapped_column(String(300), index=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), index=True)
+    sender: Mapped[str | None] = mapped_column(String(300))
+    recipients: Mapped[str | None] = mapped_column(Text)
+    subject: Mapped[str | None] = mapped_column(String(500))
+    received_at: Mapped[datetime | None] = mapped_column(DateTime)
+    body_excerpt: Mapped[str | None] = mapped_column(Text)
+    attachments: Mapped[list | None] = mapped_column(JSON)  # [{filename, size, mime, sha256}]
+    candidates: Mapped[list | None] = mapped_column(JSON)  # claim numbers seen: [{claim_id, where, known}]
+    storage_path: Mapped[str | None] = mapped_column(String(400))  # the original .eml, immutable
+    claim_id: Mapped[str | None] = mapped_column(String(40), index=True)  # once assigned / attached
+    document_id: Mapped[str | None] = mapped_column(String(40))  # the email document created on attach
+    decided_by: Mapped[str | None] = mapped_column(String(40))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class RuleCheck(Base):
+    """Every configured check evaluated on a claim, including the ones that passed (PRD §3.1: "pass / verified" stays
+    out of the default UI but is retained; §23.4: the Audit Checklist lists all of them). Rebuilt on each rules run."""
+    __tablename__ = "rule_checks"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    claim_id: Mapped[str] = mapped_column(String(40), index=True)
+    stage_key: Mapped[str] = mapped_column(String(30))
+    check_id: Mapped[str] = mapped_column(String(80))  # e.g. ICR.dol_in_term, EST.L08_op_rate
+    label: Mapped[str] = mapped_column(String(240))
+    outcome: Mapped[str] = mapped_column(String(10))  # CHECK_OUTCOMES
+    value: Mapped[str | None] = mapped_column(Text)  # extracted / submitted value (as printed, full precision)
+    reference: Mapped[str | None] = mapped_column(Text)  # compared / reference value
+    reason: Mapped[str | None] = mapped_column(Text)
+    source_refs: Mapped[list | None] = mapped_column(JSON)
+    data: Mapped[dict | None] = mapped_column(JSON)
+    finding_id: Mapped[str | None] = mapped_column(String(40))
+    rule_version: Mapped[str | None] = mapped_column(String(40))
+    seq: Mapped[int] = mapped_column(Integer, default=0)
+    evaluated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ChecklistExport(Base):
+    """A generated export workbook (PRD §23.3-23.4): a point-in-time snapshot, written once, never regenerated."""
+    __tablename__ = "checklist_exports"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    claim_id: Mapped[str | None] = mapped_column(String(40), index=True)
+    kind: Mapped[str] = mapped_column(String(30), default="audit_checklist")  # audit_checklist|audit_trail|estimate_findings
+    path: Mapped[str] = mapped_column(String(400))
+    sha256: Mapped[str] = mapped_column(String(64))
+    ruleset: Mapped[str | None] = mapped_column(String(40))
+    scope: Mapped[dict | None] = mapped_column(JSON)  # filters / selected document versions
+    created_by: Mapped[str | None] = mapped_column(String(40))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class Standard(Base):
+    """Technical reference catalogue (PRD §18.7): standard id, edition, status, licence. Never its protected text."""
+    __tablename__ = "standards"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)  # IICRC-S500
+    title: Mapped[str] = mapped_column(String(240))
+    edition: Mapped[str | None] = mapped_column(String(80))
+    status_date: Mapped[date | None] = mapped_column(Date)
+    effective_from: Mapped[date | None] = mapped_column(Date)
+    effective_to: Mapped[date | None] = mapped_column(Date)
+    status_note: Mapped[str | None] = mapped_column(Text)
+    source_url: Mapped[str | None] = mapped_column(String(400))
+    license_status: Mapped[str | None] = mapped_column(String(40))  # licensed|not_licensed|public_guidance
+    applies_to: Mapped[list | None] = mapped_column(JSON)  # perils / work types
+    mapping_version: Mapped[str | None] = mapped_column(String(20))
+    meta: Mapped[dict | None] = mapped_column(JSON)
+
+
+class StandardMapping(Base):
+    """A checklist item mapped to a standard's section (PRD §18.7 rule mapping), versioned."""
+    __tablename__ = "standard_mappings"
+    id: Mapped[str] = mapped_column(String(60), primary_key=True)  # S500-M01@v1
+    standard_id: Mapped[str] = mapped_column(String(40), index=True)
+    version: Mapped[str] = mapped_column(String(20))
+    check_id: Mapped[str] = mapped_column(String(80))
+    section_ref: Mapped[str | None] = mapped_column(String(160))  # identifier / topic only, never the text
+    intent: Mapped[str] = mapped_column(Text)
+    required_evidence: Mapped[list | None] = mapped_column(JSON)
+    output_type: Mapped[str] = mapped_column(String(20), default="review")  # review|flag|info
+    limitations: Mapped[str | None] = mapped_column(Text)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    approved_by: Mapped[str | None] = mapped_column(String(120))  # expert validation (PRD §18.7); None = pending
+
+
+class Jurisdiction(Base):
+    """Authority having jurisdiction and its adopted code editions (PRD §18.5), plus labour taxability."""
+    __tablename__ = "jurisdictions"
+    id: Mapped[str] = mapped_column(String(60), primary_key=True)  # US-IL-CHICAGO
+    name: Mapped[str] = mapped_column(String(160))
+    state: Mapped[str | None] = mapped_column(String(2))
+    county: Mapped[str | None] = mapped_column(String(80))
+    city: Mapped[str | None] = mapped_column(String(80))
+    zip_prefixes: Mapped[list | None] = mapped_column(JSON)
+    codes: Mapped[list | None] = mapped_column(JSON)  # [{discipline, code, edition, effective_from, amendments, source_url}]
+    verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    verified_at: Mapped[date | None] = mapped_column(Date)
+    note: Mapped[str | None] = mapped_column(Text)
+    labor_taxable: Mapped[str | None] = mapped_column(String(20))  # yes|no|depends (repair labour to real property)
+    tax_note: Mapped[str | None] = mapped_column(Text)
+    bls_area: Mapped[str | None] = mapped_column(String(10))  # OEWS area code, e.g. 16980
+
+
+class WageBenchmark(Base):
+    """BLS OEWS wage figures for one occupation in one area (PRD §19.3), with source, period and basis."""
+    __tablename__ = "wage_benchmarks"
+    id: Mapped[str] = mapped_column(String(60), primary_key=True)  # 16980:47-2031:May 2025
+    area_code: Mapped[str] = mapped_column(String(10), index=True)
+    area_name: Mapped[str | None] = mapped_column(String(160))
+    soc_code: Mapped[str] = mapped_column(String(10))
+    occupation: Mapped[str] = mapped_column(String(160))
+    reference_period: Mapped[str] = mapped_column(String(20))  # "May 2025"
+    hourly_mean: Mapped[Decimal | None] = mapped_column(Money)
+    hourly_median: Mapped[Decimal | None] = mapped_column(Money)
+    hourly_p75: Mapped[Decimal | None] = mapped_column(Money)
+    hourly_p90: Mapped[Decimal | None] = mapped_column(Money)
+    source: Mapped[str] = mapped_column(String(120), default="BLS OEWS")
+    series: Mapped[dict | None] = mapped_column(JSON)  # the series ids used
+    retrieved_at: Mapped[datetime] = mapped_column(DateTime, default=now)

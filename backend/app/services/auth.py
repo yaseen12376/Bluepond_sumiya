@@ -14,36 +14,52 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import get_db
-from app.models import ROLES, SUPER, User
+from app.models import LEGACY_STAGE, ROLES, SUPER, User
 from app.services import audit
 
 COOKIE = "pcr_session"
-ALL = set(ROLES)
+# PRD v2.1 §4: Leadership and Adjuster share every claim-level capability. Leadership alone sees the portfolio
+# dashboard and gives the FINAL settlement approval (the user's rule, 29 Nov); every other approval level is open to
+# either role, bounded by the user's own authority limit (services/settlement). Platform administration is not a
+# claims-app role: the testing super admin holds admin.manage / claim.purge.
+SHARED = {"leadership", "adjuster"}
+LEAD = {"leadership"}
 PERMS: dict[str, set[str]] = {
-    "claim.view": ALL,
-    "claim.create": {"claims_handler", "claims_examiner", "administrator"},
-    "document.upload": {"claims_handler", "claims_adjuster", "claims_examiner"},
-    "intake.review": {"claims_handler", "claims_examiner"},
-    "adjuster.review": {"claims_adjuster", "claims_examiner"},
-    "coverage.review": {"claims_examiner"},
-    "estimate.review": {"claims_examiner", "claims_adjuster"},
-    "financial.review": {"finance_reviewer", "claims_examiner"},
-    "settlement.recommend": {"claims_examiner"},
-    "settlement.approve": {"claims_manager"},
-    "payment.record": {"finance_reviewer"},
-    "claim.close": {"claims_examiner", "claims_manager"},
-    "claim.reopen": {"claims_manager"},
-    "claim.hold": {"claims_examiner", "claims_manager"},
-    "claim.remove": {"claims_handler", "claims_examiner", "claims_manager", "administrator"},  # and restore
-    "job.retry": {"claims_handler", "claims_examiner", "administrator"},
-    "admin.manage": {"administrator"},
-    "audit.export": {"auditor", "claims_manager", "administrator"},
+    "claim.view": SHARED,
+    "claim.create": SHARED,
+    "document.upload": SHARED,
+    "intake.review": SHARED,
+    "icr.review": SHARED,
+    "coverage.review": SHARED,  # v1 name, kept so older call sites keep working: part of icr.review now
+    "adjuster.review": SHARED,
+    "estimate.review": SHARED,
+    "financial.review": SHARED,
+    "sol.review": SHARED,
+    "settlement.recommend": SHARED,
+    "settlement.approve": SHARED,  # intermediate approval levels; authority limit and segregation still apply
+    "settlement.final_approve": LEAD,
+    "payment.record": SHARED,
+    "claim.close": SHARED,
+    "claim.reopen": SHARED,
+    "claim.hold": SHARED,
+    "claim.disposition": SHARED,  # confirm / change the eligibility disposition (PRD §6.4)
+    "claim.remove": SHARED,  # and restore
+    "job.retry": SHARED,
+    "audit.view": SHARED,
+    "audit.export": SHARED,
+    "portfolio.view": LEAD,
+    "admin.manage": set(),  # super admin only (platform operations)
     # permanent delete (services/removal.purge): rows and files go, the audit trail stays. The super admin only
     "claim.purge": {SUPER},
 }
-STAGE_PERM = {"intake": "intake.review", "initial_review": "intake.review", "coverage": "coverage.review",
-              "adjuster": "adjuster.review", "estimate": "estimate.review", "financials": "financial.review",
-              "settlement": "settlement.recommend", "closure": "claim.close"}
+STAGE_PERM = {"intake": "intake.review", "initial_review": "icr.review", "adjuster": "adjuster.review",
+              "estimate": "estimate.review", "supporting": "financial.review", "sol": "sol.review",
+              "settlement": "settlement.recommend"}
+STAGE_PERM.update({old: STAGE_PERM[new] for old, new in LEGACY_STAGE.items()})  # old keys on old rows never throw
+
+
+def role_label(role: str | None) -> str:
+    return ROLES.get(role or "", (role or "").replace("_", " ").title() or "Unknown")
 
 
 def hash_password(pw: str, salt: bytes | None = None) -> str:
@@ -94,7 +110,7 @@ def can(user: User, perm: str) -> bool:
 def require(perm: str):
     def dep(user: User = Depends(current_user)) -> User:
         if not can(user, perm):
-            raise HTTPException(403, f"Your role ({ROLES[user.role]}) cannot perform '{perm}'")
+            raise HTTPException(403, f"Your role ({role_label(user.role)}) cannot perform '{perm}'")
         return user
     return dep
 

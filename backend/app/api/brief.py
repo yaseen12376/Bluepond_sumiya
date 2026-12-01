@@ -53,7 +53,7 @@ def _settlement(db: Session, claim_id: str) -> dict:
 
 def _open_findings(fs: list[Finding]) -> dict:
     open_ = [f for f in fs if f.status in OPEN_FINDING]
-    leak = by_status([f for f in fs if f.stage_key == "financials" and f.category in LEAKAGE])
+    leak = by_status([f for f in fs if f.stage_key == "supporting" and f.category in LEAKAGE])
     var = by_status([f for f in fs if f.stage_key == "estimate" and f.category in est_rules.CATEGORY])
     return {"key": "open", "label": "Open exceptions", "amount": None, "value": len(open_), "refs": [],
             "blocking": sum(f.severity in BLOCKING for f in open_),

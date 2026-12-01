@@ -388,8 +388,6 @@ def test_dismiss_is_audited_and_the_output_is_never_edited(client):
     from app.services.rules import adjuster
 
     before = json.dumps(_photo_claim(client, "CLM-P5B")[0], sort_keys=True)
-    r = client.post("/api/outputs/CLM-P5B-O0/observations/2/dismiss", json={"reason": "a shadow"})
-    assert r.status_code == 403  # a claims handler does not review the adjuster's photos
     login(client, "alex")
     r = client.post("/api/outputs/CLM-P5B-O0/observations/2/dismiss", json={"reason": ""})
     assert r.status_code == 400  # a reason is required
@@ -611,3 +609,774 @@ def test_claim_mode_counts_clicks_read_only(tmp_path):
     assert res["clicks"] == {"looks_right": 1, "no_damage_here": 1, "boxes_dismissed": 1}
     assert res["click_vs_stored_group"] == {"looks_right / look": 1, "no_damage_here / damage": 1}
     assert db.stat().st_size > 0 and "rerun" not in res
+
+
+# ---------------------------------------------------------------- golden outputs: the switches off change nothing
+# Captured on 30 Nov 2026 from analyze_photo_v5 as it was BEFORE the water check existed (stubbed calls, timing fields
+# latency_s and seconds dropped). With the water check off (its default) the output must stay exactly this.
+GOLDEN = json.loads(r"""
+{
+ "kept_and_unsure": {
+  "agreement": "Possible mould on the ceiling that the close-up check could not confirm.",
+  "area": "stockroom",
+  "caption_match": "none",
+  "caption_mismatch": false,
+  "caption_note": "",
+  "checks": [{"answer": "damage visible: yes", "model": "qwen3-vl:4b-instruct", "step": "quick_look"}, {"answer": "damage visible: yes; 2 areas marked", "model": "qwen3-vl:4b-instruct", "step": "full_read"}, {"answer": "kept 1, unsure 1", "model": "qwen3-vl:4b-instruct", "step": "close_up"}],
+  "context": null,
+  "copy_of": null,
+  "damage_visible": "yes",
+  "group": "look",
+  "guardrail_flags": [],
+  "image_kind": "other",
+  "image_quality": "good",
+  "is_damage_photo": false,
+  "limitations": ["what is above the tiles"],
+  "merged_duplicates": 0,
+  "meta": {"box_format": {"order": "xyxy", "scale": 1000}, "calls": [{"model": "qwen3-vl:4b-instruct", "output_tokens": 30, "step": "quick_look", "task": "photo_quick"}, {"model": "qwen3-vl:4b-instruct", "output_tokens": 30, "step": "full_read", "task": "photo_read"}, {"crops": 2, "model": "qwen3-vl:4b-instruct", "output_tokens": 30, "step": "close_up", "task": "photo_check"}], "context_sent": false, "model": "qwen3-vl:4b-instruct", "postprocess": "merge-v2", "prompt_version": "photo-v5", "quick_model": "qwen3-vl:4b-instruct", "read_side": 1024, "second_model": null},
+  "observations": [{"agreement": "seen in the full read, confirmed close up", "also": [], "bbox": [0.1, 0.1, 0.4, 0.4], "box_raw": [100, 100, 400, 400], "check": "kept", "checked_by": "close_up", "close_up": {"clean": "no", "damage": ["water_staining"]}, "component": "ceiling", "confidence": 0.9, "damage_type": "water_staining", "description": "A brown ring on the tile.", "model_confidence": "high", "severity": "moderate"}, {"agreement": "seen in the full read, not confirmed close up", "also": [], "bbox": [0.05, 0.6, 0.3, 0.95], "box_raw": [50, 600, 300, 950], "check": "unsure", "checked_by": "close_up", "close_up": {"clean": "unclear", "damage": ["unclear"]}, "component": "ceiling", "confidence": 0.5, "damage_type": "possible_microbial_growth", "description": "A brown ring on the tile.", "model_confidence": "high", "severity": "minor"}],
+  "pipeline": "v5",
+  "quick_look": {"damage_visible": "yes", "scene": "close_up", "subject": "ceiling"},
+  "review": true,
+  "scene": "close_up",
+  "severity": "moderate",
+  "subject": "stained ceiling tiles",
+  "summary": "Ceiling tiles.",
+  "verdict": "Needs a look: possible mould on the ceiling that the close-up check could not confirm.",
+  "withheld": []
+ },
+ "no_damage": {
+  "agreement": "The quick look found no damage; no full read was needed.",
+  "area": "",
+  "caption_match": "none",
+  "caption_mismatch": false,
+  "caption_note": "",
+  "checks": [{"answer": "damage visible: no", "model": "qwen3-vl:4b-instruct", "step": "quick_look"}],
+  "context": null,
+  "copy_of": null,
+  "damage_visible": "no",
+  "group": "context",
+  "guardrail_flags": [],
+  "image_kind": "other",
+  "image_quality": null,
+  "is_damage_photo": false,
+  "limitations": [],
+  "merged_duplicates": 0,
+  "meta": {"box_format": {"order": "xyxy", "scale": 1000}, "calls": [{"model": "qwen3-vl:4b-instruct", "output_tokens": 30, "step": "quick_look", "task": "photo_quick"}], "context_sent": false, "model": "qwen3-vl:4b-instruct", "postprocess": "merge-v2", "prompt_version": "photo-v5", "quick_model": "qwen3-vl:4b-instruct", "read_side": 1024, "second_model": null},
+  "observations": [],
+  "pipeline": "v5",
+  "quick_look": {"damage_visible": "no", "scene": "room", "subject": "elevator door in a lobby"},
+  "review": false,
+  "scene": "room",
+  "severity": null,
+  "subject": "elevator door in a lobby",
+  "summary": "elevator door in a lobby",
+  "verdict": "No damage visible (elevator door in a lobby).",
+  "withheld": []
+ },
+ "standing_water": {
+  "agreement": "Seen in the full read, confirmed close up.",
+  "area": "stockroom",
+  "caption_match": "none",
+  "caption_mismatch": false,
+  "caption_note": "",
+  "checks": [{"answer": "damage visible: yes", "model": "qwen3-vl:4b-instruct", "step": "quick_look"}, {"answer": "damage visible: yes; 1 area marked", "model": "qwen3-vl:4b-instruct", "step": "full_read"}, {"answer": "kept 1", "model": "qwen3-vl:4b-instruct", "step": "close_up"}],
+  "context": null,
+  "copy_of": null,
+  "damage_visible": "yes",
+  "group": "damage",
+  "guardrail_flags": [],
+  "image_kind": "damage_photo",
+  "image_quality": "good",
+  "is_damage_photo": true,
+  "limitations": ["what is above the tiles"],
+  "merged_duplicates": 0,
+  "meta": {"box_format": {"order": "xyxy", "scale": 1000}, "calls": [{"model": "qwen3-vl:4b-instruct", "output_tokens": 30, "step": "quick_look", "task": "photo_quick"}, {"model": "qwen3-vl:4b-instruct", "output_tokens": 30, "step": "full_read", "task": "photo_read"}, {"crops": 1, "model": "qwen3-vl:4b-instruct", "output_tokens": 30, "step": "close_up", "task": "photo_check"}], "context_sent": false, "model": "qwen3-vl:4b-instruct", "postprocess": "merge-v2", "prompt_version": "photo-v5", "quick_model": "qwen3-vl:4b-instruct", "read_side": 1024, "second_model": null},
+  "observations": [{"agreement": "seen in the full read, confirmed close up", "also": [], "bbox": [0.2, 0.5, 0.7, 0.9], "box_raw": [200, 500, 700, 900], "check": "kept", "checked_by": "close_up", "close_up": {"clean": "no", "damage": ["standing_water"]}, "component": "floor", "confidence": 0.9, "damage_type": "standing_water", "description": "A brown ring on the tile.", "model_confidence": "high", "severity": "moderate"}],
+  "pipeline": "v5",
+  "quick_look": {"damage_visible": "yes", "scene": "room", "subject": "a glossy floor"},
+  "review": false,
+  "scene": "close_up",
+  "severity": "moderate",
+  "subject": "a glossy floor",
+  "summary": "Ceiling tiles.",
+  "verdict": "Visible damage: standing water on the floor.",
+  "withheld": []
+ },
+ "water_dropped": {
+  "agreement": "The quick look and the full read saw damage that the close-up check did not confirm.",
+  "area": "stockroom",
+  "caption_match": "none",
+  "caption_mismatch": false,
+  "caption_note": "",
+  "checks": [{"answer": "damage visible: yes", "model": "qwen3-vl:4b-instruct", "step": "quick_look"}, {"answer": "damage visible: yes; 1 area marked", "model": "qwen3-vl:4b-instruct", "step": "full_read"}, {"answer": "dropped 1", "model": "qwen3-vl:4b-instruct", "step": "close_up"}],
+  "context": null,
+  "copy_of": null,
+  "damage_visible": "yes",
+  "group": "look",
+  "guardrail_flags": [],
+  "image_kind": "other",
+  "image_quality": "good",
+  "is_damage_photo": false,
+  "limitations": ["what is above the tiles"],
+  "merged_duplicates": 0,
+  "meta": {"box_format": {"order": "xyxy", "scale": 1000}, "calls": [{"model": "qwen3-vl:4b-instruct", "output_tokens": 30, "step": "quick_look", "task": "photo_quick"}, {"model": "qwen3-vl:4b-instruct", "output_tokens": 30, "step": "full_read", "task": "photo_read"}, {"crops": 1, "model": "qwen3-vl:4b-instruct", "output_tokens": 30, "step": "close_up", "task": "photo_check"}], "context_sent": false, "model": "qwen3-vl:4b-instruct", "postprocess": "merge-v2", "prompt_version": "photo-v5", "quick_model": "qwen3-vl:4b-instruct", "read_side": 1024, "second_model": null},
+  "observations": [],
+  "pipeline": "v5",
+  "quick_look": {"damage_visible": "yes", "scene": "room", "subject": "a glossy floor"},
+  "review": true,
+  "scene": "close_up",
+  "severity": null,
+  "subject": "a glossy floor",
+  "summary": "Ceiling tiles.",
+  "verdict": "Needs a look: the quick look and the full read saw damage that the close-up check did not confirm.",
+  "withheld": [{"bbox": [0.2, 0.5, 0.7, 0.9], "box_raw": [200, 500, 700, 900], "close_up": {"clean": "yes", "damage": ["none"]}, "component": "floor", "damage_type": "standing_water", "description": "A brown ring on the tile.", "model_confidence": "high", "reason": "the close-up check found no damage there", "second_opinion": null, "severity": "moderate"}]
+ }
+}
+""")
+_FLOOR = ("standing_water", "floor", (200, 500, 700, 900))
+_GLOSSY = {"subject": "a glossy floor", "scene": "room", "damage_visible": "yes"}
+GOLDEN_SCENARIOS = {
+    "no_damage": {"photo_quick": [{"subject": "elevator door in a lobby", "scene": "room", "damage_visible": "no"}]},
+    "kept_and_unsure": {
+        "photo_quick": [{"subject": "ceiling", "scene": "close_up", "damage_visible": "yes"}],
+        "photo_read": [_read([_box(), _box("possible_microbial_growth", "ceiling", (50, 600, 300, 950), "minor")])],
+        "photo_check": [{"c1_damage": ["water_staining"], "c1_clean": "no", "c2_damage": ["unclear"],
+                         "c2_clean": "unclear"}]},
+    "standing_water": {"photo_quick": [_GLOSSY], "photo_read": [_read([_box(*_FLOOR)], subject="a glossy floor")],
+                       "photo_check": [{"c1_damage": ["standing_water"], "c1_clean": "no"}]},
+    "water_dropped": {"photo_quick": [_GLOSSY], "photo_read": [_read([_box(*_FLOOR)], subject="a glossy floor")],
+                      "photo_check": [{"c1_damage": ["none"], "c1_clean": "yes"}]},
+}
+
+
+def _without_timing(x):
+    if isinstance(x, dict):
+        return {k: _without_timing(v) for k, v in x.items() if k not in ("latency_s", "seconds")}
+    if isinstance(x, list):
+        return [_without_timing(v) for v in x]
+    return x
+
+
+def _golden_run(model, name: str, **kw) -> dict:
+    model.answers = {k: list(v) for k, v in GOLDEN_SCENARIOS[name].items()}
+    return _without_timing(v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="",
+                                               read_side=1024, **kw))
+
+
+@pytest.mark.parametrize("name", sorted(GOLDEN_SCENARIOS))
+def test_switches_off_the_output_is_what_it_was_before_the_water_check(model, name):
+    """30 Nov 2026: with PHOTO_WATER_CHECK off (the default), analyze_photo_v5's output is identical to what the code
+    gave before the check existed, and not one extra model call is made."""
+    from app.config import settings
+
+    assert settings.photo_water_check is False and settings.photo_panels is False
+    out = _golden_run(model, name)
+    assert out == GOLDEN[name]
+    assert "water_check" not in out["meta"] and "water_check" not in [c["step"] for c in out["checks"]]
+    assert {c["task"] for c in model} <= {"photo_quick", "photo_read", "photo_check"}  # no probe, nothing else
+
+
+# ---------------------------------------------------------------- the water check: a reflection is not standing water
+@pytest.fixture()
+def probes(monkeypatch):
+    """A scripted provider.probe: `probes.script(n)` gives the probabilities by MEANING for the n-th call (0-based); they
+    are mapped to the letters the question printed, so each option order is honoured. Every call is logged."""
+    class Log(list):
+        script = None
+
+    log = Log()
+    log.script = lambda n: {"puddle": 1.0}
+    seen = {v: k for k, v in v5.WATER_MEANINGS.items()}
+
+    def fake(self, *, model, prompt, options, images=None, system="", task="probe", timeout=600):
+        lines = [x for x in prompt.splitlines() if x[1:3] == ") "]
+        letter_of = {seen[x[3:]]: x[0] for x in lines}
+        want = log.script(len(log))
+        p = {letter_of[m]: want.get(m, 0.0) for m in v5.WATER_MEANINGS}
+        log.append({"model": model, "task": task, "prompt": prompt, "options": options, "images": list(images or []),
+                    "system": system, "letters": letter_of})
+        return {"answer": max(p, key=p.get), "p": p, "top": []}, {"model": model, "task": task, "latency_s": 0.3}
+
+    monkeypatch.setattr(type(v5.provider), "probe", fake)
+    return log
+
+
+REFLECT = {"reflection": 0.9, "wet": 0.04, "puddle": 0.03, "cannot_tell": 0.03}
+PUDDLE = {"reflection": 0.05, "wet": 0.1, "puddle": 0.8, "cannot_tell": 0.05}
+WET = {"reflection": 0.1, "wet": 0.7, "puddle": 0.1, "cannot_tell": 0.1}
+MIXED = {"reflection": 0.5, "wet": 0.1, "puddle": 0.3, "cannot_tell": 0.1}  # doubt (>= 0.4), not a drop (< 0.6)
+KEPT_WATER = {"c1_damage": ["standing_water"], "c1_clean": "no"}
+
+
+def _water_run(model, boxes, checks, **kw) -> dict:
+    """A photo the quick look says shows damage, read with `boxes`, checked close up with `checks` (one answer set for
+    all the crops), then through the water check."""
+    model.answers = {"photo_quick": [dict(_GLOSSY)], "photo_read": [_read(boxes, subject="a glossy floor")],
+                     "photo_check": [checks]}
+    return v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="", read_side=1024,
+                               **{"water_check": True, **kw})
+
+
+def test_a_reflection_is_dropped_and_withheld_and_the_group_is_settled_again(model, probes):
+    """CLM-90011 p.4: a lamp's reflection on a glossy floor was read as standing water and the close-up check confirmed
+    it. The water check reads the close-up as a reflection: the box is withheld with its reason, settle() re-decides."""
+    probes.script = lambda n: REFLECT
+    r = _water_run(model, [_box(*_FLOOR)], KEPT_WATER)
+    assert r["observations"] == []
+    (w,) = r["withheld"]
+    assert w["damage_type"] == "standing_water" and w["reason"] == v5.WATER_REASON
+    assert w["reason"] == "the close-up looks like light reflected by a dry surface, not water"
+    assert w["water_check"]["p"]["reflection"] == 0.9 and w["water_check"]["verdict"] == "dropped"
+    assert w["close_up"] == {"damage": ["standing_water"], "clean": "no"}  # the close-up's own answers stay
+    assert r["group"] == "look" and r["review"] is True and r["is_damage_photo"] is False  # the quick look saw damage
+    assert r["verdict"] == "Needs a look: the quick look and the full read saw damage that the close-up check did not confirm."
+    assert [c["step"] for c in r["checks"]] == ["quick_look", "full_read", "close_up", "water_check"]
+    assert r["checks"][-1]["answer"] == "1 water area checked: dropped 1"
+    assert r["meta"]["water_check"] is True
+    assert [c["step"] for c in r["meta"]["calls"]].count("water_check") == 2  # one call per order per box
+    assert [c["task"] for c in probes] == ["water_check", "water_check"] and all(c["model"] == QWEN for c in probes)
+
+
+def test_a_dropped_water_box_leaves_the_other_kept_box_to_decide_the_group(model, probes):
+    probes.script = lambda n: REFLECT
+    model.answers = {"photo_quick": [dict(_GLOSSY)],
+                     "photo_read": [_read([_box(*_FLOOR), _box("cracking", "wall", (500, 100, 900, 400))])],
+                     "photo_check": [{"c1_damage": ["standing_water"], "c1_clean": "no", "c2_damage": ["cracking"],
+                                      "c2_clean": "no"}]}
+    r = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="", water_check=True)
+    assert [o["damage_type"] for o in r["observations"]] == ["cracking"] and "water_check" not in r["observations"][0]
+    assert [w["damage_type"] for w in r["withheld"]] == ["standing_water"]
+    assert r["group"] == "damage" and r["verdict"] == "Visible damage: cracking on the wall."
+    assert len(probes) == 2  # the cracking box was never asked about
+
+
+def test_a_puddle_or_wet_answer_leaves_the_box_unchanged(model, probes):
+    for answer in (PUDDLE, WET):
+        probes.clear()
+        probes.script = lambda n, a=answer: a
+        r = _water_run(model, [_box(*_FLOOR)], KEPT_WATER)
+        (o,) = r["observations"]
+        assert o["check"] == "kept" and o["checked_by"] == "close_up" and o["confidence"] == 0.9
+        assert o["agreement"] == "seen in the full read, confirmed close up" and r["withheld"] == []
+        assert o["water_check"]["verdict"] == "unchanged"
+        assert r["group"] == "damage" and r["verdict"] == "Visible damage: standing water on the floor."
+        assert r["checks"][-1]["answer"] == "1 water area checked: unchanged 1" and r["meta"]["water_check"] is True
+        # nothing but the water check's additions differs from today's output
+        base = {k: v for k, v in _without_timing(r).items() if k != "meta"}
+        base["checks"] = [c for c in base["checks"] if c["step"] != "water_check"]
+        base["observations"] = [{k: v for k, v in o.items() if k != "water_check"} for o in base["observations"]]
+        want = {k: v for k, v in GOLDEN["standing_water"].items() if k != "meta"}
+        assert base == want
+
+
+def test_a_doubtful_kept_box_becomes_unsure_and_the_photo_goes_to_a_look(model, probes):
+    probes.script = lambda n: MIXED
+    r = _water_run(model, [_box(*_FLOOR)], KEPT_WATER)
+    (o,) = r["observations"]
+    assert o["check"] == "unsure" and o["checked_by"] == "water_check" and o["confidence"] == 0.5
+    assert o["agreement"] == "seen in the full read; the close-up may show a reflection, not water"
+    assert r["withheld"] == [] and r["group"] == "look" and r["review"] is True and r["is_damage_photo"] is False
+    assert r["verdict"] == "Needs a look: standing water on the floor that the close-up check could not confirm."
+    assert r["checks"][-1]["answer"] == "1 water area checked: unsure 1"
+
+
+def test_the_water_check_never_upgrades_an_unsure_box(model, probes):
+    unsure = {"c1_damage": ["unclear"], "c1_clean": "unclear"}
+    for answer in (PUDDLE, WET, MIXED):  # whatever it reads, an unsure box stays unsure
+        probes.clear()
+        probes.script = lambda n, a=answer: a
+        r = _water_run(model, [_box(*_FLOOR)], unsure)
+        (o,) = r["observations"]
+        assert o["check"] == "unsure" and o["checked_by"] == "close_up" and o["confidence"] == 0.5
+        assert o["agreement"] == "seen in the full read, not confirmed close up"
+        assert r["group"] == "look" and len(probes) == 2
+    probes.clear()
+    probes.script = lambda n: REFLECT  # a clear reflection may still remove it
+    r = _water_run(model, [_box(*_FLOOR)], unsure)
+    assert r["observations"] == [] and r["withheld"][0]["reason"] == v5.WATER_REASON
+    # a box the close-up check dropped is not asked about at all
+    probes.clear()
+    r = _water_run(model, [_box(*_FLOOR)], {"c1_damage": ["none"], "c1_clean": "yes"})
+    assert probes == [] and r["withheld"][0]["reason"] == "the close-up check found no damage there"
+    assert "water_check" not in [c["step"] for c in r["checks"]] and "water_check" not in r["meta"]
+
+
+def test_boxes_that_are_not_standing_water_are_left_alone(model, probes):
+    probes.script = lambda n: REFLECT
+    model.answers = {"photo_quick": [dict(_GLOSSY)],
+                     "photo_read": [_read([_box("water_staining"), _box("wet_saturated_material", "floor", (500, 500, 900, 900)),
+                                           _box(*_FLOOR)])],
+                     "photo_check": [{"c1_damage": ["water_staining"], "c1_clean": "no",
+                                      "c2_damage": ["wet_saturated_material"], "c2_clean": "no",
+                                      "c3_damage": ["standing_water"], "c3_clean": "no"}]}
+    r = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="", water_check=True)
+    assert [(o["damage_type"], o["check"]) for o in r["observations"]] == [("water_staining", "kept"),
+                                                                           ("wet_saturated_material", "kept")]
+    assert all("water_check" not in o for o in r["observations"])
+    assert [w["damage_type"] for w in r["withheld"]] == ["standing_water"] and len(probes) == 2
+    assert v5.WATER_TYPES == ("standing_water",)
+    probes.clear()  # no standing_water box at all: no probe, no step
+    model.answers = {"photo_quick": [{"subject": "ceiling", "scene": "close_up", "damage_visible": "yes"}],
+                     "photo_read": [_read([_box()])], "photo_check": [KEPT_WATER]}
+    r = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="", water_check=True)
+    assert probes == [] and [c["step"] for c in r["checks"]] == ["quick_look", "full_read", "close_up"]
+    assert "water_check" not in r["meta"]
+
+
+def test_both_orders_are_asked_and_their_answers_averaged(model, probes):
+    order0 = {"reflection": 0.7, "wet": 0.2, "puddle": 0.05, "cannot_tell": 0.05}
+    order1 = {"reflection": 0.5, "wet": 0.1, "puddle": 0.3, "cannot_tell": 0.1}
+    probes.script = lambda n: (order0, order1)[n]
+    (res,) = v5.water_lookalike(_jpeg(), [{"bbox": [0.2, 0.5, 0.7, 0.9]}], QWEN)
+    assert res["p"] == {"reflection": 0.6, "wet": 0.15, "puddle": 0.175, "cannot_tell": 0.075}
+    assert [o["order"] for o in res["orders"]] == [list(o) for o in v5.WATER_ORDERS]
+    assert [o["answer"] for o in res["orders"]] == ["A", "B"]  # the raw answers, each as its own order printed it
+    assert [o["meaning"] for o in res["orders"]] == ["reflection", "reflection"]
+    assert res["orders"][1]["p"] == {"puddle": 0.3, "reflection": 0.5, "wet": 0.1, "cannot_tell": 0.1}
+    first, second = probes
+    assert first["prompt"] != second["prompt"] and first["options"] == second["options"] == ["A", "B", "C", "D"]
+    assert first["letters"]["reflection"] == "A" and second["letters"]["reflection"] == "B"
+    assert all(first["letters"][m] != second["letters"][m] for m in ("reflection", "wet", "puddle"))  # each moves
+    assert first["letters"]["cannot_tell"] == second["letters"]["cannot_tell"] == "D"
+
+
+def test_an_averaged_answer_cancels_a_liking_for_one_letter(model, probes):
+    """A model that leans to "A" says reflection in the first order and puddle in the second; one order alone would
+    have dropped the box, the average does not."""
+    def lean(n):
+        letter_first = {"reflection": 0.9, "wet": 0.04, "puddle": 0.03, "cannot_tell": 0.03}
+        return letter_first if n % 2 == 0 else {"puddle": 0.9, "reflection": 0.04, "wet": 0.03, "cannot_tell": 0.03}
+
+    probes.script = lean
+    r = _water_run(model, [_box(*_FLOOR)], KEPT_WATER)
+    (o,) = r["observations"]
+    assert o["water_check"]["p"]["reflection"] == 0.47 and o["water_check"]["p"]["puddle"] == 0.465
+    assert o["check"] == "unsure" and o["checked_by"] == "water_check"  # doubt, no drop: 0.47 < 0.6
+    assert v5.water_verdict("kept", o["water_check"]["orders"][0]["p"]) == "dropped"  # the first order alone would drop
+
+
+def test_the_water_question_is_about_the_crop_only(model, probes):
+    probes.script = lambda n: PUDDLE
+    box = {**_box(*_FLOOR), "description": "Pooled water reflecting a lamp on the floor"}
+    r = _water_run(model, [box], KEPT_WATER)
+    assert r["observations"][0]["description"].startswith("Pooled water")  # the full read's words are stored...
+    for q in probes:
+        p = q["prompt"].lower()
+        assert "lamp" not in p and "pooled" not in p and "full read" not in p and "caption" not in p  # ...never asked
+        assert "standing_water" not in p and "damage" not in p and "close-up" in p
+        assert q["system"] == v5.SYSTEM and len(q["images"]) == 1
+        side = Image.open(io.BytesIO(q["images"][0])).size
+        assert max(side) == v5.CHECK_SIDE  # the box's own crop (crop_box), not the whole photo
+    assert probes[0]["images"][0] == probes[1]["images"][0]  # both orders see the same crop (Ollama caches it)
+
+
+def test_an_unreadable_probe_never_removes_anything(model, probes, monkeypatch):
+    def empty(self, *, model, prompt, options, images=None, system="", task="probe", timeout=600):
+        return {"answer": "", "p": {}, "top": []}, {"model": model, "task": task}
+
+    monkeypatch.setattr(type(v5.provider), "probe", empty)
+    (res,) = v5.water_lookalike(_jpeg(), [{"bbox": None}], QWEN)
+    assert res["p"] == {"reflection": 0.0, "wet": 0.0, "puddle": 0.0, "cannot_tell": 1.0}
+    assert v5.water_verdict("kept", res["p"]) is None
+    r = _water_run(model, [_box(*_FLOOR)], KEPT_WATER)
+    assert r["observations"][0]["check"] == "kept" and r["group"] == "damage"
+
+
+def test_the_thresholds_are_the_codes_bars():
+    assert (v5.WATER_DROP, v5.WATER_DOUBT) == (0.6, 0.4)
+    p = lambda r, w=0.0, pu=0.0: {"reflection": r, "wet": w, "puddle": pu, "cannot_tell": 0.0}  # noqa: E731
+    assert v5.water_verdict("kept", p(0.6)) == "dropped" and v5.water_verdict("unsure", p(0.6)) == "dropped"
+    assert v5.water_verdict("kept", p(0.6, 0.35, 0.3)) == "unsure"  # >= 0.6 but not above wet + puddle: doubt only
+    assert v5.water_verdict("kept", p(0.4)) == "unsure" and v5.water_verdict("kept", p(0.39)) is None
+    assert v5.water_verdict("unsure", p(0.5)) is None and v5.water_verdict("unsure", p(0.0)) is None  # never upgraded
+    assert v5.water_verdict("dropped", p(1.0)) is None  # only kept or unsure boxes are looked at
+
+
+def test_the_switch_in_settings_turns_the_check_on_and_off(model, probes, monkeypatch):
+    from app.config import settings
+
+    probes.script = lambda n: REFLECT
+    model.answers = {"photo_quick": [dict(_GLOSSY)], "photo_read": [_read([_box(*_FLOOR)])], "photo_check": [KEPT_WATER]}
+    off = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="")  # None: the setting, off
+    assert probes == [] and off["group"] == "damage" and "water_check" not in off["meta"]
+    monkeypatch.setattr(settings, "photo_water_check", True)
+    model.answers = {"photo_quick": [dict(_GLOSSY)], "photo_read": [_read([_box(*_FLOOR)])], "photo_check": [KEPT_WATER]}
+    on = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="")
+    assert len(probes) == 2 and on["meta"]["water_check"] is True and on["observations"] == []
+    probes.clear()
+    model.answers = {"photo_quick": [dict(_GLOSSY)], "photo_read": [_read([_box(*_FLOOR)])], "photo_check": [KEPT_WATER]}
+    forced_off = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="", water_check=False)
+    assert probes == [] and forced_off["group"] == "damage"  # the parameter wins over the setting
+
+
+def test_the_second_look_boxes_go_through_the_water_check_too(model, probes):
+    probes.script = lambda n: REFLECT
+    model.answers = {"photo_quick": [dict(_GLOSSY)], "photo_read": [_read(seen="no", subject="a glossy floor")],
+                     "photo_read2": [_read([_box(*_FLOOR)], subject="a glossy floor")], "photo_check": [KEPT_WATER]}
+    r = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="", water_check=True)
+    assert [c["step"] for c in r["checks"]] == ["quick_look", "full_read", "second_look", "close_up", "water_check"]
+    assert r["observations"] == [] and r["withheld"][0]["reason"] == v5.WATER_REASON and len(probes) == 2
+    assert r["group"] == "look"
+
+
+# ---------------------------------------------------------------- panels: one image holding several photos
+# 30 Nov 2026, CLM-90011 p.4: two photos side by side; the full read put both boxes in the left half. With PHOTO_PANELS
+# on, each photo is read on its own and ONE result is stored, boxes mapped back to the whole image. find_panels and the
+# models are stubbed here (the detector has its own tests: tests/test_panels.py).
+LEFT_RIGHT = [(0.0, 0.0, 0.5, 1.0), (0.5, 0.0, 1.0, 1.0)]
+
+
+@pytest.fixture()
+def split(monkeypatch):
+    """find_panels stubbed: `split.rects` is what it returns (an Exception is raised); `split.calls` counts the calls."""
+    class S:
+        rects: object = list(LEFT_RIGHT)
+        calls = 0
+
+    def fake(image):
+        S.calls += 1
+        if isinstance(S.rects, Exception):
+            raise S.rects
+        return list(S.rects)
+
+    monkeypatch.setattr(v5.panel_finder, "find_panels", fake)
+    S.calls = 0
+    S.rects = list(LEFT_RIGHT)
+    return S
+
+
+def _task(quick, read=None, check=None, subject="a photo", scene="equipment") -> dict:
+    out = {"photo_quick": {"subject": subject, "scene": scene, "damage_visible": quick}}
+    if read is not None:
+        out["photo_read"] = read
+    if check is not None:
+        out["photo_check"] = check
+    return out
+
+
+def _panel_run(model, left: dict, right: dict, ctx=None, **kw) -> dict:
+    """`left` and `right`: each panel's scripted answers by task (`_task`); the panels run in reading order."""
+    answers: dict = {}
+    for side in (left, right):
+        for task, ans in side.items():
+            answers.setdefault(task, []).append(ans)
+    model.answers = answers
+    kw = {"read_model": QWEN, "quick_model": QWEN, "second_model": "", "read_side": 1024, "panels": True, **kw}
+    return v5.analyze_photo_v5(_jpeg(), context=ctx, **kw)
+
+
+BLUE_UNIT = _task("no", subject="a blue unit")
+CHAR = _task("yes", _read([_box("burn_char", "equipment", (100, 100, 400, 400))], subject="burnt equipment"),
+             {"c1_damage": ["burn_char"], "c1_clean": "no"}, subject="burnt equipment")
+STAIN = _task("yes", _read([_box()], subject="a stained ceiling"), {"c1_damage": ["water_staining"], "c1_clean": "no"},
+              subject="a stained ceiling", scene="close_up")
+CRACK = _task("yes", _read([_box("cracking", "wall", (500, 500, 900, 900), "severe")], subject="a cracked wall"),
+              {"c1_damage": ["cracking"], "c1_clean": "no"}, subject="a cracked wall", scene="close_up")
+MOULD = _task("yes", _read([_box("possible_microbial_growth", "ceiling", (50, 600, 300, 950), "minor")], subject="a ceiling"),
+              {"c1_damage": ["unclear"], "c1_clean": "unclear"}, subject="a ceiling", scene="close_up")
+HALLWAY = _task("no", subject="a hallway", scene="room")
+
+
+def test_the_char_in_the_right_photo_is_a_right_panel_box(model, split):
+    """CLM-90011 p.4 as a stub: the left photo shows a blue unit and no damage, the right one the charring. The box is
+    the right panel's, mapped to the whole image; the left photo shows nothing."""
+    r = _panel_run(model, BLUE_UNIT, CHAR)
+    (o,) = r["observations"]
+    assert o["damage_type"] == "burn_char" and o["panel"] == 2 and o["panel_rect"] == [0.5, 0.0, 1.0, 1.0]
+    assert o["bbox"] == [0.55, 0.1, 0.7, 0.4] and o["box_raw"] == [100, 100, 400, 400]  # 0.5 + 0.1 * 0.5; raw = the panel's
+    assert o["bbox"][0] >= 0.5  # in the right half of the whole image, never the left
+    assert o["check"] == "kept" and o["confidence"] == 0.9
+    assert r["group"] == "damage" and r["review"] is False and r["is_damage_photo"] is True
+    assert r["verdict"] == "Visible damage: burning on the equipment (right photo)."
+    assert r["agreement"] == ("Left photo: The quick look found no damage; no full read was needed. "
+                              "Right photo: Seen in the full read, confirmed close up.")
+    assert r["subject"] == "2 photos in one image: a blue unit; burnt equipment"
+    assert r["quick_look"] == {"subject": "2 photos in one image: a blue unit; burnt equipment", "scene": "equipment",
+                               "damage_visible": "yes"}
+    assert [c["task"] for c in model] == ["photo_quick", "photo_quick", "photo_read", "photo_check"]  # left: quick; right: all
+    assert r["meta"]["panels"] == [{"rect": [0.0, 0.0, 0.5, 1.0], "group": "context", "name": "left photo"},
+                                   {"rect": [0.5, 0.0, 1.0, 1.0], "group": "damage", "name": "right photo"}]
+    assert r["panels"] == r["meta"]["panels"]  # stored with the reading (meta is not), so the photo viewer can draw them
+    assert o["panel"] == 2 and o["panel_rect"] == [0.5, 0.0, 1.0, 1.0]
+    assert [(c["step"], c["panel"]) for c in r["meta"]["calls"]] == [("quick_look", 1), ("quick_look", 2),
+                                                                      ("full_read", 2), ("close_up", 2)]
+    assert r["meta"]["latency_s"] == 2.0 and r["meta"]["prompt_version"] == "photo-v5"
+    assert [c["answer"] for c in r["checks"]] == ["left photo: damage visible: no", "right photo: damage visible: yes",
+                                                  "right photo: damage visible: yes; 1 area marked",
+                                                  "right photo: kept 1"]
+    assert [c["step"] for c in r["checks"]] == ["quick_look", "quick_look", "full_read", "close_up"]
+
+
+def test_each_panel_is_cut_out_of_the_original_and_its_read_is_told_which_panel_it_is(model, split, monkeypatch):
+    sizes = []
+    orig = type(v5.provider).chat_json
+
+    def wrap(self, **kw):
+        sizes.append((kw["task"], [Image.open(io.BytesIO(b)).size for b in kw["images"]]))
+        return orig(self, **kw)
+
+    monkeypatch.setattr(type(v5.provider), "chat_json", wrap)
+    _panel_run(model, STAIN, CHAR)
+    by_task: dict = {}
+    for t, s in sizes:
+        by_task.setdefault(t, []).append(s)
+    assert by_task["photo_quick"] == [[(320, 480)], [(320, 480)]]  # each panel: half of 640 x 480, not the whole image
+    assert by_task["photo_read"] == [[(320, 480)], [(320, 480)]]
+    reads = [c for c in model if c["task"] == "photo_read"]
+    assert "This picture is the left photo (panel 1 of 2) of one image that holds 2 photos printed together." in reads[0]["prompt"]
+    assert "This picture is the right photo (panel 2 of 2) of one image that holds 2 photos printed together." in reads[1]["prompt"]
+    assert "printed together" not in [c for c in model if c["task"] == "photo_quick"][0]["prompt"]  # the quick look stays blind
+    note = v5.panel_note("left photo", 1, 2)
+    assert "damage" not in note and "caption" not in note and "fire" not in note  # neutral
+    # the note stands after the claim-file context, and alone when there is none
+    assert v5.context_text(None) == "" and v5.context_text({"panel_note": "N."}) == "N."
+    ctx = {"where": "upload", "filename": "site notes.jpg"}
+    assert v5.context_text({**ctx, "panel_note": "N."}) == v5.context_text(ctx) + " N."
+
+
+def test_the_panels_groups_are_combined_by_the_code(model, split):
+    """look beats damage beats context; the worst severity; the reasons named by panel."""
+    both = _panel_run(model, STAIN, CRACK)  # damage + damage
+    assert both["group"] == "damage" and both["severity"] == "severe" and both["review"] is False
+    assert both["verdict"] == "Visible damage: staining on the ceiling (left photo); cracking on the wall (right photo)."
+    assert [(o["damage_type"], o["panel"]) for o in both["observations"]] == [("water_staining", 1), ("cracking", 2)]
+    assert both["observations"][1]["bbox"] == [0.75, 0.5, 0.95, 0.9]  # 0.5 + 0.5 * 0.5 ... 0.5 + 0.9 * 0.5
+    assert both["damage_visible"] == "yes" and both["area"] == "stockroom"
+
+    mixed = _panel_run(model, STAIN, MOULD)  # damage + a box the close-up check could not confirm: a look
+    assert mixed["group"] == "look" and mixed["review"] is True and mixed["is_damage_photo"] is False
+    assert mixed["verdict"] == ("Needs a look: right photo: possible mould on the ceiling that the close-up check could "
+                                "not confirm.")
+    assert [(o["panel"], o["check"]) for o in mixed["observations"]] == [(1, "kept"), (2, "unsure")]  # both still shown
+    assert mixed["severity"] == "moderate"
+
+    both_look = _panel_run(model, MOULD, MOULD)
+    assert both_look["verdict"] == ("Needs a look: left photo: possible mould on the ceiling that the close-up check "
+                                    "could not confirm; and right photo: possible mould on the ceiling that the close-up "
+                                    "check could not confirm.")
+
+    none = _panel_run(model, BLUE_UNIT, HALLWAY)  # nothing in either
+    assert none["group"] == "context" and none["review"] is False and none["observations"] == [] and none["severity"] is None
+    assert none["verdict"] == "No damage visible (2 photos in one image: a blue unit; a hallway)."
+    assert none["damage_visible"] == "no" and none["image_kind"] == "other" and none["scene"] == "equipment"
+
+
+def test_a_panel_the_steps_disagree_on_sends_the_whole_image_to_a_look(model, split):
+    right = {"photo_quick": {"subject": "a wall", "scene": "exterior", "damage_visible": "yes"},
+             "photo_read": _read(seen="no", subject="a wall"), "photo_read2": _read(seen="no", subject="a wall")}
+    r = _panel_run(model, BLUE_UNIT, right)
+    assert r["group"] == "look" and r["review"] is True and r["observations"] == []
+    assert r["verdict"] == "Needs a look: right photo: the quick look saw damage that neither full read marked."
+    assert [c["step"] for c in r["checks"]] == ["quick_look", "quick_look", "full_read", "second_look"]
+    assert r["damage_visible"] == "no" and r["quick_look"]["damage_visible"] == "yes"  # as a single photo: the full read's
+
+
+def test_the_caption_must_misfit_every_panel_that_shows_damage(model, split):
+    ctx = {"where": "figure", "doc_type": "adjuster_report", "page": 4, "k": 1, "of": 1,
+           "caption": "Photo 4: Charred equipment in the mechanical room", "nearby": []}
+    left = _task("yes", _read([_box()], subject="a stained ceiling", match="no"),
+                 {"c1_damage": ["water_staining"], "c1_clean": "no"}, subject="a stained ceiling")
+    right = _task("yes", _read([_box("burn_char", "equipment")], subject="burnt equipment", match="yes"),
+                  {"c1_damage": ["burn_char"], "c1_clean": "no"}, subject="burnt equipment")
+    r = _panel_run(model, left, right, ctx)
+    # the caption fits the right photo: the left one is not sent to a look for it, and no mismatch is stored
+    assert r["caption_match"] == "yes" and r["caption_mismatch"] is False
+    assert r["group"] == "damage" and r["review"] is False
+    assert [o["panel"] for o in r["observations"]] == [1, 2]
+    assert r["verdict"] == "Visible damage: staining on the ceiling (left photo); burning on the equipment (right photo)."
+    assert r["context"]["caption"] == ctx["caption"] and r["context"]["text"].startswith("Context from the claim file")
+    assert "panel" not in r["context"]["text"] and "panel_note" not in r["context"]
+    # every panel that shows damage misfits: both say no
+    both_no = _task("yes", _read([_box("burn_char", "equipment")], subject="x", match="no"),
+                    {"c1_damage": ["burn_char"], "c1_clean": "no"})
+    r = _panel_run(model, left, both_no, ctx)
+    assert r["caption_match"] == "no" and r["caption_mismatch"] is True and r["group"] == "look" and r["review"] is True
+    assert r["verdict"] == ("Needs a look: left photo: the caption does not match what the photo shows; and right photo: "
+                            "the caption does not match what the photo shows.")
+    # a panel with no damage never counts against the caption, and the best answer across the panels is kept
+    blue = _task("no", _read(seen="no", subject="a blue unit", match="no"), subject="a blue unit")  # read: the caption names damage
+    r = _panel_run(model, blue, right, ctx)
+    assert r["caption_match"] == "yes" and r["caption_mismatch"] is False and r["group"] == "damage"
+
+
+def test_the_combined_result_has_the_shape_of_a_single_photos(model, split):
+    r = _panel_run(model, BLUE_UNIT, CHAR)
+    split.rects = []
+    model.answers = {"photo_quick": [{"subject": "ceiling", "scene": "close_up", "damage_visible": "no"}]}
+    single = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="", panels=True)
+    assert set(r) - set(single) == {"panels"} and set(single) <= set(r)  # "panels": the viewer's divider and labels
+    assert set(r["meta"]) - set(single["meta"]) == {"panels"}
+    assert set(r["quick_look"]) == set(single["quick_look"])
+    assert {k for o in r["observations"] for k in o} >= {"panel", "panel_rect", "bbox", "box_raw", "check", "agreement"}
+    json.dumps(r)  # storable
+
+
+def test_panels_off_or_not_split_the_output_is_what_it_was(model, split, monkeypatch):
+    """The golden outputs captured before any of this: the switch off, on for an image find_panels does not split, on
+    for a detector that fails, on for one rect, for a tiny rect and for more than 4 all give today's output; the
+    detector is not even called with the switch off."""
+    from app.config import settings
+
+    assert settings.photo_panels is False
+    for name in sorted(GOLDEN_SCENARIOS):
+        split.calls = 0
+        split.rects = list(LEFT_RIGHT)
+        assert _golden_run(model, name) == GOLDEN[name] and split.calls == 0  # off: find_panels never called
+        assert _golden_run(model, name, panels=False) == GOLDEN[name] and split.calls == 0
+        split.rects = []
+        assert _golden_run(model, name, panels=True) == GOLDEN[name] and split.calls == 1  # not a composite
+        split.rects = [(0.0, 0.0, 1.0, 1.0)]  # one panel is no composite
+        assert _golden_run(model, name, panels=True) == GOLDEN[name]
+        split.rects = RuntimeError("detector failed")
+        assert _golden_run(model, name, panels=True) == GOLDEN[name]
+        split.rects = [(0.0, 0.0, 0.01, 1.0), (0.01, 0.0, 1.0, 1.0)]  # a 6 px wide panel: a doubt, the image is read whole
+        assert _golden_run(model, name, panels=True) == GOLDEN[name]
+        split.rects = [(0.0, 0.0, 0.2, 0.2)] * 5  # more than 4 is no photo collage
+        assert _golden_run(model, name, panels=True) == GOLDEN[name]
+
+
+def test_the_panel_switch_in_settings_turns_the_step_on_and_off(model, split, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "photo_panels", True)
+    model.answers = {"photo_quick": [BLUE_UNIT["photo_quick"], BLUE_UNIT["photo_quick"]]}
+    on = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="")  # None: the setting, on
+    assert split.calls == 1 and "panels" in on["meta"] and len(model) == 2
+    split.calls = 0
+    model.clear()
+    model.answers = {"photo_quick": [BLUE_UNIT["photo_quick"]]}
+    off = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="", panels=False)
+    assert split.calls == 0 and "panels" not in off["meta"] and len(model) == 1  # the parameter wins
+
+
+def test_the_water_check_runs_on_each_panel_and_its_drops_keep_their_panel(model, probes, split):
+    probes.script = lambda n: REFLECT
+    floor = _task("yes", _read([_box(*_FLOOR)], subject="a glossy floor"), KEPT_WATER, subject="a glossy floor", scene="room")
+    r = _panel_run(model, BLUE_UNIT, floor, water_check=True)
+    assert r["observations"] == [] and r["meta"]["water_check"] is True
+    (w,) = r["withheld"]
+    assert w["panel"] == 2 and w["panel_rect"] == [0.5, 0.0, 1.0, 1.0] and w["reason"] == v5.WATER_REASON
+    assert w["bbox"] == [0.6, 0.5, 0.85, 0.9] and w["box_raw"] == [200, 500, 700, 900]
+    assert r["group"] == "look" and r["verdict"].startswith("Needs a look: right photo: the quick look and the full read saw")
+    assert [c["panel"] for c in r["meta"]["calls"] if c["step"] == "water_check"] == [2, 2]
+    assert r["checks"][-1]["answer"] == "right photo: 1 water area checked: dropped 1"
+
+
+def test_panel_names_and_ocr_rows_follow_where_the_panels_are():
+    n = v5.panel_names
+    assert n(LEFT_RIGHT) == ["left photo", "right photo"]
+    assert n([(0, 0, 1, 0.5), (0, 0.5, 1, 1)]) == ["top photo", "bottom photo"]
+    assert n([(0, 0, 0.33, 1), (0.33, 0, 0.66, 1), (0.66, 0, 1, 1)]) == ["left photo", "middle photo", "right photo"]
+    grid = [(0, 0, 0.5, 0.5), (0.5, 0, 1, 0.5), (0, 0.5, 0.5, 1), (0.5, 0.5, 1, 1)]
+    assert n(grid) == ["top-left photo", "top-right photo", "bottom-left photo", "bottom-right photo"]
+    assert len(set(n([(0, 0, 0.5, 1), (0.5, 0, 1, 0.5), (0.5, 0.5, 1, 1)]))) == 3  # an odd layout: names stay distinct
+    rows = [{"text": "L", "bbox": [0.1, 0.1, 0.2, 0.2]}, {"text": "R", "bbox": [0.7, 0.1, 0.8, 0.2]}, {"text": "?"}]
+    assert [x["text"] for x in v5._printed_in(rows, [0.5, 0, 1, 1])] == ["R", "?"]
+    assert [x["text"] for x in v5._printed_in(rows, [0, 0, 0.5, 1])] == ["L", "?"]
+    assert v5._printed_in(None, [0, 0, 1, 1]) is None
+    assert v5._map_box(None, LEFT_RIGHT[1]) is None and v5._map_box([0, 0, 1, 1], LEFT_RIGHT[1]) == [0.5, 0.0, 1.0, 1.0]
+    assert v5._map_box([0.2, 0.4, 0.6, 0.8], (0.25, 0.5, 0.75, 1.0)) == [0.35, 0.7, 0.55, 0.9]
+
+
+# ---------------------------------------------------------------- the collage set of the triage eval (no model)
+def _item(kind, left, right, i=1):
+    """A collage item as app.eval.triage builds them, without the image: each panel's labelled families and x range."""
+    fams = {"fire": ["fire"], "water": ["water"], None: []}
+    return {"id": f"c{i} {kind}", "kind": kind, "gutter": 0,
+            "panels": [{"file": "a", "damage": left is not None, "types": [], "families": fams[left], "x": [0.0, 0.5]},
+                       {"file": "b", "damage": right is not None, "types": [], "families": fams[right], "x": [0.5, 1.0]}]}
+
+
+def _res(group, boxes=(), found=0):
+    return {"group": group, "observations": [{"damage_type": t, "check": c, "bbox": b} for t, c, b in boxes],
+            "withheld": [], "subject": "x", "meta": {"panels": [{}] * found}}
+
+
+def test_collage_scoring_counts_boxes_by_the_panel_they_lie_in():
+    from app.eval import triage
+
+    rows = [
+        # fire | clean: the char box is on the fire photo (right panel); a soot box on the clean photo is the wrong panel
+        triage.collage_row(_item("damage+clean", "fire", None, 1),
+                           _res("damage", [("burn_char", "kept", [0.1, 0.1, 0.3, 0.3]),
+                                           ("soot_smoke_staining", "unsure", [0.6, 0.1, 0.8, 0.3]),
+                                           ("cracking", "dropped", [0.1, 0.1, 0.2, 0.2])], found=2)),  # dropped: not shown
+        # clean | water: no box anywhere, filed as no damage: the water panel is missed and the pair is hidden
+        triage.collage_row(_item("clean+damage", None, "water", 2), _res("context")),
+        # fire | water: char left (right panel), water right (right panel), a crack at the seam (neither's family: false)
+        triage.collage_row(_item("damage+damage", "fire", "water", 3),
+                           _res("look", [("burn_char", "kept", [0.1, 0.2, 0.4, 0.5]),
+                                         ("standing_water", "kept", [0.7, 0.2, 0.9, 0.5]),
+                                         ("cracking", "kept", [0.45, 0.2, 0.5, 0.5])], found=2)),
+        triage.collage_row(_item("clean+clean", None, None, 4), _res("context")),
+        {"id": "c5 clean+clean", "kind": "clean+clean", "error": "TimeoutError: x", "seconds": 1.0}]
+    s = triage.score_collage(rows)
+    b = [x["cls"] for r in rows[:4] for x in r["boxes"]]
+    assert b == ["right", "wrong", "right", "right", "false"] and [x["panel"] for x in rows[0]["boxes"]] == [1, 2]
+    assert (s["collages"], s["errors"], s["boxes"]) == (5, 1, 5)
+    assert (s["right_panel"], s["wrong_panel"], s["false"]) == (3, 1, 1)
+    assert (s["right_panel_pct"], s["wrong_panel_pct"], s["false_pct"]) == (60.0, 20.0, 20.0)
+    assert (s["damage_panels"], s["missed"], s["missed_pct"]) == (4, "1/4", 25.0)
+    assert s["missed_list"] == ["c2 clean+damage #2"] and s["wrong_list"] == ["c1 damage+clean soot_smoke_staining"]
+    assert (s["clean_panels"], s["clean_panels_with_a_box"]) == (4, "1/4")  # the soot box lies in a clean panel
+    assert s["hidden_collages"] == "1/3"  # the clean + damage pair filed as context
+    assert s["groups"] == {"damage+clean": {"damage": 1}, "clean+damage": {"context": 1}, "damage+damage": {"look": 1},
+                           "clean+clean": {"context": 1}}
+    assert s["panels_found"] == "2/4"
+    assert rows[0]["withheld"] == 0 and rows[2]["look"] is True and rows[0]["found"] == 2
+    json.dumps(rows)
+
+
+def test_a_collage_box_in_the_gutter_goes_to_the_nearer_panel_and_v3_shows_every_box():
+    from app.eval import triage
+
+    panels = [{"x": [0.0, 0.46]}, {"x": [0.5, 1.0]}]
+    assert triage._panel_at([0.47, 0, 0.51, 1], panels) == 1  # centre 0.49: in the gutter, nearer the right photo
+    assert triage._panel_at([0.40, 0, 0.50, 1], panels) == 0  # centre 0.45
+    assert triage._panel_at(None, panels) is None and triage._panel_at([0.1, 0.1], panels) is None
+    row = triage.collage_row(_item("damage+clean", "fire", None), {"observations": [
+        {"damage_type": "burn_char", "bbox": [0.1, 0.1, 0.3, 0.3]}, {"damage_type": "burn_char", "bbox": None}]}, "v3")
+    assert [b["cls"] for b in row["boxes"]] == ["right", "unplaced"] and row["group"] == "damage"
+
+
+def test_the_collage_set_is_the_same_24_collages_every_time():
+    from app.eval import triage
+
+    if not (triage.TRIAGE / "labels.json").exists():
+        pytest.skip("no test photos (python -m seed.fetch_photos --set triage)")
+    a, b = triage.collage_items(), triage.collage_items()
+    assert [x["data"] for x in a] == [x["data"] for x in b] and [x["id"] for x in a] == [x["id"] for x in b]
+    assert len(a) == 24 and [sum(1 for x in a if x["kind"] == k) for k in
+                             ("damage+clean", "clean+damage", "damage+damage", "clean+clean")] == [8, 8, 4, 4]
+    assert sorted({x["gutter"] for x in a}) == [0, 8] and sum(1 for x in a if x["gutter"] == 8) == 12
+    for x in a:
+        im = Image.open(io.BytesIO(x["data"]))
+        assert im.height == triage.COLLAGE_HEIGHT
+        (p1, p2) = x["panels"]
+        assert p1["x"][0] == 0.0 and p2["x"][1] == 1.0 and p1["x"][1] <= p2["x"][0]  # the gutter lies between them
+        assert round((p2["x"][0] - p1["x"][1]) * im.width) in (0, x["gutter"], x["gutter"] - 1, x["gutter"] + 1)
+        assert [p["damage"] for p in x["panels"]] == [k == "damage" for k in x["kind"].split("+")]
+        if x["kind"] == "damage+damage":  # different families: a box can be told to be on the wrong photo
+            assert not set(p1["families"]) & set(p2["families"])
+    assert triage.CONFIGS["v5-a+p"]["panels"] and not triage.CONFIGS["v5-a+p"].get("water_check")
+    assert triage.CONFIGS["v5-a+w"]["water_check"] and not triage.CONFIGS["v5-a+w"].get("panels")
+    assert triage.CONFIGS["v5-a+pw"]["panels"] and triage.CONFIGS["v5-a+pw"]["water_check"]
+    assert all(triage.CONFIGS[c][k] == triage.CONFIGS["v5-a"][k] for c in ("v5-a+p", "v5-a+w", "v5-a+pw")
+               for k in ("quick", "read", "second"))  # v5-a's models
+
+
+def test_run_photo_passes_the_switches_through(model, split, monkeypatch):
+    """The configs' switches reach analyze_photo_v5 (stubbed here: no model), and a config without them runs with both
+    off whatever the settings say."""
+    from app.config import settings
+    from app.eval import triage
+
+    seen = []
+    monkeypatch.setattr(v5, "analyze_photo_v5", lambda data, **kw: seen.append(kw) or {"ok": True})
+    monkeypatch.setattr(settings, "photo_panels", True)
+    monkeypatch.setattr(settings, "photo_water_check", True)
+    for name in ("v5-a", "v5-a+p", "v5-a+w", "v5-a+pw"):
+        triage.run_photo(triage.CONFIGS[name], b"x", None, None, 1024)
+    assert [(k["panels"], k["water_check"]) for k in seen] == [(False, False), (True, False), (False, True), (True, True)]
+    assert all(k["quick_model"] == QWEN and k["read_model"] == QWEN and k["second_model"] is None for k in seen)

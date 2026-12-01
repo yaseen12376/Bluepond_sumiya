@@ -302,8 +302,6 @@ def test_gpu_api_roles_origin_and_audit(client, monkeypatch):  # noqa: F811
     assert s["holders"][0]["name"] == "chrome"
     assert client.get("/api/health").json()["guard"]["state"] in ("idle", "ok", "waiting", "override", "unknown")
 
-    login(client, "olivia")  # auditor: read-only
-    assert client.post("/api/system/gpu/run-anyway").status_code == 403
     login(client, "hannah")
     r = client.post("/api/system/gpu/run-anyway")
     assert r.status_code == 200 and r.json()["override_by"] == "Hannah Lee"
@@ -311,14 +309,14 @@ def test_gpu_api_roles_origin_and_audit(client, monkeypatch):  # noqa: F811
         assert db.scalars(select(AuditEvent).where(AuditEvent.action == "gpu.run_anyway")).first().actor_name == "Hannah Lee"
 
     assert client.post("/api/system/gpu/close", json={"pid": 7, "name": "chrome"}).status_code == 403  # not an admin
-    login(client, "admin")
-    calls = []
+    me = client.post("/api/auth/login", json={"username": "superadmin", "password": settings.superadmin_password}).json()
+    calls = []  # PRD v2.1: platform operations are the super admin's
     monkeypatch.setattr(gpu, "manual_close", lambda pid, name, user: calls.append((pid, name, user.name))
                         or {"ok": True, "how": "closed", "pid": pid, "name": name})
     bad = client.post("/api/system/gpu/close", json={"pid": 7, "name": "chrome"}, headers={"Origin": "https://example.org"})
     assert bad.status_code == 403 and calls == []
     ok = client.post("/api/system/gpu/close", json={"pid": 7, "name": "chrome"}, headers={"Origin": "http://testserver"})
-    assert ok.status_code == 200 and calls == [(7, "chrome", "Avery Admin")]
+    assert ok.status_code == 200 and calls == [(7, "chrome", me["name"])]
     monkeypatch.setattr(gpu, "manual_close", lambda pid, name, user: {"ok": False, "error": "This process is never closed"})
     refused = client.post("/api/system/gpu/close", json={"pid": 7, "name": "ollama"})
     assert refused.status_code == 409 and "never closed" in refused.text

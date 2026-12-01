@@ -28,9 +28,7 @@ from app.vision.tasks.classify import classify, needs_image, photo_check, photo_
 from app.vision.tasks.extract import extract, ground, run_model
 from app.vision.tasks.photo import analyze_photo
 
-STAGE_FOR_TYPE = {"fnol": "initial_review", "policy": "coverage", "adjuster_report": "adjuster", "photo": "adjuster",
-                  "engineering_report": "adjuster", "estimate": "estimate", "invoice": "financials",
-                  "correspondence": "financials", "sov": "coverage", "other": "intake"}
+from app.stages import STAGE_FOR_TYPE  # noqa: E402  (one registry, PRD v2.1 §5)
 
 
 def _thumb(img: bytes, path) -> None:

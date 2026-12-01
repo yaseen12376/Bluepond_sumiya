@@ -2,31 +2,9 @@ import { Link, useNavigate } from "react-router";
 import { CloudHail, CloudLightning, Droplets, Flame, Hammer, House, Inbox, KeyRound, Snowflake, Wind, Bug, ChevronRight } from "lucide-react";
 import type { ClaimCard } from "../types";
 import { ago, date, money, titleCase } from "../format";
+import { normStage, STAGE_ORDER, stageLabel } from "../stages";
 import { vars } from "./motion";
 import { cx, Empty, Tooltip } from "./ui";
-
-export const STAGE_ORDER = ["intake", "initial_review", "coverage", "adjuster", "estimate", "financials", "settlement", "closure"];
-export const STAGE_LABEL: Record<string, string> = {
-  intake: "Intake",
-  initial_review: "Initial Review",
-  coverage: "Policy & Coverage",
-  adjuster: "Adjuster Findings",
-  estimate: "Estimate Analysis",
-  financials: "Invoices & Financials",
-  settlement: "Settlement & Approval",
-  closure: "Closure",
-};
-/** For tight spots: a phone's action bar. */
-export const STAGE_SHORT: Record<string, string> = {
-  intake: "Intake",
-  initial_review: "Initial review",
-  coverage: "Coverage",
-  adjuster: "Adjuster",
-  estimate: "Estimate",
-  financials: "Financials",
-  settlement: "Settlement",
-  closure: "Closure",
-};
 
 const LOSS_ICONS: [RegExp, typeof Droplets, string][] = [
   [/water|flood|pipe|plumb/i, Droplets, "text-sky-600 bg-sky-50"],
@@ -63,16 +41,16 @@ export const isOpenClaim = (c: Pick<ClaimCard, "status">) => !DONE.has(c.status)
 /** Where the claim is, in words: the stage, or a status that says more (Pending information, On hold, Settled). */
 export function stageText(c: Pick<ClaimCard, "status" | "status_label" | "current_stage">): { text: string; special: boolean } {
   if (DONE.has(c.status) || SPECIAL.has(c.status)) return { text: c.status_label, special: SPECIAL.has(c.status) };
-  return { text: STAGE_LABEL[c.current_stage ?? "intake"] ?? "Intake", special: false };
+  return { text: stageLabel(c.current_stage ?? "intake") ?? "Intake", special: false };
 }
 
-/** 8-segment progress through the claim stages, with where the claim is in words. */
+/** Segmented progress through the claim stages, with where the claim is in words. */
 export function StageMini({ c }: { c: Pick<ClaimCard, "status" | "status_label" | "current_stage"> }) {
   const done = DONE.has(c.status);
-  const at = done ? STAGE_ORDER.length : Math.max(0, STAGE_ORDER.indexOf(c.current_stage ?? "intake"));
+  const at = done ? STAGE_ORDER.length : Math.max(0, STAGE_ORDER.indexOf(normStage(c.current_stage ?? "intake")));
   const t = stageText(c);
   return (
-    <div className="min-w-[128px]" title={done ? "All stages complete" : `Stage ${at + 1} of 8: ${STAGE_LABEL[c.current_stage ?? "intake"]}`}>
+    <div className="min-w-[128px]" title={done ? "All stages complete" : `Stage ${at + 1} of ${STAGE_ORDER.length}: ${stageLabel(c.current_stage ?? "intake")}`}>
       <div className="flex gap-0.5" aria-hidden>
         {STAGE_ORDER.map((s, i) => (
           <span key={s} className={cx("h-1 flex-1 rounded-full", i < at ? "bg-ok/60" : i === at ? "bg-accent" : "bg-line-2")} />

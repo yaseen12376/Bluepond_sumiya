@@ -34,6 +34,12 @@ TITLES = [
     (re.compile(r"engineering report|structural (assessment|evaluation|report)", re.I), "engineering_report"),
     (re.compile(r"declarations|policy (form|jacket)|commercial property policy", re.I), "policy"),
     (re.compile(r"payment advice|remittance advice|notice of payment", re.I), "correspondence"),
+    (re.compile(r"statement of loss|proof of loss", re.I), "statement_of_loss"),
+    (re.compile(r"settlement letter|settlement offer", re.I), "settlement_letter"),
+    (re.compile(r"statement of values|schedule of values", re.I), "sov"),
+    (re.compile(r"this endorsement changes|^\s*endorsements?\b", re.I), "endorsement"),
+    (re.compile(r"plumbing (inspection|report)|drying log|leak detection|fire (department|incident) report|police report",
+                re.I), "supporting_report"),
 ]
 TITLE_LINES = 3
 # a document's own number under its label (not claim or policy numbers, which every document of a claim shares):

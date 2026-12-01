@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -20,9 +20,10 @@ import { api } from "../api";
 import type { DocT } from "../types";
 import { fileSize } from "../format";
 import { Dropzone, uploadKind, type UploadKind } from "../components/Dropzone";
-import { KindIcon } from "../components/intake";
+import { BulkPanel, EmailPanel, KindIcon } from "../components/intake";
+import { CheckConfirm, fileNote, FillField, ReadingPill, SourceView, useAutoFill, type PrefillFiled } from "../components/AutoFill";
 import { vars } from "../components/motion";
-import { ActionBar, Button, Card, cx, ErrorBox, Field, Modal, PageHeader, Pill, Tabs, toast } from "../components/ui";
+import { ActionBar, Button, Card, cx, ErrorBox, Modal, PageHeader, Pill, Tabs, toast } from "../components/ui";
 
 const LOSS_TYPES = ["Water Damage", "Fire", "Wind / Hail", "Theft / Vandalism", "Mold", "Other"];
 const PROPERTY_TYPES = ["Commercial", "Residential", "Mixed use", "Industrial"];
@@ -53,6 +54,44 @@ const localToday = () => {
   return d.toISOString().slice(0, 10);
 };
 const cleanAmount = (s: string) => s.replace(/[$,\s]/g, "");
+
+/** The fields the dropped documents may fill (services/prefill.py), in form order; priority stays the person's. */
+const FILL_KEYS = [
+  "policy_number",
+  "insured_name",
+  "property_address",
+  "loss_date",
+  "loss_type",
+  "cause_of_loss",
+  "reported_date",
+  "reported_amount",
+  "property_type",
+  "carrier",
+  "id",
+  "contact_name",
+  "contact_phone",
+  "contact_email",
+  "description",
+] as const;
+/** Inside the "More details" fold. */
+const MORE_KEYS: readonly string[] = ["property_type", "carrier", "id", "contact_name", "contact_phone", "contact_email", "description"];
+const FIELD_LABEL: Record<string, string> = {
+  policy_number: "Policy Number",
+  insured_name: "Insured Name",
+  property_address: "Property Address",
+  loss_date: "Date of Loss",
+  loss_type: "Loss Type",
+  cause_of_loss: "Cause of Loss",
+  reported_date: "Reported Date",
+  reported_amount: "Reported Amount",
+  property_type: "Property Type",
+  carrier: "Carrier",
+  id: "Claim Number",
+  contact_name: "Contact Name",
+  contact_phone: "Contact Phone",
+  contact_email: "Contact Email",
+  description: "Description",
+};
 
 const EMPTY: Form = {
   id: "",
@@ -101,7 +140,7 @@ const PIPELINE = [
   { icon: CircleCheck, title: "You review what is uncertain", detail: "Low-confidence values wait for a person." },
 ];
 
-function StagedFile({ file, state, onRemove }: { file: File; state?: StepState; onRemove?: () => void }) {
+function StagedFile({ file, state, note, onRemove }: { file: File; state?: StepState; note?: string; onRemove?: () => void }) {
   const kind = uploadKind(file) ?? "pdf";
   const img = kind === "image";
   return (
@@ -111,8 +150,9 @@ function StagedFile({ file, state, onRemove }: { file: File; state?: StepState; 
       </span>
       <div className="min-w-0 flex-1">
         <div className="truncate text-sm font-medium text-slate-800">{file.name}</div>
-        <div className="text-xs text-slate-500">
+        <div className="truncate text-xs text-slate-500" title={note}>
           {KIND_LABEL[kind]} · {fileSize(file.size)}
+          {note && <span className={cx(state === "done" ? "text-fg-2" : "text-slate-500")}> · {note}</span>}
         </div>
       </div>
       {state === "doing" ? (
@@ -153,43 +193,91 @@ function Planned({ icon, title, children }: { icon: ReactNode; title: string; ch
 export default function Intake() {
   const nav = useNavigate();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<"create" | "email" | "api" | "bulk">("create");
+  const [tab, setTab] = useState<"create" | "email" | "api" | "bulk">("bulk");
   const [form, setForm] = useState<Form>(EMPTY);
   const [errors, setErrors] = useState<Partial<Record<keyof Form, string>>>({});
-  const [files, setFiles] = useState<File[]>([]);
   const [more, setMore] = useState(false);
   const [steps, setSteps] = useState<Step[] | null>(null);
   const [failure, setFailure] = useState<{ error: unknown; id: string | null } | null>(null);
+  const [ask, setAsk] = useState<{ submit: boolean; keys: string[] } | null>(null);
+
+  // the dropped documents fill the empty fields (never one the person typed); a filled field drops its error
+  const apply = useCallback((patch: Record<string, string>) => {
+    setForm((f) => ({ ...f, ...(patch as Partial<Form>) }));
+    setErrors((e) => {
+      const n = { ...e };
+      for (const k of Object.keys(patch)) delete n[k as keyof Form];
+      return n;
+    });
+  }, []);
+  const af = useAutoFill({ form, apply, defaults: EMPTY, keys: FILL_KEYS });
+  const files = af.items;
+  const moreCount = af.count(MORE_KEYS);
+  const checkLeft = af.toCheck().length;
+
+  // the first value the documents put in the fold opens it, once
+  const foldOpened = useRef(false);
+  useEffect(() => {
+    if (moreCount.filled > 0 && !foldOpened.current) {
+      foldOpened.current = true;
+      setMore(true);
+    }
+  }, [moreCount.filled]);
 
   const upd = <K extends keyof Form>(k: K, v: Form[K]) => {
     setForm((f) => ({ ...f, [k]: v }));
+    af.typed(k, v);
     if (errors[k]) setErrors((e) => ({ ...e, [k]: undefined }));
   };
   const addFiles = (incoming: File[]) => {
     // the Dropzone has already left out, with the reason, any file intake cannot read
-    setFiles((cur) => {
-      const seen = new Set(cur.map((f) => `${f.name}:${f.size}`));
-      return [...cur, ...incoming.filter((f) => !seen.has(`${f.name}:${f.size}`))];
-    });
+    const seen = new Set(af.snapshot().map((x) => `${x.file.name}:${x.file.size}`));
+    af.stage(incoming.filter((f) => !seen.has(`${f.name}:${f.size}`)));
   };
 
   const running = !!steps && steps.some((s) => s.state === "doing");
+  const createState: StepState | undefined = steps?.find((s) => s.key === "create")?.state;
   const uploadState: StepState | undefined = steps?.find((s) => s.key === "upload")?.state;
 
-  const run = async (submit: boolean) => {
+  const goToFirst = () => {
+    const k = ask?.keys[0];
+    setAsk(null);
+    if (!k) return;
+    if (MORE_KEYS.includes(k)) setMore(true);
+    window.setTimeout(() => {
+      const el = document.getElementById(`f-${k}`);
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+      el?.focus({ preventScroll: true });
+    }, 60);
+  };
+
+  const run = async (submit: boolean, asked = false) => {
     const errs = validate(form, submit);
     setErrors(errs);
     const first = Object.keys(errs)[0];
     if (first) {
+      if (MORE_KEYS.includes(first)) setMore(true);
       document.getElementById(`f-${first}`)?.focus();
       toast("Check the highlighted fields", "error");
       return;
     }
+    // values the reader was unsure of: asked once, and the choice is recorded on each value
+    const pending = af.toCheck();
+    if (pending.length && !asked) {
+      setAsk({ submit, keys: pending });
+      return;
+    }
     setFailure(null);
+    setSteps([{ key: "create", label: "Creating the claim record", state: "doing" }]);
+    await af.settle(); // files still on their way to be read
+    const all = af.snapshot();
+    const prefill = af.payload();
+    const staged = prefill ? all.filter((x) => x.state === "staged").length : 0;
+    const docs = (n: number) => `${n} document${n === 1 ? "" : "s"}`;
     const plan: Step[] = [
-      { key: "create", label: "Creating the claim record", state: "doing" },
-      ...(files.length ? [{ key: "upload", label: `Uploading ${files.length} document${files.length === 1 ? "" : "s"}`, state: "todo" as const }] : []),
-      ...(submit && files.length ? [{ key: "submit", label: "Starting local AI processing", state: "todo" as const }] : []),
+      { key: "create", label: staged ? `Creating the claim and filing the ${docs(staged)} read here` : "Creating the claim record", state: "doing" },
+      ...(all.length > staged ? [{ key: "upload", label: `Uploading ${docs(all.length - staged)}`, state: "todo" as const }] : []),
+      ...(submit && all.length ? [{ key: "submit", label: "Starting local AI processing", state: "todo" as const }] : []),
     ];
     setSteps(plan);
     const mark = (key: string, state: StepState) => setSteps((s) => s?.map((x) => (x.key === key ? { ...x, state } : x)) ?? null);
@@ -199,7 +287,7 @@ export default function Intake() {
         form.contact_name || form.contact_phone || form.contact_email
           ? { name: form.contact_name.trim(), phone: form.contact_phone.trim(), email: form.contact_email.trim() }
           : null;
-      const r = await api.post<{ id: string }>("/api/claims", {
+      const r = await api.post<{ id: string; prefill?: PrefillFiled }>("/api/claims", {
         id: form.id.trim() || null,
         policy_number: form.policy_number.trim() || null,
         insured_name: form.insured_name.trim() || null,
@@ -214,15 +302,24 @@ export default function Intake() {
         reported_amount: form.reported_amount.trim() ? cleanAmount(form.reported_amount) : null,
         priority: form.priority,
         contact,
+        prefill, // the reading's token and what was done with each value: stored as ai_outputs with their sources
       });
       id = r.id;
+      if (prefill) af.finish(); // the server filed the staged copies and let the reading go
       mark("create", "done");
-      if (files.length) {
+      // files the reading did not hold (or could not file) upload as before
+      const up = af.leftToUpload(r.prefill, !!prefill);
+      if (up.length) {
+        setSteps((s) =>
+          s && !s.some((x) => x.key === "upload")
+            ? [s[0], { key: "upload", label: `Uploading ${docs(up.length)}`, state: "todo" }, ...s.slice(1)]
+            : s,
+        );
         mark("upload", "doing");
-        await api.upload<DocT[]>(`/api/claims/${id}/documents`, files);
+        await api.upload<DocT[]>(`/api/claims/${id}/documents`, up);
         mark("upload", "done");
       }
-      if (submit && files.length) {
+      if (submit && all.length) {
         mark("submit", "doing");
         await api.post(`/api/claims/${id}/submit`);
         mark("submit", "done");
@@ -232,7 +329,7 @@ export default function Intake() {
       toast(
         !submit
           ? `${id} saved as a draft`
-          : files.length
+          : all.length
             ? `${id} created. The local AI is reading the documents.`
             : `${id} created. Add documents to start the AI read.`,
       );
@@ -255,22 +352,40 @@ export default function Intake() {
 
   return (
     <div className="space-y-5">
-      <PageHeader title="Claim Intake" sub="Create a claim, attach its documents, and let the local models do the first read." />
+      <PageHeader title="Claim Intake" sub="Enter a claim number and drop the documents, or let the mailbox bring them in. Only exceptions need you." />
       <Tabs
         variant="underline"
         value={tab}
         onChange={setTab}
         tabs={[
-          { key: "create", label: "Create New Claim" },
-          { key: "email", label: "Email Intake" },
-          { key: "api", label: "API Intake" },
           { key: "bulk", label: "Bulk Upload" },
+          { key: "email", label: "Email Intake" },
+          { key: "create", label: "Create New Claim" },
+          { key: "api", label: "API Intake" },
         ]}
       />
 
       {tab === "create" && (
-        <div className="grid gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
-          <Card title="Claim Details" subtitle="Fields marked * are needed to create the claim. Drafts can be saved with less.">
+        // grid-cols-1 (minmax(0, 1fr)): a long file name in the upload list ellipsizes instead of widening the page
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+          <Card
+            title="Claim Details"
+            subtitle={
+              af.view?.counts.filled
+                ? "Filled from the documents where empty. Tap a source tag to see the printed line. Nothing is saved until you create the claim."
+                : "Fields marked * are needed to create the claim. Drafts can be saved with less. Drop documents to fill it."
+            }
+          >
+            {af.notes.map((n) => (
+              <div key={n.kind} className="anim-fade mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-warn-soft px-3 py-2.5 text-[13px] text-warn">
+                <span className="min-w-0 flex-1">{n.text} Open it to add these documents there, or create a new claim here.</span>
+                {n.claim_id && (
+                  <Button size="sm" variant="secondary" onClick={() => nav(`/claims/${n.claim_id}`)}>
+                    Open {n.claim_id}
+                  </Button>
+                )}
+              </div>
+            ))}
             <form
               className="grid gap-4 sm:grid-cols-2"
               onSubmit={(e) => {
@@ -278,35 +393,41 @@ export default function Intake() {
                 void run(true);
               }}
             >
-              <Field label="Policy Number" required error={errors.policy_number}>
+              <FillField name="policy_number" af={af} label="Policy Number" required error={errors.policy_number}>
                 <input {...input("policy_number", { placeholder: "PN-456721", autoComplete: "off" })} />
-              </Field>
-              <Field label="Insured Name" required error={errors.insured_name}>
+              </FillField>
+              <FillField name="insured_name" af={af} label="Insured Name" required error={errors.insured_name}>
                 <input {...input("insured_name", { placeholder: "Riverside Retail LLC" })} />
-              </Field>
-              <Field label="Property Address" required error={errors.property_address} className="sm:col-span-2">
+              </FillField>
+              <FillField name="property_address" af={af} label="Property Address" required error={errors.property_address} className="sm:col-span-2">
                 <input {...input("property_address", { placeholder: "123 Lakeview Ave, Chicago, IL" })} />
-              </Field>
-              <Field label="Date of Loss" required error={errors.loss_date}>
+              </FillField>
+              <FillField name="loss_date" af={af} label="Date of Loss" required error={errors.loss_date}>
                 <input {...input("loss_date", { type: "date", max: localToday() })} />
-              </Field>
-              <Field label="Loss Type" required error={errors.loss_type}>
+              </FillField>
+              <FillField name="loss_type" af={af} label="Loss Type" required error={errors.loss_type}>
                 <select {...input("loss_type")}>
                   <option value="">Choose…</option>
                   {LOSS_TYPES.map((t) => (
                     <option key={t}>{t}</option>
                   ))}
                 </select>
-              </Field>
-              <Field label="Cause of Loss" className="sm:col-span-2">
+              </FillField>
+              <FillField name="cause_of_loss" af={af} label="Cause of Loss" className="sm:col-span-2">
                 <input {...input("cause_of_loss", { placeholder: "Pipe burst in utility room" })} />
-              </Field>
-              <Field label="Reported Date" error={errors.reported_date}>
+              </FillField>
+              <FillField name="reported_date" af={af} label="Reported Date" error={errors.reported_date}>
                 <input {...input("reported_date", { type: "date" })} />
-              </Field>
-              <Field label="Reported Amount (USD)" error={errors.reported_amount} hint="Optional. Kept exactly as entered.">
+              </FillField>
+              <FillField
+                name="reported_amount"
+                af={af}
+                label="Reported Amount (USD)"
+                error={errors.reported_amount}
+                hint="Optional. Kept exactly as entered."
+              >
                 <input {...input("reported_amount", { inputMode: "decimal", placeholder: "185,000.00" })} />
-              </Field>
+              </FillField>
               <div className="sm:col-span-2">
                 <span className="label">Priority</span>
                 <div className="inline-flex rounded-lg bg-slate-100 p-1 ring-1 ring-slate-200/60" role="radiogroup" aria-label="Priority">
@@ -340,34 +461,40 @@ export default function Intake() {
               >
                 <ChevronDown className={cx("size-4 shrink-0 transition-transform duration-200", more && "rotate-180")} />
                 {more ? "Fewer details" : "More details: property, carrier, contact, description"}
+                {moreCount.filled > 0 && (
+                  <span className="font-normal text-fg-3">
+                    · {moreCount.filled} filled
+                    {moreCount.check > 0 && <span className="text-warn"> · {moreCount.check} to check</span>}
+                  </span>
+                )}
               </button>
               {more && (
                 <div className="anim-fade grid gap-4 sm:col-span-2 sm:grid-cols-2">
-                  <Field label="Property Type">
+                  <FillField name="property_type" af={af} label="Property Type">
                     <select {...input("property_type")}>
                       {PROPERTY_TYPES.map((t) => (
                         <option key={t}>{t}</option>
                       ))}
                     </select>
-                  </Field>
-                  <Field label="Carrier">
+                  </FillField>
+                  <FillField name="carrier" af={af} label="Carrier">
                     <input {...input("carrier", { placeholder: "Great Lakes Mutual Insurance Co." })} />
-                  </Field>
-                  <Field label="Claim Number" hint="Leave empty to generate one">
+                  </FillField>
+                  <FillField name="id" af={af} label="Claim Number" hint="Leave empty to generate one">
                     <input {...input("id", { placeholder: "CLM-…", autoComplete: "off" })} />
-                  </Field>
-                  <Field label="Contact Name">
+                  </FillField>
+                  <FillField name="contact_name" af={af} label="Contact Name">
                     <input {...input("contact_name")} />
-                  </Field>
-                  <Field label="Contact Phone">
+                  </FillField>
+                  <FillField name="contact_phone" af={af} label="Contact Phone">
                     <input {...input("contact_phone", { type: "tel" })} />
-                  </Field>
-                  <Field label="Contact Email" error={errors.contact_email}>
+                  </FillField>
+                  <FillField name="contact_email" af={af} label="Contact Email" error={errors.contact_email}>
                     <input {...input("contact_email", { type: "email" })} />
-                  </Field>
-                  <Field label="Description" className="sm:col-span-2">
-                    <textarea {...input("description", { rows: 3, placeholder: "What happened, in the reporter's words" })} />
-                  </Field>
+                  </FillField>
+                  <FillField name="description" af={af} label="Description" className="sm:col-span-2">
+                    <textarea {...input("description", { rows: 4, placeholder: "What happened, in the reporter's words" })} />
+                  </FillField>
                 </div>
               )}
               <button type="submit" hidden />
@@ -378,20 +505,29 @@ export default function Intake() {
             <Card
               title="Upload Documents"
               subtitle="FNOL, policy, adjuster report, estimates, invoices and damage photos"
-              actions={files.length > 0 && <Pill tone="blue">{files.length} ready</Pill>}
+              actions={af.reading ? <ReadingPill af={af} /> : files.length > 0 && <Pill tone="blue">{files.length} ready</Pill>}
             >
               <Dropzone onFiles={addFiles} disabled={running} compact={files.length > 0} />
               {files.length > 0 && (
                 <ul className="mt-3 max-h-72 space-y-2 overflow-y-auto pr-1 scroll-thin">
-                  {files.map((f, i) => (
-                    <StagedFile
-                      key={`${f.name}:${f.size}`}
-                      file={f}
-                      state={uploadState}
-                      onRemove={running || uploadState === "done" ? undefined : () => setFiles((x) => x.filter((_, j) => j !== i))}
-                    />
-                  ))}
+                  {files.map((it) => {
+                    const n = fileNote(af, it);
+                    // while the claim is created: a staged file is filed with it, a local one uploads after
+                    const state = steps ? (it.state === "staged" ? createState : uploadState) : n.state;
+                    return (
+                      <StagedFile
+                        key={it.id}
+                        file={it.file}
+                        state={state}
+                        note={n.text}
+                        onRemove={running || steps ? undefined : () => af.remove(it.id)}
+                      />
+                    );
+                  })}
                 </ul>
+              )}
+              {af.unavailable && (
+                <p className="mt-2 text-xs text-fg-3">Auto-fill is not available on this server yet. The documents are read after the claim is created.</p>
               )}
             </Card>
             <Card title="What happens after you create the claim">
@@ -414,15 +550,7 @@ export default function Intake() {
         </div>
       )}
 
-      {tab === "email" && (
-        <Planned icon={<Mail className="size-6" />} title="Email intake">
-          <p>
-            Forward a first-notice email with its attachments to a claims inbox. The app will create a draft claim, attach every file, and
-            start the same local read as a manual upload.
-          </p>
-          <p>Until then, save the attachments and drop them on the Create New Claim tab.</p>
-        </Planned>
-      )}
+      {tab === "email" && <EmailPanel />}
       {tab === "api" && (
         <Planned icon={<Webhook className="size-6" />} title="API intake">
           <p>
@@ -436,18 +564,31 @@ POST /api/claims/{id}/submit      moves the claim into intake processing (needs 
           </pre>
         </Planned>
       )}
-      {tab === "bulk" && (
-        <Planned icon={<Inbox className="size-6" />} title="Bulk upload">
-          <p>Create many claims at once from a spreadsheet and a folder of documents, with a check step before anything is created.</p>
-          <p>Today you can drop all of one claim's documents at once on the Create New Claim tab.</p>
-        </Planned>
-      )}
+      {tab === "bulk" && <BulkPanel />}
 
       {tab === "create" && (
         <ActionBar
           hint={
             <span className="text-xs text-fg-3">
-              {files.length ? `${files.length} document${files.length === 1 ? "" : "s"} will be uploaded` : "You can add documents now or later"}
+              {af.reading ? (
+                // on a phone the upload list is below the form: the bar says the reading is on
+                <span className="inline-flex items-center gap-1.5 text-accent">
+                  <LoaderCircle className="size-3.5 animate-spin" aria-hidden />
+                  {af.scanning && af.view?.status === "done"
+                    ? "Checking the scanned pages…"
+                    : `Reading ${files.length} document${files.length === 1 ? "" : "s"} to fill the form…`}
+                </span>
+              ) : af.view?.counts.filled ? (
+                <>
+                  {af.view.counts.filled} field{af.view.counts.filled === 1 ? "" : "s"} filled from {af.view.counts.read} document
+                  {af.view.counts.read === 1 ? "" : "s"}
+                  {checkLeft > 0 ? <span className="font-medium text-warn"> · {checkLeft} to check</span> : <span className="text-ok"> · all checked</span>}
+                </>
+              ) : files.length ? (
+                `${files.length} document${files.length === 1 ? "" : "s"} will be added`
+              ) : (
+                "You can add documents now or later"
+              )}
             </span>
           }
         >
@@ -499,6 +640,20 @@ POST /api/claims/{id}/submit      moves the claim into intake processing (needs 
         {failure && <ErrorBox error={failure.error} className="mt-4" />}
         {failure?.id && <p className="mt-2 text-xs text-slate-500">The claim record was created. You can open it and add documents there.</p>}
       </Modal>
+
+      <SourceView af={af} />
+      <CheckConfirm
+        fields={ask ? ask.keys.map((k) => ({ key: k, label: FIELD_LABEL[k] ?? k })) : null}
+        draft={!ask?.submit}
+        onClose={() => setAsk(null)}
+        onGo={goToFirst}
+        onCreate={() => {
+          if (!ask) return;
+          af.markAsked(ask.keys);
+          setAsk(null);
+          void run(ask.submit, true);
+        }}
+      />
     </div>
   );
 }

@@ -5,7 +5,8 @@ report sentence that cites it, a damage-item row) is read once in context, and e
 photo is checked against the photo by questions code builds. It runs on its own, in the background ("claims" job, one
 per claim, a few photos a run): a photo whose texts, reading, photo result, reviewed boxes, reader model or the photos
 its texts' numbers resolve to changed since its check is checked again. A described photo read before photo-v5 gets its
-photo-v5 reading queued first. One picture holds one live check: its other copies' rows are superseded with it.
+photo-v5 reading queued first; when a person decided on that older reading, only once someone checks the photo (a new
+reading sets the decision aside). One picture holds one live check: its other copies' rows are superseded with it.
 
 One run, batched by model so the 4 GB card loads each model once: (1) the text model reads the units not read yet,
 (2) the photo model answers the questions for each photo, (3) the second model looks again at the statements that
@@ -31,12 +32,12 @@ import hashlib
 import json
 import time
 
-from sqlalchemy import select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.db import new_id
-from app.models import AIOutput, Document, Job
+from app.models import AIOutput, AuditEvent, Document, Job
 from app.services import audit, storage
 from app.services import evidence as ev
 from app.services import photos as phs
@@ -51,6 +52,9 @@ BATCH = 4  # photos per run (about six minutes of the GPU lane); the job queues 
 MAX_UNITS = 12  # texts per photo: captions first, then damage rows, then report sentences
 ORDER = {"caption": 0, "damage_item": 1, "report": 2}
 REVIEWED = ("accepted", "rejected", "corrected")  # a person's decision on a statement (api/review.review_output)
+# the audit rows of a person's decision on a photo reading (api/review.review_output, photos.dismiss)
+DECISIONS = ("ai_output.accept", "ai_output.reject", "ai_output.correct", "ai_output.reset",
+             "photo.observation_dismissed")
 
 
 def enabled() -> bool:
@@ -154,8 +158,27 @@ def _stored_reading(db: Session, h: str, claim_id: str) -> AIOutput | None:
 
 
 def _reading_pending(db: Session, d: Document) -> bool:
-    return db.scalars(select(Job.id).where(Job.document_id == d.id, Job.kind == "photo",
+    """A job for the photo is queued, running or held: its photo job, or the ingest or classification a re-process
+    started, which ends in its photo job (a reading queued next to it would read the photo twice)."""
+    return db.scalars(select(Job.id).where(Job.document_id == d.id,
                                            Job.status.in_(("queued", "running", HELD)))).first() is not None
+
+
+def _held_for_a_person(db: Session, d: Document, obs: AIOutput, files: list[str]) -> bool:
+    """Is the photo-v5 reading of a photo read before photo-v5 held for a person? A person decided on its older
+    reading (Looks right, No damage here, a correction, a box set aside), and a new reading supersedes that reading,
+    decision and all, so it is read again only once someone asks to check the photo (its Check, on any of the
+    picture's `files`, or Check all) after their last decision on it."""
+    if obs.review_status not in REVIEWED and not phs.dismissed(db, [obs.id]).get(obs.id):
+        return False
+    last = db.scalar(select(func.max(AuditEvent.id)).where(AuditEvent.entity_id == obs.id,
+                                                           AuditEvent.action.in_(DECISIONS)))
+    asked = select(AuditEvent.id).where(AuditEvent.action == "photo.check_requested", AuditEvent.claim_id == d.claim_id,
+                                        or_(AuditEvent.entity_id.in_(files),
+                                            and_(AuditEvent.entity == "claim", AuditEvent.entity_id == d.claim_id)))
+    if last is not None:
+        asked = asked.where(AuditEvent.id > last)
+    return db.scalars(asked).first() is None
 
 
 def _due(db: Session, ix: ev.Index, waiting: list[Document] | None = None) -> list[dict]:
@@ -184,18 +207,26 @@ def _due(db: Session, ix: ev.Index, waiting: list[Document] | None = None) -> li
     return out
 
 
-def _queue_readings(db: Session, waiting: list[Document]) -> int:
+def _queue_readings(db: Session, waiting: list[Document], ix: ev.Index | None = None) -> tuple[int, int]:
     """photo-v5 readings for described photos read before photo-v5 (nothing else queues one; photos.photo_job queues
-    this check when it is done). A photo not read yet waits for its own photo job. Returns how many were queued.
+    this check when it is done). A photo not read yet waits for its own photo job, and one with a job pending waits
+    for it. One whose older reading carries a person's decision waits for someone to check it (_held_for_a_person).
+    Returns (queued, held for a person).
     A reading that keeps failing is not queued again: the runner tries its job MAX_ATTEMPTS times, then the
     photo:failed handler (pipeline._failed) marks the photo failed, and a failed photo leaves the index (ev.photos_of);
     failed_readings names it, for the photo viewer and this job's message."""
-    n = 0
+    n = held = 0
     for d in waiting:
-        if ev.latest(db, d.id) is not None and not _reading_pending(db, d):
-            ev.queue_check(db, d)
-            n += 1
-    return n
+        obs = ev.latest(db, d.id)
+        if obs is None or _reading_pending(db, d):
+            continue
+        g = ix.group_of(d.id) if ix is not None else None
+        if _held_for_a_person(db, d, obs, list(g.ids) if g is not None else [d.id]):
+            held += 1
+            continue
+        ev.queue_check(db, d)
+        n += 1
+    return n, held
 
 
 def failed_readings(db: Session, claim_id: str) -> list[tuple[Document, Job]]:
@@ -237,9 +268,11 @@ def claims_job(db: Session, job: Job) -> None:
     ix = ev.index(db, job.claim_id, compute=True)
     waiting: list[Document] = []
     due = _due(db, ix, waiting)
-    queued = _queue_readings(db, waiting)
+    queued, held = _queue_readings(db, waiting, ix)
     wait_note = (f"{len(waiting)} described photo(s) wait for their photo reading"
-                 + (f" ({queued} queued now)" if queued else "") + "; their texts are checked after it") if waiting else ""
+                 + (f" ({queued} queued now)" if queued else "") + "; their texts are checked after it"
+                 + (f"; {held} reviewed on an older reading are read again only when someone checks them" if held
+                    else "")) if waiting else ""
     failed = failed_readings(db, job.claim_id)
     fail_note = (f"{len(failed)} photo(s) whose photo reading failed are left out until they are re-processed"
                  if failed else "")
@@ -538,13 +571,22 @@ def _cond_results(content: dict, n: int) -> list[str]:
 
 
 def set_findings(db: Session, claim_id: str) -> list[dict]:
-    """Statements about several photos together: the verdict on the set once each photo of it has one."""
+    """Statements about several photos together: the verdict on the set once each photo of it has one. The rows of a
+    photo out of the check (ev.INACTIVE: its reading failed, say) do not count: they stay live, unedited, but that
+    photo is left out of its sets as it is of the rest (rules/evidence drops its own findings), so the set waits for
+    it, or can't tell without it once its other photos are checked again."""
     q = select(AIOutput).where(AIOutput.claim_id == claim_id, AIOutput.output_type == "photo_claim",
                                AIOutput.review_status != "superseded")
     by_set: dict[str, list[AIOutput]] = {}
+    out_of_check: dict[str, bool] = {}
     for o in db.scalars(q):
         c = o.content or {}
-        if c.get("version") == VERSION and c.get("set_key"):
+        if c.get("version") != VERSION or not c.get("set_key"):
+            continue
+        if o.document_id not in out_of_check:
+            d = db.get(Document, o.document_id)
+            out_of_check[o.document_id] = d is None or d.status in ev.INACTIVE
+        if not out_of_check[o.document_id]:
             by_set.setdefault(c["set_key"], []).append(o)
     out = []
     for sk, outs in by_set.items():

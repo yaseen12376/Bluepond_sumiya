@@ -4,6 +4,7 @@ import {
   Check,
   CircleCheck,
   CircleMinus,
+  ChevronDown,
   CircleX,
   FileQuestionMark as FileQuestion,
   Flag,
@@ -17,8 +18,9 @@ import { useDisposition, useRefreshClaim, useReview, type ReviewAction } from ".
 import type { AltValueT, FieldT, FindingT, RowT, ValidationT } from "../types";
 import { ago, fmtValue, isMoneyKey, money, titleCase } from "../format";
 import { SourceButton } from "./Evidence";
+import { TechRef } from "./TechRef";
 import { vars } from "./motion";
-import { Button, CHECK_TEXT, Confidence, cx, Empty, errText, IconButton, OK_CHECKS, Pill, ReasonModal, toast } from "./ui";
+import { btnClass, Button, CHECK_TEXT, Confidence, cx, Empty, errText, IconButton, Menu, OK_CHECKS, Pill, ReasonModal, toast } from "./ui";
 
 /* ---------- review status + actions ---------- */
 
@@ -665,78 +667,129 @@ export function OriginChip({ origin, version }: { origin: string; version?: stri
   );
 }
 
-type DispMode = "confirmed" | "dismissed" | "waived" | "evidence_requested" | "open";
-const DISP_LABEL: Record<DispMode, string> = {
-  confirmed: "Confirm issue",
-  dismissed: "Dismiss",
-  waived: "Waive",
-  evidence_requested: "Request evidence",
-  open: "Reopen",
+/** The statuses a person can give a finding (PRD v2.1 lifecycle). */
+export type DispStatus = "accepted" | "rejected" | "under_review" | "waived" | "unable_to_verify" | "not_applicable" | "open";
+export const DISPOSITIONS: Record<DispStatus, { label: string; icon: ReactNode; text: (amount: boolean) => string; confirm: string }> = {
+  accepted: {
+    label: "Accept",
+    confirm: "Accept",
+    icon: <Check className="size-3.5 text-ok" />,
+    text: (amount) =>
+      amount
+        ? "Accepts the finding. Nothing is deducted unless you also apply it as a settlement adjustment."
+        : "Accepts that the finding is correct.",
+  },
+  rejected: { label: "Reject", confirm: "Reject", icon: <CircleX className="size-3.5" />, text: () => "Records that this is not an issue." },
+  under_review: {
+    label: "Request information",
+    confirm: "Request information",
+    icon: <FileQuestion className="size-3.5" />,
+    text: () => "Keeps the finding open and records what information is needed, for example a vendor quote or a measurement.",
+  },
+  waived: {
+    label: "Waive",
+    confirm: "Waive",
+    icon: <CircleMinus className="size-3.5" />,
+    text: () => "Accepts the finding without action, for example because it is within tolerance.",
+  },
+  unable_to_verify: {
+    label: "Unable to verify",
+    confirm: "Record as unable to verify",
+    icon: <Ban className="size-3.5" />,
+    text: () => "Records that the documents on file cannot confirm or refute this finding.",
+  },
+  not_applicable: {
+    label: "Not applicable",
+    confirm: "Mark not applicable",
+    icon: <CircleMinus className="size-3.5" />,
+    text: () => "Records that this finding does not apply to this claim.",
+  },
+  open: { label: "Reopen", confirm: "Reopen", icon: <RotateCcw className="size-3.5" />, text: () => "Moves the finding back to open." },
 };
-/** Findings still waiting on a person: open, or open with evidence requested. */
-export const isOpenFinding = (status: string) => status === "open" || status === "evidence_requested";
+/** Findings still waiting on a person: open or under review (the old "evidence requested" counts as under review). */
+export const isOpenFinding = (status: string) => status === "open" || status === "under_review" || status === "evidence_requested";
+
+const LEAKAGE = new Set(["quantity", "price", "duplicate", "scope", "out_of_scope", "leakage"]);
+
+/** The reason dialog for one disposition. Accepting a finding with an amount (or a leakage category) offers "Apply as settlement adjustment". */
+export function DispositionDialog({
+  claimId,
+  finding,
+  status,
+  onClose,
+}: {
+  claimId: string;
+  finding: { id: string; title: string; amount?: string | null; category?: string | null };
+  status: DispStatus | null;
+  onClose: () => void;
+}) {
+  const disp = useDisposition(claimId);
+  const d = status ? DISPOSITIONS[status] : null;
+  const accepting = status === "accepted";
+  const withAmount = accepting && !!finding.amount;
+  const adjustable = accepting && (!!finding.amount || LEAKAGE.has(finding.category ?? ""));
+  return (
+    <ReasonModal
+      open={!!status}
+      title={`${d?.label ?? ""}: ${finding.title}`}
+      description={d?.text(!!finding.amount)}
+      valueLabel={withAmount ? "Amount" : undefined}
+      initialValue={finding.amount ?? ""}
+      checkbox={adjustable ? { label: "Apply as settlement adjustment", hint: "Without this, accepting records the finding but deducts nothing." } : undefined}
+      confirmLabel={d?.confirm}
+      confirmVariant="primary"
+      busy={disp.isPending}
+      error={status ? disp.error : null}
+      onClose={onClose}
+      onSubmit={(reason, value, adjust) =>
+        status &&
+        disp.mutate(
+          { id: finding.id, status, reason, amount: withAmount ? value : undefined, treatment: adjustable && adjust ? "adjust" : undefined },
+          { onSuccess: onClose },
+        )
+      }
+    />
+  );
+}
 
 export function FindingActions({ f, claimId }: { f: FindingT; claimId: string }) {
-  const disp = useDisposition(claimId);
-  const [mode, setMode] = useState<DispMode>("confirmed");
-  const [open, setOpen] = useState(false);
-  const start = (m: DispMode) => {
-    setMode(m);
-    setOpen(true);
-  };
-  const desc: Record<DispMode, string> = {
-    confirmed: f.amount
-      ? "Confirms the issue. The amount you enter becomes a confirmed adjustment; until then it is only potential."
-      : "Confirms that the issue is real.",
-    dismissed: "Records that this is not an issue.",
-    waived: "Accepts the issue without action, for example because it is within tolerance.",
-    evidence_requested: "Keeps the issue open and records what evidence is needed, for example a vendor quote or a measurement.",
-    open: "Moves the finding back to open.",
-  };
+  const [mode, setMode] = useState<DispStatus | null>(null);
+  const more: DispStatus[] = ["waived", "unable_to_verify", "not_applicable"];
   return (
     <>
       <div className="mt-2.5 flex flex-wrap gap-1.5">
         {isOpenFinding(f.status) ? (
           <>
-            <Button size="sm" variant="secondary" onClick={() => start("confirmed")}>
-              <Flag className="size-3.5 text-red-500" /> Confirm issue
+            <Button size="sm" variant="secondary" onClick={() => setMode("accepted")}>
+              {DISPOSITIONS.accepted.icon} Accept
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setMode("rejected")}>
+              {DISPOSITIONS.rejected.icon} Reject
             </Button>
             {f.status === "open" && (
-              <Button size="sm" variant="ghost" onClick={() => start("evidence_requested")}>
-                <FileQuestion className="size-3.5" /> Request evidence
+              <Button size="sm" variant="ghost" onClick={() => setMode("under_review")}>
+                {DISPOSITIONS.under_review.icon} Request information
               </Button>
             )}
-            <Button size="sm" variant="ghost" onClick={() => start("dismissed")}>
-              <CircleX className="size-3.5" /> Dismiss
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => start("waived")}>
-              <CircleMinus className="size-3.5" /> Waive
-            </Button>
+            <Menu
+              label="More ways to close this finding"
+              width="w-48"
+              triggerClassName={btnClass("ghost", "sm")}
+              trigger={
+                <>
+                  More <ChevronDown className="size-3.5" aria-hidden />
+                </>
+              }
+              items={more.map((m) => ({ id: m, label: DISPOSITIONS[m].label, icon: DISPOSITIONS[m].icon, onSelect: () => setMode(m) }))}
+            />
           </>
         ) : (
-          <Button size="sm" variant="ghost" onClick={() => start("open")}>
-            <RotateCcw className="size-3.5" /> Reopen
+          <Button size="sm" variant="ghost" onClick={() => setMode("open")}>
+            {DISPOSITIONS.open.icon} Reopen
           </Button>
         )}
       </div>
-      <ReasonModal
-        open={open}
-        title={`${DISP_LABEL[mode]}: ${f.title}`}
-        description={desc[mode]}
-        valueLabel={mode === "confirmed" && f.amount ? "Confirmed amount" : undefined}
-        initialValue={f.amount ?? ""}
-        confirmLabel={DISP_LABEL[mode]}
-        confirmVariant={mode === "confirmed" ? "danger" : "primary"}
-        busy={disp.isPending}
-        error={open ? disp.error : null}
-        onClose={() => setOpen(false)}
-        onSubmit={(reason, value) =>
-          disp.mutate(
-            { id: f.id, status: mode, reason, amount: mode === "confirmed" && f.amount ? value : undefined },
-            { onSuccess: () => setOpen(false) },
-          )
-        }
-      />
+      <DispositionDialog claimId={claimId} finding={f} status={mode} onClose={() => setMode(null)} />
     </>
   );
 }
@@ -748,8 +801,9 @@ const SEV_MARK: Record<string, string> = {
   low: "bg-fg-3",
   info: "bg-fg-3",
 };
-const LEAKAGE = new Set(["quantity", "price", "duplicate", "scope", "out_of_scope", "leakage"]);
-const STATUS_ORDER: Record<string, number> = { open: 0, evidence_requested: 1, confirmed: 2, waived: 3, dismissed: 4, resolved: 5 };
+const STATUS_ORDER: Record<string, number> = {
+  open: 0, under_review: 1, evidence_requested: 1, accepted: 2, confirmed: 2, waived: 3, unable_to_verify: 3, not_applicable: 4, rejected: 4, dismissed: 4, resolved: 5,
+};
 const SEV_ORDER: Record<string, number> = { blocker: 0, high: 1, medium: 2, low: 3, info: 4 };
 
 export function FindingList({
@@ -816,6 +870,8 @@ export function FindingList({
                 <OriginChip origin={f.origin} version={f.rule_version} />
                 {f.category && <span className="chip">{titleCase(f.category)}</span>}
                 <SourceButton refs={f.refs} title={f.title} />
+                {/* PRD v2.1 §18: a standards evidence check shows its citation and limits */}
+                {f.code?.startsWith("STD.") && <TechRef checkId={f.code} />}
                 {LEAKAGE.has(f.category ?? "") && isOpenFinding(f.status) && (
                   <span className="text-warn">Potential leakage. Not savings until a reviewer confirms it.</span>
                 )}

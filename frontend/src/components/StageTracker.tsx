@@ -1,6 +1,7 @@
 import { Link, useLocation } from "react-router";
 import type { ClaimDetail, StageT } from "../types";
-import { STAGE_ROUTES, titleCase } from "../format";
+import { titleCase } from "../format";
+import { stageRoute, stageShort } from "../stages";
 import { cx } from "./ui";
 import { vars } from "./motion";
 
@@ -17,19 +18,7 @@ const SHORT: Record<string, string> = {
   waived: "Waived",
 };
 
-/** Short stage names for the stage bar; each stage page carries its full name. */
-export const STAGE_SHORT: Record<string, string> = {
-  intake: "Intake",
-  initial_review: "Initial review",
-  coverage: "Coverage",
-  adjuster: "Adjuster",
-  estimate: "Estimate",
-  financials: "Financials",
-  settlement: "Settlement",
-  closure: "Closure",
-};
-
-/** Gate stages (settlement, closure) report "blocked" while earlier stages are open: that is a wait, not a fault. */
+/** Gate stages (settlement) report "blocked" while earlier stages are open: that is a wait, not a fault. */
 export const isWaiting = (s: Pick<StageT, "status" | "note">) => s.status === "blocked" && (s.note ?? "").startsWith("Waiting for");
 
 /** Status word for a stage, with gate waits shown calmly instead of as errors. */
@@ -48,22 +37,21 @@ function look(s: StageT): { bar: string; word: string; live?: boolean } {
 const openText = (s: StageT) => (s.open_items > 0 && !DONE.has(s.status) ? ` · ${s.open_items} open` : "");
 
 /**
- * The claim's eight stages as one slim bar: a segment per stage in its state's colour; a click opens the stage. Wide
+ * The claim's stages as one slim bar: a segment per stage in its state's colour; a click opens the stage. Wide
  * screens name every segment; narrower ones name the stage you are on (else the claim's current stage) under the bar.
  */
 export function StageTracker({ claim }: { claim: ClaimDetail }) {
   const loc = useLocation();
   const path = decodeURIComponent(loc.pathname);
-  const hrefOf = (s: StageT) => `/claims/${claim.id}/${STAGE_ROUTES[s.key] ?? ""}`;
-  // closure shares the settlement page, so only settlement lights up there; intake's page is Documents
-  const isHere = (s: StageT) =>
-    s.key !== "closure" && (path === hrefOf(s) || (s.key === "intake" && path.startsWith(`/claims/${claim.id}/documents`)));
+  const hrefOf = (s: StageT) => `/claims/${claim.id}/${stageRoute(s.key)}`;
+  // intake's page is Documents (its sub-pages light it up too)
+  const isHere = (s: StageT) => path === hrefOf(s) || (s.key === "intake" && path.startsWith(`/claims/${claim.id}/documents`));
   const here = claim.stages.find(isHere);
   const focus = here ?? claim.stages.find((s) => s.key === claim.current_stage);
   const done = claim.stages.filter((s) => DONE.has(s.status)).length;
   return (
     <nav aria-label="Claim stages">
-      <ol className="grid grid-cols-8 gap-1 sm:gap-1.5">
+      <ol className="grid gap-1 sm:gap-1.5" style={{ gridTemplateColumns: `repeat(${claim.stages.length || 1}, minmax(0, 1fr))` }}>
         {claim.stages.map((s, i) => {
           const l = look(s);
           const on = here?.key === s.key;
@@ -88,7 +76,7 @@ export function StageTracker({ claim }: { claim: ClaimDetail }) {
                 </span>
                 <span className="mt-2 hidden items-center gap-1.5 lg:flex">
                   <span className={cx("truncate text-[12px]", on ? "font-semibold text-fg" : "font-medium text-fg-2 group-hover:text-fg")}>
-                    {STAGE_SHORT[s.key] ?? s.label}
+                    {stageShort(s.key)}
                   </span>
                   {current && <span aria-hidden title="Current stage" className="size-1.5 shrink-0 rounded-full bg-accent" />}
                 </span>
@@ -106,7 +94,7 @@ export function StageTracker({ claim }: { claim: ClaimDetail }) {
           <span className="shrink-0 text-fg-3 tabular">
             {done} of {claim.stages.length} done ·
           </span>
-          <span className="truncate font-medium text-fg">{STAGE_SHORT[focus.key] ?? focus.label}</span>
+          <span className="truncate font-medium text-fg">{stageShort(focus.key)}</span>
           <span className={cx("shrink-0", look(focus).word)}>
             · {stageWord(focus)}
             {openText(focus)}

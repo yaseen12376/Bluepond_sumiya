@@ -39,6 +39,7 @@ export const api = {
   get: <T>(p: string) => req<T>("GET", p),
   post: <T>(p: string, body?: unknown) => req<T>("POST", p, body ?? {}),
   patch: <T>(p: string, body: unknown) => req<T>("PATCH", p, body),
+  del: <T>(p: string) => req<T>("DELETE", p),
   upload: <T>(p: string, files: File[]) => {
     const fd = new FormData();
     files.forEach((f) => fd.append("files", f));

@@ -13,9 +13,10 @@ import { ago, dateTime } from "../format";
 import { DeleteClaimModal } from "../components/DeleteClaim";
 import { aiStatus, GpuDetails, useHealth } from "../components/GpuPanel";
 import { vars } from "../components/motion";
+import { StandardsPanel } from "../components/StandardsPanel";
 import { Avatar, Button, Card, cx, Empty, ErrorBox, Figure, Figures, KV, Notice, PageHeader, Skeleton, Tabs, Verdict, type TabDef } from "../components/ui";
 
-type TabKey = "users" | "system" | "danger";
+type TabKey = "users" | "system" | "standards" | "danger";
 
 const initials = (name: string) =>
   name
@@ -311,6 +312,7 @@ export default function Admin() {
   const tabs: TabDef<TabKey>[] = [
     { key: "users", label: "Users" },
     { key: "system", label: "System" },
+    { key: "standards", label: "Standards" },
     ...(purge ? [{ key: "danger" as const, label: "Danger zone", title: "Permanent deletion, for the testing super admin" }] : []),
   ];
   const raw = params.get("tab");
@@ -339,6 +341,7 @@ export default function Admin() {
       <div key={tab} className="anim-fade">
         {tab === "users" && <Users />}
         {tab === "system" && <System />}
+        {tab === "standards" && <StandardsPanel />}
         {tab === "danger" && purge && <Danger />}
       </div>
     </div>

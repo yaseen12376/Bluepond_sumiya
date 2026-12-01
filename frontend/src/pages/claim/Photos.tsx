@@ -1,8 +1,11 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
 import { Camera, Check, FileText, X } from "lucide-react";
 import { useAcceptPhotos, useDescriptions, usePhotos } from "../../hooks";
 import type { PhotoT } from "../../types";
+import type { PhotoReason, ScopePrompt } from "../../types/adjuster";
+import { usePhotosRelevant, useScopePrompts } from "../../queries/adjuster";
+import { ProofChip } from "../../components/Evidence";
 import { titleCase } from "../../format";
 import { countedBoxes, PhotoViewer, sevColor, shownGroup, worstSeverity, type ShownGroup } from "../../components/PhotoViewer";
 import { useCanStage } from "../../components/StageControls";
@@ -238,18 +241,92 @@ function Groups({ g, selected, onPick, canReview, claimId }: { g: Grouped; selec
   );
 }
 
+const SEV_DOT: Record<string, string> = { blocker: "#d64533", high: "#d64533", medium: "#e8862a", low: "#d4a017", info: "#8891a1" };
+
+/** PRD v2.1 §10.1: the default view lists only the photos tied to a finding, each with why. */
+function WhyList({ tied, reasons, onPick, selected }: { tied: PhotoT[]; reasons: Map<string, PhotoReason[]>; onPick: (id: string) => void; selected: string | null }) {
+  return (
+    <ul className="card divide-y divide-line">
+      {tied.map((p, i) => {
+        const rs = reasons.get(p.document_id) ?? [];
+        return (
+          <li key={p.document_id} className="reveal flex items-start gap-3 px-4 py-2.5" style={vars({ "--i": Math.min(i, 10) })}>
+            <Thumb p={p} on={p.document_id === selected} onPick={() => onPick(p.document_id)} />
+            <div className="min-w-0 flex-1 space-y-1">
+              {rs.length === 0 && <div className="text-[13px] text-fg-2">Needs a look: {p.verdict ?? "the checks did not agree, so a person decides."}</div>}
+              {rs.slice(0, 3).map((r) => (
+                <div key={r.finding_id} className="flex items-start gap-2 text-[13px] text-fg">
+                  <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: SEV_DOT[r.severity] ?? "#8891a1" }} />
+                  <span className="min-w-0 text-pretty">{r.title}</span>
+                </div>
+              ))}
+              {rs.length > 3 && <div className="text-xs text-fg-3">+{rs.length - 3} more findings cite this photo</div>}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Where the images and the estimate scope differ. Visible conditions only; "not evidenced in the supplied images" is an evidence gap, never "no damage". */
+function ScopePrompts({ prompts }: { prompts: ScopePrompt[] }) {
+  if (!prompts.length) return null;
+  return (
+    <section className="card">
+      <header className="border-b border-line px-5 py-3">
+        <h3 className="text-[13.5px] font-semibold text-fg">Review prompts from the images</h3>
+        <p className="text-xs text-fg-3">Where what the supplied images show and the estimate scope differ. They describe visible conditions only.</p>
+      </header>
+      <ul className="divide-y divide-line">
+        {prompts.map((p) => (
+          <li key={p.code + p.key} className="flex items-start gap-3 px-5 py-3">
+            <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: SEV_DOT[p.severity] ?? "#8891a1" }} />
+            <div className="min-w-0 flex-1">
+              <div className="text-[13.5px] font-medium text-pretty text-fg">{p.title}</div>
+              <p className="mt-0.5 text-[13px] text-pretty text-fg-2">{p.detail}</p>
+            </div>
+            <ProofChip refs={p.refs} title={p.title} detail={p.detail} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 function PhotosView({ switcher }: { switcher: ReactNode }) {
   const c = useClaim();
   const photos = usePhotos(c.id);
+  const relevant = usePhotosRelevant(c.id);
+  const scope = useScopePrompts(c.id);
   const [params, setParams] = useSearchParams();
   const canReview = useCanStage("adjuster") && !c.locked;
   const every = photos.data ?? [];
   // ?from=<document id>: only the photos printed in that file (the "photos found in this file" chip on Documents)
   const from = params.get("from");
   const fromFile = from ? every.find((p) => p.source?.parent_id === from)?.source : undefined;
-  const list = fromFile ? every.filter((p) => p.source?.parent_id === from) : every;
-  const g = group(list);
+  const inFile = fromFile ? every.filter((p) => p.source?.parent_id === from) : every;
+  // PRD v2.1 §10.1: by default only the photos tied to a finding (or that need a look); the rest sit behind "All photos".
+  const reasons = useMemo(() => new Map((relevant.data?.items ?? []).map((x) => [x.document_id, x.findings])), [relevant.data]);
+  const tied = inFile.filter((p) => reasons.has(p.document_id) || p.group === "look");
   const selected = params.get("photo");
+  const wantsAll = params.get("all") === "1" || !!fromFile || (!!selected && !tied.some((p) => p.document_id === selected));
+  const showAllPhotos = wantsAll;
+  const list = showAllPhotos ? inFile : tied;
+  const g = group(list);
+  const setAll = (on: boolean) =>
+    setParams(
+      (p) => {
+        const x = new URLSearchParams(p);
+        if (on) x.set("all", "1");
+        else {
+          x.delete("all");
+          x.delete("photo");
+        }
+        return x;
+      },
+      { replace: true },
+    );
   const pick = (id: string) =>
     setParams(
       (p) => {
@@ -290,7 +367,7 @@ function PhotosView({ switcher }: { switcher: ReactNode }) {
         <ErrorBox error={photos.error} />
       </div>
     );
-  if (!list.length)
+  if (!inFile.length)
     return (
       <div className="space-y-4">
         <div className="flex justify-end">{switcher}</div>
@@ -314,7 +391,33 @@ function PhotosView({ switcher }: { switcher: ReactNode }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Lead g={g} total={list.length} />
+        {showAllPhotos ? (
+          <Lead g={g} total={list.length} />
+        ) : (
+          <p className="text-[15px] leading-snug text-fg-2">
+            <N n={tied.length} /> of <N n={inFile.length} /> {inFile.length === 1 ? "photo is" : "photos are"} tied to a finding. The rest are under All photos.
+          </p>
+        )}
+        {!fromFile && (
+          <span className="inline-flex rounded-lg bg-surface-3 p-0.5 text-[12.5px]" role="group" aria-label="Which photos to show">
+            {(
+              [
+                [false, `Tied to findings (${tied.length})`],
+                [true, `All photos (${inFile.length})`],
+              ] as const
+            ).map(([all, label]) => (
+              <button
+                key={label}
+                type="button"
+                aria-pressed={showAllPhotos === all}
+                onClick={() => setAll(all)}
+                className={cx("press rounded-md px-2.5 py-1 font-medium transition-colors", showAllPhotos === all ? "bg-surface text-fg shadow-[var(--shadow-btn2)]" : "text-fg-3 hover:text-fg")}
+              >
+                {label}
+              </button>
+            ))}
+          </span>
+        )}
         {fromFile && (
           <span className="anim-fade inline-flex items-center gap-1.5 rounded-lg bg-surface py-0.5 pr-0.5 pl-2.5 text-[12.5px] text-fg shadow-[var(--shadow-btn2)]">
             <FileText className="size-3.5 text-fg-3" aria-hidden /> Printed in {fromFile.parent_filename ?? "one file"}
@@ -332,14 +435,34 @@ function PhotosView({ switcher }: { switcher: ReactNode }) {
         )}
         <div className="ml-auto">{switcher}</div>
       </div>
-      <PhotoViewer
-        claimId={c.id}
-        photos={g.order}
-        canReview={canReview}
-        selected={selected}
-        onSelect={pick}
-        below={<Groups g={g} selected={selected ?? g.order[0]?.document_id ?? null} onPick={pick} canReview={canReview} claimId={c.id} />}
-      />
+      {!showAllPhotos && <ScopePrompts prompts={scope.data ?? []} />}
+      {!showAllPhotos && !tied.length ? (
+        <div className="card">
+          <Empty
+            icon={<Camera className="size-6" />}
+            title="No photo is tied to a finding"
+            action={
+              <Button variant="secondary" onClick={() => setAll(true)}>
+                Show all {inFile.length} photos
+              </Button>
+            }
+          >
+            Photos appear here when a finding cites them or a check needs a person to look. Every photo stays available under All photos and in the Lens.
+          </Empty>
+        </div>
+      ) : (
+        <>
+          {!showAllPhotos && <WhyList tied={g.order} reasons={reasons} onPick={pick} selected={selected ?? g.order[0]?.document_id ?? null} />}
+          <PhotoViewer
+            claimId={c.id}
+            photos={g.order}
+            canReview={canReview}
+            selected={selected}
+            onSelect={pick}
+            below={showAllPhotos ? <Groups g={g} selected={selected ?? g.order[0]?.document_id ?? null} onPick={pick} canReview={canReview} claimId={c.id} /> : undefined}
+          />
+        </>
+      )}
     </div>
   );
 }

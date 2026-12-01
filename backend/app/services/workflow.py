@@ -7,15 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.db import now
 from app.models import OPEN_FINDING, PACKET, STAGES, AIOutput, Approval, Calculation, Claim, Document, Finding, Job, Payment, Stage
-
-STAGE_DOCS = {"initial_review": {"fnol"}, "coverage": {"policy"}, "adjuster": {"adjuster_report", "photo"},
-              "estimate": {"estimate"}, "financials": {"invoice"}}
-GATES = {"settlement": ["initial_review", "coverage", "adjuster", "estimate", "financials"], "closure": ["settlement"]}
-ACTIONS = {"intake": "Submit Claim Intake", "initial_review": "Complete Initial Claim Review",
-           "coverage": "Resolve Coverage Review", "adjuster": "Review Adjuster Findings", "estimate": "Review Estimate Flags",
-           "financials": "Validate Invoices & Financials", "settlement": "Submit Settlement Recommendation",
-           "closure": "Close Claim"}
-LABELS = dict(STAGES)
+from app.stages import ACTIONS, GATES, LABELS, OPTIONAL_NOTE, REQUIRED_DOCS, STAGE_DOCS  # noqa: F401  (re-exported)
 SETTLEMENT_NOTE = {None: "Prepare settlement calculation", "draft": "Draft calculation ready to submit",
                    "rejected": "Recommendation rejected: revise and recalculate",
                    "returned": "Information requested by the approver", "approved": "Approved"}
@@ -66,11 +58,19 @@ def refresh(db: Session, claim_id: str) -> None:
             mine = [d for d in docs if d.effective_type in STAGE_DOCS[key]]
             unclassified = [d for d in docs if d.effective_type is None]
             n_issue = pending.get(key, 0) + len(open_f.get(key, []))
-            if not mine:
+            have = {d.effective_type for d in mine}
+            missing_req = [t for t in REQUIRED_DOCS.get(key, ()) if t not in have]
+            intake_done = submitted and st["intake"].status == "completed"
+            if not mine or missing_req:
                 if unclassified and submitted:
                     new, note = "queued", "Waiting for document classification"
+                elif key in OPTIONAL_NOTE and not mine:
+                    new, note = ("in_progress", OPTIONAL_NOTE[key]) if intake_done else ("not_started", None)
+                elif intake_done:
+                    from app.vision.schemas import DOC_LABELS
+                    new, note = "blocked", "Required document missing: " + ", ".join(DOC_LABELS.get(t, t) for t in missing_req)
                 else:
-                    new, note = ("blocked", "Required document missing") if submitted and st["intake"].status == "completed" else ("not_started", None)
+                    new, note = "not_started", None
             elif any(d.id in busy_docs for d in mine):
                 running = any(j.status == "running" and j.document_id in {d.id for d in mine} for j in jobs)
                 new, note = ("in_progress" if running else "queued"), "Processing documents"
@@ -81,25 +81,26 @@ def refresh(db: Session, claim_id: str) -> None:
             else:
                 new, note = "in_progress", "Ready for sign-off"
         elif key in GATES:
-            missing = [g for g in GATES[key] if st[g].status not in ("completed", "waived")]
+            # an optional module with no document yet (Supporting, SOL: OPTIONAL_NOTE) does not hold the gate
+            missing = [g for g in GATES[key] if st[g].status not in ("completed", "waived")
+                       and not (g in OPTIONAL_NOTE and st[g].note == OPTIONAL_NOTE[g])]
             if missing:
                 new, note = "blocked", "Waiting for: " + ", ".join(LABELS[g] for g in missing)
-            elif key == "settlement":
+            else:  # Settlement & Closure (PRD §14): recommendation -> approvals -> payment -> closure, one module
                 calc = db.scalars(select(Calculation).where(Calculation.claim_id == claim_id, Calculation.status != "superseded")
                                   .order_by(Calculation.created_at.desc())).first()
+                pays = db.scalars(select(Payment).where(Payment.claim_id == claim_id, Payment.kind == "settlement")).all()
                 if calc and calc.status == "submitted":
                     pend = next((a for a in approvals_for(db, calc.id) if a.status == "pending"), None)
                     new, note = "needs_review", f"Awaiting {pend.label.lower()}" if pend else "Awaiting approval"
-                else:
+                elif not calc or calc.status != "approved":
                     new, note = "in_progress", SETTLEMENT_NOTE.get(calc.status if calc else None, "Prepare settlement calculation")
-            else:
-                pays = db.scalars(select(Payment).where(Payment.claim_id == claim_id, Payment.kind == "settlement")).all()
-                if any(p.status in ("confirmed", "verified") for p in pays):
+                elif any(p.status in ("confirmed", "verified") for p in pays):
                     new, note = "in_progress", "Payment confirmed: run closure checks"
                 elif any(p.status in ("requested", "sent") for p in pays):
-                    new, note = "in_progress", "Payment processing"
+                    new, note = "in_progress", "Approved; payment processing (not paid until confirmed)"
                 else:
-                    new, note = "in_progress", "Request the settlement payment"
+                    new, note = "in_progress", "Approved: request the settlement payment"
         if new != s.status:
             if new in ("in_progress", "needs_review") and not s.started_at:
                 s.started_at = now()
@@ -127,7 +128,7 @@ def derive_claim_status(db: Session, claim: Claim) -> str:
     if calc and calc.status == "submitted":
         return "pending_approval"
     if db.scalars(select(Finding).where(Finding.claim_id == claim.id, or_(
-            Finding.status == "evidence_requested", and_(Finding.status == "open", Finding.code.like("INFO.%"))))).first():
+            Finding.status == "under_review", and_(Finding.status == "open", Finding.code.like("INFO.%"))))).first():
         return "pending_information"
     intake = next((s for s in claim.stages if s.key == "intake"), None)
     if intake and intake.status != "completed":

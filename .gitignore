@@ -22,3 +22,6 @@ backend/seed/photos_src/
 backend/seed/photos_triage/
 # Third-party test photos for the claims-v2 eval (python -m seed.fetch_photos --set claims)
 backend/seed/photos_claims/
+
+# browser checks (Playwright MCP snapshots and screenshots)
+.playwright-mcp/

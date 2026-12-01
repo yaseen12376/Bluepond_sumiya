@@ -16,6 +16,8 @@ os.environ["DEMO_PASSWORD"] = "test-pass"
 os.environ["SUPERADMIN"] = "on"
 os.environ["SUPERADMIN_PASSWORD"] = "test-super"
 os.environ["SCOPE_EMBED"] = "off"  # rules match by codes and words only: no embedding model in tests (test_rule_precision fakes one)
+os.environ["PHOTO_PANELS"] = "off"  # photo-v5 switches at their defaults, whatever backend/.env says (tests that want them on pass them)
+os.environ["PHOTO_WATER_CHECK"] = "off"
 # Photos: the code's default pipeline (v3) whatever backend/.env switches on; photo-v5 tests set v5 themselves. Under
 # pytest only: scripts/sandbox*.py run this file for the test password, and a sandbox follows backend/.env like :8000.
 if "pytest" in sys.modules:

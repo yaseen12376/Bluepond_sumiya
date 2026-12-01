@@ -7,9 +7,9 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import CLAIM_STATUSES, INACTIVE, OPEN_FINDING, PACKET, ROLES, AIOutput, Claim, Document, Finding, User
+from app.models import CLAIM_STATUSES, INACTIVE, OPEN_FINDING, PACKET, AIOutput, Claim, Document, Finding, User
 from app.services import facts
-from app.services.auth import user_perms
+from app.services.auth import role_label, user_perms
 
 
 def j(v):
@@ -37,7 +37,7 @@ def get_claim(db: Session, claim_id: str) -> Claim:
 
 
 def user_view(u: User) -> dict:
-    return {"id": u.id, "username": u.username, "name": u.name, "role": u.role, "role_label": ROLES[u.role],
+    return {"id": u.id, "username": u.username, "name": u.name, "role": u.role, "role_label": role_label(u.role),
             "title": u.title, "initials": "".join(p[0] for p in u.name.split()[:2]).upper(), "perms": user_perms(u),
             "authority_limit": j(u.authority_limit)}
 

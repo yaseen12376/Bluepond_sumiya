@@ -22,15 +22,13 @@ from app.services.auth import hash_password
 from seed import claim_data as C
 
 OUT = Path(__file__).parent / "out" / C.CLAIM["claim_id"]
-USERS = [  # id, username, name, role, title, authority limit
-    ("U-HANDLER", "hannah", "Hannah Lee", "claims_handler", "Claims Handler", None),
-    ("U-ADJUSTER", "alex", "Alex Rivera", "claims_adjuster", "Claims Adjuster", None),
-    ("U-EXAMINER", "sam", "Sam Taylor", "claims_examiner", "Senior Claims Examiner", "25000"),
-    ("U-FINANCE", "priya", "Priya Nair", "finance_reviewer", "Finance Reviewer", None),
-    ("U-MANAGER", "michael", "Michael Chen", "claims_manager", "Claims Manager", "100000"),
-    ("U-DIRECTOR", "rachel", "Rachel Adams", "claims_manager", "Claims Director (final approver)", "500000"),
-    ("U-ADMIN", "admin", "Avery Admin", "administrator", "System Administrator", None),
-    ("U-AUDITOR", "olivia", "Olivia Grant", "auditor", "Internal Auditor", None),
+USERS = [  # id, username, name, role, title, authority limit (PRD v2.1: Leadership / Adjuster; app/migrate_v21.V21_USERS)
+    ("U-HANDLER", "hannah", "Hannah Lee", "adjuster", "Intake Adjuster", "10000"),
+    ("U-ADJUSTER", "alex", "Alex Rivera", "adjuster", "Field Adjuster", "25000"),
+    ("U-EXAMINER", "sam", "Sam Taylor", "adjuster", "Senior Claims Adjuster", "25000"),
+    ("U-FINANCE", "priya", "Priya Nair", "adjuster", "Financial Adjuster", "150000"),
+    ("U-MANAGER", "michael", "Michael Chen", "leadership", "Claims Manager", "150000"),
+    ("U-DIRECTOR", "rachel", "Rachel Adams", "leadership", "Claims Director", "500000"),
 ]
 SETS = {
     "showcase": ["fnol_scanned.pdf", "policy.pdf", "adjuster_report.pdf", "estimate_v1.pdf", "estimate_v2.pdf",
@@ -66,6 +64,7 @@ def seed_users(db) -> None:
                         authority_limit=Decimal(lim) if lim else None))
         else:
             u.password_hash = hash_password(settings.demo_password)
+            u.role, u.title, u.authority_limit, u.active = role, title, Decimal(lim) if lim else None, True
 
 
 def seed_portfolio(db) -> None:
@@ -147,6 +146,7 @@ def main() -> None:
     ap.add_argument("--process", action="store_true")
     ap.add_argument("--set", default="showcase", choices=sorted(SETS))
     ap.add_argument("--photos", type=Path, default=Path(__file__).parent / "photos")
+    ap.add_argument("--v21", action="store_true", help="also seed the PRD v2.1 showcase CLM-78500 + CLM-78501/78502")
     a = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     if a.reset:
@@ -156,10 +156,19 @@ def main() -> None:
         seed_users(db)
         seed_portfolio(db)
         cid = seed_demo(db, a.set, a.photos)
+        extra = []
+        if a.v21:
+            from seed.showcase import seed_showcase
+            from seed import showcase_data
+
+            extra = [seed_showcase(db, photos_dir=a.photos), *showcase_data.SMALL_CLAIMS]
         db.commit()
     print(f"Seeded users ({len(USERS)}), demo claim {cid}, portfolio claims ({len(PORTFOLIO)}). Password: DEMO_PASSWORD in backend/.env")
+    if extra:
+        print("PRD v2.1 showcase claims:", ", ".join(extra))
     if a.process:
-        process(cid)
+        for c in [cid, *extra]:
+            process(c)
 
 
 if __name__ == "__main__":

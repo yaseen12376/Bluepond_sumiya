@@ -2,7 +2,7 @@
 
 First written Fri 6 Nov 2026. **Updated Sat 7 Nov 2026, 09:40, after Build #4 (log 16).**
 
-> **Newest state: log entry 36 (Sat 28 Nov, claims-v2, in progress), at the end of section 11.** Sections 1–10 were last rewritten on 7 Nov. Where a later log entry disagrees with them, the log entry wins.
+> **Newest state: log entry 37 (29–30 Nov, PRD v2.1 built on branch `prd-v2-1`; presented Tue 1 Dec), at the end of section 11.** Entry 36 (claims-v2) is still open: see 37's "Open". Sections 1–10 were last rewritten on 7 Nov. Where a later log entry disagrees with them, the log entry wins.
 
 Release is **Tue 10 Nov 2026**. Everything in the release scope is built: Builds #1–#3 plus settlement, approvals, payment, closure and the claim pack. Build #4 adds the Reports page, an audit-trail CSV export and bulk accept on Coverage.
 - Commits on branch `build-1-workbench`: `a5e60ad V1`, `feb0f5a new design` (with the demo-walk fixes, log 14), and `c0e903e` (this file and the graph, log 15).
@@ -2089,3 +2089,455 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
      - Set `PHOTO_CHECK=v5` in `.env` (key only).
      - Start the API and run "Check all" on CLM-90009. The user reviews the flags in the app.
      - Set `SUPERADMIN=off` before anyone shares a tunnel link.
+
+**37. 29–30 Nov: PRD v2.1 ("Property Claims Audit System") built** (branch `prd-v2-1`, from `UI-v1` at `c1f45ee`; nothing committed. The client sent PRD v2.1 (29 Nov, 35 pages), which supersedes v1.0. The user asked for it built for a Tuesday 1 Dec presentation: "prod first then we can test", Sonnet sub-agents only. Plan: `C:\Users\asus\.claude\plans\c-users-asus-appdata-local-packages-531-nested-waffle.md`. The PRD PDF is confidential: never upload it.)
+
+- **The user's decisions (29 Nov):**
+
+  | Topic | Decision |
+  |---|---|
+  | Approvals | Anyone recommends. Net > $100k: a 2nd approver of either role whose limit covers the net. The **final** approval is a Leadership user whose limit covers it. The recommender never approves. Everything else is shared by both roles. |
+  | Email intake | Watched folder `backend/data/inbox/*.eml` plus optional IMAP from `.env` |
+  | Standards and BLS | Full build |
+  | claims-v2 | Finish it too (entry 36) |
+  | Demo data | New showcase claim CLM-78500; CLM-78452 and its $122,960 script unchanged |
+
+- **Foundation (me):**
+  - Roles: `leadership`, `adjuster`, `super_admin`. `admin` and `olivia` are inactive.
+  - 7 stages: intake, initial_review, adjuster, estimate, supporting, sol, settlement. `LEGACY_STAGE` maps coverage, financials and closure, so old audit rows still read.
+  - `app/migrate_v21.py`: idempotent, guarded by `schema_meta`, called from `db.init_db`. On the live DB at the 02:23 restart: 8 users, 11 claims, 44 stage rows, 961 findings, 4,428 outputs. Backups: `backend/data/backup-2026-11-29-pre-v21/` and `backup-2026-11-30-pre-v21-restart/`.
+  - Finding lifecycle per §15. Financial treatment is separate: `disposition.treatment = "adjust"`, and a legacy "confirmed" maps to it, so CLM-78452 still nets $122,960.
+  - `rule_checks` ledger with passes; claim `disposition`; audit provenance columns.
+  - New doc types: sov, endorsement, supporting_report, statement_of_loss, settlement_letter.
+  - 8 new routers, with stub pages filled by agents B–K (see the plan's table): intake and mailbox; Workbench and Leadership; Initial Claim Review; Adjuster, Photos and Lens; Estimate (10 legacy rules plus X01–X03, `.xlsx`); Supporting, SOL and Settlement; Audit Trail and the Checklist `.xlsx`; Standards and BLS; showcase data.
+- **Showcase:** `python -m seed.seed --v21 --process` seeds CLM-78500 (18 documents) plus CLM-78501 and CLM-78502, and processes them on the GPU. The README section "PRD v2.1 showcase: CLM-78500" is the demo script; every figure in it was checked against the processed claim.
+- **30 Nov fixes, from reading the processed showcase:**
+
+  | Problem | Cause | Fix |
+  |---|---|---|
+  | `EST.reconcile.rcv` false flag on estimate v2 | Line totals already include each line's tax and O&P; the rule added O&P again | If the lines carry O&P and lines + O&P misses, compare the line totals alone |
+  | `EST.reconcile.depreciation` and `.acv` false flags | The reader took the recoverable 8,890.50 as "depreciation" | `estimate.total_depreciation`: when rec and non-rec are both printed and no read value equals their sum, the total is the sum (the read value is kept as `depreciation_read`) |
+  | `EST.X02.*` false flags | `extract._keep_cols` dropped each line's `dep_kind` | `dep_kind` is kept; X02 says "unable" when no line has a mark |
+  | Adjuster Report 2 typed engineering_report | No title rule matched "Adjusting Group"; the page says "engineer" a lot | A title rule for adjusting firms and "(Report N)" headings, after the engineer rule; sharper descriptions; `classify-v6`. Dry run on CLM-78452 and the three showcase claims: 1 of 32 changed, the wrong one |
+  | Expert fee not compared | The reader dropped the fee; both parsers needed "$" or "fee" | `experts` field asks for "name, firm, discipline, fee $amount" (`extract-v4`); both parsers take a bare "3850.00" |
+  | $500 fee difference raised twice (Adjuster and Supporting) | Two rule sets | Raised once, as `ADJ.expert_fee_vs_invoice`. Supporting writes a "review" ledger row and its panel links that finding |
+  | Mitigation and engineer invoices flagged charge by charge | Compared line by line to the repair estimate | §12.2: an invoice none of whose charges matches the estimate is **separate scope** (`FIN.separate_scope`, one low review callout; ledger "unable"). An invoice with any match keeps its flags (CLM-78452's AquaDry) |
+  | Title "6 is not in the adjuster's damage inventory" | A bare line number | "Line 6 …" |
+
+  - The two estimates and Report 2 were re-read **in this process, with the new code, while :8000 kept running**: `C:\Users\asus\AppData\Local\Temp\claude\e8801619c9767d99\a55bef92-3a8f-4f58-8719-d6922c71058f\scratchpad\tools\reextract.py extract|classify <doc ids>` (run from `backend/` with `PYTHONPATH=.`). It queues each job with `run_after` a day ahead, so :8000's runner never takes it, claims it with the runner's own conditional update and runs `Runner._run`.
+- **Verified:** full suite 732 passed and 6 skipped, then the targeted files after the last changes; ruff F,E9 clean; `tsc` clean; UI rebuilt.
+- **State of :8000:** it runs the code loaded at the 02:23 restart. The 30 Nov rule fixes are on disk only, and its crosscheck jobs re-ran the **old** rules (estimate v2's three reconcile flags are open again in the DB). A restart, with the user's OK, loads them, and `recheck_open_claims()` at startup re-runs the rules.
+- **Open:**
+  1. Restart :8000 (user's OK), then the smoke walk as `rachel` and `sam` per the README showcase script, including both `.xlsx` exports and the `.eml` intake.
+  2. **claims-v2, 30 Nov 07:10-07:25: amend-5 kept; the test split was scored once and missed the bar, so it is NOT switched on** (`PHOTO_CHECK` is unset, so the app stays on v3). The user: "keep which ever is more accurate". Scripts and logs: `C:\Users\asus\AppData\Local\Temp\claude\e8801619c9767d99\a55bef92-3a8f-4f58-8719-d6922c71058f\scratchpad\cv2\`; eval caches backed up in `cv2\eval_backup_0712\`.
+     - **amend-4 vs amend-5** (decision rule written before scoring; amend-4 rebuilt by undoing the seven 30 Nov edits from `late_edits.json`): on dev the two read every text the same (255 checkable statements, 230 verdicts, held-out 49 flags all right for both), a tie, so amend-5. amend-4 fails 25 of amend-5's reader tests, each a real misreading ("There is no doubt that mould is on the wall" read as "no mould"). On test readings (labels not opened) 4 texts differ: 3 part/domain corrections and one re-read (amend-5's checks wanted a repair of Photo 24's caption; 1 GPU read, 07:12).
+     - No stale repairs: 24 cached repairs, all asked with today's notes (checked against `snap_1600`).
+     - **Dev fit** (amend-5, `thresholds_fit.json`, layers "neither"): vis 0.80, flag_v3 0.30, flag_v2 0.20, abs_flag_v3 0.90; 51 flags, all right, Wilson 0.93.
+     - **Test, scored once** (`cv2\test_score.log`): fitted layers **24 flags, 18 right (0.75, Wilson 0.551); 5 true texts flagged** (museum floor, flooded basement, roof shingles, tornado brick: real damage the 4B model did not confirm). Rung C4 (+ second model, the critique's item 7): **12 flags, 12 right**, Wilson 0.757, still under 0.80 because 12 is few. True texts shown as fitting only 43% (44 of 104 "Can't tell").
+     - Reading: dev was at its ceiling and the CV picked the loosest layers (the critique's item-7 warning). The test split is now spent: any new config needs fresh held-out photos, scored once.
+     - Not done: TH t2, `PHOTO_CHECK=v5`, "Check all" on CLM-90009. The peer session "Task completion and handoff" (`local_d41fe16d…`) waits on claims-v2 to start its photo-v5 fixes (panel split, reflection vs water, text-triggered second look).
+  3. BLS: the API's daily quota was used up. Retry `python -m app.services.bls fetch`, then `bls.load_wages(db)` and `std.load_catalogue(db)` on the real DB. Until then labour lines say "Benchmark unavailable".
+  4. Showcase noise left on purpose: 13 `PHOTO.*` authenticity signals, because CLM-78500 reuses CLM-78452's photos (dates before the loss, near-duplicates). They are real signals.
+  5. Report 1's cited moisture-mapping report was not read into `referenced_reports`, so no `ADJ.missing_report` appears on CLM-78500.
+  6. Graph update (`.claude/graphify_code_update.py`). Set `SUPERADMIN=off` and restart before any tunnel link is shared.
+
+**38. 30 Nov: photo-v5 fixes: collage split and reflection check built behind off switches; the text-triggered second look not built; measured: the split is ready, the reflection check FAILED** (branch `prd-v2-1`; nothing committed. Session "Task completion and handoff". The user approved the three fixes on 30 Nov ("Yes, after claims-v2", then "Start now"), each to be measured on dev photos before it is turned on. Paused at ~09:25 at the user's request, with the laptop moved; resumed at 11:10 on "continue".)
+
+- **Why:** the user asked, with a screenshot of CLM-90011 p.4, "can the text context of a photo be used to prompt the vlm better …?". Answer given: text picks the questions, never the answers. The quick look and the close-up check stay blind (sycophancy: B0, which put the file's text in the prompt, judged 18 of 19 texts about parts the photo does not show). That photo's errors came from vision, not text: it is two photos in one image, and a floor reflection was read as standing water.
+- **Built (both off by default; `backend/.env` switches, read at start):**
+
+  | Switch | What it does | Files |
+  |---|---|---|
+  | `PHOTO_PANELS=on` | `panels.find_panels()` finds side-by-side or grid collages (gutter bands, seams that are dead straight at full resolution, a "strangers" test across the line) and returns [] when in doubt. photo-v5 then reads each panel as its own photo. `combine_panels`: boxes are mapped to whole-image coordinates with `panel`; the verdict names the panel ("(right photo)"); `meta.panels` lists them; a caption mismatch counts only when every damage panel mismatches. | `app/vision/panels.py` (new), `tasks/photo_v5.py`, `config.py`, `eval/triage.py` (`--set collage`; configs `v5-a+p`, `v5-a+w`, `v5-a+pw`), `tests/test_panels.py` (new) |
+  | `PHOTO_WATER_CHECK=on` | A close-up look-alike question for `standing_water` boxes: reflection, wet sheen, puddle or can't tell, asked in two option orders. A box is dropped when p(reflection) ≥ 0.6 and > p(wet) + p(puddle). A kept box becomes unsure when p(reflection) ≥ 0.4. It only removes or downgrades. | `tasks/photo_v5.py` (`water_lookalike`, `water_verdict`) |
+
+- **Measured:**
+  - Detector (CPU):
+    - 0 of 49 dev photos split, and 0 of 735 stress negatives.
+    - Real claim photos: 2 of 137 split, both in CLM-90011:
+      - DOC-BDF3DD0E7F, the tuning sample: 2 panels.
+      - DOC-2485AE1E1D: 3 equal panels, each 3:4 upright, which looks like three phone photos side by side. Not yet read on the GPU.
+  - Real collage DOC-BDF3DD0E7F, off vs on:
+    - Off: "needs a look" because the caption does not match; the boxes cover the whole right half.
+    - On: the left photo reads as context and the right photo as damage. Both boxes (burning, soot) sit in the right photo, and there is no standing-water box.
+  - 24 synthetic 2-up collages made from dev photos (`data/eval/triage_collage_<config>.json`):
+
+    | | Off (v5-a) | Panels on (v5-a+p) | Panels + water (v5-a+pw) |
+    |---|---|---|---|
+    | Damage panels missed | 8/24 | **3/24** | 3/24 |
+    | Boxes in the right panel | 16 of 20 | **26 of 29** | 26 of 29 |
+    | Boxes in the wrong panel | 2 | **1** | 1 |
+    | Boxes on a clean panel | 2 | 2 | 2 |
+    | Clean panels with a box | 2/24 | **1/24** | 1/24 |
+    | Collages split | 0/24 | 15/24 | 15/24 |
+    | Seconds per collage | **22.2** | 27.5 | 25.7 |
+
+    Paired: with panels on, 5 damage panels that were missed with panels off were found (c10, c11, c14, c16, c20). None that were found with panels off were lost. The water check never ran, because no dev photo has a standing-water box.
+  - Fix 3, the text-triggered second look, measured from the cached dev answers (no GPU):
+    - Texts naming a damage family the blind read missed: 25 true, 71 false.
+    - The v2 question found 22 of 25 true texts and wrongly "found" 7 of 71 false ones. The live v3 claims check ("photo vs said in doc") got 23 of 25 and 7 of 71: the same answers.
+    - **Not built**: the live claims check already is "text picks the question", and it stores the answer next to the statement.
+    - Of the 7 false "found", at least 3 are size errors where the damage really shows ("a small spot of mould" on a mouldy ceiling).
+  - Tests: 71 photo tests pass; the full suite has 779 passed and 6 skipped; ruff clean. Golden outputs captured before the edits prove the output is unchanged with both switches off.
+- **Durable files:** `backend/data/photofix_30nov/` (git-ignored) holds:
+  - `resume.sh`, `realcollage.py <doc id>`, `water_smoke.py`, the logs and the golden files;
+  - the detector's tuning scripts in `panels/`. Their large sample pickles were dropped because they can be regenerated.
+
+  The 27 Nov triage baseline is backed up as `data/eval/triage_v5-a_27nov.json`.
+- **Resumed 30 Nov 11:10–11:47** (`data/photofix_30nov/resume.log`). At 11:10, :8000 and Ollama were both stopped, with no processes and no reboot since 20 Nov. Ollama was started (tray app). :8000 was left off for the user to decide.
+  - **Reflection check: FAILED, leave it off.** It answered "reflection" (≥ 0.96) for every floor crop: 4 polished floors, 1 matte tile floor, and the flooded storage room's wet floor. So it would drop real water. A note at the switch in `config.py` says so. Downloading puddle photos would not rescue it, because the question has no spread. Standing-water boxes are rare too (1 of 137 real photos, and the split already removes that one).
+  - **Dev regression** (`data/photofix_30nov/compare.py`):
+
+    | | 27 Nov v5-a | Today, off | Today, on (v5-a+pw) |
+    |---|---|---|---|
+    | False damage | 0/30 | 0/30 | 0/30 |
+    | Missed damage | 0/19 | 0/19 | 0/19 |
+    | Needs a look | 2/49 | 2/49 | 2/49 |
+    | Wrong types | 0/28 | 0/28 | 0/28 |
+    | Seconds per photo | 13.4 | 16.7 | 16.7 |
+
+    All 49 photos read the same off and on: 0 were split, and the water check ran 0 times. Today is slower for both runs alike, so the switches don't cause it.
+  - **Second real collage, CLM-90011 DOC-2485AE1E1D:**
+    - Off (same as stored): "damage", with 2 boxes that are exactly the left and middle thirds (soot, burning).
+    - On: 3 panels, read as left "damage" and middle and right "needs a look". There are 6 tighter boxes: 3 confirmed close up (soot ×2, peeling) and 3 unsure (burning, soot ×2).
+    - It is more cautious, and the right answer can't be checked without a person looking at the photo.
+    - A collage's "Needs a look" verdict names only the unsure areas. A single photo does the same: settle() makes any photo with an unsure box a look.
+- **Switched on 30 Nov 11:54, with the user's OK ("Yes, split on"):**
+  - `PHOTO_PANELS=on` was added to `backend/.env`. `PHOTO_WATER_CHECK` is not set, so it stays off.
+  - :8000 was started from the `claims-app` launch entry (`preview_start`; server PID 29028). Health is ok, the log has no errors, and the sign-in page loads.
+  - This start also loaded everything else on disk, including the other session's 30 Nov PRD v2.1 fixes (entry 37, open item 1). Its smoke walk as `rachel` and `sam` is still open.
+  - New photo jobs now read collages panel by panel (`services/photos.py` passes no `panels`, so the setting decides).
+  - `eval/claim_check.py`'s new v5 readings follow the switch too. `eval/triage.py` sets it per config.
+- **Open:**
+  1. Stored photos are not re-read. CLM-90011's two collages keep their old readings until re-read, which takes about 3 min of GPU and needs the user's OK.
+  2. Graph update: `.claude/graphify_code_update.py` stops, because `docs/claims_v2/*.txt` changed. Those need the semantic pass, `/graphify . --update`.
+  3. Before any tunnel link is shared: `SUPERADMIN=off`, then a restart.
+  4. **Panel labels in the photo viewer: BUILT 30 Nov 17:15-18:05** (session "Property Claims Audit System PRD changes", on the user's "continue with the UI changes"; approved earlier with "Yes, build it" after the preview).
+     - Files: `frontend/src/types.ts` (`Observation.panel?`, `panel_rect?`; `PhotoPanelT`; `analysis.panels?`) and `frontend/src/components/PhotoViewer.tsx`. No backend change: the photo API sends the stored reading whole, and :8000 has stored `panels` since the 14:09 restart.
+     - With more than one panel (`panelsOf`; a reading stored before `panels` was kept is rebuilt from its boxes' `panel_rect`):
+       - a dashed divider down the middle of each gutter (`seamsOf`);
+       - a tag at each photo's bottom-left ("Right photo · 2 areas", "Middle photo · no damage seen"), kept at screen size while zoomed and hidden while a box is active. On a narrow photo it drops the count, then the word "photo" (measured with the page font, so no word is cut);
+       - "N photos in one image" in the stage bar;
+       - the other photos dimmed while a box is hovered or zoomed;
+       - "· right photo" at the end of the tip;
+       - Marked areas grouped under each photo, with "no damage seen" (or "needs a look") for a photo without boxes.
+       - The eye button hides the tags and dividers with the boxes. A single photo is unchanged.
+     - Checked: `tsc` clean. Sandbox `data/panels` (:8005, models off; launch entry `claims-panels`, scripts in this session's scratchpad `panels/`) with synthetic claim CLM-PANELS1: a 2-photo and a 3-photo collage made from `seed/photos_triage` eval photos, plus a single photo. Hand-placed boxes in readings shaped like `combine_panels`' output. Checked at desktop 1024px and phone 375px (no sideways scroll), dark and light, hover, zoom, and the single photo. Console: only the 401 from before sign-in.
+     - **Not yet in `backend/static`:** the session "Session continuation" was mid-way through the estimate Flags column (`AllLines.tsx`, `Estimate.tsx`), so it runs the final `npm run build` when it finishes, carrying both changes. If that didn't happen, run `cd frontend && npm run build`; no restart is needed for UI files.
+     - `backend/data/panels/` (about 100 MB, a copy of `data/sandbox`) is scratch: delete it when no longer needed.
+     - Real collages show the labels only after a re-read (open item 1: CLM-90011's two collages, about 3 min of GPU, user's OK).
+
+**39. 30 Nov: cite-v1: a sketch page is context, not lines (drawing filter, estimate note, Lens "On the drawing"), and one finding per line without a code** (branch `prd-v2-1`; nothing committed. Started in the session "Smarter citations on estimate diagrams + 'null' title", which hit the usage limit; finished in "Session continuation". The user's choices: "Build both as shown" (the estimate note and the Lens panel, after a preview); restart :8000 "Once, after the UI work"; "Fix it now" for the shared finding key.)
+- **The problem:** the reader turned a floor-plan sketch's labels into estimate "lines" with no amounts. On CLM-90010 one of them was flagged out of scope under the title "None …", because the line had no code.
+- **Detection (`app/vision/pagetext.py`):**
+  - A page is a drawing when it prints at least 8 feet/inch dimensions, they make up at least 20 % of its words, and it prints at most 2 money amounts.
+  - `drawing_kind()` calls it a floor plan when 2 or more room words appear.
+  - The module also maps a box onto a rotated page, drops a label printed twice at one spot (`drop_reprints`), finds a value on the page (`locate`), names the nearby labels, and describes the page in one line.
+- **Off the lists (`services/facts.py`):**
+  - `rows()` leaves out a row cited only on drawing pages that has no money cell (unit price, total, RCV, ACV, amount). The stored output is kept, but it is not listed, checked, added up or exported.
+  - A segment finds its sketch by the file's page numbers.
+  - On CLM-90010 the reader made 92 such rows: 7 in the estimate and 85 in a file typed as an invoice. All 92 are off the lists, which now read 267 estimate rows and 113 invoice rows.
+- **Titles:** a line without a code is named by its quoted description, else "Row N", never "None" (`rules/estimate.py: line_name`, and `lineName` in `Estimate.tsx`).
+- **One finding per line without a code (`rules/estimate.py: flag_key`, `api/settlement.py:115`):**
+  - The finding key was `{document}:{code}`, so every flagged line without a code in a document shared one finding: 5 open findings on 3 claims.
+  - The key is now the line's key, `{document}:{code or row}`. Coded lines keep their ids.
+  - After the restart the rule pass resolved the 5 shared findings and raised 123 per-line ones (114 out of scope, 9 duplicate): CLM-90009 33, CLM-90010 61, CLM-90011 29.
+  - These lines were flagged before too, but 123 of them shared 5 findings. Coded lines always had one finding each.
+- **API:**
+  - New: `GET /api/documents/{id}/cite?page=&value=&lines=&box=`. It returns the page's lines with reprints dropped, the drawing's kind and title, the label matching `value` with its box, the labels next to it, and a one-line description.
+  - `GET /api/claims/{id}/estimate-review` now also returns `context`: the selected estimate's sketch pages (`facts.sketch_pages`).
+- **UI:**
+  - Estimate → All details → All line items: under the header, "Pages 2–3 are a floor-plan sketch, used as context: none of its labels is counted as a line.", with a "View sketch" link (`AllLines.tsx: SketchNote, pagesLabel`).
+  - Lens on a drawing page: an "On the drawing" panel with the page in one line, "Next to" chips, the "Used as context…" box and the text as read (folded). The matched label gets one marker, not a box per line (`Lens.tsx: OnTheDrawing`).
+  - On other pages, "Cited text" now shows the clean text.
+- **Checked:**
+  - Tests: `tests/test_pagetext.py` has 19 tests on synthetic claims CLM-CITE2 to CLM-CITE6. Full suite: 798 passed, 6 skipped.
+  - ruff: no F or E9 errors in the changed files. The style hits left there are on other sessions' lines.
+  - UI in a sandbox copy (`data/cite`, :8003, models unreachable) on synthetic claim CLM-SKETCH1: 3 priced lines, 2 sketch pages turned 90°, every label printed twice.
+    - Checked the note, "View sketch", the label match (by rewriting the cite request), and a priced line's Cited text.
+    - In light and Midnight, with no console errors.
+  - Built to `backend/static` (`index-C4kuvzS6.js`, `Estimate-Bjv9mdW0.js`), the same files the sandbox checked.
+- **:8000 restarted at 14:09 with the user's OK:**
+  - PIDs 21816 and 29028 were stopped. The server now runs as PID 41584 from this session's `claims-app` preview; if that preview stops, start `claims-app` again.
+  - Before the stop, the GPU lock was free and no job was queued or running.
+  - The start re-checked 7 claims: all done, none failed, no errors in the log.
+  - The start also loaded the rest of the code on disk, including entry 38's panel-labels backend change (`combine_panels` stores `panels`). Entry 38's viewer part is still not built; `PhotoViewer.tsx` and `types.ts` were untouched.
+- **Graph:**
+  - `.graphifyignore` now skips `docs/**/*.txt` (the claims-v2 working notes, never in the graph) and `.playwright-mcp/` (browser-check snapshots).
+  - With that, `.claude/graphify_code_update.py` ran: 6,067 nodes (278 from the PRD), 285 communities.
+  - This closes entry 38's open item 2 without a paid pass. To put the notes in the graph, remove the line and run `/graphify . --update`.
+- **Open:**
+  1. **The "Flags" column of All line items shows only the ten legacy rules, R&R/D&R pairs and manual findings.** Scope, price, quantity and duplicate flags show in "Needs you" but not in that column (already the case before this work). With `flag_key`, `estimate_review` can join them per line cheaply via `finding_id(claim, f"EST.{category}", lkey(line))`.
+  2. The Lens zooms to 400 % on a short label, which hides where the label sits on the plan (its existing auto-zoom). The "Next to" chips say it in words.
+  3. `backend/data/cite/` (a copy of `data/sandbox` plus CLM-SKETCH1) is scratch: delete it when no longer needed.
+
+**40. 30 Nov: the Flags column of All line items shows the scope, price, quantity and duplicate flags** (branch `prd-v2-1`; nothing committed. Session "Session continuation". The user's answer to entry 39's open item 1: "Yes, add them".)
+- **The problem:**
+  - The column showed only `estimate-review`'s per-line flags: the ten legacy rules (EST.L01–L10), R&R/D&R pairs and manual findings.
+  - The four estimate checks (`rules/estimate.py: flags()`) were listed in "Needs you" but not in the line list.
+  - The fallback table (`LinesTable`, shown until the review view loads) keyed flags by code. So each line without a code showed every flag of every other such line.
+- **How (frontend only, so no restart):**
+  - `Estimate.tsx: flagsByLine` puts each `/estimate` flag on the lines it covers, by `output_id`:
+    - a scope flag on its line and on its repeats in other rooms;
+    - a duplicate on both lines of its pair;
+    - current version only, like "Needs you".
+  - It replaces `flagsByCode`.
+  - `AllLines.tsx` takes `flagsByLine` and `onShowFlag`:
+    - The chips sit above the legacy entries.
+    - A click opens the flag's card (Discrepancies) or pair (Duplicates), scrolled into view and highlighted for about 2 s.
+    - An open check tints the row, like an open legacy flag.
+  - Joined in the browser so the column always matches what "Needs you" counts. It refreshes with each decision, since both queries sit under `["claim", id]`.
+- **Review (3 Sonnet reviewers and 1 skeptic):** 6 of the 7 findings stood; the 7th was a duplicate. Fixed:
+  - `flagId` (anchors and list keys) is now keyed by `line.output_id`, not code or row. Before, two price flags on one item priced in two rooms shared an id, and so did a line without a code whose row number matched another line's code. The bug was older, but the chips made it reachable.
+  - A decided flag is dimmed and states its status under the chip ("Accepted", "Rejected"), so it reads on a phone and to a screen reader (`FlagChip` `status`).
+    - The status goes under the label, not after it. After it, the Flags column grew from 120 to 183 px and the table scrolled sideways by 77 px at 1280 px.
+  - Chip labels never wrap (`whitespace-nowrap`). With wrapping allowed, "Out of scope" broke in two even at 1366 px.
+  - On phones (`FlagChip` `hit`), the button is 36 px tall with a 44 px tap area (`hit-44`), and chips sit 8 px apart.
+  - The Duplicates highlight is an outline 4 px out, not a ring on the edge, so it clears both line boxes, the status pill and Reopen.
+  - The code pills on FlagCard and LineMini show the row number for a line without a code; they were blank.
+- **Not changed (design call):** a set-aside line keeps its chips at full strength. The estimate checks run on the machine-read version (`build()` uses `versions()`, not `effective()`), so its flags still count in "Needs you". See open item 2.
+- **Tests:**
+  - `test_room_repeats.py: test_each_flag_names_the_lines_it_covers_by_their_ids`: every flag's lines are distinct current-version lines; a scope flag with repeats covers `lines` (3); a duplicate covers 2.
+  - A new check in `test_pagetext.py`: 3 scope flags on lines without a code name 3 distinct lines.
+  - Both files: 44 passed. tsc is clean.
+- **Checked in the sandbox (`data/cite`, :8003):**
+  - Placement:
+    - CLM-78452 (one flag per category, all decided): 5 chips on the 5 right lines, with the duplicate on both F1 and F4, each showing its status.
+    - CLM-SKETCH1: 3 open scope chips on its 3 lines without a code.
+    - 0 misplaced.
+  - Clicks:
+    - F1's Duplicate opens Duplicates with the F1/F4 pair outlined.
+    - D4's Out of scope opens its card in Discrepancies, tinted.
+    - CLM-SKETCH1's second chip opens the second of its 3 cards (3 distinct anchors).
+    - `scrollIntoView` fires about 70 ms after the click.
+  - Light and Midnight, and a 390 px phone: no page-level sideways scroll; chips on one line; no console errors or warnings.
+  - Headless gotchas:
+    - The Playwright window draws no frames between steps, so a `.reveal` fade-in starts on the screenshot's own frame and the shot comes out blank or faint. Finish the finite animations first: `document.getAnimations().forEach(a => Number.isFinite(a.effect?.getComputedTiming().endTime) && a.finish())`.
+    - `browser_run_code_unsafe` has no `require` or `import()`. It loads code files only from the project or `.playwright-mcp/`.
+    - To sign in without the password showing anywhere, use a small script (this session's scratchpad `sandbox_cookie.py`; rewrite it if it is gone).
+      It signs in to :8003 with the test-suite password from `tests/conftest.py` and writes a snippet that sets the sandbox cookie to `.playwright-mcp/` (git-ignored).
+      Run the snippet with `browser_run_code_unsafe` `filename`, then delete it.
+- **Built** to `backend/static` (`index-BrLx-zq2.js`; `Estimate-BS-Inhta.js` is the same chunk the sandbox checked). It is live on :8000 without a restart.
+  - The build also carries entry 38's photo-viewer panel labels (`PhotoViewer-BWo1KTpK.js`), as agreed with that session.
+- **Graph:** `.claude/graphify_code_update.py` ran: 6,076 nodes (278 from the PRD), 287 communities.
+- **Hand-over:** "Smarter citations on estimate diagrams + 'null' title" takes `Estimate.tsx`, `AllLines.tsx` and `finance.tsx` next. Its work: drop $0/sketch/recap rows, room titles, a breakdown by room, and leakage Sources.
+- **Open:**
+  1. At 1280 px, a line list with an "Out of scope" or "Quantity ↑" chip scrolls sideways by up to 14 px. The Description column's 240 px minimum and the Actions column leave 105 px for Flags. At 1366 px and wider, nothing scrolls.
+  2. Set-aside lines keep their scope, price, quantity and duplicate flags, because the checks read the machine version. Whether a set-aside line should drop them is a product decision; if so, `build()` needs `effective()`'s exclusions.
+  3. The flag chips in Financials (`Financials.tsx:383`) still mark a decided flag by dimming only. Passing `status` would add the words there too.
+
+**41. 30 Nov: a set-aside line drops its scope, price, quantity and duplicate flags** (branch `prd-v2-1`; nothing committed. Session "Session continuation". The user's answer to entry 40's open item 2: "drop them". Done: that open item is closed.)
+- **What changed** (all in `backend/app/services/rules/estimate.py`; `rules/__init__.py` and `api/estimate.py` `save_changes` are unchanged):
+  - `flags(..., excluded=)`: the four estimate checks skip the lines a reviewer set aside, and those lines get no price or scope row.
+  - When an item's first line is set aside, its flag moves to the item's next live line and keeps the first line's finding key (`finding_key`; `flag_key()` returns it). The item keeps its finding and any decision on it, and nothing forks when the line is put back.
+  - `build()` passes `excluded_ids(db, claim.id)`. This new helper returns the lines whose latest `excluded` correction is "1", from the same source as `effective()`.
+  - `price_coverage` adds `set_aside`; `lines` still counts every line.
+  - Set-aside lines stay in the version, so totals, reconciliation and version changes do not move. The footnote "left out of the rule checks" is now true for every check.
+  - Saving a set-aside already queues the rule re-run (`save_changes` → crosscheck → `run_all`). That re-run resolves the dropped flags' open findings (by "system", "Condition no longer present"). Putting the line back reopens them (`FindingSink.add`).
+- **Tests:** `tests/test_set_aside_checks.py`, 4 tests:
+  - flags() level: price, quantity and scope rows.
+  - The item key with its first line, a later line, two lines or all lines set aside.
+  - Duplicate pairs.
+  - An API round trip:
+    - The open item moves with its amount (2 × $54.72).
+    - It is accepted.
+    - A duplicate pair is set aside and resolved by "system".
+    - The scope and price rows and `price_coverage` are checked.
+    - Put back, the same finding ids return.
+  - All 4 fail with the change switched off (a pytest plugin that drops `excluded`). With only the key anchoring removed, the 2 key tests fail.
+  - `tests/test_room_repeats.py`: `_claim()` takes `cid`.
+- **Review (3 Sonnet reviewers, each with a skeptic):**
+  - Logic (flags, build, every screen that reads them): no findings.
+  - The API test is tightened: pinned to the contents item; asserts scope and price rows, price coverage and the open item's amount.
+  - Known edges, not changed:
+    1. A finding "under review" (evidence requested) on a line that gets set aside is resolved by the system. Putting the line back reopens it as plain "open"; its reason stays in the audit trail. `close_unseen` treats under review as open, as it does whenever a flag goes away.
+    2. Decided findings stay decided and keep their amount. `FindingSink.add` refreshes the amount only while a finding is open.
+    3. A duplicate is keyed by its later line b. If b's partner is set aside and b pairs with another line, a decision on "b repeats a" carries over.
+    4. `rules/financial.py` (invoice checks) still compares invoices with every current line, set-aside ones included.
+    5. The four checks read the machine values, not the reviewer's cell corrections. This was already so.
+- **Sandbox check** (a copy of the database on :8006 with no models and no GPU lock; deleted afterwards). On CLM-78452, line B3 (quantity flag) set aside:
+  - Flags on the line: 1 → 0.
+  - "3 flags to decide" (was 4).
+  - Claims-list open exceptions: 34 → 33.
+  - Scope and price rows: 23 → 22.
+  - Price coverage `set_aside`: 0 → 1.
+  - Version lines: still 23.
+  - FND-D3704C76EFC3 was resolved by the rule re-run about 3 s after the save.
+  - Put back, the same finding reopened, and every count matched the first reading. Proof: `.playwright-mcp/setaside-all-lines.png`.
+  - Sign-in without the password showing: this session's scratchpad `setaside/check.py` (API) and the cookie snippet approach from entry 40.
+- **Full suite:**
+  - At 19:00: 782 passed, 21 failed. The same 21 failed with this change switched off.
+  - They came from the redesign session's lines-v1, which sorted every table, so the adjuster's `damage_items` were dropped. A probe in `test_room_repeats` saw an empty inventory, so every line was out of scope.
+  - That session limited the sorting to the estimate and invoice line tables (`facts.py`, 19:04). It also added one rule: a row with its own code and no amount stays a line.
+  - Rerun here at 19:24: **822 passed, 6 skipped, 0 failed**, the set-aside tests included.
+- **Live since the 19:49 restart** (entry 42; the :8000 process started at 19:49:00).
+  - The set-aside tests still pass after entry 42's scope wait (`flags()` returns before the scope loop when there is no damage item), and still fail with this change switched off. That early return sits after the duplicate, quantity and price checks, which already skip set-aside lines, so the two changes do not overlap.
+  - The restart closed nothing because of this change. Read-only, counts only: :8000's database has no corrections of any kind yet, so no line has ever been set aside.
+  - The startup re-check (19:49:07 to 19:49:46) closed 200 findings, all from entry 42's changes:
+    - 166 scope: CLM-90010 64, CLM-90011 69, CLM-90009 33.
+    - 34 others that entry 42 does not list: EST.L01 25, FIN.* 4, EST.reconcile.rcv 2, EST.duplicate 2, EST.L04 1.
+    - Per claim: CLM-90009 50, CLM-90010 68, CLM-90011 81, CLM-78500 1.
+  - CLM-90008 still has 211 open scope findings from its last rule run (14 Nov). It was removed on 19 Nov, and `recheck_open_claims()` skips removed and locked claims, so this is by design.
+  - Counting script: this session's scratchpad `setaside/restart_counts.py` (read-only SQLite; it rebuilds each set-aside line's finding ids from `finding_id()` and `lkey()`).
+- **Graph:** `.claude/graphify_code_update.py` ran: 6,193 nodes (278 from the PRD), 268 communities.
+- **Hand-over:** I sent "rules free" to the redesign session. When it finished entry 42, it sent "rules free" back and ended. No session holds `rules/estimate.py`, `rules/financial.py` or `services/facts.py` now.
+
+**42. 30 Nov: lines-v1, leak-v1 and the scope wait: the estimate page counts only real lines and proves them against the printed total; potential leakage is grouped and compared side by side; with no damage inventory the scope check waits** (branch `prd-v2-1`; nothing committed. Session "Smarter citations on estimate diagrams + 'null' title", the redesign session. The user asked for no $0 or sketch rows, headings that name the room, a total with its breakdown instead of every line to check, smart grouping for the approver, and leakage sources side by side. The user's choices: "Off the lists", "Build as shown", "Count them, but mark them", "Tonight, after tests"; for claims without an inventory, "One note instead".)
+- **Rows (lines-v1, `services/linekinds.py`, new):**
+  - `row_kind()` sorts each row of an estimate or invoice line table into one of: line, recap, total, summary, measure, sketch, zero, blank, fragment or extra.
+    - The tables are `facts.LINE_TABLES`. Other tables, such as the adjuster's `damage_items`, are untouched.
+    - It works from the row's own cells and printed text, never from a model.
+  - Only `line` rows are listed (`facts.rows`). The rest are counted (`facts.set_aside`) and stay stored unchanged.
+  - A row with its own code and no amount stays a line.
+  - When the numbered lines add up to a printed total, rows without a number are `extra`.
+- **Proof and breakdown (`rules/estimate.py`):**
+  - `tie_out()` takes the nearest printed basis: the line item total, that total plus tax, the RCV, or the RCV − O&P.
+  - `breakdown()` follows the printed "Totals: Room" and "Total: Area" lines, else the room cells. An area whose rooms do not add up gets `ok` False and its share.
+- **Estimate review API (`api/estimate.py`):** returns `proof`, `breakdown` and `set_aside` with labels, and on each line `printed` (from the cell checks) and `needs_review`.
+- **Estimate page (`pages/claim/Estimate.tsx`, `components/estimate/*`):**
+  - The totals come first, then one proof line followed by "Not counted as lines: …".
+  - "Needs you" is grouped by type and lists only the uncertain items. "Readings to check" gives each line's reason.
+  - "Where the money is" goes area → room → lines, with ✓ "adds up" on each room.
+  - Titles name the item or room, never "row 223".
+- **Leakage (leak-v1: `rules/financial.py`, `services/settlement.py`, `components/Compare.tsx`, `pages/claim/Financials.tsx`):**
+  - Every flag carries `compare`: the left and right sides with page crops, the ordered steps and the closest estimate lines. It also carries `amount_printed`.
+  - `needs` groups the flags by variance type, with server-side sums and one decision per invoice.
+  - A charge whose amount is not printed where its line points still counts. It is marked "amount not printed: model reading" in four places: the lead, the group header, the card, and the drawer's "How the amount is worked out" and total cell.
+- **Scope waits (this evening, the user's answer):**
+  - With no damage item in the file, `flags()` skips the scope check and adds no scope rows.
+  - `build()` returns `scope_waits`: the title, `report`, and why ("No adjuster report is in the file yet", or "No damage item was read from the adjuster's report").
+  - The estimate page shows it as one note under the proof line, and in the Scope tab in place of the table.
+  - Before, CLM-90010 had 26 out-of-scope flags (it has no adjuster report) and CLM-90011 had 30 (one report, no items read). The startup re-check resolves their open findings, with "system" as the resolver.
+  - The quantity check also compares with the adjuster's measured inventory, so it never flagged without one. Only the price and duplicate checks run then.
+- **Tests:**
+  - New: `test_lines_v1.py` (11 tests), `test_leak_v1.py` (8), `test_scope_waits.py` (2).
+  - Updated: `test_pagetext.py`. The sketch-label set-aside counts changed, and two tests now give their claim an unrelated damage item.
+  - Results: the full suite had **824 passed, 6 skipped, 0 failed** before the restart (822 before the scope change). ruff F,E9 clean; `tsc` clean.
+- **Sandbox check** (`backend/data/leak1` on :8003; synthetic claims only, no models):
+  - CLM-XACT1, a synthetic Xactimate estimate:
+    - Proof ✓: the 11 lines add up to the line item total, $1,956.39.
+    - "Not counted as lines: 6 room and area totals, 4 summary lines, 3 recap rows, 1 room measurement block and 1 line at $0.00".
+    - "Readings to check" lists 1 line; "Where the money is" shows 2 areas and 3 rooms, all adding up.
+    - "Needs you" went from 12 to 1, with the scope note.
+  - CLM-78452's supporting page: the leakage groups with their sums, one decision per invoice, the compare drawer with page crops and steps, and the "model reading" marks.
+  - Phone width was checked.
+- **Real-claim "blank" rows (counts only; set aside, no amount and no code):**
+
+  | Claim / doc | Blank rows | With qty and unit | With a code |
+  |---|---|---|---|
+  | CLM-90008 invoice | 80 | 0 | 0 |
+  | CLM-90009 estimate | 35 | 0 | 0 |
+  | CLM-90009 invoices | 1 + 1 | 0 | 0 |
+  | CLM-90010 estimate | 1 | 0 | 0 |
+  | CLM-90010 invoice | 21 | 21 | 0 |
+- **:8000 restarted at 19:49 with the user's OK** ("Restart once tests pass"):
+  - Before the stop, the GPU lock was free and no job was queued or running. The 11 held jobs belong to removed claims.
+  - PIDs 18112 (the interpreter) and 12564 (its launcher) were stopped. The server now runs as PID 19516 from this session's `claims-app` preview. If that preview stops, start `claims-app` again.
+  - The UI was built to `backend/static` right after the stop: `index-pSzGh7UE.js`, `Estimate-5BoEZDr5.js` and `Supporting-C6p_wvg_.js`.
+  - The previous build is backed up at `backend/data/backups/static-2026-11-30-1933`. The session "Application port forwarding" made a second copy, `static-20261130-1948`.
+  - The start re-checked 7 claims (CLM-78452, -78500, -78501, -78502, -90009, -90010 and -90011). All were done by 19:49:46 and none failed.
+  - Open `EST.out_of_scope` findings:
+    - CLM-90010: 64 → **0**; it shows one note instead.
+    - CLM-90011: 69 → **0**; it shows one note instead.
+    - CLM-90009: 80 → 47, the number the current rules raise.
+    - CLM-78452: 1 → 1.
+  - Entry 41's set-aside change went live with this restart.
+  - "Application port forwarding" checked that the tunnel serves this build, and did not restart again.
+- **Sandbox:**
+  - `backend/data/leak1` is kept: 15 MB of copies, plus the synthetic CLM-XACT1. It is safe to delete.
+  - Its launch entry `claims-leak1` is removed.
+- **Graph:** `.claude/graphify_code_update.py` ran: 6,233 nodes (278 from the PRD), 283 communities.
+- **Open items:**
+  1. CLM-90010's invoice has 21 numbered rows with a quantity and unit but no amount read. They stay set aside, and invoices show no set-aside count anywhere. Whether to list them as "amount not read" or re-read them is a product decision.
+  2. `is_numbered_doc` counts every priced row, not only `line` rows. It was checked on the real claims and left as is.
+  3. `rules/financial.py` compares invoices with every current estimate line, set-aside ones included (entry 41's edge 4). leak-v1's closest lines inherit this.
+  4. The sandbox's `/api/standards/tech-ref` sometimes returns 500: a catalogue-load race (UNIQUE constraint) in another session's module. It was reported to the PRD session. **Fixed in entry 43.**
+
+**43. 30 Nov: the standards catalogue's first load is safe when requests arrive together** (branch `prd-v2-1`; nothing committed. Session "Property Claims Audit System PRD changes", on the user's "Yes, fix it".)
+- **The problem** (entry 42, open item 4): on an empty database, two parallel `GET /api/standards/...` both seeded the catalogue, and the second failed with a 500, "UNIQUE constraint failed: standards.id". Every endpoint seeds on first read (`_ensure`), and a page asks for several technical references at once.
+- **Fix, `app/api/standards.py`:**
+  - `_ensure` seeds under a process lock, after a commit, so a request that waited sees the rows the first one saved and skips.
+  - `_seed` covers another process seeding the same database. A load that fails with IntegrityError or OperationalError is rolled back and forgiven only when the table is now filled; otherwise it is raised.
+- **Tests, `tests/test_standards_first_load.py` (4):**
+  - the race replayed: another request commits the whole catalogue between this one's "empty?" check and its write;
+  - 8 parallel first requests with a slowed load;
+  - a real failure is still raised;
+  - the four endpoints answer through the app.
+  - With the pre-fix `_ensure` put back (scratch plugin `stdrace/old_ensure.py` in that session's scratchpad), the first two fail with the sandbox's exact error. With the fix, 9 pass together with `test_v21_standards.py`. ruff: no F or E9 hits; the file's 8 B008 hits are FastAPI's `Depends` in the original signatures.
+- **Live:** :8000 could not hit it: the real database has the catalogue (5 standards, 8 mappings, 2 jurisdictions), and the BLS file has 0 occupations, so the wage load adds nothing. The fix loads with the next :8000 restart, which needs the user's OK (for example the `SUPERADMIN=off` one before a tunnel link is shared).
+
+**44. 1 Dec: Create New Claim auto-fill: dropped documents fill the Claim Details form, each value with its source** (branch `prd-v2-1`; nothing committed. A side session of session `local_66094c2b`. The user approved an inline preview, then chose (1 Dec): "Tag beside label" for the source mark, and "Ask once" when fields are still marked Check at Create Claim.)
+- **What it does:**
+  - Dropped documents are staged and read before the claim exists. No claim, document, job or audit row is written until Create Claim.
+  - Only empty fields are filled; a value the person typed is never overwritten. A field still at its default (today's reported date, "Commercial") counts as empty.
+  - Every filled field carries a source tag, "Notice · p.1 +1" (+N = other documents print the same value). The tag opens a source view with:
+    - the printed line, with the value highlighted;
+    - the page crop, with the value boxed;
+    - how it was read;
+    - each document's reading side by side.
+  - Unsure values are marked **Check**, with their reasons:
+    - When documents print different values, a box offers "Use “…”" and "Looks right".
+    - A single-reason check (OCR, letterhead, inferred) is one slim line, so a scanned page doesn't stack 14 amber boxes.
+  - Create Claim with checks left asks once, naming the fields: "Go to the first" or "Create anyway".
+  - On Create Claim:
+    - the staged files are filed on the server, so there is no second upload through the tunnel;
+    - each reading becomes an `intake_prefill` ai_output, with `source_refs`, model metadata and the person's outcome;
+    - edits are stored as Corrections, with `ai_output.correct` or `ai_output.reject` audit rows;
+    - one `claim.prefilled` audit row is written;
+    - `reviewer_metadata` holds `opened_source`, `confirmed` and `asked_at_create`;
+    - nothing is left pending, so the intake stage is not held at needs_review. No review screen exists for these outputs.
+- **Backend:**
+  - `app/services/prefill.py` (new, `prefill-v1`):
+    - Staging lives in `STORAGE_DIR/staging`, kept 24 h, at most 40 files.
+    - Reading is rules-only: kv-v2 and labels-v2 on the text layer, RapidOCR (CPU) for scans. It also reads the notice's letterhead carrier, the description and the property type.
+    - Merging across files: trust order, agreement groups, alternatives and reasons.
+    - Scanned pages get an optional model step (`qwen3.5:9b`, gpu lane and `gpu_lock` only). `PREFILL_SCAN=off` turns it off, and Create Claim skips a waiting one.
+    - `file_claim` does the filing at Create Claim.
+  - `app/api/intake.py`: 6 endpoints under `/api/intake/prefill`: start, add files, poll, remove a file, drop, and page image. All need `claim.create`.
+  - `app/api/claims.py`: `ClaimIn.prefill`, on create only; PATCH rejects it.
+  - `app/services/jobs.py`: lane `prefill` → gpu.
+- **Frontend:**
+  - `components/AutoFill.tsx` (new): the `useAutoFill` hook (staging, polling, field ownership, the Create Claim payload), plus `FillField`, `SourceTag`, `SourceView`, `CheckConfirm`, `ReadingPill` and `fileNote`.
+  - `pages/Intake.tsx` uses them:
+    - each upload row says what its file gave ("Notice · 14 fields · scanned");
+    - while the files are read, the action bar says so (on a phone the upload list is below the form), then shows "N filled · M to check";
+    - "More details" opens once, when a fill lands there;
+    - a claim number that already exists gets a note with "Open CLM-…";
+    - `grid-cols-1` fixes a phone-width overflow. A long file name could already cause it before.
+  - `components/EvidenceCrop.tsx`: an optional `region` frames the printed row while the box stays on the value. `Compare.tsx` is unchanged.
+  - `api.ts`: `api.del`.
+  - **Fallback:** when the prefill endpoints are missing (an older server), files upload with the claim as before.
+- **Checks:**
+  - `tests/test_prefill.py`: 12 pass.
+  - Full suite: 836 passed and 6 skipped before the `asked_at_create` tweak. After it: 839 passed, 6 skipped and 1 failed, `test_v21_estimate.py::test_jurisdiction_row_wins_over_the_built_in_table`. That failure is not from this work (open item 4).
+  - `tsc` is clean, and ruff F,E9 is clean on the changed backend files.
+  - **Sandbox setup:** `data/autofill` (seeded from `leak1`) on 127.0.0.1:8031, with its own UI build. It ran UI-only: `OLLAMA_URL` pointed at a dead port, `PREFILL_SCAN=off`, `GPU_LOCK=off`, so **no GPU was used**. Only the synthetic CLM-78452 documents were dropped.
+  - **Sandbox results:**
+    - Text notice + estimate: 14 fields filled in under a second; 1 check (carrier, from the letterhead); the claim-exists note showed; the ask-once dialog worked. "Create anyway" created a sandbox claim with 2 documents filed from staging, 14 outputs, 0 pending, 1 correction (an edited insured name) and `asked_at_create` on the carrier. The amount was stored as `185000.00`.
+    - Scanned notice + policy at 375 px: OCR took about 9 s on the CPU; 12 values were marked Check (OCR only); no horizontal overflow. Removing the policy re-merged: the policy number lost its "+1" and became Check.
+    - Scanned + text notice: the documents' agreement cleared 13 checks, and OCR's "IL60614" was replaced by the text layer's "IL 60614".
+    - A policy number one digit off (a synthetic edit): the choice box appeared; "Use" recorded the choice; the source view followed it.
+    - Light and dark themes.
+- **Not checked:**
+  - the model step on the GPU (no GPU after midnight on presentation day);
+  - the real claim's two files. They were not run; the rule is counts only.
+- **Open items:**
+  1. **:8000 was restarted at 06:50 on 1 Dec with the user's OK ("Yes, restart + build").**
+     - **How it runs:** from the `claims-app` preview, uvicorn PID 15908, serving this backend.
+     - **UI:** a fresh build, `index-Dee-Tgce.js`. It ships every session's uncommitted frontend work.
+     - **Rolling back the UI:** the previous UI is in `backend/data/static_before_autofill`. Copy it over `backend/static`.
+     - **Scans:** `backend/.env` gained a commented `PREFILL_SCAN=off`, so scanned drops are read by OCR only today. Delete that line and restart to turn the model step back on.
+     - **Checked signed out:**
+       - the new build is served;
+       - the prefill endpoints answer 401, not 404;
+       - Ollama answers.
+     - **Not checked:** the signed-in Intake page on :8000. Its passwords are secrets.
+     - **The tunnel is still down:** no tunnel process has run since the reboot.
+     - **SUPERADMIN** is on in `.env`. Set it off before a tunnel link is shared.
+  2. With the model step off, every value read from a scanned notice is a Check (OCR). With it on, the model confirms the values it finds on the cited line.
+  3. Ruff hits from other sessions' files: `tests/test_build3.py:8` (F401) and `tests/test_v21_icr.py:18` (F811).
+  4. **Test-order leak (from entry 43's new tests, not this work).**
+     - `test_v21_estimate.py::test_jurisdiction_row_wins_over_the_built_in_table` fails in the full suite only. It passes on its own and after `test_prefill.py`.
+     - It fails after `tests/test_standards_first_load.py`: that file loads the catalogue into the shared test database, and the catalogue's own IL jurisdiction row stays there.
+     - `rules/estimate.py` `labour_taxability` takes the first IL row, so the catalogue's "no" wins over the test's row.
+     - Fix in the tests, or give the lookup a stated order.

@@ -16,7 +16,7 @@ import pytest
 from sqlalchemy import select
 
 from app.db import SessionLocal, new_id
-from app.models import AIOutput, Finding, Page
+from app.models import AIOutput, Claim, Finding, Page
 from app.services.rules import estimate as est
 from app.services.rules import finding_id, run_all
 from app.vision import document
@@ -173,13 +173,13 @@ def test_an_item_outside_the_scope_is_one_flag_for_all_its_rooms(estimates, fmt,
     assert [room[l["row"]] for l in mine] == ["Kitchen", "Hallway", "Bedroom 2"]
     c = oos[CONTENTS[0]]
     assert c["line"]["row"] == mine[0]["row"] and [x["row"] for x in c["repeats"]] == [l["row"] for l in mine[1:]]
-    assert c["lines"] == 3 and c["title"] == f"{mine[0]['code']} and 2 more lines of the same item are not in the adjuster's damage inventory"
+    assert c["lines"] == 3 and c["title"] == f"Line {mine[0]['code']} and 2 more lines of the same item are not in the adjuster's damage inventory"
     rcv = sum(l["total"] for l in mine)
     assert rcv == 3 * D("54.72") and D(c["rcv_impact"]) == rcv and D(c["acv_impact"]) == rcv  # no depreciation on the item
     assert c["refs"] == mine[0]["refs"]  # the flag cites its own line; each repeat brings its own refs
     # an item on one line reads as before: its own title and amounts, no repeats
     w = oos["Washing machine - remove & reset"]
-    assert "repeats" not in w and "lines" not in w and w["title"] == f"{w['code']} is not in the adjuster's damage inventory"
+    assert "repeats" not in w and "lines" not in w and w["title"] == f"Line {w['code']} is not in the adjuster's damage inventory"
     # the Scope tab still lists every line: each contents line is outside the scope; the repeats of the items the
     # inventory covers (the walls painted in five rooms, drywall, baseboard, the carpet work) are in it, none flagged
     st = {r["code"]: r["status"] for r in scope}
@@ -193,23 +193,24 @@ def test_an_item_outside_the_scope_is_one_flag_for_all_its_rooms(estimates, fmt,
 CID = "CLM-RRP"
 
 
-def _claim(client, estimates):  # noqa: F811
+def _claim(client, estimates, cid: str = CID):  # noqa: F811
     """A claim with the planted estimate as the model reads it (no room cell, loose citations) and its printed pages,
     an adjuster inventory, and the findings the rules raised before 21 Nov: one out-of-scope finding per contents line
-    and one duplicate finding for the walls painted in another room."""
+    and one duplicate finding for the walls painted in another room. `cid`: another claim id, for a test module
+    of its own (tests/test_set_aside_checks.py): the test database is shared."""
     login(client, "sam")
-    assert client.post("/api/claims", json={"id": CID, "insured_name": "Room Repeat Holdings LLC",
+    assert client.post("/api/claims", json={"id": cid, "insured_name": "Room Repeat Holdings LLC",
                                              "loss_date": "2026-06-14"}).status_code == 200
     pages, rows = estimates["planted", "rcv"]
     read = _read(pages, rows, "loose refs")
     with SessionLocal() as db:
-        e, ad = _doc(db, CID, "estimate", "estimate.pdf"), _doc(db, CID, "adjuster_report", "adjuster.pdf")
+        e, ad = _doc(db, cid, "estimate", "estimate.pdf"), _doc(db, cid, "adjuster_report", "adjuster.pdf")
         e.page_count = len(pages)
         db.flush()
         for n, printed in pages.items():
             db.add(Page(document_id=e.id, number=n, width=1700, height=2200, image_path="x", source="text", lines=printed))
         for r, cells, refs, _ in read:
-            db.add(AIOutput(id=new_id("OUT"), claim_id=CID, stage_key="estimate", document_id=e.id, output_type="line_item",
+            db.add(AIOutput(id=new_id("OUT"), claim_id=cid, stage_key="estimate", document_id=e.id, output_type="line_item",
                             key=f"line_items[{r['row']}]", content={"table": "line_items", "row": r["row"], "cells": cells,
                                                                     "method": "model", "arith": r["arith"]},
                             confidence=0.9, source_refs=refs, model_metadata={"model": "test"}))
@@ -220,12 +221,12 @@ def _claim(client, estimates):  # noqa: F811
         old = codes[1:] + [next(c["code"]["value"] for _, c, _, rm in read if rm == "Laundry Room"
                                 and c["description"]["value"] == PAINT)]
         for code, fam in zip(old, ["EST.out_of_scope"] * 2 + ["EST.duplicate"], strict=True):
-            db.add(Finding(id=finding_id(CID, fam, f"{e.id}:{code}"), claim_id=CID, stage_key="estimate", code=fam,
+            db.add(Finding(id=finding_id(cid, fam, f"{e.id}:{code}"), claim_id=cid, stage_key="estimate", code=fam,
                            origin="rule", rule_version="RS-DEMO-1", title=f"{code}: raised per line", severity="medium",
                            category=fam.split(".")[1], status="open", amount=D("54.72")))
         db.commit()
         doc_id = e.id
-    assert client.post(f"/api/claims/{CID}/submit").status_code == 200
+    assert client.post(f"/api/claims/{cid}/submit").status_code == 200
     return doc_id, codes, old
 
 
@@ -271,8 +272,36 @@ def test_the_rule_run_raises_one_finding_per_item_and_closes_the_per_line_ones(c
     with SessionLocal() as db:
         run_all(db, CID)
         db.commit()
-        assert db.get(Finding, c.id).status == "dismissed"
+        assert db.get(Finding, c.id).status == "rejected"
         assert {f.data["submitted"] for f in _open(db, "EST.out_of_scope")} == OUTSIDE - {CONTENTS[0]}
         assert len(_open(db, "EST.duplicate")) == 5
         for code in old[:2]:
             assert db.get(Finding, finding_id(CID, "EST.out_of_scope", f"{doc_id}:{code}")).status == "resolved"
+
+
+def test_each_flag_names_the_lines_it_covers_by_their_ids(client, estimates):  # noqa: F811
+    """The All line items table puts each flag on the lines it covers by line id (Estimate.tsx flagsByLine): a scope
+    flag on every room's line of its item, a duplicate on both lines of its pair. It keyed flags by code until 30 Nov,
+    so lines without a code showed one another's flags (tests/test_pagetext.py, CLM-CITE5)."""
+    with SessionLocal() as db:
+        exists = db.get(Claim, CID) is not None
+    if not exists:  # run on its own, without the test above
+        _claim(client, estimates)
+    with SessionLocal() as db:
+        run_all(db, CID)
+        db.commit()
+    login(client, "sam")
+    v = client.get(f"/api/claims/{CID}/estimate").json()
+    current = {x["output_id"] for x in next(x for x in v["versions"] if x["current"])["lines"]}
+
+    def covers(f: dict) -> list[str]:
+        ids = [f["line"]["output_id"], *(x["output_id"] for x in f.get("repeats") or [])]
+        return ids + [f["other"]["output_id"]] if f["category"] == "duplicate" else ids
+
+    for f in v["flags"]:
+        ids = covers(f)
+        assert len(set(ids)) == len(ids) and set(ids) <= current, f["title"]
+    scope = next(f for f in v["flags"] if f["category"] == "out_of_scope" and f.get("repeats"))
+    assert len(covers(scope)) == scope["lines"] == 3  # the item's line in each of its three rooms
+    dups = [f for f in v["flags"] if f["category"] == "duplicate"]
+    assert dups and all(len(covers(f)) == 2 for f in dups)  # each pair: the line and the earlier one it may repeat

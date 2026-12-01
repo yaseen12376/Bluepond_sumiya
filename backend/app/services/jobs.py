@@ -28,20 +28,22 @@ from sqlalchemy.orm import Session
 from app import checkpoints, gpu_lock
 from app.db import SessionLocal, now
 from app.models import Claim, Job, JobLease
-from app.services import gpu
+from app.services import audit, gpu
 
 log = logging.getLogger("jobs")
 HANDLERS: dict = {}
 HELD = "held"  # a removed claim's step: neither queued nor running, so no lane picks it and the GPU lock skips it
 HELD_MSG = "Held: the claim was removed"
 LANES = {"ingest": "cpu", "crosscheck": "cpu", "classify": "gpu", "extract": "gpu", "photo": "gpu", "second_opinion": "gpu",
-         "evidence": "cpu", "claims": "gpu"}
+         "evidence": "cpu", "claims": "gpu",
+         "prefill": "gpu"}  # services/prefill.py: a scanned page dropped on Create New Claim, read before the claim exists
 MAX_ATTEMPTS = 3
 HEARTBEAT_S = 15.0
 STALE_S = 120.0  # a lease without a heartbeat this long is a dead server's, even if its pid runs again
 CLASSIFY_PRIORITY = 1
 TYPE_PRIORITY = {"fnol": 2, "policy": 3, "estimate": 4, "invoice": 4, "adjuster_report": 4, "engineering_report": 4,
-                 "correspondence": 5, "sov": 3, "photo": 6, "other": 7}
+                 "correspondence": 5, "sov": 3, "photo": 6, "other": 7, "endorsement": 3, "supporting_report": 4,
+                 "statement_of_loss": 4, "settlement_letter": 5}
 AFFINITY = 2  # keep the loaded model setup for a job at most this many priority steps behind the most urgent one
 
 
@@ -280,7 +282,7 @@ class Runner:
                 self._release(db, jid, drop_checkpoints=False)
                 db.commit()
                 return
-            with checkpoints.bind(jid):
+            with checkpoints.bind(jid), audit.correlate(f"JOB-{jid}"):
                 HANDLERS[job.kind](db, job)
             job = db.get(Job, jid)
             job.status, job.finished_at = "done", now()

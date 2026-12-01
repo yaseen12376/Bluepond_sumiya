@@ -1,0 +1,125 @@
+{
+  "version": "v1",
+  "note": "Catalogue entries and topic citations only. No protected standards text is stored (PRD v2.1 §18.7). IICRC section numbers are pending a licensed copy; mappings cite by topic.",
+  "standards": [
+    {
+      "id": "IICRC-S500",
+      "title": "ANSI/IICRC S500 Professional Water Damage Restoration",
+      "edition": "Fifth Edition, 2021",
+      "status_date": "2026-11-29",
+      "status_note": "IICRC reports a new S500 consensus body has begun work on a revision. Source/cause determination and correction are owner/specialist responsibilities.",
+      "source_url": "https://iicrc.org/s500/",
+      "license_status": "not_licensed",
+      "applies_to": ["water"]
+    },
+    {
+      "id": "IICRC-S520",
+      "title": "ANSI/IICRC S520 Professional Mold Remediation",
+      "edition": "Fourth Edition, 2024",
+      "status_date": "2026-11-29",
+      "status_note": "Licensed access required. Mold presence, health risk or safety is never judged from photographs.",
+      "source_url": "https://iicrc.org/s520/",
+      "license_status": "not_licensed",
+      "applies_to": ["mold"]
+    },
+    {
+      "id": "IICRC-S700",
+      "title": "ANSI/IICRC S700 Professional Fire and Smoke Damage Restoration",
+      "edition": "First Edition, 2025",
+      "status_date": "2026-11-29",
+      "status_note": "A new consensus body has begun revision work. Does not comprehensively address reconstruction or wildfires; fire origin is an official/expert finding.",
+      "source_url": "https://iicrc.org/s700/",
+      "license_status": "not_licensed",
+      "applies_to": ["fire", "smoke"]
+    },
+    {
+      "id": "ICC-AHJ",
+      "title": "International Building Code / ICC model codes and locally adopted codes (AHJ)",
+      "edition": "Set by the authority having jurisdiction (local adoption and amendments)",
+      "status_date": "2026-11-29",
+      "status_note": "Never assume the newest model code is the locally enforceable code. No code-compliance conclusion without AHJ-specific, date-effective source and qualified review.",
+      "source_url": "https://www.iccsafe.org/",
+      "license_status": "not_licensed",
+      "applies_to": ["code_upgrade"]
+    },
+    {
+      "id": "FEMA-NFIP",
+      "title": "FEMA NFIP Flood Insurance Claims Manual",
+      "edition": "June 2025",
+      "status_date": "2026-11-29",
+      "status_note": "Guidance, not a rule except where contractually agreed. Applies only to claims governed by NFIP/SFIP; not to private flood policies.",
+      "source_url": "https://www.fema.gov/flood-insurance/work-with-nfip/manuals",
+      "license_status": "public_guidance",
+      "applies_to": ["flood"]
+    }
+  ],
+  "mappings": [
+    {"id": "S500-M01", "standard_id": "IICRC-S500", "check_id": "STD.water.moisture_readings",
+     "section_ref": "Moisture mapping / readings (section ID pending licensed copy)",
+     "intent": "Water loss: moisture readings or a moisture map are documented for the affected materials.",
+     "required_evidence": ["supporting_report.readings", "moisture map"], "output_type": "review",
+     "limitations": "Presence of readings only; does not judge whether the readings are adequate or the drying goal was met."},
+    {"id": "S500-M02", "standard_id": "IICRC-S500", "check_id": "STD.water.drying_log",
+     "section_ref": "Drying documentation / daily monitoring (section ID pending licensed copy)",
+     "intent": "Water loss: a daily drying log or completion record supports the drying work claimed.",
+     "required_evidence": ["supporting_report (drying/technician)", "daily drying log"], "output_type": "review",
+     "limitations": "Checks that a log exists, not its technical sufficiency."},
+    {"id": "S500-M03", "standard_id": "IICRC-S500", "check_id": "STD.water.equipment_days",
+     "section_ref": "Equipment type, quantity, placement and duration (section ID pending licensed copy)",
+     "intent": "Equipment days billed on estimates/invoices are supported by the drying log; unsupported or overlapping days are raised for review.",
+     "required_evidence": ["invoice/estimate equipment lines", "supporting_report.equipment_days"], "output_type": "review",
+     "limitations": "Compares days only; the model does not decide equipment need."},
+    {"id": "S500-M04", "standard_id": "IICRC-S500", "check_id": "STD.water.cause_documentation",
+     "section_ref": "Source identification and correction (owner/specialist responsibility; section ID pending licensed copy)",
+     "intent": "Pipe burst / escape of water: source identification or repair (PRV, plumbing) is documented by a plumber or equivalent.",
+     "required_evidence": ["supporting_report (plumber)", "repair invoice"], "output_type": "review",
+     "limitations": "Cause remains a specialist finding; photos never establish cause."},
+    {"id": "S520-M01", "standard_id": "IICRC-S520", "check_id": "STD.mold.inspection",
+     "section_ref": "Inspection / preliminary determination (section ID pending licensed copy)",
+     "intent": "Mold remediation claimed: an inspection or preliminary determination and remediation protocol are documented.",
+     "required_evidence": ["supporting_report (mold)"], "output_type": "review",
+     "limitations": "No mold diagnosis, exposure or health conclusion from images."},
+    {"id": "S700-M01", "standard_id": "IICRC-S700", "check_id": "STD.fire.report",
+     "section_ref": "Project documentation and impact boundaries (section ID pending licensed copy)",
+     "intent": "Fire/smoke claimed: a fire department / investigation report or documented impact boundaries are on file.",
+     "required_evidence": ["supporting_report (fire)", "adjuster report"], "output_type": "review",
+     "limitations": "Never infers fire origin or ignition location."},
+    {"id": "NFIP-M01", "standard_id": "FEMA-NFIP", "check_id": "STD.flood.waterline",
+     "section_ref": "Waterline measurement and flood/no-flood documentation (chapter pending verified edition)",
+     "intent": "NFIP claim: waterline evidence is documented and items above the waterline have supporting explanation.",
+     "required_evidence": ["supporting_report (flood)", "annotated photographs"], "output_type": "review",
+     "limitations": "Only when the policy/program is NFIP/SFIP; fixed deadlines and limits not applied without form validation."},
+    {"id": "AHJ-M01", "standard_id": "ICC-AHJ", "check_id": "STD.code.upgrade_support",
+     "section_ref": "Code citation / permit / inspection record for code-upgrade items",
+     "intent": "Estimate lines for code upgrades or permits have a code citation, permit or contractor explanation; Ordinance or Law coverage needs human review.",
+     "required_evidence": ["permit", "code citation", "contractor explanation"], "output_type": "review",
+     "limitations": "Where the code source is unverified: 'Code reference not verified'. Never asserts non-compliance."}
+  ],
+  "jurisdictions": [
+    {
+      "id": "US-IL-CHICAGO", "name": "City of Chicago, Illinois", "state": "IL", "county": "Cook", "city": "Chicago",
+      "zip_prefixes": ["606"],
+      "codes": [
+        {"discipline": "Administrative", "code": "Chicago Construction Codes, Title 14A", "edition": "Chicago Construction Codes (2019 modernisation)", "effective_from": "2019-06-01", "amendments": "Local administrative provisions", "source_url": "https://chicago.gov/ConstructionCodes"},
+        {"discipline": "Building", "code": "Chicago Building Code, Title 14B", "edition": "Based on 2018 International Building Code with Chicago amendments", "effective_from": "2020-08-01", "amendments": "Chicago amendments", "source_url": "https://chicago.gov/city/en/depts/bldgs/provdrs/bldg_code/svcs/chicago_buildingcodeonline.html"},
+        {"discipline": "Existing buildings / rehabilitation", "code": "Chicago Building Rehabilitation Code, Title 14R; Minimum Requirements for Existing Buildings, Title 14X", "edition": "2019 Chicago Construction Codes", "effective_from": "2020-08-01", "amendments": "Chicago amendments", "source_url": "https://chicago.gov/ConstructionCodes"},
+        {"discipline": "Plumbing", "code": "Chicago Plumbing Code, Title 14P", "edition": "2019 Chicago Construction Codes", "effective_from": "2020-08-01", "amendments": "Chicago amendments", "source_url": "https://chicago.gov/ConstructionCodes"}
+      ],
+      "verified": true, "verified_at": "2026-11-29",
+      "note": "AHJ: City of Chicago Department of Buildings. Edition and amendments should be re-confirmed with the Department of Buildings for the permit date of the repair; later amendments may apply.",
+      "labor_taxable": "no",
+      "tax_note": "Illinois does not generally tax a construction contractor's repair labour on real property (86 Ill. Adm. Code 130.1940); tools, consumables and materials sold without installation can be taxable. Confirm with the Illinois Department of Revenue for a specific job.",
+      "bls_area": "16980"
+    },
+    {
+      "id": "US-IL", "name": "State of Illinois (outside Chicago)", "state": "IL", "county": null, "city": null,
+      "zip_prefixes": ["60", "61", "62"],
+      "codes": [],
+      "verified": false, "verified_at": null,
+      "note": "Code reference not verified. Illinois has no statewide building code for most work; the local AHJ adopts it.",
+      "labor_taxable": "no",
+      "tax_note": "Illinois does not generally tax a construction contractor's repair labour on real property; confirm with the Illinois Department of Revenue.",
+      "bls_area": null
+    }
+  ]
+}

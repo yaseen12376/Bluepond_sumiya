@@ -18,6 +18,8 @@ import fitz
 import numpy as np
 from PIL import Image, ImageOps
 
+from app.vision.pagetext import drop_reprints
+
 RENDER_DPI = 150
 OCR_DPI = 200
 MIN_TEXT_WORDS = 8
@@ -317,7 +319,9 @@ def load_pdf(path: Path, ocr: bool = True, force_ocr: bool = False) -> DocConten
     for i, pg in enumerate(doc, 1):
         pix = pg.get_pixmap(dpi=RENDER_DPI)
         png = _png(pix)
-        words = pg.get_text("words")
+        # a word printed twice at the same spot (sketch exports, some headings) is one word (cite-v1, 30 Nov:
+        # "Tub/Shower Tub/Shower"; 2,240 words on 145 of the real files' 2,040 pages, none of them an amount)
+        words, reprints = drop_reprints(pg.get_text("words"))
         if len(words) >= MIN_TEXT_WORDS and not force_ocr:
             lines, meta = _image_ocr(pg, pix, words, i) if ocr else (None, {})
             source = "ocr" if lines is not None else "text"
@@ -328,6 +332,8 @@ def load_pdf(path: Path, ocr: bool = True, force_ocr: bool = False) -> DocConten
                 lines, source = _figures(pg, png, words, i, lines, source, meta)
             keep_words(lines, meta, source)
             meta.pop("_ocr_items", None)
+            if reprints:
+                meta["reprints_dropped"] = reprints
             pages.append(Page(i, pix.width, pix.height, png, source, lines, meta=meta))
         elif ocr:
             from app.vision import profile as prof

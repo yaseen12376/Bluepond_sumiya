@@ -1,828 +1,1093 @@
-# Graph Report - sumaiya_proj  (2026-11-27)
+# Graph Report - sumaiya_proj  (2026-12-01)
 
 ## Corpus Check
-- 218 files · ~326,703 words
+- 322 files · ~537,946 words
 - Verdict: corpus is large enough that graph structure adds value.
 
 ## Summary
-- 4264 nodes · 10794 edges · 208 communities (149 shown, 59 thin omitted)
-- Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 704 edges (avg confidence: 0.91)
+- 6394 nodes · 17593 edges · 282 communities (200 shown, 82 thin omitted)
+- Extraction: 94% EXTRACTED · 6% INFERRED · 0% AMBIGUOUS · INFERRED: 1109 edges (avg confidence: 0.92)
 - Token cost: 0 input · 0 output
 
 ## Community Hubs (Navigation)
-- Core Models, DB & Auth
-- ui.tsx
-- Estimate & Financials Screens
+- Adjuster.tsx
+- Layout.tsx
+- Settlement.tsx
+- Finding
+- Estimate.tsx
 - models.py
-- rows.py
-- ui.tsx · ui.tsx
-- Overview.tsx
-- Frontend Dependencies
-- adjuster.py
-- report.py · pipeline.py
-- Extraction Grounding Checks
-- Overview.tsx · PhotoViewer.tsx
-- Core Models, DB & Auth · types.ts
-- test_api_contract.py
-- Vision Tasks & CLI
-- vision/figures.py
-- Claim Workspace & Overview UI
-- review.tsx
-- DocContent
-- DocumentView.tsx
-- config.py · removal.py
-- models.py · Claim
-- config.py
-- gpu.py
-- Review Actions & Documents UI
-- Sandbox Photo Upload · Property Claim Review & Settlement Application · Reporting and Operational Analytics
-- Dashboard.tsx
-- Documents.tsx
-- PRD: Workflow & Status Model
-- Stage Views & Decisions API
-- ui.tsx · dependencies
-- Coverage.tsx · grounding.py
-- kv.py
-- PRD: Intake & Non-Functional
-- api/settlement.py · ui.tsx
-- Adjuster & Coverage Screens
-- Logo.tsx
-- photo_v5.py
-- test_phase1.py
-- Core Models, DB & Auth · types.ts · App.tsx
+- Document · pipeline.py
+- User
 - ClaimLayout.tsx
-- PRD: Security, RBAC & Audit
-- Ollama Provider
-- Financials.tsx
-- Core Models, DB & Auth · types.ts · Settlement.tsx
-- Adjuster & Coverage Rules · AIOutput · Line
-- patch · Machine
-- intake.py
+- types.ts
+- review.tsx
+- rows.py
+- vision/claim_reader.py
+- Estimate & Financials Screens
+- AuditEvent
+- generate_docs.py
+- review.tsx · Overview.tsx
+- test_claims_v2_app_fix.py
+- User · review.py
+- photo_v5.py
+- ui.tsx
+- test_panels.py
+- Document · services/intake.py
+- vision/claim_reader.py · test_claims_v2.py
+- test_claims_v2_reader_fix.py
+- rules/estimate.py
+- Documents.tsx · review.tsx
+- segments.py
+- rules/adjuster.py
+- initial.py
+- Overview.tsx
+- prefill.py
+- financial.py
+- config.py
 - test_photo_v5.py
-- AIOutput
-- DocContent · DocContent · route.py
-- app/__init__.py
-- Dashboard.tsx · test_rows.py
-- Claims API & Stage Sign-off
-- User · facts.py · financial.py
-- reports.py · word.py
-- segments.py · __main__.py
-- Path
-- test_phase1.py · test_phase1.py
-- models.py · intake.py
-- rescore.py
-- examples_from_records()
-- Sandbox Photo Upload
-- Photo Analysis · money.py
-- models.py · checkpoints.py
-- generate_figures.py · generate_scanned_figures.py
-- pipeline.py · long.py
-- config.py · hold()
-- report.py
-- profile.py · fnol.py
-- ollama.py
-- ui.tsx · ClaimsList.tsx
+- App.tsx
+- eval/claim_check.py
+- claims_check.py
+- mailbox.py
+- DocContent · extract.py
+- pricing.py
 - confidence.py
+- vision/claim_check.py
+- Job · services/evidence.py
+- pagetext.py
+- Stage Views & Decisions API
+- kv.py
+- settle_claim()
 - field_signals()
-- App Package
-- Claim Workspace & Overview UI · claim_data.py
-- confidence.py · score()
-- Core Models, DB & Auth · api/__init__.py
-- now()
-- User · facts.py
-- Claim Report & Pack · test_accuracy.py
-- Evidence & Initial Review UI · segments.py
-- api/__init__.py
-- Photo Analysis · money.py · test_intake.py
+- api/intake.py
+- Claim · queues.py
+- DocContent
+- profile.py · fnol.py · segment.py
+- ui.tsx · dependencies
+- gpu.py
+- DocContent · route.py
+- User · j()
+- ollama.py
+- generate_docs.py · generate_showcase.py
+- AutoFill.tsx
+- build()
+- test_claims_v2_eval_fix.py
+- models.py · models.py · services/settlement.py
+- e()
 - triage.py
-- Extraction Grounding Checks · initial.py
-- DocContent · DocContent
+- config.py · hold()
+- Document · DocContent
+- adjuster.py
+- test_pagetext.py
+- Adjuster & Coverage Rules · AIOutput · Line
+- facts.py
+- new_id() · test_room_repeats.py
+- config.py · test_figures.py
+- vision/figures.py
+- now() · eval/calibrate.py
+- Vision Tasks & CLI
+- Property Claim Review & Settlement PRD v1.0
+- Claims API & Stage Sign-off
+- Ollama Provider
+- reports.py · word.py
+- Document · services/photos.py
+- AIOutput · new_id()
+- Sandbox Photo Upload · Property Claim Review & Settlement Application · Reporting and Operational Analytics
+- pipeline.py · long.py
+- Evidence & Initial Review UI · segments.py
+- rules/sol.py
+- models.py · checkpoints.py
+- rules/estimate.py · grouping()
+- Claim Report & Pack · test_accuracy.py
+- User · User · record()
+- Claim
+- insights.py
+- config.py · test_gpu_lock.py
+- generate_figures.py · generate_scanned_figures.py
+- test_gpu_guard.py
+- test_phase1.py · test_phase1.py
+- AI Services (Shared Capabilities, Not an Autonomous Decision-Maker)
+- claims_check.py · photo_evidence()
+- eval/figures.py
+- jobs.py
+- PRD: Intake & Non-Functional
+- Vision Tasks & CLI · test_photo_v4.py
+- Frontend Dependencies
+- rules/adjuster.py · progression()
+- Core Models, DB & Auth · api/__init__.py
+- read_unit()
+- PRD: Intake & Non-Functional · settle()
+- User · Writer
+- test_v21_standards.py · standards/__init__.py
+- test_v21_estimate.py
+- DocContent · ocr_reread.py
 - Seed Data & API Tests · User
 - Seed Data & API Tests · test_api_contract.py
-- User · Writer
-- profile.py · fnol.py · Page
+- eval/claim_check.py · sec()
+- test_lines_v1.py · linekinds.py
 - Evidence & Initial Review UI · User
 - Coverage.tsx · Coverage.tsx
-- eval/__init__.py
 - generate_figures.py · generate_figures.py
-- main.py · system.py
-- profile.py · fnol.py · fnol.py
+- Photo Analysis · money.py · test_intake.py
+- test_prefill.py
+- test_lines_v1.py
+- eval/__init__.py
+- gpu.py · holders()
+- prefill.py · merge()
+- rescore.py
 - theme.tsx
-- pipeline.py · long.py · Non-Functional Requirements
-- main_busy()
-- config.py · test_gpu_lock.py
+- rules/estimate.py · hval()
+- main.py · system.py
+- test_v21_standards.py
+- sentence_mentions()
+- pagetext.py · fnol.py
+- test_pagetext.py · Path
 - ui.tsx · services/settlement.py
+- app/__init__.py
 - now() · reread.py
-- Request
-- config.py · config.py
+- Stage Views & Decisions API · tables.py
+- test_lines_v1.py · test_leak_v1.py
+- StandardsPanel.tsx
+- Document
 - kv.py · labels.py
 - Review Actions & Documents UI · User
-- test_photo_v5.py · derive()
-- segments.py
-- Claim Workspace & Overview UI · claim_data.py · test_price_records.py
-- Vision Tasks & CLI · Claim
-- models.py · models.py
-- Photo Analysis · money.py · money.py
+- ollama.py · ollama.py
+- DocContent · extract.py · test_an_open_table_page_goes_to_the_model_aligned_under_its_header()
+- test_standards_first_load.py
+- eval/claim_reader.py
+- test_v21_standards.py · rules/standards.py
+- insights.py · kept_outputs()
+- test_v21_standards.py · test_v21_standards.py
+- ui.tsx · ClaimsList.tsx
+- Path
+- test_v21_standards.py · api/standards.py
+- Frontend Dependencies · row_mentions()
+- test_gpu_guard.py · fetch_photos.py
+- Adjuster & Coverage Rules · AIOutput · Line · Role-Based Access Control (RBAC)
 - conftest.py
-- Financials.tsx · sections()
-- confidence.py · test_weights_fitted_under_another_rule_are_not_used()
+- test_gpu_guard.py · _Db
 - User · User · test_api_contract.py
-- fetch_photos.py
-- report.py · demo_snapshot.py
-- vite.config.ts
-- image_for_model()
-- patch · Machine · _Db
-- Claim Workspace & Overview UI · claim_data.py · data()
 - Adjuster & Coverage Screens · image_for_model()
-- Approval
-- Response
-- Dashboard.tsx · schemas.py
+- Vision Tasks & CLI · Claim
+- insights.py · check()
+- vite.config.ts
+- Document · generate_long.py
+- image_for_model()
+- triage.py · collage_row()
+- Frontend Dependencies · collect()
+- initial.py · test_photo_check.py
+- ollama.py · .layers()
+- test_photo_v5.py · photo_observations()
+- Photo Analysis · money.py · money.py
+- Frontend Dependencies · sentence_mentions()
 - Seed Data & API Tests · claim_data.py · ollama.py
+- vision/figures.py · placements()
+- test_photo_v5.py · fixture
 - vision/calibrate.py
-- gpu.py · need_steps()
-- gpu.py · State
+- e() · text_verdict()
+- jobs.py · .held()
 - need_steps()
 - Coverage.tsx · Coverage.tsx · .gpu_status()
-- Evidence & Initial Review UI · segments.py · fetch_layout_model.py
 - fetch_layout_model.py
-- main_busy() · main_health()
-- Financials.tsx · other_parts()
+- Ollama Provider · col_letter()
+- gpu.py · process_vram()
+- rows.py · sandbox_demo_prep.py
 - vercel.json
-- config.py · hold() · Busy
-- Claim Workspace & Overview UI · claim_data.py · state_of()
+- Vision Tasks & CLI · _ask_round()
+- photo_v5.py · water_verdict()
+- triage.py · reuse()
 - Adjuster & Coverage Screens · _ask_round()
-- PRD: Workflow & Status Model · _demo_claims()
+- e() · out()
+- test_gpu_guard.py · fresh_guard()
+- test_photo_v5.py · _golden_run()
 - batch_evidence_gpu.sh
 - intake/__init__.py
-- Estimate & Financials Screens · Approval
-- Document Loading & OCR · Claim
-- patch · patch
-- PRD: Monetary Calculations · User
-- User · User · patch
+- config.py · removal.py · post
+- User · j() · patch
 - api/__init__.py · api/__init__.py
-- reports.py · Writer · Claim
-- post · post
+- Photo Analysis · money.py
+- Photo Analysis · money.py · Document
+- Photo Analysis · money.py · post
+- User · User · User
+- App Package
+- App Package · Document
+- App Package · Job
+- App Package · post
+- User · User
 - BaseModel
+- PRD: Security, RBAC & Audit
 - User · User · Approval
-- post · post · Claim
+- Estimate & Financials Screens · BaseModel
 - Estimate & Financials Screens · date
 - Estimate & Financials Screens · Finding
-- Request · Request
+- Estimate & Financials Screens · get
+- Estimate & Financials Screens · post
+- Estimate & Financials Screens · User
 - eval/__init__.py · eval/__init__.py
-- RuntimeError
 - app/__init__.py · app/__init__.py
-- AIOutput · AIOutput
-- api/settlement.py · ui.tsx · User
+- AIOutput · AIOutput · RuntimeError
 - Claim · Claim
-- User · facts.py · User
+- DocContent · AIOutput
+- DocContent · Document
+- DocContent · handler
+- DocContent · Job
+- User · facts.py · Document
+- AuditEvent · User
 - Review Actions & Documents UI · AIOutput
 - Review Actions & Documents UI · Finding
 - Review Actions & Documents UI · Job
 - Claim · Claim · Claim
-- Claim · Claim · User
+- intake.py · Document
 - Claim · Claim · Job
-- AIOutput · Session
+- report.py · pipeline.py
+- report.py · pipeline.py · Claim
+- report.py · pipeline.py · DocContent
+- report.py · pipeline.py · Document
 - report.py · pipeline.py · handler
 - report.py · pipeline.py · Job
-- date
-- Settlement Screen · SimpleNamespace
-- Sandbox Demo Prep
+- report.py · Claim
+- rules/estimate.py · Vectors
+- Response
+- PRD: Workflow & Status Model · Finding
+- Extraction Grounding Checks · initial.py
+- Extraction Grounding Checks · initial.py · Document
 - date · date
 - providers/__init__.py · providers/__init__.py
 - Seed Data & API Tests · test_api_contract.py · Sov
+- config.py · Approval
+- config.py · Claim
+- config.py · Document
 - confidence.py · Decimal
 - examples_from_records() · Line
 - confidence.py · calibrate()
 - confidence.py · Path
 - estimate.py · stages.py · Box
-- tasks/__init__.py · tasks/__init__.py
+- Stage Views & Decisions API · Line
 - rows.py · VPage
+- ollama.py · RuntimeError
 - conftest.py · conftest.py
 - tests/__init__.py · tests/__init__.py
+- Dashboard.tsx
 - Box
 - User · User · coverage.py
-- test_photo_v5.py · fixture
+- test_pagetext.py · parametrize
+- test_pagetext.py · Path · Path
+- test_prefill.py · fixture
 - Correction
-- Estimate & Financials Screens · Calculation
-- Finding · Claim
+- models.py · Base
 - vite.config.ts · vite.config.ts
-- PRD: Monetary Calculations · get
-- Line
-- Estimate & Financials Screens · Payment
-- User · User · User
+- report.py · Paragraph
+- config.py · removal.py · Response
+- AIOutput · Session
+- Photo Analysis · money.py · test_intake.py · skipif
+- User · User · User · User
 
 ## God Nodes (most connected - your core abstractions)
-1. `cx()` - 161 edges
-2. `User` - 89 edges
-3. `Claim` - 72 edges
-4. `DocContent` - 62 edges
-5. `Document` - 61 edges
-6. `vars()` - 55 edges
-7. `Page` - 53 edges
-8. `ts` - 47 edges
-9. `AIOutput` - 46 edges
-10. `Job` - 46 edges
+1. `Document` - 185 edges
+2. `cx()` - 176 edges
+3. `Claim` - 155 edges
+4. `User` - 124 edges
+5. `AIOutput` - 122 edges
+6. `Job` - 90 edges
+7. `DocContent` - 84 edges
+8. `Finding` - 78 edges
+9. `money()` - 74 edges
+10. `ts` - 60 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `brief()` --uses--> `Finding`  [INFERRED]
-  backend/app/api/brief.py → backend/app/models.py
-- `complete_stage()` --uses--> `Finding`  [INFERRED]
-  backend/app/api/claims.py → backend/app/models.py
-- `dashboard()` --uses--> `Finding`  [INFERRED]
-  backend/app/api/claims.py → backend/app/models.py
-- `finding_view()` --uses--> `Finding`  [INFERRED]
-  backend/app/api/claims.py → backend/app/models.py
-- `findings()` --uses--> `Finding`  [INFERRED]
-  backend/app/api/claims.py → backend/app/models.py
+- `first_page()` --uses--> `Document`  [INFERRED]
+  backend/app/services/docs.py → backend/app/models.py
+- `doc_counts()` --uses--> `Document`  [INFERRED]
+  backend/app/services/workflow.py → backend/app/models.py
+- `_files()` --uses--> `AuditEvent`  [INFERRED]
+  backend/app/api/reports.py → backend/app/models.py
+- `_productivity()` --uses--> `AuditEvent`  [INFERRED]
+  backend/app/api/reports.py → backend/app/models.py
+- `_settlement()` --uses--> `AuditEvent`  [INFERRED]
+  backend/app/api/reports.py → backend/app/models.py
 
 ## Import Cycles
-- None detected.
+- 3-file cycle: `backend/app/api/claims.py -> backend/app/services/prefill.py -> backend/app/services/intake.py -> backend/app/api/claims.py`
+- 3-file cycle: `backend/app/services/rules/adjuster.py -> backend/app/services/rules/initial.py -> backend/app/services/rules/coverage.py -> backend/app/services/rules/adjuster.py`
+- 3-file cycle: `backend/app/services/rules/__init__.py -> backend/app/services/rules/initial.py -> backend/app/services/rules/coverage.py -> backend/app/services/rules/__init__.py`
 
 ## Hyperedges (group relationships)
 - **Decision Architecture: AI Proposes, Rules Validate, People Decide** — prd_principle_ai_proposes_rules_validate_people_decide, prd_ai_services, prd_business_rule_catalogue, prd_hitl_review [EXTRACTED 1.00]
 - **Nine-Screen End-to-End Claim Workflow (Dashboard Through Settlement and Closure)** — prd_screen_claims_dashboard, prd_screen_claim_intake, prd_screen_claim_workspace, prd_screen_initial_claim_review, prd_screen_policy_coverage_review, prd_screen_adjuster_findings_review, prd_screen_estimate_analysis, prd_screen_invoices_financial_validation, prd_screen_settlement_approval_closure [EXTRACTED 1.00]
 - **Settlement Calculation Components (RCV/ACV, Depreciation, Deductible, Prior Payments, Adjustments to Net Settlement)** — prd_rcv, prd_depreciation, prd_acv, prd_deductible, prd_prior_payments, prd_financial_adjustments, prd_net_settlement_consideration, prd_entity_settlement_recommendation [EXTRACTED 1.00]
 
-## Communities (208 total, 59 thin omitted)
+## Communities (282 total, 82 thin omitted)
 
-### Community 0 - "Core Models, DB & Auth"
+### Community 0 - "Adjuster.tsx"
 Cohesion: 0.03
-Nodes (146): DecisionControl(), DecisionOption, OUTCOME, OutcomeIcon(), outcomeTone(), TONE_ON, VarianceGauge(), Amt() (+138 more)
+Nodes (111): Supporting, DecisionControl(), DecisionOption, OUTCOME, OutcomeIcon(), outcomeTone(), TONE_ON, VarianceGauge() (+103 more)
 
-### Community 1 - "ui.tsx"
+### Community 1 - "Layout.tsx"
 Cohesion: 0.04
-Nodes (85): ClaimsList, Dashboard, ClaimPager(), name(), Neighbours, useClaimNeighbours(), ClaimTable(), DONE (+77 more)
+Nodes (107): api, Admin, AuthProvider(), AuthState, Ctx, fetchMe(), useAuth(), useUser() (+99 more)
 
-### Community 2 - "Estimate & Financials Screens"
-Cohesion: 0.08
-Nodes (88): approval_view(), ApprovalIn, calc_view(), calculate(), close_claim(), close_without_payment(), CloseIn, closure_state() (+80 more)
+### Community 2 - "Settlement.tsx"
+Cohesion: 0.04
+Nodes (111): EventTable(), ChangesOnly(), FIELD, KIND, MONEY, show(), What(), EstimateHeader() (+103 more)
 
-### Community 3 - "models.py"
-Cohesion: 0.05
-Nodes (69): count(), Approval, CallCheckpoint, Correction, Decision, Embedding, Job, JobLease (+61 more)
-
-### Community 4 - "rows.py"
-Cohesion: 0.05
-Nodes (74): aligned_lines(), _cells(), check(), _clusters(), Col, _cost(), dec(), _dedupe() (+66 more)
-
-### Community 5 - "ui.tsx · ui.tsx"
-Cohesion: 0.05
-Nodes (64): api, ApiError, AuthProvider(), AuthState, Ctx, fetchMe(), useAuth(), useUser() (+56 more)
-
-### Community 6 - "Overview.tsx"
-Cohesion: 0.05
-Nodes (70): Placeholder, Reports, BarList(), CountUp(), Donut(), isTyping(), join(), played (+62 more)
-
-### Community 7 - "Frontend Dependencies"
-Cohesion: 0.06
-Nodes (65): action_of(), area_key(), area_of_location(), areas_in(), build(), _claims_by_damage(), collect(), _comparable() (+57 more)
-
-### Community 8 - "adjuster.py"
-Cohesion: 0.06
-Nodes (63): accept_proposals(), AcceptIn, adjuster_review(), coverage_review(), decision_view(), DecisionIn, decisions_for(), _fields() (+55 more)
-
-### Community 9 - "report.py · pipeline.py"
-Cohesion: 0.07
-Nodes (66): classify_job(), _cls_output(), _confidence(), content_for(), crosscheck_job(), enqueue_classify(), extract_job(), _failed() (+58 more)
-
-### Community 10 - "Extraction Grounding Checks"
-Cohesion: 0.06
-Nodes (59): Document, A page range of its parent's file: no bytes or pages of its own., children(), file_doc(), first_page(), is_active(), ordered(), page_of() (+51 more)
-
-### Community 11 - "Overview.tsx · PhotoViewer.tsx"
-Cohesion: 0.05
-Nodes (60): topCards(), useInsights(), useInsightSummary(), AreaBadge(), boxWords(), countedBoxes(), exifTime(), GroupVerdict() (+52 more)
-
-### Community 12 - "Core Models, DB & Auth · types.ts"
+### Community 3 - "Finding"
 Cohesion: 0.03
-Nodes (58): ATTR, Cell(), Chip, Col, COLUMN, Descriptions(), DOUBT_FIRST, KIND (+50 more)
+Nodes (99): addressed(), _amt(), Decimal, The potential amount of a finding; once accepted, the amount the reviewer…, Accepted with financial treatment 'adjust': the only state that changes money…, Identified vs addressed, with the states between kept apart. Findings without…, split(), ensure_super_admin() (+91 more)
 
-### Community 13 - "test_api_contract.py"
+### Community 4 - "Estimate.tsx"
+Cohesion: 0.03
+Nodes (98): AddFindingModal(), EditLineModal(), LABEL, LineActions(), SaveBar(), AllLines(), pagesLabel(), qty() (+90 more)
+
+### Community 5 - "models.py"
+Cohesion: 0.04
+Nodes (104): bind(), count(), current(), drop(), get(), put(), Call checkpoints (Session A3, 14 Nov 2026): every model answer a running job…, The job bound to this thread, or None. (+96 more)
+
+### Community 6 - "Document · pipeline.py"
 Cohesion: 0.05
-Nodes (43): client(), _jpeg(), login(), fixture, Contract tests for the endpoints the React screens read: response shapes match…, Regression: numpy booleans in the photo quality check made every photo ingest…, Real qwen3.5:4b output on the flooded storage-room photo: four damage types on…, test_claim_screens_contract() (+35 more)
+Nodes (96): new_id(), Queue a rule pass for every open claim the rules have already run on, so its…, recheck_open_claims(), AIOutput, Document, Job, A page range of its parent's file: no bytes or pages of its own., PRD 6.1 AI output contract. (+88 more)
 
-### Community 14 - "Vision Tasks & CLI"
+### Community 7 - "User"
+Cohesion: 0.04
+Nodes (76): adjuster_reports(), attach_findings(), photo_scope_prompts(), photos_relevant(), get, Session, User, Adjuster Findings (PRD v2.1 §9-10): Report 1/2/3, FNOL vs report differences,… (+68 more)
+
+### Community 8 - "ClaimLayout.tsx"
+Cohesion: 0.04
+Nodes (90): EvidenceProvider(), aiStatus(), AiTone, BUSY_STATES, CHIP, clock(), DOT, GpuChip() (+82 more)
+
+### Community 9 - "types.ts"
+Cohesion: 0.03
+Nodes (88): CompareDrawer(), LineCard(), OP, PrintedMark(), qty(), RefCrop(), Steps(), stepValue() (+80 more)
+
+### Community 10 - "review.tsx"
+Cohesion: 0.04
+Nodes (81): Diff(), flat(), FilterBar(), boxStyle(), BulkPanel(), compactUsd, copyText(), EmailCard() (+73 more)
+
+### Community 11 - "rows.py"
 Cohesion: 0.06
-Nodes (56): image_for_model(), Downscale an image for a VLM call. Returns JPEG bytes and the size sent., answer_for(), question_key(), The model's raw answer to one question, as settle() reads it. `to_box` turns a…, photo_verify_schema(), One answer per question q1..qn, shaped by the question's kind…, analyze_photo() (+48 more)
+Nodes (77): aligned_lines(), _cells(), check(), _clusters(), Col, _cost(), dec(), _dedupe() (+69 more)
 
-### Community 15 - "vision/figures.py"
+### Community 12 - "vision/claim_reader.py"
+Cohesion: 0.04
+Nodes (79): _absent_conditions(), _after_quote(), amend(), amend_read(), amount_in(), _any_condition(), build_prompt(), clause_around() (+71 more)
+
+### Community 13 - "Estimate & Financials Screens"
 Cohesion: 0.07
-Nodes (53): analyse(), detect(), main(), Path, Figure eval: photos printed inside PDFs (seed/generate_figures.py) found,…, Rules only: the scores and the (truth, found) pairs., One photo call per matched photo, with the context the pipeline would send…, _aligned() (+45 more)
+Nodes (76): Approval, AuditEvent, _amount(), _amt(), approval_view(), ApprovalIn, by_status(), calc_view() (+68 more)
 
-### Community 16 - "Claim Workspace & Overview UI"
-Cohesion: 0.09
-Nodes (49): adjuster(), build(), estimate(), fnol(), fnol_fixtures(), fx_adjuster_status(), fx_carrier_report(), fx_email() (+41 more)
-
-### Community 17 - "review.tsx"
-Cohesion: 0.07
-Nodes (49): RunAnyway(), ClaimRow(), ORDER, PhotoClaims(), refsOf(), VERDICT, VerdictPill(), COMPARE_LABEL (+41 more)
-
-### Community 18 - "DocContent"
-Cohesion: 0.08
-Nodes (46): _claim_refs(), _crop_hash(), evidence_job(), _expand(), _family(), Group, _holder(), Index (+38 more)
-
-### Community 19 - "DocumentView.tsx"
-Cohesion: 0.07
-Nodes (48): boxStyle(), cellLabel(), Ctx, docOf(), EvidenceDrawer(), EvidenceProvider(), EvidenceReq, ProofChip() (+40 more)
-
-### Community 20 - "config.py · removal.py"
+### Community 14 - "AuditEvent"
 Cohesion: 0.06
-Nodes (45): api_route, AuditEvent, demo_users(), Login, logout(), me(), BaseModel, get (+37 more)
+Nodes (60): audit_checklist(), events(), export_audit(), facets(), Filters, _list(), date, get (+52 more)
 
-### Community 21 - "models.py · Claim"
+### Community 15 - "generate_docs.py"
+Cohesion: 0.07
+Nodes (61): estimate_totals(), _estimate_v1_lines(), _estimate_v2_lines(), _inv(), InvLine, invoice_total(), leakage(), Line (+53 more)
+
+### Community 16 - "review.tsx · Overview.tsx"
+Cohesion: 0.05
+Nodes (63): DONE, LOSS_ICONS, LossType(), NeedsYou(), SPECIAL, StageMini(), stageText(), BottomLine() (+55 more)
+
+### Community 17 - "test_claims_v2_app_fix.py"
+Cohesion: 0.12
+Nodes (65): Statements about several photos together: the verdict on the set once each…, set_findings(), _doc(), _claim(), _claims_message(), _drive(), _findings(), _live() (+57 more)
+
+### Community 18 - "User · review.py"
 Cohesion: 0.08
-Nodes (48): _open_findings(), claim_card(), exposure(), get_claim(), j(), Session, User, JSON-safe conversion (Decimal as exact string). (+40 more)
+Nodes (67): finding_view(), get_claim(), The claim, or 404; 410 once it was removed (services/removal.py), so every…, confirm_fnol(), Dismiss, dismiss_fnol(), dismiss_observation(), DispositionIn (+59 more)
 
-### Community 22 - "config.py"
+### Community 19 - "photo_v5.py"
+Cohesion: 0.05
+Nodes (68): photo_check_schema(), The close-up check: for crop i, c{i}_damage (up to 3 damage types, or none, or…, _analyze_one(), _analyze_panels(), box_verdict(), _call(), _cap(), caption_families() (+60 more)
+
+### Community 20 - "ui.tsx"
+Cohesion: 0.04
+Nodes (57): Placeholder, EvidenceReq, CiteT, docOf(), Lens(), LensBody(), Marker, pos() (+49 more)
+
+### Community 21 - "test_panels.py"
 Cohesion: 0.07
-Nodes (36): _add_missing_columns(), Base, init_db(), _json_default(), new_id(), now(), _pragma(), Last line of defence for JSON columns: numpy values from OpenCV checks,… (+28 more)
+Nodes (63): _cross_minus_inside(), _detrend(), _find(), find_panels(), _gray(), _gutter_candidates(), _highpass(), Image (+55 more)
 
-### Community 23 - "gpu.py"
+### Community 22 - "Document · services/intake.py"
+Cohesion: 0.05
+Nodes (59): backfill(), candidates(), pdf_of(), Document, Path, Session, Photos in files that were read before photos were looked for (plan step 3f, 19…, The PDF a file's pages were read from: the file itself, or the reading copy of… (+51 more)
+
+### Community 23 - "vision/claim_reader.py · test_claims_v2.py"
 Cohesion: 0.07
-Nodes (46): _audit(), _auto_running(), autoclose_match(), autoclose_names(), base(), cached_holders(), card(), close_app() (+38 more)
+Nodes (59): _box(), The box a verdict rests on: photo-v5's confirmed box of the same damage on the…, _compatible(), _orders_differ(), Were the two v2 orders really two orders? (False for answers stored before 29…, Is the photo an elevator, machinery or electrical scene? From photo-v5's scene…, The verdict on one claim about one photo, from the answers (ask_photo),…, scene_domain() (+51 more)
 
-### Community 24 - "Review Actions & Documents UI"
+### Community 24 - "test_claims_v2_reader_fix.py"
 Cohesion: 0.08
-Nodes (45): amount_label(), bottom_line(), bottom_line_job(), build(), _cached(), check(), clip(), _date_known() (+37 more)
+Nodes (57): _part_checks(), The reading read_unit would keep from these raw answers under today's code…, Word-sense traps (the rules a reader would apply): "signs of water" is not a…, What the code checks found wrong in a reading, in words the reader can act on., repair_notes(), settle_raw(), one(), parametrize (+49 more)
 
-### Community 25 - "Sandbox Photo Upload · Property Claim Review & Settlement Application · Reporting and Operational Analytics"
+### Community 25 - "rules/estimate.py"
+Cohesion: 0.06
+Nodes (59): action(), acv_share(), align_versions(), _amounts(), _anchor(), breakdown(), _cites(), component() (+51 more)
+
+### Community 26 - "Documents.tsx · review.tsx"
+Cohesion: 0.05
+Nodes (52): Intake, ACCEPT, AddFiles(), BY_EXT, BY_TYPE, carriesFiles(), DropOverlay(), Dropzone() (+44 more)
+
+### Community 27 - "segments.py"
+Cohesion: 0.06
+Nodes (52): main(), Long-file eval (--set long): are the documents inside long files found, and…, One part of a file, as a segment is read: its pages keep their numbers, and the…, _score_fields(), _sets(), _sub(), calibrated(), calibrated_summary() (+44 more)
+
+### Community 28 - "rules/adjuster.py"
 Cohesion: 0.07
-Nodes (46): AI Capability: Document Classification, AI Capability: Estimate/Invoice Comparison, AI Governance, AI Capability: Image Analysis, AI Capability: AI Insights Assistant, AI Capability: OCR and Extraction, AI Output Contract, AI Services (Shared Capabilities, Not an Autonomous Decision-Maker) (+38 more)
+Nodes (56): docs_of(), analyse_reports(), _box_area(), _box_text(), build(), deliverable_rows(), _emit_photos(), _emit_reports() (+48 more)
 
-### Community 26 - "Dashboard.tsx"
+### Community 29 - "initial.py"
+Cohesion: 0.06
+Nodes (53): apply(), compare_names(), completeness(), _core(), duplicate_candidates(), finding_code(), fnol_candidate(), name_parts() (+45 more)
+
+### Community 30 - "Overview.tsx"
+Cohesion: 0.06
+Nodes (51): AreaBadge(), boxWords(), countedBoxes(), exifTime(), GroupVerdict(), panelsOf(), PanelView, panelWords() (+43 more)
+
+### Community 31 - "prefill.py"
+Cohesion: 0.08
+Nodes (56): add(), cancel_scan(), _cell_label(), create(), drop(), _equal(), file_claim(), _final_values() (+48 more)
+
+### Community 32 - "financial.py"
+Cohesion: 0.07
+Nodes (56): billed_side(), build(), closest(), _compatible(), evidence_groups(), expert_invoices(), field_printed(), finding_key() (+48 more)
+
+### Community 33 - "config.py"
+Cohesion: 0.06
+Nodes (49): _add_missing_columns(), init_db(), create_all only makes new tables: add new nullable columns to existing SQLite…, hold_removed_claims(), Hold queued steps of removed claims before the runner starts…, `[id] text` per line. `skip`: line ids left out (table rows already read by…, Isolated copy of the app for UI checks and model runs, without touching the…, main() (+41 more)
+
+### Community 34 - "test_photo_v5.py"
+Cohesion: 0.10
+Nodes (53): analyze_photo_v5(), photo-v5 for one image: the stored content (photo-v3's fields, plus group,…, _box(), _golden_run(), _heading_pdf(), _jpeg(), _panel_run(), photo-v5 (tasks/photo_v5.py, services/photos.py): a photo that shows no damage… (+45 more)
+
+### Community 35 - "App.tsx"
+Cohesion: 0.04
+Nodes (37): ApiError, Adjuster, App(), AuditTrail, ClaimLayout, Descriptions, Documents, DocumentView (+29 more)
+
+### Community 36 - "eval/claim_check.py"
+Cohesion: 0.07
+Nodes (49): _c0_held(), choose_layers(), claims_on(), code_versions(), cv_layers(), design_gates(), fit(), fit_rungs() (+41 more)
+
+### Community 37 - "claims_check.py"
+Cohesion: 0.08
+Nodes (50): _claims_here(), claims_job(), _cond_results(), dismissed_of(), _due(), enabled(), failed_readings(), fingerprint() (+42 more)
+
+### Community 38 - "mailbox.py"
+Cohesion: 0.08
+Nodes (46): decide(), find(), normalise(), pdf_text(), Claim-number detection (PRD v2.1 §7.1 / §7.2): where an email or a file names a…, What a person typed in the Claim Number box, in the app's form (CLM-78452)., Claim numbers in one piece of text, in order of appearance, once each., `sources`: (where, text) with where in RANK. One candidate per claim number:… (+38 more)
+
+### Community 39 - "DocContent · extract.py"
+Cohesion: 0.07
+Nodes (45): draw_boxes(), main(), Path, Vision CLI for fast prompt/model iteration. python -m app.vision.cli <file>…, extraction_schema(), field_schema(), Document classes (PRD 6) and the fields/tables extracted from each. Field kinds…, One object per call: the requested fields (all of the type's fields when… (+37 more)
+
+### Community 40 - "pricing.py"
+Cohesion: 0.08
+Nodes (44): applicable(), coverage(), data(), _demo_for(), demo_list_for(), item_for(), line_unit(), months_apart() (+36 more)
+
+### Community 41 - "confidence.py"
+Cohesion: 0.08
+Nodes (46): auc(), calibrate(), Context, counterfactuals(), _date(), describe(), _digit_variants(), ece() (+38 more)
+
+### Community 42 - "vision/claim_check.py"
+Cohesion: 0.07
+Nodes (45): _c0_verdict(), C0 (the critique's simplest rival): the part gate, then the one-question…, amount_differs(), amount_levels(), ask_photo(), cond_text(), _confusers(), _crop() (+37 more)
+
+### Community 43 - "Job · services/evidence.py"
+Cohesion: 0.08
+Nodes (39): _claim_refs(), _crop_hash(), _expand(), _family(), Group, _holder(), Index, _observation() (+31 more)
+
+### Community 44 - "pagetext.py"
+Cohesion: 0.08
+Nodes (43): _box(), cite(), Where a cited value is printed on one page (vision/pagetext.py, cite-v1), for…, Stored lines with their boxes in the frame the page image is shown in…, shown_lines(), _center(), clean_lines(), describe() (+35 more)
+
+### Community 45 - "Stage Views & Decisions API"
 Cohesion: 0.09
-Nodes (43): draw_boxes(), main(), Path, Vision CLI for fast prompt/model iteration. python -m app.vision.cli <file>…, _after_cutoff(), _arith(), _call(), _continue_table() (+35 more)
+Nodes (44): canonical(), confidence(), dates_in(), fuzzy_contains(), id_match(), _id_tokens(), _idn(), is_deduction() (+36 more)
 
-### Community 27 - "Documents.tsx"
+### Community 46 - "kv.py"
 Cohesion: 0.08
-Nodes (38): ACCEPT, AddFiles(), BY_EXT, BY_TYPE, carriesFiles(), DropOverlay(), Dropzone(), extOf() (+30 more)
+Nodes (42): _fields(), AIOutput, The extracted fields as the extract job had them, from the stored outputs., kind_of(), norm(), _after_label(), _candidates(), _cause_code() (+34 more)
 
-### Community 28 - "PRD: Workflow & Status Model"
-Cohesion: 0.08
-Nodes (35): grouping(), ({row: group}, "room" | "section" | None). Rows without one are compared with…, finding_id(), FindingSink, Finding, Session, Deterministic rule catalogue (ruleset RS-DEMO-1). Rules turn facts into…, Stable id of the finding a rule raises for (claim, code, key); screens use it… (+27 more)
+### Community 47 - "settle_claim()"
+Cohesion: 0.14
+Nodes (42): One statement about several photos ("Photos 24-26 document cracking"), from its…, settle_set(), answers(), claim(), cond_ans(), _grid(), mc(), _per() (+34 more)
 
-### Community 29 - "Stage Views & Decisions API"
+### Community 48 - "field_signals()"
 Cohesion: 0.09
-Nodes (41): _days(), _date(), canonical(), confidence(), dates_in(), fuzzy_contains(), id_match(), _id_tokens() (+33 more)
+Nodes (40): annotate(), assess(), conflict_note(), field_signals(), format_note(), format_ok(), _load(), load_weights() (+32 more)
 
-### Community 30 - "ui.tsx · dependencies"
+### Community 49 - "api/intake.py"
+Cohesion: 0.12
+Nodes (42): _action_reason(), Assign, bulk(), Create, create_claim_for(), _decide(), Discard, _item() (+34 more)
+
+### Community 50 - "Claim · queues.py"
+Cohesion: 0.11
+Nodes (40): build_summary(), drill(), _median(), get, Session, User, The settlement register, AI quality and productivity views folded in from the…, reports() (+32 more)
+
+### Community 51 - "DocContent"
+Cohesion: 0.09
+Nodes (40): _figure_ocr(), _figures(), group_rows(), _headings_aside(), _image_ocr(), keep_words(), Line, load() (+32 more)
+
+### Community 52 - "profile.py · fnol.py · segment.py"
+Cohesion: 0.09
+Nodes (37): doc_ids(), _family(), _fnol_title(), _markers(), _norm_head(), PageProfile, profile(), profile_page() (+29 more)
+
+### Community 53 - "ui.tsx · dependencies"
 Cohesion: 0.05
 Nodes (41): @fontsource/instrument-serif, @fontsource-variable/geist, @fontsource-variable/geist-mono, dependencies, @fontsource/instrument-serif, @fontsource-variable/geist, @fontsource-variable/geist-mono, lucide-react (+33 more)
 
-### Community 31 - "Coverage.tsx · grounding.py"
+### Community 54 - "gpu.py"
 Cohesion: 0.09
-Nodes (33): estimate_totals(), _estimate_v1_lines(), _estimate_v2_lines(), _inv(), InvLine, invoice_total(), leakage(), Line (+25 more)
+Nodes (40): _audit(), cached_holders(), card(), enabled(), end_batch(), ensure(), free_for_model(), _make_room() (+32 more)
 
-### Community 32 - "kv.py"
-Cohesion: 0.09
-Nodes (38): kind_of(), _after_label(), _candidates(), _cause_code(), Cell, compare(), _estimate(), is_table_header() (+30 more)
-
-### Community 33 - "PRD: Intake & Non-Functional"
-Cohesion: 0.09
-Nodes (33): Claim, claims_from_text(), _component(), _conditions(), _dist(), extent_bin(), _labels(), _nearest() (+25 more)
-
-### Community 34 - "api/settlement.py · ui.tsx"
-Cohesion: 0.14
-Nodes (38): activity(), audit_view(), c_locked(), claim_eta(), claim_jobs(), ClaimIn, ClaimPatch, complete_stage() (+30 more)
-
-### Community 35 - "Adjuster & Coverage Screens"
-Cohesion: 0.11
-Nodes (34): _figure_ocr(), _figures(), group_rows(), _headings_aside(), _image_ocr(), keep_words(), Line, load() (+26 more)
-
-### Community 36 - "Logo.tsx"
+### Community 55 - "DocContent · route.py"
 Cohesion: 0.10
-Nodes (32): DocContent, classify(), family_counts(), fnol_prior(), keyword_prior(), needs_image(), _opening(), photo_check() (+24 more)
+Nodes (38): Page, Page images are read lazily: a 600-page document's text work never touches its…, drawing_page(), is_drawing() on a page's stored lines (document.Page or a dict with "lines")., _budget(), Call, _chars(), _chunks() (+30 more)
 
-### Community 37 - "photo_v5.py"
+### Community 56 - "User · j()"
+Cohesion: 0.13
+Nodes (39): activity(), audit_view(), c_locked(), claim_eta(), claim_jobs(), ClaimIn, ClaimPatch, complete_stage() (+31 more)
+
+### Community 57 - "ollama.py"
 Cohesion: 0.09
-Nodes (36): photo_check_schema(), The close-up check: for crop i, c{i}_damage (up to 3 damage types, or none, or…, analyze_photo_v5(), box_verdict(), _call(), caption_families(), caption_mismatch(), check_boxes() (+28 more)
+Nodes (24): call_stats(), _get(), _nvidia_smi(), OllamaProvider, _post(), ProviderError, Response, After an unload: read nvidia-smi afresh (not the 10 s cache) until the used… (+16 more)
 
-### Community 38 - "test_phase1.py"
+### Community 58 - "generate_docs.py · generate_showcase.py"
+Cohesion: 0.19
+Nodes (36): adjuster_1(), adjuster_2(), build(), drying_log(), eml(), endorsement(), estimate(), fnol() (+28 more)
+
+### Community 59 - "AutoFill.tsx"
 Cohesion: 0.08
-Nodes (22): _nvidia_smi(), ollama_log(), OllamaProvider, Path, After an unload: read nvidia-smi afresh (not the 10 s cache) until the used…, What is loaded and how much of it sits in VRAM. `degraded` means layers that…, Will `model` with forced layers fit? Free = card total minus what other apps…, Where the model sat for the call just made: the share of it in VRAM (size_vram… (+14 more)
+Nodes (36): AutoFill, busy(), CheckConfirm(), CheckNote(), clip(), ControlProps, docShort(), FieldInfo (+28 more)
 
-### Community 39 - "Core Models, DB & Auth · types.ts · App.tsx"
-Cohesion: 0.07
-Nodes (31): Adjuster, Admin, App(), ClaimLayout, Coverage, Descriptions, Documents, DocumentView (+23 more)
+### Community 60 - "build()"
+Cohesion: 0.09
+Nodes (38): Changes, estimate_findings_xlsx(), estimate_review(), _line_output(), Op, AIOutput, BaseModel, get (+30 more)
 
-### Community 40 - "ClaimLayout.tsx"
+### Community 61 - "test_claims_v2_eval_fix.py"
+Cohesion: 0.09
+Nodes (34): ask_current(), _meta_current(), Do these cached answers answer the questions ask_photo asks today about this…, Were these answers asked of today's photo model (stage_ask names none:…, Were one condition's v2 answers (both orders, and the close look's) asked with…, _v2_current(), Held-out test texts for the claim check (claims-v2, 28 Nov 2026): 41 Wikimedia…, answers() (+26 more)
+
+### Community 62 - "models.py · models.py · services/settlement.py"
 Cohesion: 0.10
-Nodes (33): aiStatus(), AiTone, BUSY_STATES, CHIP, clock(), DOT, GpuChip(), GpuDetails() (+25 more)
+Nodes (34): Session, Paid when a settlement payment went out, else the current calculation's net,…, _settlement(), adjustments(), approvers(), authority_matrix(), authority_rule(), candidates() (+26 more)
 
-### Community 41 - "PRD: Security, RBAC & Audit"
-Cohesion: 0.15
-Nodes (34): finding_view(), confirm_fnol(), Dismiss, dismiss_fnol(), dismiss_observation(), _fnol_target(), FnolChoice, initial_review() (+26 more)
-
-### Community 42 - "Ollama Provider"
+### Community 63 - "e()"
 Cohesion: 0.12
-Nodes (31): clip(), amount(), _cell(), _cents(), col_letter(), _column(), detect_sov(), find_sov() (+23 more)
+Nodes (36): ckey(), current_second(), _first_statements(), missing(), One statement about one photo (its answers are cached under this)., Is this reading, as amended() gives it, today's reader's? It keeps the reader's…, {statement key: its checkable statements, in unit order}, about photo n or any…, {statement key: its first checkable statement (unit order)}: the reading a… (+28 more)
 
-### Community 43 - "Financials.tsx"
+### Community 64 - "triage.py"
+Cohesion: 0.09
+Nodes (35): claim_mode(), collage_items(), collage_pairs(), _cycle(), _families(), main(), make_collage(), outcome() (+27 more)
+
+### Community 65 - "config.py · hold()"
+Cohesion: 0.11
+Nodes (35): alive(), Busy, enabled(), hold(), lock_path(), main_alive(), main_busy(), main_health() (+27 more)
+
+### Community 66 - "Document · DocContent"
 Cohesion: 0.10
-Nodes (34): acv_share(), build(), _cites(), component(), delta(), hrefs(), hval(), _key() (+26 more)
+Nodes (32): _plan_split(), Find the documents inside a long file (model calls run here, outside any open…, DocContent, classify(), family_counts(), fnol_prior(), keyword_prior(), needs_image() (+24 more)
 
-### Community 44 - "Core Models, DB & Auth · types.ts · Settlement.tsx"
-Cohesion: 0.08
-Nodes (32): APPROVAL_ICON, APPROVAL_TONE, Approvals(), CloseModal(), Closure(), DecideModal(), Decision, Exceptions() (+24 more)
+### Community 67 - "adjuster.py"
+Cohesion: 0.10
+Nodes (34): First sentence, cut at a word boundary., short(), build(), category_of(), cause_profile(), clause_groups(), clause_text(), clause_type() (+26 more)
 
-### Community 45 - "Adjuster & Coverage Rules · AIOutput · Line"
+### Community 68 - "test_pagetext.py"
+Cohesion: 0.10
+Nodes (29): _claim(), _items_lines(), legacy_lines(), _line(), _out(), page(), _pages(), fixture (+21 more)
+
+### Community 69 - "Adjuster & Coverage Rules · AIOutput · Line"
 Cohesion: 0.10
 Nodes (35): AC-056: Documents Uploaded, Validated, Classified and Linked to the Correct Claim, AC-059: Coverage, Estimate, Invoice and Financial Findings Are Evidence-Linked and Reviewable, AC-060: Financial Amounts Reproducible From Stored Inputs and Rule Versions, AC-061: Exceptions Can Be Assigned, Dispositioned, Waived and Audited, AC-062: Settlement Approval Follows Authority and Segregation-of-Duties Controls, AC-064: Final Claim Pack Holds Documents, Calculations, Exceptions, Approvals and Payment History, Configurable Approval Authority Limits and Delegation, Authorised Override or Waiver With Recorded Reason (+27 more)
 
-### Community 46 - "patch · Machine"
+### Community 70 - "facts.py"
 Cohesion: 0.12
-Nodes (28): enabled(), end_batch(), ensure(), planned_layers(), How long a GPU job waits for memory before it runs anyway with Ollama's own…, Before a GPU job: make room for `model` on the GPU, or say why not (the lane…, Let the current batch run without waiting (Ollama places the model itself,…, The GPU queue ran dry: an override lasts for one batch only. (+20 more)
+Nodes (33): _calibrated(), corrections_for(), doc_fields(), drawing_pages(), fields(), from_drawing(), kinds_of(), output_view() (+25 more)
 
-### Community 47 - "intake.py"
-Cohesion: 0.11
-Nodes (33): _cell_refs(), dedupe_pool(), file_attachments(), file_figures(), looks_like_email(), _parts_sum(), Decimal, Document (+25 more)
-
-### Community 48 - "test_photo_v5.py"
-Cohesion: 0.11
-Nodes (27): _box(), client(), _heading_pdf(), _jpeg(), model(), photo-v5 (tasks/photo_v5.py, services/photos.py): a photo that shows no damage…, The quick look said no; the full read ran only because the caption names…, 26 Nov: the full read said "partly" for all three true captions of the report's… (+19 more)
-
-### Community 49 - "AIOutput"
-Cohesion: 0.13
-Nodes (32): AIOutput, _caption_by_lines(), copy_source(), dismiss(), dismissed(), kept(), kept_outputs(), _keys() (+24 more)
-
-### Community 50 - "DocContent · DocContent · route.py"
-Cohesion: 0.12
-Nodes (31): photo_page(), A page that is (nearly) all photos: its content is analysed as photos, not read…, _budget(), Call, _chars(), _chunks(), clause_pages(), clause_rows_on() (+23 more)
-
-### Community 51 - "app/__init__.py"
+### Community 71 - "new_id() · test_room_repeats.py"
 Cohesion: 0.10
-Nodes (27): damage_words(), What a statement's damage word says, for people: the first reading of its word…, claim(), _inventory(), _line_row(), _ms(), fixture, Damage descriptions compared across documents (services/descriptions.py,… (+19 more)
+Nodes (31): _claim(), estimates(), _lines(), _open(), _pairs(), planted(), fixture, parametrize (+23 more)
 
-### Community 52 - "Dashboard.tsx · test_rows.py"
+### Community 72 - "config.py · test_figures.py"
+Cohesion: 0.09
+Nodes (26): eta(), _pages(), rates(), In-process job queue on the `jobs` table. Two lanes: cpu (ingest/OCR, rules)…, A document's pages: known after ingest; before it, a PDF's own page count…, Seconds per page (ingest, extract, photo) or per job (the rest), measured on…, About how long the claim's unfinished steps take: each queued or running step,…, client() (+18 more)
+
+### Community 73 - "vision/figures.py"
 Cohesion: 0.11
-Nodes (28): _out(), Rule-read rows of every table in the document (estimate and invoice line items,…, read(), Fake, _ids(), _invoice_doc(), _match(), _ollama_http() (+20 more)
+Nodes (30): attach_captions(), _band_runs(), _bottom(), _confident_words(), Figure, find(), inside(), is_running() (+22 more)
 
-### Community 53 - "Claims API & Stage Sign-off"
+### Community 74 - "now() · eval/calibrate.py"
+Cohesion: 0.12
+Nodes (30): collect(), corrections_rows(), export_corrections(), family(), fit_stage(), fixtures(), load_doc(), load_records() (+22 more)
+
+### Community 75 - "Vision Tasks & CLI"
+Cohesion: 0.12
+Nodes (30): photo_verify_schema(), One answer per question q1..qn, shaped by the question's kind…, analyze_photo(), box_format(), _box_words(), _clean(), context_text(), _count() (+22 more)
+
+### Community 76 - "Property Claim Review & Settlement PRD v1.0"
+Cohesion: 0.09
+Nodes (31): AC-063: Payment and Closure Statuses Based on Confirmed Evidence, Claim Status: Payment Processing, Claim Status: Settled, Open Decision: Required Document Formats, Open Decision: Payment Initiation vs External Payment Recording, Open Decision: Approved Pricing Source and Regions, Open Decision: Retention and Compliance Obligations, Open Decision: Service Levels (SLAs) (+23 more)
+
+### Community 77 - "Claims API & Stage Sign-off"
 Cohesion: 0.12
 Nodes (31): AI Capability: Policy Clause Retrieval, Claim Data Model and Traceability, Date of Loss, Policy Deductible, Data Entity: Adjuster Report, Data Entity: Claim (Canonical Claim Record), Data Entity: Coverage Assessment, Data Entity: Damage Item (+23 more)
 
-### Community 54 - "User · facts.py · financial.py"
+### Community 78 - "Ollama Provider"
 Cohesion: 0.14
-Nodes (28): action(), flags(), line_view(), money(), overlap(), plain(), (flags, benchmarked lines, scope rows) for one estimate version. `where`: the…, to_line() (+20 more)
+Nodes (27): amount(), _cell(), _cents(), _column(), detect_sov(), find_sov(), _is_sov(), _map() (+19 more)
 
-### Community 55 - "reports.py · word.py"
+### Community 79 - "reports.py · word.py"
 Cohesion: 0.11
-Nodes (29): AI Capability: Entity Resolution, AI Capability: Exception Detection, Business Rule Catalogue (Configurable Rule Groups), Open Decision: Required Document Formats, Duplicate Detection (Flag With Evidence, Never Silently Delete), Data Entity: Estimate / Estimate Line, Data Entity: Invoice / Invoice Line, Success Measure: Exception Usefulness (+21 more)
+Nodes (30): AI Capability: Entity Resolution, AI Capability: Exception Detection, Business Rule Catalogue (Configurable Rule Groups), Duplicate Detection (Flag With Evidence, Never Silently Delete), Data Entity: Estimate / Estimate Line, Data Entity: Invoice / Invoice Line, Success Measure: Exception Usefulness, MVP 3 - Cost Review (+22 more)
 
-### Community 56 - "segments.py · __main__.py"
-Cohesion: 0.14
-Nodes (23): main(), Long-file eval (--set long): are the documents inside long files found, and…, One part of a file, as a segment is read: its pages keep their numbers, and the…, _score_fields(), _sets(), _sub(), calibrated(), calibrated_summary() (+15 more)
-
-### Community 57 - "Path"
-Cohesion: 0.11
-Nodes (27): Append-Only Audit Trail, Bluepond.ai, Internally Consistent End-to-End Sample Claim Before UAT, David Carter (Sample Adjuster), Property Claim Review & Settlement PRD v1.0, Prototype Issue: Estimate Line Items Do Not Sum to the Displayed RCV, Prototype Issue: Leakage Category Exclusivity and Amount Basis, Prototype Issue: Sample UI Dates Must Not Be Used as Real Dates (+19 more)
-
-### Community 58 - "test_phase1.py · test_phase1.py"
-Cohesion: 0.15
-Nodes (23): _layers(), GPU_LAYERS="qwen3.5:4b=33:3900/32:2800,qwen3:4b-instruct-2507-q4_K_M=37:3250"…, doc(), _estimate(), _fake_cls(), _filler(), _lm(), page() (+15 more)
-
-### Community 59 - "models.py · intake.py"
-Cohesion: 0.11
-Nodes (23): backfill(), candidates(), pdf_of(), Document, Path, Session, Photos in files that were read before photos were looked for (plan step 3f, 19…, The PDF a file's pages were read from: the file itself, or the reading copy of… (+15 more)
-
-### Community 60 - "rescore.py"
+### Community 80 - "Document · services/photos.py"
 Cohesion: 0.13
-Nodes (24): backup(), _fields(), main(), AIOutput, Document, Path, Session, Score stored extraction outputs again under the current confidence signals and… (+16 more)
+Nodes (28): _caption_by_lines(), copy_source(), derive(), dismiss(), dismissed(), _keys(), _label(), _nearby_without_heading() (+20 more)
 
-### Community 61 - "examples_from_records()"
+### Community 81 - "AIOutput · new_id()"
+Cohesion: 0.12
+Nodes (26): login(), test_claim_screens_contract(), test_brief_needs_sign_in_and_a_live_claim(), _row(), fixture, claims-v2 in the app (28 Nov 2026): the photo-evidence view under…, The job end to end with the three model calls stubbed: one reading per text…, _row() (+18 more)
+
+### Community 82 - "Sandbox Photo Upload · Property Claim Review & Settlement Application · Reporting and Operational Analytics"
 Cohesion: 0.09
-Nodes (25): Context, counterfactuals(), examples_from_records(), _field_checks(), label_right(), _money(), page_quality(), peers_from() (+17 more)
+Nodes (29): AI Capability: Document Classification, AI Capability: Image Analysis, AI Capability: OCR and Extraction, Cause of Loss, Data Entity: Extraction Result, AI Guardrail: Mandatory Review for Low Confidence, Conflicts, Ambiguity and High Impact, AI Guardrail: No Invented Facts (Explicit Not Found / Needs Review States), AI Guardrail: Segmented Performance Evaluation and Drift Monitoring (+21 more)
 
-### Community 62 - "Sandbox Photo Upload"
+### Community 83 - "pipeline.py · long.py"
+Cohesion: 0.10
+Nodes (29): API Design Principles, Asynchronous Jobs and Webhooks, Correlation IDs and Trace Context, Open Decision: Intake Channels in Release 1, Desktop-First Responsive Enterprise Web Application, Data Entity: Audit Event, Data Entity: Document, Idempotency Keys (Claim Creation, Document Upload, Payment Initiation) (+21 more)
+
+### Community 84 - "Evidence & Initial Review UI · segments.py"
+Cohesion: 0.10
+Nodes (25): available(), caption_items(), _center_in(), detect(), _layout(), photos_in(), picture_share(), Photos printed on scanned sheets (plan step 3a, scan-v1, 19 Nov 2026). fig-v1… (+17 more)
+
+### Community 85 - "rules/sol.py"
+Cohesion: 0.19
+Nodes (25): finding_id(), Stable id of the finding a rule raises for (claim, code, key); screens use it…, ambiguity(), bridge(), build(), compare(), dec(), letter_rows() (+17 more)
+
+### Community 86 - "models.py · checkpoints.py"
+Cohesion: 0.15
+Nodes (21): Embedding, A text's vector for matching by meaning (services/rules/semantic.py), one per…, cached(), clean(), cpu_embed(), _free_ram_mb(), key(), mode() (+13 more)
+
+### Community 87 - "rules/estimate.py · grouping()"
 Cohesion: 0.11
-Nodes (26): AC-063: Payment and Closure Statuses Based on Confirmed Evidence, Claim Status: Payment Processing, Claim Status: Settled, Open Decision: Payment Initiation vs External Payment Recording, Open Decision: Approved Pricing Source and Regions, Open Decision: Retention and Compliance Obligations, Open Decision: System of Record, Data Entity: Financial Transaction (+18 more)
+Nodes (27): colhdr(), grouping(), heading(), parts(), The building parts a line names, one form each ("walls" and "wall", "shelving"…, A table's column header: three or more different column words on one printed…, A short all-capitals heading row between line items ("C | FLOORING",…, A room's totals line or its measurements ("Totals: Kitchen", "Height: 8' 352.00… (+19 more)
 
-### Community 63 - "Photo Analysis · money.py"
-Cohesion: 0.17
-Nodes (24): correct_type(), doc_view(), _file(), get_doc(), _latest_cls(), list_docs(), original(), page_image() (+16 more)
-
-### Community 64 - "models.py · checkpoints.py"
+### Community 88 - "Claim Report & Pack · test_accuracy.py"
 Cohesion: 0.16
-Nodes (19): cached(), clean(), cpu_embed(), _free_ram_mb(), key(), mode(), model(), ndarray (+11 more)
+Nodes (25): page_quality(), quality_blur(), Sharpness and contrast of a page image, at a 1,275 px width: the variance of…, 0 for a good scan (>= SHARP_REF), 1 at SHARP_FLOOR and below, on a log scale…, Every field of the document type that the page prints after one of its labels., read(), doc(), _examples() (+17 more)
 
-### Community 65 - "generate_figures.py · generate_scanned_figures.py"
+### Community 89 - "User · User · record()"
+Cohesion: 0.18
+Nodes (25): api_route, correct_type(), doc_view(), _file(), get_doc(), _latest_cls(), list_docs(), original() (+17 more)
+
+### Community 90 - "Claim"
+Cohesion: 0.14
+Nodes (25): _ai(), build(), _dec(), _evals(), _exceptions(), _files(), _hours(), _portfolio() (+17 more)
+
+### Community 91 - "insights.py"
+Cohesion: 0.14
+Nodes (25): amount_label(), build(), clip(), _est_evidence(), facts_hash(), facts_of(), family(), _finding_card() (+17 more)
+
+### Community 92 - "config.py · test_gpu_lock.py"
+Cohesion: 0.13
+Nodes (25): _ago(), _blocks(), _dead_pid(), lk(), _main_db(), fixture, The machine-wide GPU lock (app/gpu_lock.py): hold and release, stale locks, who…, A main database with a jobs table: rows of (status, started_at, finished_at),… (+17 more)
+
+### Community 93 - "generate_figures.py · generate_scanned_figures.py"
 Cohesion: 0.16
 Nodes (19): _above(), _below(), _box(), build(), build_pages(), main(), Document, Path (+11 more)
 
-### Community 66 - "pipeline.py · long.py"
-Cohesion: 0.11
-Nodes (25): AC-057: Extracted Data Editable While Machine Output and Evidence Are Retained, Open Decision: Intake Channels in Release 1, Data Entity: Document, Idempotency Keys (Claim Creation, Document Upload, Payment Initiation), Email Intake Integration (Mailbox Ingestion), Intake Channels (Manual, Email, API, Bulk), Separately Versioned Machine-Extracted and Human-Corrected Values, Success Measure: Intake Cycle Time (+17 more)
+### Community 94 - "test_gpu_guard.py"
+Cohesion: 0.12
+Nodes (16): Machine, GPU guard (services/gpu.py), its place in the GPU lane (jobs.py) and its API…, A fake 4 GB card, Ollama and the apps on it. `apps`: name -> (pid, MB)., test_a_copy_at_a_lower_step_runs_through_the_batch_and_is_measured_again_at_the_next(), test_a_copy_at_ollamas_own_placement_is_kept_during_a_run_anyway(), test_a_copy_left_by_another_process_is_measured_unloaded(), test_a_lower_step_runs_at_once_and_closes_nothing_that_cannot_reach_the_full_step(), test_a_model_ollama_placed_itself_is_not_reloaded_on_every_call() (+8 more)
 
-### Community 67 - "config.py · hold()"
-Cohesion: 0.17
-Nodes (23): alive(), enabled(), hold(), lock_path(), _mine(), norm(), Path, Machine-wide GPU lock: one measurement at a time on the 4 GB card (11 Nov… (+15 more)
-
-### Community 68 - "report.py"
+### Community 95 - "test_phase1.py · test_phase1.py"
 Cohesion: 0.16
-Nodes (23): build_pack(), build_report(), cell(), _dump(), _h(), money(), Claim, Path (+15 more)
+Nodes (21): _layers(), GPU_LAYERS="qwen3.5:4b=33:3900/32:2800,qwen3:4b-instruct-2507-q4_K_M=37:3250"…, doc(), _estimate(), _fake_cls(), _filler(), page(), _policy() (+13 more)
 
-### Community 69 - "profile.py · fnol.py"
-Cohesion: 0.14
-Nodes (20): PageProfile, Counts only (for job payloads and logs)., summary(), boundaries(), _family_label(), join(), label(), _new_id() (+12 more)
+### Community 96 - "AI Services (Shared Capabilities, Not an Autonomous Decision-Maker)"
+Cohesion: 0.12
+Nodes (24): AC-057: Extracted Data Editable While Machine Output and Evidence Are Retained, AI Capability: Estimate/Invoice Comparison, AI Governance, AI Capability: AI Insights Assistant, AI Output Contract, AI Services (Shared Capabilities, Not an Autonomous Decision-Maker), AI Capability: Summarisation, Evidence Traceability (Source-Linked Findings) (+16 more)
 
-### Community 70 - "ollama.py"
-Cohesion: 0.11
-Nodes (19): call_stats(), _http(), _partial_array(), _post(), ProviderError, Response, RuntimeError, Local model provider (Ollama). One GPU lane: calls are serialised process-wide… (+11 more)
+### Community 97 - "claims_check.py · photo_evidence()"
+Cohesion: 0.15
+Nodes (23): check_all(), check_photo(), claim_view(), claim_view_v5(), damage_descriptions(), _name(), photo_evidence(), _photo_v5() (+15 more)
 
-### Community 71 - "ui.tsx · ClaimsList.tsx"
-Cohesion: 0.14
-Nodes (22): gpu_proc_mb(), gpu_used_mb(), main(), med(), page_text(), Runner memory probe (19 Nov 2026, plan step 1a): does Ollama's model runner…, (dedicated, shared) GPU memory of one process, from Windows' GPU Process Memory…, The runner's prompt-cache lines in Ollama's server log written since `since`:… (+14 more)
+### Community 98 - "eval/figures.py"
+Cohesion: 0.12
+Nodes (22): analyse(), detect(), main(), Path, Figure eval: photos printed inside PDFs (seed/generate_figures.py) found,…, Rules only: the scores and the (truth, found) pairs., One photo call per matched photo, with the context the pipeline would send…, _aligned() (+14 more)
 
-### Community 72 - "confidence.py"
-Cohesion: 0.18
-Nodes (22): auc(), calibrate(), _digit_variants(), ece(), fit(), holds(), _newton(), pick_threshold() (+14 more)
+### Community 99 - "jobs.py"
+Cohesion: 0.15
+Nodes (12): pick(), Session, Running jobs that no live server holds go back to the queue, or fail once they…, Heartbeat for this runner's leases, and the same recovery as at start for jobs…, Before a gpu job: the GPU guard makes room for the job's model at its planned…, One claimed job to its end: done, back in the queue (an error with attempts…, What the GPU must hold for this job: the model and whether its calls carry…, `jobs` are queued and sorted by (priority, id). The most urgent runs first,… (+4 more)
 
-### Community 73 - "field_signals()"
+### Community 100 - "PRD: Intake & Non-Functional"
+Cohesion: 0.13
+Nodes (19): asserted_text(), Claim, claims_from_text(), extent_bin(), _hits(), _labels(), _nearest(), _negated() (+11 more)
+
+### Community 101 - "Vision Tasks & CLI · test_photo_v4.py"
+Cohesion: 0.13
+Nodes (22): answer_for(), The model's raw answer to one question, as settle() reads it. `to_box` turns a…, summary(), analyze_photo_v4(), caption_match_of(), check_claims(), photo-v4: the verdict on each claim (photo_claims.Claim) about one photo. Three…, photo-v3's caption chip from the caption's claims, so the viewer and the review… (+14 more)
+
+### Community 102 - "Frontend Dependencies"
 Cohesion: 0.19
-Nodes (21): field_signals(), format_note(), format_ok(), quality_low_contrast(), Why a value fails its format, in words a reviewer can act on., Everything known about one extracted value, as named signals (numbers, plus the…, _field(), page() (+13 more)
+Nodes (19): _comparable(), differences(), _doubtful(), _ext_gap(), _ext_text(), group(), _label(), Mention (+11 more)
 
-### Community 74 - "App Package"
-Cohesion: 0.16
-Nodes (21): check_all(), check_photo(), claim_view(), damage_descriptions(), _name(), photo_evidence(), AIOutput, Document (+13 more)
+### Community 103 - "rules/adjuster.py · progression()"
+Cohesion: 0.15
+Nodes (22): _cats(), _changed(), compare_cause(), compare_circumstances(), compare_location(), compare_participation(), compare_report(), compare_scope() (+14 more)
 
-### Community 75 - "Claim Workspace & Overview UI · claim_data.py"
-Cohesion: 0.14
-Nodes (21): applicable(), _demo_for(), demo_list_for(), item_for(), line_unit(), months_apart(), public_for(), date (+13 more)
-
-### Community 76 - "confidence.py · score()"
-Cohesion: 0.14
-Nodes (20): annotate(), assess(), conflict_note(), explain(), features(), _load(), load_weights(), Model (+12 more)
-
-### Community 77 - "Core Models, DB & Auth · api/__init__.py"
+### Community 104 - "Core Models, DB & Auth · api/__init__.py"
 Cohesion: 0.13
 Nodes (22): AC-055: Create a Claim and Locate It by Claim ID, AC-058: Parallel Stage Processing With Configured Dependencies, Claim ID (Shared Claim Identifier), Assignment-Based Claim-Level Access Scopes, Claim-Level Status Model, Claim Status: Pending Approval, End-to-End Claim Workflow (Nine Steps), Success Measure: Workflow Reliability (+14 more)
 
-### Community 78 - "now()"
-Cohesion: 0.21
-Nodes (20): collect(), corrections_rows(), export_corrections(), family(), fit_stage(), fixtures(), load_doc(), load_records() (+12 more)
-
-### Community 79 - "User · facts.py"
+### Community 105 - "read_unit()"
 Cohesion: 0.19
-Nodes (20): _calibrated(), corrections_for(), doc_fields(), docs_of(), fields(), output_view(), AIOutput, Document (+12 more)
+Nodes (21): amended(), _first_notes(), The cached readings as today's code reads them, the way the app reads a reading…, Can today's code use this cached reading of a unit? It keeps the reader's raw…, The notes today's checks write about the reader's first answer: what…, Was the cached repair answer, where today's checks read one, asked about the…, read_current(), read_key() (+13 more)
 
-### Community 80 - "Claim Report & Pack · test_accuracy.py"
-Cohesion: 0.22
-Nodes (20): quality_blur(), 0 for a good scan (>= SHARP_REF), 1 at SHARP_FLOOR and below, on a log scale…, Every field of the document type that the page prints after one of its labels., read(), doc(), _field(), _fnol(), page() (+12 more)
-
-### Community 81 - "Evidence & Initial Review UI · segments.py"
-Cohesion: 0.14
-Nodes (19): available(), caption_items(), _center_in(), detect(), _layout(), photos_in(), picture_share(), Photos printed on scanned sheets (plan step 3a, scan-v1, 19 Nov 2026). fig-v1… (+11 more)
-
-### Community 82 - "api/__init__.py"
-Cohesion: 0.12
-Nodes (17): client(), _drain(), _found(), _jpeg(), made(), fixture, Photos printed inside PDFs (vision/figures.py, fig-v1): found with their kind…, Qwen3-VL repeated one limitation until the output cap, so the summary after it… (+9 more)
-
-### Community 83 - "Photo Analysis · money.py · test_intake.py"
-Cohesion: 0.18
-Nodes (19): client(), drain(), fake_chat_json(), make_docx(), make_eml(), png(), fixture, Intake of emails (.eml), spreadsheets (.xlsx, .csv) and Word files (.docx):… (+11 more)
-
-### Community 84 - "triage.py"
+### Community 106 - "PRD: Intake & Non-Functional · settle()"
 Cohesion: 0.17
-Nodes (19): claim_mode(), main(), outcome(), _printed(), Path, Photo triage eval (photo-v5, 26 Nov 2026): does the photo pipeline stop showing…, One photo through the config's pipeline, as the app runs it. Returns the stored…, What a reviewer sees of one result: the boxes shown, whether it went to review,… (+11 more)
+Nodes (18): _component(), _conditions(), _dist(), The verdict on one claim: {verdict, observed, why, box, ask}. `desc` is the…, settle(), _by(), _claim(), Photo claims (app/vision/photo_claims.py): text split into claims, and the… (+10 more)
 
-### Community 85 - "Extraction Grounding Checks · initial.py"
-Cohesion: 0.20
-Nodes (19): completeness(), duplicate_candidates(), fnol_candidate(), _pages_text(), Claim, Document, Session, Initial claim review rules (PRD 5.4): FNOL validations, document completeness,… (+11 more)
+### Community 107 - "User · Writer"
+Cohesion: 0.16
+Nodes (15): _addr(), Attachment, _content(), html_to_text(), _leaves(), parse(), Parsed, Outlook / RFC 822 emails (.eml): headers, body text, attachments, and a reading… (+7 more)
 
-### Community 86 - "DocContent · DocContent"
+### Community 108 - "test_v21_standards.py · standards/__init__.py"
+Cohesion: 0.18
+Nodes (19): Jurisdiction, Technical reference catalogue (PRD §18.7): standard id, edition, status,…, A checklist item mapped to a standard's section (PRD §18.7 rule mapping),…, Authority having jurisdiction and its adopted code editions (PRD §18.5), plus…, Standard, StandardMapping, _date(), jurisdiction_for() (+11 more)
+
+### Community 109 - "test_v21_estimate.py"
+Cohesion: 0.17
+Nodes (19): printed_cell(), §11.5: a replace (or R&R) and a detach-and-reset of the same item in the same…, rr_dr_pairs(), to_line(), L(), skipif, PRD v2.1 §11 Estimate Review: the ten legacy rules on synthetic lines, the…, A synthetic estimate line in the shape `to_line` returns. (+11 more)
+
+### Community 110 - "DocContent · ocr_reread.py"
 Cohesion: 0.21
 Nodes (19): apply(), _groups(), _is_pdf(), _page_words(), ndarray, Page, A second OCR look at unsure numbers (ocr-reread-v1, A4, 14 Nov 2026). Ingest…, The same token, read better: as many digit groups (one more or fewer when a… (+11 more)
 
-### Community 87 - "Seed Data & API Tests · User"
+### Community 111 - "Seed Data & API Tests · User"
 Cohesion: 0.10
 Nodes (19): compilerOptions, isolatedModules, jsx, lib, module, moduleResolution, noEmit, resolveJsonModule (+11 more)
 
-### Community 88 - "Seed Data & API Tests · test_api_contract.py"
+### Community 112 - "Seed Data & API Tests · test_api_contract.py"
 Cohesion: 0.14
 Nodes (20): Actual Cash Value (ACV), Claim Exposure (Current Exposure), Decimal Arithmetic for Financial Values (No Binary Floating-Point), Open Decision: Geography, Currency, Language and Date Conventions, Open Decision: Settlement Methodology and Calculation Order, Depreciation (Recoverable and Non-Recoverable), Deterministic Calculation Service for Money Arithmetic, Financial Adjustments (+12 more)
 
-### Community 89 - "User · Writer"
-Cohesion: 0.16
-Nodes (14): _addr(), Attachment, _content(), html_to_text(), _leaves(), parse(), Parsed, Outlook / RFC 822 emails (.eml): headers, body text, attachments, and a reading… (+6 more)
+### Community 113 - "eval/claim_check.py · sec()"
+Cohesion: 0.15
+Nodes (17): The model ask_second asks when the eval names none (it reads settings the same…, What ask_second asks about statement c, in order: v1 on its subject, then v3's…, A short hash of the second model's questions about statement c today (the…, Does this cached second answer answer today's questions about c, from today's…, second_current(), second_model(), second_q(), second_questions() (+9 more)
 
-### Community 90 - "profile.py · fnol.py · Page"
-Cohesion: 0.19
-Nodes (17): Page, Page images are read lazily: a 600-page document's text work never touches its…, doc_ids(), _family(), _fnol_title(), image_cover(), _markers(), _norm_head() (+9 more)
+### Community 114 - "test_lines_v1.py · linekinds.py"
+Cohesion: 0.23
+Nodes (18): classify(), close(), _dec(), flat(), is_numbered_doc(), money(), numbered(), Decimal (+10 more)
 
-### Community 91 - "Evidence & Initial Review UI · User"
+### Community 115 - "Evidence & Initial Review UI · User"
 Cohesion: 0.17
 Nodes (17): _arg(), load(), main(), Connection, Path, Compare a claim processed by the main app (old pipeline) with its replay in…, _ro(), _secs() (+9 more)
 
-### Community 92 - "Coverage.tsx · Coverage.tsx"
+### Community 116 - "Coverage.tsx · Coverage.tsx"
 Cohesion: 0.20
 Nodes (15): Api, _arg(), counts(), main(), _norm(), _password(), Connection, Path (+7 more)
 
-### Community 93 - "eval/__init__.py"
+### Community 117 - "generate_figures.py · generate_figures.py"
+Cohesion: 0.18
+Nodes (18): _background(), build(), build_fire_report(), _fit(), _invoice_scan(), _logo(), main(), _photo() (+10 more)
+
+### Community 118 - "Photo Analysis · money.py · test_intake.py"
+Cohesion: 0.21
+Nodes (17): drain(), fake_chat_json(), make_docx(), make_eml(), png(), skipif, Intake of emails (.eml), spreadsheets (.xlsx, .csv) and Word files (.docx):…, sov_csv() (+9 more)
+
+### Community 119 - "test_prefill.py"
+Cohesion: 0.17
+Nodes (15): client(), counts(), pdf(), prefill-v1: Create New Claim reads the dropped documents before the claim…, A one-page text PDF: a title, then "label | value" rows (label at x 72, value…, stage(), sync(), test_create_claim_files_documents_and_stores_readings_and_edits() (+7 more)
+
+### Community 120 - "test_lines_v1.py"
+Cohesion: 0.14
+Nodes (11): AIOutput, _ln(), lines-v1 (30 Nov 2026): which rows of an estimate or invoice are line items…, test_a_failed_proof_says_by_how_much_and_set_aside_lines_are_not_added_up(), test_no_proof_without_lines_and_nothing_to_check_without_a_printed_total(), test_set_aside_rows_stay_stored_and_the_estimate_page_leads_with_the_proof(), test_the_breakdown_follows_the_rooms_and_areas_the_estimate_prints(), test_the_proof_names_the_nearest_printed_total_the_lines_add_up_to() (+3 more)
+
+### Community 121 - "eval/__init__.py"
 Cohesion: 0.24
 Nodes (8): clean(), font(), Reading copies: emails, sheets and Word files rendered to a plain PDF with a…, Running text, wrapped at word boundaries to the measured page width., (font file, or None for base-14 Helvetica; the Font used to measure text)., Lines onto pages, with a running header and a page footer., Characters of `text` that fit in `room` points, cut at a column bar or a space…, Writer
 
-### Community 94 - "generate_figures.py · generate_figures.py"
-Cohesion: 0.19
-Nodes (17): _background(), build(), build_fire_report(), _fit(), _invoice_scan(), _logo(), main(), _photo() (+9 more)
+### Community 122 - "gpu.py · holders()"
+Cohesion: 0.15
+Nodes (18): _auto_running(), autoclose_match(), autoclose_names(), base(), close_app(), _env_list(), holders(), _names() (+10 more)
 
-### Community 95 - "main.py · system.py"
+### Community 123 - "prefill.py · merge()"
+Cohesion: 0.12
+Nodes (18): _amount_text(), _claim_no(), form_value(), loss_option(), merge(), property_option(), Lower is more trusted. The loss notice first; the policy is the source of the…, The form's loss type for a printed loss type or cause: the category named first… (+10 more)
+
+### Community 124 - "rescore.py"
+Cohesion: 0.17
+Nodes (17): backup(), main(), Path, Session, A consistent copy of the database this process uses (sqlite's backup API, safe…, rescore_claim(), claim(), _content() (+9 more)
+
+### Community 125 - "theme.tsx"
+Cohesion: 0.17
+Nodes (16): BG, CHOICES, emit(), listeners, media(), modeOf(), paint(), pref (+8 more)
+
+### Community 126 - "rules/estimate.py · hval()"
+Cohesion: 0.18
+Nodes (17): _line(), _s(), version_view(), depreciation_kinds(), header_values(), hrefs(), hval(), money() (+9 more)
+
+### Community 127 - "main.py · system.py"
 Cohesion: 0.18
 Nodes (16): close_app(), CloseApp, gpu_status(), _loopback(), BaseModel, get, Session, User (+8 more)
 
-### Community 96 - "profile.py · fnol.py · fnol.py"
+### Community 128 - "test_v21_standards.py"
+Cohesion: 0.16
+Nodes (16): benchmark_for(), compare(), fetch(), map_trade(), outlier_margin_pct(), parse_response(), Decimal, Path (+8 more)
+
+### Community 129 - "sentence_mentions()"
+Cohesion: 0.14
+Nodes (17): _claims_by_damage(), _component_of(), _listed(), _mask(), _negated(), quantity(), _quantity_of(), The text with the areas blanked out, so "sales floor" is no floor and "first… (+9 more)
+
+### Community 130 - "pagetext.py · fnol.py"
 Cohesion: 0.18
 Nodes (13): candidates(), opens_with_title(), FNOL detection (fnol-v1): scores a document's first pages, or an email's own…, (the line can be a title, its text without an email subject prefix). Short…, Score the given pages together (a document's first pages, an email's body, or a…, A first-notice title on a title-like line among the page's first OPEN_LINES…, A document's first pages; an email's whole body (its reading copy holds only…, Where in one document a first notice may sit: (first page, last page, score),… (+5 more)
 
-### Community 97 - "theme.tsx"
-Cohesion: 0.18
-Nodes (15): BG, CHOICES, emit(), listeners, media(), modeOf(), paint(), pref (+7 more)
+### Community 131 - "test_pagetext.py · Path"
+Cohesion: 0.17
+Nodes (14): main(), Photo bake-off: run damage analysis on a folder of photos, save box overlays +…, _safe_name(), abs_path(), derived_path(), save_original(), active_jobs(), copy() (+6 more)
 
-### Community 98 - "pipeline.py · long.py · Non-Functional Requirements"
-Cohesion: 0.15
-Nodes (17): API Design Principles, Asynchronous Jobs and Webhooks, Correlation IDs and Trace Context, Open Decision: Service Levels (SLAs), Desktop-First Responsive Enterprise Web Application, Data Entity: Audit Event, Non-Functional Requirements, NFR: Accessibility (+9 more)
-
-### Community 99 - "main_busy()"
-Cohesion: 0.16
-Nodes (16): main_busy(), _main_queue(), _paused(), From the main app's health answer: True while it runs a job (jobs.running > 0,…, Whether the main app's job runner is off (RUN_JOBS=off: /api/health reports…, (queued or running jobs, whether one of the main database's jobs started or…, Jobs the MAIN app is working through: its queued or running rows, while it…, _working() (+8 more)
-
-### Community 100 - "config.py · test_gpu_lock.py"
-Cohesion: 0.21
-Nodes (15): _started(), _blocks(), _dead_pid(), lk(), fixture, The machine-wide GPU lock (app/gpu_lock.py): hold and release, stale locks, who…, `fn` must still be waiting after a short while, and finish once `release()`…, test_a_child_started_under_the_lock_shares_it() (+7 more)
-
-### Community 101 - "ui.tsx · services/settlement.py"
+### Community 132 - "ui.tsx · services/settlement.py"
 Cohesion: 0.20
 Nodes (13): _automation_words(), blocks(), _end(), has_macros(), _pdf_ok(), plain_pdf(), Path, Word files (.docx): the reading copy is made by Microsoft Word when it is… (+5 more)
 
-### Community 102 - "now() · reread.py"
+### Community 133 - "app/__init__.py"
+Cohesion: 0.17
+Nodes (14): damage_words(), What a statement's damage word says, for people: the first reading of its word…, claim(), _inventory(), _line_row(), _ms(), fixture, Damage descriptions compared across documents (services/descriptions.py,… (+6 more)
+
+### Community 134 - "now() · reread.py"
 Cohesion: 0.20
 Nodes (15): crop(), _describe(), plan(), _priority(), DocContent, Targeted re-read of one disputed value (reread-v1, A4, 14 Nov 2026). Whole…, Read one value again from its region at 300 DPI. Returns the answer with its…, A disputed value with a place to look: the second reader disagrees, a check or… (+7 more)
 
-### Community 103 - "Request"
+### Community 135 - "Stage Views & Decisions API · tables.py"
 Cohesion: 0.18
 Nodes (15): arith_ok(), _d(), grounded_rows(), parse(), parse_cells(), Deterministic table rows from a document's own text lines (estimate and invoice…, One table row, or None. Layout: code | description | qty | unit | price | total…, A wrapped cell sits directly under the line above (within ~1.3 line heights),… (+7 more)
 
-### Community 104 - "config.py · config.py"
-Cohesion: 0.13
-Nodes (8): _ctx(), _ollama_url(), App settings, loaded from backend/.env (no extra dependency)., NUM_CTX_MODEL="qwen3-vl:4b-instruct=4096" -> {model: context size}. Models not…, OLLAMA_URL with "localhost" read as 127.0.0.1. On Windows "localhost" resolves…, Settings, main(), Photo bake-off: run damage analysis on a folder of photos, save box overlays +…
+### Community 136 - "test_lines_v1.py · test_leak_v1.py"
+Cohesion: 0.18
+Nodes (12): _demo_claims(), _e(), _fin(), _invoice_rows(), fixture, leak-v1 (30 Nov 2026): every invoice flag carries its two sources side by side…, The claim is built from the demo's ground truth, so the made-up demo price list…, test_a_decided_flag_leaves_needs_you() (+4 more)
 
-### Community 105 - "kv.py · labels.py"
+### Community 137 - "StandardsPanel.tsx"
+Cohesion: 0.22
+Nodes (13): LICENCE, StandardsPanel(), usd(), useJurisdictions(), useStandards(), useWages(), JurisdictionCode, JurisdictionT (+5 more)
+
+### Community 138 - "Document"
+Cohesion: 0.24
+Nodes (12): cross_doc(), _photo_name(), Session, Evidence rules (plan step 3, 19 Nov 2026): review signals from the photo checks…, claims-v2: one finding per photo with a "Photo differs" statement, one per set…, run(), _says_v5(), text_photo() (+4 more)
+
+### Community 139 - "kv.py · labels.py"
 Cohesion: 0.22
 Nodes (14): _all_labels(), any_label(), is_label(), labels_for(), match(), norm_label(), Printed labels of every extracted field (labels-v2, 27 Nov 2026), for the…, Policy No.:' -> 'policy number'; 'Cause of loss (as reported)' -> 'cause of… (+6 more)
 
-### Community 106 - "Review Actions & Documents UI · User"
+### Community 140 - "Review Actions & Documents UI · User"
 Cohesion: 0.16
 Nodes (8): blobs(), chat_json(), LlamaServer, llama.cpp's llama-server run directly (plan step 1c, 19 Nov 2026): the A/B…, One structured call, as providers.ollama.OllamaProvider.chat_json (same answer…, The GGUF files behind an Ollama model name: {"model": path, "projector": path |…, The one llama-server process: started for a (model, vision) setup, replaced…, The extraction eval with llama-server run directly in place of Ollama (plan…
 
-### Community 107 - "test_photo_v5.py · derive()"
-Cohesion: 0.15
-Nodes (14): derive(), _label(), _part(), group (damage, look, context; None when not analysed), area, verdict (one plain…, login(), _photo_claim(), A claim with three photos: a photo-v5 result (two kept boxes, one unsure), a…, CLM-90009: photos filed before load_pdf set page headings aside kept "Fire… (+6 more)
+### Community 141 - "ollama.py · ollama.py"
+Cohesion: 0.17
+Nodes (14): _http(), option_probs(), _partial_array(), Local model provider (Ollama). One GPU lane: calls are serialised process-wide…, Complete elements of a JSON array that may be cut off. Returns (elements,…, Keep every complete top-level field of a cut-off or broken JSON object. Returns…, One keep-alive connection pool for every Ollama request. A fresh httpx.get()…, The options' probabilities at the answer value's first token. Ollama returns,… (+6 more)
 
-### Community 108 - "segments.py"
-Cohesion: 0.29
-Nodes (13): create_children(), duplicate_of(), _jac(), _ocr_in(), page_sets(), Document, Session, Child documents over page ranges of a long file (segment-v1): creating them,… (+5 more)
+### Community 142 - "DocContent · extract.py · test_an_open_table_page_goes_to_the_model_aligned_under_its_header()"
+Cohesion: 0.18
+Nodes (13): Fake, _ids(), _invoice_doc(), _match(), parametrize, A stand-in model: records each call's prompt and schema, answers from…, Answer every model call with `fake`. Patched on the class, as the other test…, test_a_cut_off_table_is_continued_after_its_last_complete_row() (+5 more)
 
-### Community 109 - "Claim Workspace & Overview UI · claim_data.py · test_price_records.py"
+### Community 143 - "test_standards_first_load.py"
+Cohesion: 0.19
+Nodes (14): client(), _counts(), fresh(), fixture, The standards catalogue's first load on an empty database is safe when requests…, Every endpoint that calls _ensure answers through the app (shared test…, Only a lost race is forgiven: a load that fails while the table stays empty is…, Sessions on an empty database with the app's tables, set up as app/db.py sets… (+6 more)
+
+### Community 144 - "eval/claim_reader.py"
 Cohesion: 0.20
-Nodes (12): fetch(), main(), path_of(), Path, Download the public price sources listed in app/services/price_records.json and…, _line(), Public price records (services/price_records.json): complete, Decimal, cited to…, test_a_real_claim_is_checked_against_public_records_only() (+4 more)
+Nodes (11): as_gold(), main(), matches(), Claim-reader eval (claims-v2, step 1): does the reader take from each caption,…, A reader claim in the gold claims' terms: one per condition (the gold set…, run(), score_case(), summary() (+3 more)
 
-### Community 110 - "Vision Tasks & CLI · Claim"
-Cohesion: 0.26
-Nodes (11): attach_captions(), Captions for the photos found inside sheets. The page's layout is the side…, _items(), _lines(), _photo(), fixture, Photos printed on scanned sheets (vision/scan_figures.py, scan-v1): the pixel…, scans() (+3 more)
+### Community 145 - "test_v21_standards.py · rules/standards.py"
+Cohesion: 0.30
+Nodes (13): is_hourly(), _evidence(), _lines(), _log_days(), _policy_text(), Session, Standards evidence checks and labour benchmarks (PRD v2.1 §18-§19). Evidence…, PRD §19: hourly labour lines vs BLS OEWS for the claim's metro area. Flags… (+5 more)
 
-### Community 111 - "models.py · models.py"
+### Community 146 - "insights.py · kept_outputs()"
+Cohesion: 0.18
+Nodes (14): bottom_line(), _cached(), _observations(), Session, Moderate and severe observations on active photos that nobody has reviewed yet:…, What the flat list showed before grouping (before insights-v1): every open…, Queue the model's Bottom line for these facts, once. The job's state ("queued"…, `job`: "queued" (behind the GPU job running now and any more urgent one) or… (+6 more)
+
+### Community 147 - "test_v21_standards.py · test_v21_standards.py"
 Cohesion: 0.21
-Nodes (10): bind(), current(), drop(), get(), put(), Call checkpoints (Session A3, 14 Nov 2026): every model answer a running job…, The job bound to this thread, or None., The stored answer to request `k` in the bound job, or None. (+2 more)
+Nodes (11): FindingSink, Session, Collects one rules run: findings (exceptions a person must look at) and the…, activated(), Standard ids activated for a claim (PRD §18.2-§18.6): by peril words; NFIP only…, _claim(), _db(), PRD v2.1 §18-§19: standards catalogue and loader, peril activation, evidence… (+3 more)
 
-### Community 112 - "Photo Analysis · money.py · money.py"
-Cohesion: 0.24
-Nodes (9): Money, Decimal stored as exact text (SQLite has no decimal type). Never float., fmt(), Decimal, q(), RS-DEMO-1 money rule: Decimal only, two places, rounded half up. The rounding…, Display text for notes and reports, e.g. $172,052.00 or -$1,500.00. Never…, usd() (+1 more)
+### Community 148 - "ui.tsx · ClaimsList.tsx"
+Cohesion: 0.21
+Nodes (13): gpu_proc_mb(), gpu_used_mb(), main(), med(), page_text(), Runner memory probe (19 Nov 2026, plan step 1a): does Ollama's model runner…, (dedicated, shared) GPU memory of one process, from Windows' GPU Process Memory…, The runner's prompt-cache lines in Ollama's server log written since `since`:… (+5 more)
 
-### Community 113 - "conftest.py"
+### Community 149 - "Path"
+Cohesion: 0.20
+Nodes (14): Bluepond.ai, Internally Consistent End-to-End Sample Claim Before UAT, David Carter (Sample Adjuster), Property Claim Review & Settlement PRD v1.0, Prototype Issue: Estimate Line Items Do Not Sum to the Displayed RCV, Prototype Issue: Leakage Category Exclusivity and Amount Basis, Prototype Issue: Sample UI Dates Must Not Be Used as Real Dates, Nine-Screen Reference UI Board (Figure A1) (+6 more)
+
+### Community 150 - "test_v21_standards.py · api/standards.py"
+Cohesion: 0.36
+Nodes (12): catalogue(), _ensure(), jurisdictions(), get, Session, User, Technical standards and labour benchmarks (PRD v2.1 §18-§19): the catalogue,…, Fill one empty table from its file. A load that loses a race with another… (+4 more)
+
+### Community 151 - "Frontend Dependencies · row_mentions()"
+Cohesion: 0.21
+Nodes (13): action_of(), area_key(), area_of_location(), areas_in(), heading_area(), line_mention(), An inventory row's location column: the area it names, else the location itself…, The one wall side a text names ("Sales floor - east wall"); none for "the east… (+5 more)
+
+### Community 152 - "test_gpu_guard.py · fetch_photos.py"
+Cohesion: 0.28
+Nodes (12): bakeoff(), claims(), commons_url(), _curl(), form_photo(), main(), Path, Download openly licensed photos from Wikimedia Commons. python -m… (+4 more)
+
+### Community 153 - "Adjuster & Coverage Rules · AIOutput · Line · Role-Based Access Control (RBAC)"
+Cohesion: 0.23
+Nodes (13): Append-Only Audit Trail, Role-Based Access Control (RBAC), Report: Audit/Export, SET-03: Decision Capture, WRK-06: Activity Timeline, Risk: Sensitive Claim Data Exposure, Auditor / Read-only Reviewer, Claims Handler (+5 more)
+
+### Community 154 - "conftest.py"
 Cohesion: 0.26
 Nodes (11): found_differences(), _lines(), main(), _matches(), mentions_of(), Cross-document description eval (plan step 3d): one claim file written out as…, What services/descriptions.collect reads from the database, read from the…, As descriptions.build shows them: each difference once, on its area's card or… (+3 more)
 
-### Community 114 - "Financials.tsx · sections()"
-Cohesion: 0.20
-Nodes (12): _anchor(), colhdr(), heading(), A table's column header: three or more different column words on one printed…, A short all-capitals heading row between line items ("C | FLOORING",…, A room's totals line or its measurements ("Totals: Kitchen", "Height: 8' 352.00…, A row's own printed line among the ones it cites: the one sharing most words…, Section number per row, from the printed page lines between consecutive rows: a… (+4 more)
+### Community 155 - "test_gpu_guard.py · _Db"
+Cohesion: 0.26
+Nodes (9): _Db, _lane(), test_a_failing_guard_never_fails_the_job(), test_a_gpu_job_waits_with_its_reason_then_runs_with_a_fresh_start(), test_a_stopping_server_leaves_the_waiting_job_for_the_next_start(), test_jobs_without_a_model_or_with_the_guard_off_go_straight_on(), test_manual_close_refuses_protected_and_vanished_apps(), RuntimeError (+1 more)
 
-### Community 115 - "confidence.py · test_weights_fitted_under_another_rule_are_not_used()"
-Cohesion: 0.20
-Nodes (12): Example, examples_from_corrections(), mismatch(), Why a weights file does not fit this code, or None. Its threshold was picked…, Reviewer outcomes as examples: [{"x": {signal: number}, "correct": bool,…, save_weights(), _examples(), The threshold is picked under one verdict rule (the veto) for one set of… (+4 more)
-
-### Community 116 - "User · User · test_api_contract.py"
+### Community 156 - "User · User · test_api_contract.py"
 Cohesion: 0.31
 Nodes (10): claims_of(), _damage_true(), label(), main(), Photo-claim eval (photo-v4): does the photo check confirm what the text truly…, True or false for the photo's truth; None when the truth says nothing about it…, A photo's claims from all its texts, each once: (claim, label, index of the…, run() (+2 more)
 
-### Community 117 - "fetch_photos.py"
+### Community 157 - "Adjuster & Coverage Screens · image_for_model()"
 Cohesion: 0.31
-Nodes (10): bakeoff(), commons_url(), _curl(), form_photo(), main(), Path, Download openly licensed photos from Wikimedia Commons. python -m…, The address of a Commons file, or with px > 0 of its standard-width thumbnail… (+2 more)
+Nodes (10): image_for_model(), Downscale an image for a VLM call. Returns JPEG bytes and the size sent., call(), caps(), main(), placement(), _probe(), How much of each model fits on the 4 GB card, and how fast it runs there (Phase… (+2 more)
 
-### Community 118 - "report.py · demo_snapshot.py"
+### Community 158 - "Vision Tasks & CLI · Claim"
 Cohesion: 0.33
-Nodes (9): derived_path(), active_jobs(), copy(), main(), Keep a copy of the processed demo database and put it back after a rehearsal.…, SQLite online backup: a consistent copy that includes pages still in the WAL…, server_up(), summary() (+1 more)
+Nodes (9): attach_captions(), Captions for the photos found inside sheets. The page's layout is the side…, _items(), _lines(), _photo(), Photos printed on scanned sheets (vision/scan_figures.py, scan-v1): the pixel…, test_a_grid_takes_the_row_below_and_body_text_beside_a_photo_is_no_caption(), test_a_sheet_photo_is_filed_with_how_it_was_found() (+1 more)
 
-### Community 119 - "vite.config.ts"
+### Community 159 - "insights.py · check()"
+Cohesion: 0.20
+Nodes (10): check(), _date_known(), dates(), numbers(), Decimal, (year or None, month, day or None) for each date written in the text: ISO,…, Every number (digits or words) and every date must be one the facts hold; no…, _same_day() (+2 more)
+
+### Community 160 - "vite.config.ts"
 Cohesion: 0.27
 Nodes (7): _gps(), hamming(), _km(), metadata(), date, Photo metadata and quality signals (no model). Authenticity signals are review…, signals()
 
-### Community 120 - "image_for_model()"
+### Community 161 - "Document · generate_long.py"
+Cohesion: 0.42
+Nodes (9): build(), email_page(), main(), _page(), photo_pages(), policy_forms(), Long synthetic files for the splitting eval (seed/out/LONG), and the documents…, _wrap() (+1 more)
+
+### Community 162 - "image_for_model()"
 Cohesion: 0.36
 Nodes (8): main(), _match(), _norm(), Path, Scan-figure eval: photos printed on scanned sheets…, run(), similarity(), test_photos_on_scanned_sheets_are_found_and_captioned()
 
-### Community 121 - "patch · Machine · _Db"
-Cohesion: 0.36
-Nodes (7): Verdict, _Db, _lane(), test_a_failing_guard_never_fails_the_job(), test_a_gpu_job_waits_with_its_reason_then_runs_with_a_fresh_start(), test_a_stopping_server_leaves_the_waiting_job_for_the_next_start(), test_jobs_without_a_model_or_with_the_guard_off_go_straight_on()
+### Community 163 - "triage.py · collage_row()"
+Cohesion: 0.28
+Nodes (9): collage_row(), _panel_at(), The index of the panel a box's centre lies in (in a gutter: the nearest panel);…, One collage's result as a row: each shown box (photo-v5: kept and unsure;…, _item(), A collage item as app.eval.triage builds them, without the image: each panel's…, _res(), test_a_collage_box_in_the_gutter_goes_to_the_nearer_panel_and_v3_shows_every_box() (+1 more)
 
-### Community 122 - "Claim Workspace & Overview UI · claim_data.py · data()"
-Cohesion: 0.33
-Nodes (9): coverage(), data(), policy(), The public records by item and state (plan step 4's coverage table): for each…, The public sources for the UI and the API: where each price comes from, and how…, sources(), sources_view(), test_coverage_table_counts_records_by_item_and_state() (+1 more)
+### Community 164 - "Frontend Dependencies · collect()"
+Cohesion: 0.31
+Nodes (9): build(), collect(), _pages(), _photo_results(), Session, Every mention in the claim file, with the photos each text describes…, The photo checks of the claim's statements: claims-v2 rows under…, The Descriptions screen: one card per area and component (and per photo whose… (+1 more)
 
-### Community 123 - "Adjuster & Coverage Screens · image_for_model()"
-Cohesion: 0.39
-Nodes (8): call(), caps(), main(), placement(), _probe(), How much of each model fits on the 4 GB card, and how fast it runs there (Phase…, smi(), unload_all()
-
-### Community 124 - "Approval"
+### Community 165 - "initial.py · test_photo_check.py"
 Cohesion: 0.39
 Nodes (8): _answers(), _image(), _jpeg(), _no_model(), _png(), Photo check (classify.photo_check, photo-check-v1): an uploaded image with few…, test_a_photo_is_typed_by_rule_without_a_model_call(), test_photographed_and_scanned_documents_still_go_to_the_model()
 
-### Community 125 - "Response"
-Cohesion: 0.43
-Nodes (7): cross_doc(), _photo_name(), Document, Session, Evidence rules (plan step 3, 19 Nov 2026): review signals from the photo checks…, run(), text_photo()
+### Community 166 - "ollama.py · .layers()"
+Cohesion: 0.25
+Nodes (5): ollama_log(), Path, The model's weights file name (sha256-...), from the FROM line /api/show gives;…, {"gpu": 32, "total": 34}: how many of the model's layers its latest load put on…, Ollama's server log: OLLAMA_LOG, else where Ollama writes it on Windows…
 
-### Community 126 - "Dashboard.tsx · schemas.py"
-Cohesion: 0.36
-Nodes (7): extraction_schema(), field_schema(), Document classes (PRD 6) and the fields/tables extracted from each. Field kinds…, One object per call: the requested fields (all of the type's fields when…, EXTRACT_SPARSE: only the fields a page group prints, as a list, so a group that…, sparse_schema(), _table_schema()
+### Community 167 - "test_photo_v5.py · photo_observations()"
+Cohesion: 0.29
+Nodes (8): login(), _photo_claim(), A claim with three photos: a photo-v5 result (two kept boxes, one unsure), a…, CLM-90009 (27 Nov): the caption builder kept the 2 words of a 6-word page…, test_a_caption_that_is_only_part_of_a_page_heading_is_dropped(), test_dismiss_is_audited_and_the_output_is_never_edited(), test_downstream_uses_kept_boxes_of_outputs_not_rejected(), test_photos_lists_group_verdict_and_checks_for_v3_and_v5()
 
-### Community 127 - "Seed Data & API Tests · claim_data.py · ollama.py"
+### Community 168 - "Photo Analysis · money.py · money.py"
+Cohesion: 0.52
+Nodes (6): fmt(), Decimal, q(), RS-DEMO-1 money rule: Decimal only, two places, rounded half up. The rounding…, Display text for notes and reports, e.g. $172,052.00 or -$1,500.00. Never…, usd()
+
+### Community 169 - "Frontend Dependencies · sentence_mentions()"
+Cohesion: 0.33
+Nodes (7): Context, page_mentions(), What a sentence leaves for the next one in its paragraph: the area it named,…, Mentions of a text (a caption, or a page's text): a sentence passes its area,…, The mentions of one page's lines (a report page): sentence by sentence, each…, sentences(), text_mentions()
+
+### Community 170 - "Seed Data & API Tests · claim_data.py · ollama.py"
 Cohesion: 0.48
 Nodes (6): calibrate(), image(), interpret(), iou(), main(), Bounding-box convention calibration. Draws shapes at known positions, asks the…
 
-### Community 128 - "vision/calibrate.py"
+### Community 171 - "vision/figures.py · placements()"
+Cohesion: 0.33
+Nodes (7): _ocr_clip(), placements(), Top to bottom by rows (boxes that overlap vertically by half share a row), left…, The page's picture boxes (0-1), joined, without logos and icons, in reading…, OCR items inside a figure, in page pixels at OCR_DPI (the coordinates load_pdf…, _reading_order(), Box
+
+### Community 172 - "test_photo_v5.py · fixture"
+Cohesion: 0.29
+Nodes (7): model(), probes(), fixture, find_panels stubbed: `split.rects` is what it returns (an Exception is raised);…, A scripted model: `model.answers[task]` is a list of answers given in turn;…, A scripted provider.probe: `probes.script(n)` gives the probabilities by…, split()
+
+### Community 173 - "vision/calibrate.py"
 Cohesion: 0.47
 Nodes (5): main(), _opt(), The machine-wide GPU lock from the command line (the lock itself is…, The program to start. On Windows a relative path like .venv/Scripts/python…, _resolve()
 
-### Community 129 - "gpu.py · need_steps()"
-Cohesion: 0.50
-Nodes (5): need_mb(), need_steps(), (MB for the planned placement, MB for the lowest forced step), margins…, VRAM the model's planned placement needs (GPU_LAYERS first step plus the…, test_need_steps()
-
-### Community 130 - "gpu.py · State"
+### Community 174 - "e() · text_verdict()"
 Cohesion: 0.40
-Nodes (5): _set(), State, fresh_guard(), fixture, Guard on, a clean state, the test ladder, and nothing slow or real underneath.
+Nodes (5): A text's verdict from its statements': one that differs makes the text flagged.…, text_verdict(), parametrize, test_a_split_other_than_dev_needs_the_thresholds_fitted_on_dev(), test_a_text_is_partly_only_on_a_partly_statement_or_shown_and_not_in_photo()
 
-### Community 131 - "need_steps()"
+### Community 175 - "jobs.py · .held()"
+Cohesion: 0.40
+Nodes (4): _alive(), Whether the process still runs: the same pid with the same start time. None…, Whether a live server holds the lease: this runner, or another whose process…, JobLease
+
+### Community 176 - "need_steps()"
 Cohesion: 0.50
 Nodes (3): OLLAMA_URL, batch_decide_gpu.sh script, st()
 
-### Community 132 - "Coverage.tsx · Coverage.tsx · .gpu_status()"
+### Community 177 - "Coverage.tsx · Coverage.tsx · .gpu_status()"
 Cohesion: 0.50
 Nodes (3): OLLAMA_URL, batch_decide_long_gpu.sh script, st()
 
-### Community 133 - "Evidence & Initial Review UI · segments.py · fetch_layout_model.py"
-Cohesion: 0.50
-Nodes (4): main(), Path, Fetch the layout model that finds photos on scanned sheets…, sha256()
-
-### Community 134 - "fetch_layout_model.py"
+### Community 178 - "fetch_layout_model.py"
 Cohesion: 0.60
 Nodes (4): degrade(), main(), Path, Degraded scans of the synthetic documents, for calibrating the field confidence…
 
-### Community 135 - "main_busy() · main_health()"
-Cohesion: 0.67
-Nodes (4): main_alive(), main_health(), (alive, health): whether the main claims app answers on :8000, and its…, test_only_the_claims_app_on_8000_counts_as_the_main_app()
-
-### Community 136 - "Financials.tsx · other_parts()"
+### Community 179 - "Ollama Provider · col_letter()"
 Cohesion: 0.50
-Nodes (4): other_parts(), parts(), The building parts a line names, one form each ("walls" and "wall", "shelving"…, Each line names a building part the other does not: walls and ceiling are…
+Nodes (3): col_letter(), The cells read on one sheet row in A1 notation, e.g. SOV!A5:K5 (the name quoted…, A 0-based column index as its letters: 0 -> A, 25 -> Z, 26 -> AA.
 
-### Community 137 - "vercel.json"
+### Community 180 - "gpu.py · process_vram()"
+Cohesion: 0.50
+Nodes (4): parse_counters(), process_vram(), `pid_N_luid_X_phys_0=bytes` lines -> {pid: MB} on one adapter. A laptop lists…, {pid: MB of dedicated GPU memory}, or None when the counters could not be read.
+
+### Community 181 - "rows.py · sandbox_demo_prep.py"
+Cohesion: 0.50
+Nodes (3): ok(), Response, Sandbox only: make the reviewer decisions that come before settlement on the…
+
+### Community 182 - "vercel.json"
 Cohesion: 0.50
 Nodes (3): git, deploymentEnabled, $schema
 
-### Community 138 - "config.py · hold() · Busy"
+### Community 183 - "Vision Tasks & CLI · _ask_round()"
 Cohesion: 0.67
-Nodes (3): Busy, hold(wait=False) found the lock taken, or the main app working through jobs., RuntimeError
+Nodes (3): question_key(), _ask_round(), The open questions of one round, each asked once however many claims need it:…
 
-### Community 139 - "Claim Workspace & Overview UI · claim_data.py · state_of()"
+### Community 184 - "photo_v5.py · water_verdict()"
 Cohesion: 0.67
-Nodes (3): The two-letter state of a US address line ("123 Lakeview Ave, Chicago, IL…, state_of(), test_state_and_months()
+Nodes (3): What the water check does to a standing-water box (code, not a model):…, water_verdict(), test_the_thresholds_are_the_codes_bars()
 
-### Community 141 - "PRD: Workflow & Status Model · _demo_claims()"
+### Community 185 - "triage.py · reuse()"
 Cohesion: 0.67
-Nodes (3): _demo_claims(), fixture, CLM-RP1 is built from the demo's ground truth (build_claim), so the made-up…
+Nodes (3): A copy of a photo already read (same picture, same claim): its result, marked…, reuse(), test_copies_reuse_the_first_result()
+
+### Community 187 - "e() · out()"
+Cohesion: 0.67
+Nodes (3): out(), fixture, The eval's cache folder, pointed at an empty temporary one.
+
+### Community 188 - "test_gpu_guard.py · fresh_guard()"
+Cohesion: 0.67
+Nodes (3): fresh_guard(), fixture, Guard on, a clean state, the test ladder, and nothing slow or real underneath.
+
+### Community 189 - "test_photo_v5.py · _golden_run()"
+Cohesion: 0.67
+Nodes (3): parametrize, 30 Nov 2026: with PHOTO_WATER_CHECK off (the default), analyze_photo_v5's…, test_switches_off_the_output_is_what_it_was_before_the_water_check()
 
 ## Ambiguous Edges - Review These
 - `WRK-02: Stage Tracker` → `End-to-End Claim Workflow (Nine Steps)`  [AMBIGUOUS]
   docs/prd/prd.md · relation: references
 - `DASH-01: Metric Cards` → `Claim-Level Status Model`  [AMBIGUOUS]
   docs/prd/prd.md · relation: references
-- `Data Entity: Coverage Assessment` → `Stage Status: Needs Review`  [AMBIGUOUS]
+- `Claim Exposure (Current Exposure)` → `Reserve Amount (Adjuster-Recommended Reserve)`  [AMBIGUOUS]
   docs/prd/prd.md · relation: conceptually_related_to
-- `Reserve Amount (Adjuster-Recommended Reserve)` → `Claim Exposure (Current Exposure)`  [AMBIGUOUS]
+- `Data Entity: Coverage Assessment` → `Stage Status: Needs Review`  [AMBIGUOUS]
   docs/prd/prd.md · relation: conceptually_related_to
 
 ## Knowledge Gaps
-- **232 isolated node(s):** `NeedTone`, `TabKey`, `TabKey`, `Tab`, `ReconFilter` (+227 more)
+- **300 isolated node(s):** `Decision`, `Next`, `PayStatus`, `TabKey`, `ClaimCtx` (+295 more)
   These have ≤1 connection - possible missing edges or undocumented components.
-- **59 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **82 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
@@ -831,13 +1096,13 @@ _Questions this graph is uniquely positioned to answer:_
   _Edge tagged AMBIGUOUS (relation: references) - confidence is low._
 - **What is the exact relationship between `DASH-01: Metric Cards` and `Claim-Level Status Model`?**
   _Edge tagged AMBIGUOUS (relation: references) - confidence is low._
+- **What is the exact relationship between `Claim Exposure (Current Exposure)` and `Reserve Amount (Adjuster-Recommended Reserve)`?**
+  _Edge tagged AMBIGUOUS (relation: conceptually_related_to) - confidence is low._
 - **What is the exact relationship between `Data Entity: Coverage Assessment` and `Stage Status: Needs Review`?**
   _Edge tagged AMBIGUOUS (relation: conceptually_related_to) - confidence is low._
-- **What is the exact relationship between `Reserve Amount (Adjuster-Recommended Reserve)` and `Claim Exposure (Current Exposure)`?**
-  _Edge tagged AMBIGUOUS (relation: conceptually_related_to) - confidence is low._
-- **Why does `Document` connect `Extraction Grounding Checks` to `models.py`, `Logo.tsx`, `ui.tsx · ClaimsList.tsx`, `adjuster.py`, `PRD: Security, RBAC & Audit`, `api/__init__.py`, `Photo Analysis · money.py · test_intake.py`, `config.py · removal.py`, `models.py · Claim`, `config.py`, `Review Actions & Documents UI`, `Approval`?**
-  _High betweenness centrality (0.020) - this node is a cross-community bridge._
-- **Why does `Claim` connect `models.py · Claim` to `api/settlement.py · ui.tsx`, `models.py`, `Estimate & Financials Screens`, `adjuster.py`, `Extraction Grounding Checks`, `test_api_contract.py`, `config.py · removal.py`, `User · facts.py · financial.py`, `config.py`, `Review Actions & Documents UI`?**
-  _High betweenness centrality (0.015) - this node is a cross-community bridge._
-- **Why does `User` connect `Estimate & Financials Screens` to `api/settlement.py · ui.tsx`, `models.py`, `PRD: Security, RBAC & Audit`, `config.py · removal.py`, `models.py · Claim`, `config.py`, `main.py · system.py`?**
-  _High betweenness centrality (0.013) - this node is a cross-community bridge._
+- **Why does `Document` connect `Document · pipeline.py` to `Finding`, `models.py`, `User`, `Document`, `AuditEvent`, `test_claims_v2_app_fix.py`, `User · review.py`, `insights.py · kept_outputs()`, `Document · services/intake.py`, `segments.py`, `rules/adjuster.py`, `initial.py`, `Document · generate_long.py`, `config.py`, `test_photo_v5.py`, `Frontend Dependencies · collect()`, `claims_check.py`, `initial.py · test_photo_check.py`, `test_photo_v5.py · photo_observations()`, `mailbox.py`, `Job · services/evidence.py`, `pagetext.py`, `Claim · queues.py`, `config.py · test_figures.py`, `Document · services/photos.py`, `AIOutput · new_id()`, `User · User · record()`, `insights.py`, `claims_check.py · photo_evidence()`, `Frontend Dependencies`, `Photo Analysis · money.py · test_intake.py`?**
+  _High betweenness centrality (0.038) - this node is a cross-community bridge._
+- **Why does `Claim` connect `Claim · queues.py` to `sentence_mentions()`, `Finding`, `models.py`, `Document · pipeline.py`, `User`, `AuditEvent`, `test_v21_standards.py · rules/standards.py`, `User · review.py`, `insights.py · kept_outputs()`, `test_v21_standards.py · test_v21_standards.py`, `Document · services/intake.py`, `rules/adjuster.py`, `initial.py`, `config.py`, `test_photo_v5.py`, `mailbox.py`, `test_photo_v5.py · photo_observations()`, `Job · services/evidence.py`, `models.py · models.py · services/settlement.py`, `adjuster.py`, `config.py · test_figures.py`, `rules/sol.py`, `Claim`, `insights.py`?**
+  _High betweenness centrality (0.026) - this node is a cross-community bridge._
+- **Why does `User` connect `User · review.py` to `claims_check.py · photo_evidence()`, `config.py`, `Finding`, `models.py`, `Document · pipeline.py`, `User`, `pagetext.py`, `AuditEvent`, `Claim · queues.py`, `Document · services/intake.py`, `User · User · record()`, `Claim`, `models.py · models.py · services/settlement.py`, `main.py · system.py`?**
+  _High betweenness centrality (0.021) - this node is a cross-community bridge._

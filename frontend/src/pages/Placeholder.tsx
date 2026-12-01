@@ -21,7 +21,7 @@ function NotFound() {
           <Link to="/" className={btnClass()}>
             <House className="size-4" /> Home
           </Link>
-          <Link to="/claims" className={btnClass("secondary")}>
+          <Link to="/workbench" className={btnClass("secondary")}>
             <ArrowLeft className="size-4" /> All claims
           </Link>
         </div>

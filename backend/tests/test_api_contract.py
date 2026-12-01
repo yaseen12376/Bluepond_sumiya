@@ -56,12 +56,12 @@ def test_claim_screens_contract(client):
             "reported_total"} <= set(d["kpis"])
 
     c = client.get(f"/api/claims/{cid}").json()
-    assert len(c["stages"]) == 8 and STAGE_KEYS <= set(c["stages"][0])
+    assert len(c["stages"]) == 7 and STAGE_KEYS <= set(c["stages"][0])
     assert set(c["next_action"]) == {"stage", "label", "detail", "kind"}
     assert set(c["exposure"]) >= {"amount", "basis", "refs"} and isinstance(c["locked"], bool)
     assert c["reported_amount"] == "185000.00"  # money stays a Decimal string
 
-    for key in ("coverage", "adjuster", "estimate", "financials"):
+    for key in ("initial_review", "adjuster", "estimate", "supporting"):
         v = client.get(f"/api/claims/{cid}/stage/{key}").json()
         assert v["stage"]["key"] == key and isinstance(v["groups"], list) and isinstance(v["findings"], list)
     assert client.get(f"/api/claims/{cid}/stage/nope").status_code == 404
@@ -70,8 +70,7 @@ def test_claim_screens_contract(client):
     ir = client.get(f"/api/claims/{cid}/initial-review").json()
     assert {"stage", "can_review", "fields", "validations", "completeness", "summary", "blocking"} <= set(ir)
 
-    # sign-off is permission-gated per stage; a handler cannot sign off coverage
-    assert client.post(f"/api/claims/{cid}/stages/coverage/complete", json={}).status_code == 403
+    # sign-off stays permission-gated per stage; PRD v2.1 gives both roles every stage permission
     login(client, "sam")
     r = client.post(f"/api/claims/{cid}/stages/coverage/complete", json={})
     assert r.status_code in (200, 409), r.text

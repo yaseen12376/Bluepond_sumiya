@@ -239,7 +239,8 @@ export const STATUS_TONE: Record<string, Tone> = {
   // review
   unreviewed: "amber", accepted: "green", corrected: "blue", rejected: "red", superseded: "slate",
   // findings
-  open: "amber", evidence_requested: "orange", confirmed: "red", dismissed: "slate", resolved: "green",
+  open: "amber", under_review: "orange", evidence_requested: "orange", confirmed: "red", dismissed: "slate", resolved: "green",
+  unable_to_verify: "slate",
   // severity
   info: "sky", low: "slate", medium: "amber", high: "orange", blocker: "red", minor: "amber", moderate: "orange", severe: "red",
   // validations / completeness
@@ -247,7 +248,15 @@ export const STATUS_TONE: Record<string, Tone> = {
   // money: invoices, payments, settlement
   unverified: "amber", verified: "green", requested: "blue", sent: "blue", cancelled: "slate", draft: "slate", submitted: "blue",
   returned: "orange", info_requested: "orange", matched: "green", match: "green", variance: "amber", total_mismatch: "red", unread: "slate",
-  not_in_estimate: "red",
+  not_in_estimate: "red", separate_scope: "slate",
+};
+
+/** Readable words for statuses that titleCase would not say well. */
+export const STATUS_LABEL: Record<string, string> = {
+  under_review: "Under review",
+  unable_to_verify: "Unable to verify",
+  not_applicable: "Not applicable",
+  evidence_requested: "Under review",
 };
 
 const LIVE = new Set(["processing", "running", "intake_processing", "queued"]);
@@ -276,7 +285,7 @@ export function Pill({
       )}
     >
       {live ? <span className="live-dot" /> : dot ? <span className="size-1.5 rounded-full bg-current" /> : null}
-      {children ?? titleCase(status)}
+      {children ?? STATUS_LABEL[status ?? ""] ?? titleCase(status)}
     </span>
   );
 }
@@ -981,11 +990,14 @@ export function ReasonModal({
   busy,
   error,
   onClose,
+  checkbox,
   onSubmit,
 }: {
   open: boolean;
   title: string;
   description?: ReactNode;
+  /** An optional tick-box under the reason (for example "Apply as settlement adjustment"); its state is the third onSubmit argument. */
+  checkbox?: { label: string; hint?: string; defaultChecked?: boolean };
   valueLabel?: string;
   initialValue?: string;
   confirmLabel?: string;
@@ -994,18 +1006,21 @@ export function ReasonModal({
   busy?: boolean;
   error?: unknown;
   onClose: () => void;
-  onSubmit: (reason: string, value: string) => void;
+  onSubmit: (reason: string, value: string, checked: boolean) => void;
 }) {
   const [reason, setReason] = useState("");
+  const [checked, setChecked] = useState(false);
   const [value, setValue] = useState(initialValue);
   useEffect(() => {
     if (open) {
       setReason("");
       setValue(initialValue);
+      setChecked(!!checkbox?.defaultChecked);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialValue]);
   const ok = (!reasonRequired || reason.trim().length >= 3) && (!valueLabel || value.trim().length > 0);
-  const submit = () => ok && !busy && onSubmit(reason.trim(), value.trim());
+  const submit = () => ok && !busy && onSubmit(reason.trim(), value.trim(), checked);
   return (
     <Modal
       open={open}
@@ -1044,6 +1059,15 @@ export function ReasonModal({
             onChange={(e) => setReason(e.target.value)}
           />
         </Field>
+        {checkbox && (
+          <label className="flex items-start gap-2 text-sm text-fg">
+            <input type="checkbox" className="mt-0.5 size-4 accent-[var(--ac)]" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+            <span>
+              {checkbox.label}
+              {checkbox.hint && <span className="block text-xs text-fg-3">{checkbox.hint}</span>}
+            </span>
+          </label>
+        )}
         {error ? <ErrorBox error={error} /> : null}
       </form>
     </Modal>
@@ -1358,6 +1382,7 @@ export function Tooltip({
 
 export type MenuItemT =
   | { label: ReactNode; icon?: ReactNode; onSelect: () => void; danger?: boolean; disabled?: boolean; hint?: ReactNode; id?: string }
+  | { label: ReactNode; icon?: ReactNode; href: string; download?: boolean; hint?: ReactNode; id?: string }
   | { divider: true; id?: string }
   | { node: ReactNode; id?: string };
 
@@ -1453,6 +1478,21 @@ export function Menu({
                 <div key={it.id ?? i} className="p-1">
                   {it.node}
                 </div>
+              ) : "href" in it ? (
+                <a
+                  key={it.id ?? i}
+                  role="menuitem"
+                  href={it.href}
+                  download={it.download}
+                  onClick={() => setOpen(false)}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] font-medium text-fg outline-none hover:bg-surface-3 focus-visible:bg-surface-3"
+                >
+                  {it.icon && <span className="shrink-0 text-fg-3 [&_svg]:size-4">{it.icon}</span>}
+                  <span className="min-w-0 flex-1">
+                    {it.label}
+                    {it.hint && <span className="block text-[11.5px] font-normal text-fg-3">{it.hint}</span>}
+                  </span>
+                </a>
               ) : (
                 <button
                   key={it.id ?? i}
@@ -1484,8 +1524,8 @@ export function Menu({
 }
 
 function focusMenuItem(list: HTMLElement | null, dir: 1 | -1 | 0) {
-  const els = [...(list?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)") ?? [])];
+  const els = [...(list?.querySelectorAll<HTMLElement>("[role=menuitem]:not(:disabled)") ?? [])];
   if (!els.length) return;
-  const i = els.indexOf(document.activeElement as HTMLButtonElement);
+  const i = els.indexOf(document.activeElement as HTMLElement);
   els[dir === 0 || i < 0 ? 0 : (i + dir + els.length) % els.length]?.focus();
 }

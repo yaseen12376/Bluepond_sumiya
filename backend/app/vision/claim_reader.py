@@ -135,25 +135,56 @@ KIND_LINE = {"caption": "A figure caption, printed with its photo.",
 
 # ---------------------------------------------------------------- code checks (no model)
 # negation cues: words that say the thing is NOT there (NegEx-style, 28 Nov 2026); their reach ends at a clause break
-_NEG_CUE = re.compile(r"n't\b|\b(?:no(?!\.?\s*\d)|not|none|nothing|nowhere|never|without|nil|absent|free (?:of|from)|"
+_NEG_CUE = re.compile(r"n't\b|\b(?:no(?!\.?\s*\d)|not|none|nothing|nowhere|never|neither|nor|without|nil|absent|free (?:of|from)|"
                       r"lack of|unable to (?:document|find|locate|confirm|observe|identify|see)|"
                       r"could not (?:document|find|locate|confirm|observe|identify|see)|"
                       r"did not (?:show|reveal|find|observe|indicate|have)|does not (?:show|reveal|indicate|have)|"
                       r"(?:were|was|is|are) not)\b", re.I)
+# NegEx's pseudo-negations: a cue that negates nothing a photo could show ("there is no doubt that mould is on the wall",
+# "damage includes but is not limited to staining", "no one disputes the staining"); an absence needs a real cue
+# (29 Nov round 4: an absent first reading of such a text was checked, and flagged the damage it states)
+_PSEUDO_NEG = re.compile(r"\b(?:no doubt|without (?:a |any )?doubt|no question|not (?:limited|restricted|confined) to|"
+                         r"not (?:only|just|merely|simply)|no one (?:disputes|denies|doubts|questions)|nothing but|"
+                         r"not (?:uncommon|unusual)|(?:no|not) (?:less|fewer|more) than)\b|"
+                         r"(?:\bnot|n't)\s+(?:be\s+|been\s+)?ruled out\b", re.I)
 # a sound state says the same ("appears normal", "dry", "intact"), but only in the quote's own words and only when they
 # name no damage beside it (29 Nov review: "water stains on the dry wall", "dry rot", "has yet to dry", "the wall is
 # intact and the baseboard is swollen" and "intact but stained" are no negations)
 # "dry" after "to" or a modal is a process, not a state: "has yet to dry", "should dry within 72 hours", "will be dry by
-# Monday", "left to air dry" (29 Nov review); the wet thing is still wet
-_DRY_PROCESS = "".join(rf"(?<!{w} )" for w in ("to", "will", "would", "should", "shall", "can", "could", "must", "may",
-                                               "might", "air", "will be", "would be", "should be", "shall be", "must be"))
+# Monday", "left to air dry" (29 Nov review); the wet thing is still wet. So is "dry" as a need or a time to come, with an
+# adverb between too ("needs to fully dry", "left to air-dry", "has to be completely dry", "until the carpet is dry":
+# 29 Nov round 2). A lookbehind cannot hold the adverb, so such a "dry" is masked before a sound state is read
+# (_no_process); "found to be dry" and "appears to be dry" stay states
+_DRY_PROCESS = re.compile(
+    r"(?:\b(?:to|will|would|should|shall|can|could|must|may|might|air)"
+    r"|\b(?:will|would|should|shall|must)\s+(?:\w+ly\s+)?be"
+    r"|\b(?:needs?|needed|has|have|had|ought|expected|required|supposed|going|meant|yet)\s+to\s+(?:\w+ly\s+)?be)"
+    r"[\s-]+(?:\w+ly[\s-]+)?dry\b"
+    r"|\b(?:until|till|once|unless|if|before|whether)\b(?:(?!\b(?:but|however|whereas|although|though|while)\b)[^.;:])*?"
+    r"\bdry\b", re.I)
+
+
+def _no_process(s: str) -> str:
+    """`s` with each "dry" that names a process, a need or a time to come masked (_DRY_PROCESS); same length, so every
+    offset into `s` still holds."""
+    return _DRY_PROCESS.sub(lambda m: m.group(0)[:-3] + "d#y", s or "")
+
+
 _NEG_SOUND = re.compile(r"\b(?:appears? (?:normal|clean)|appeared (?:normal|clean)|(?:were|was|is|are) clean|"
-                        rf"{_DRY_PROCESS}dry(?!\s*-?\s*(?:rot\w*|wall|walls|ice|clean\w*|out)\b)|undamaged|intact|"
+                        r"dry(?!\s*-?\s*(?:rot\w*|wall|walls|ice|clean\w*|out)\b)|undamaged|intact|"
                         r"unaffected|unremarkable)\b", re.I)
-_NOT_DOCUMENTED = re.compile(r"\b(?:unable to|could not|was not able to|were not able to|did not) (?:document|find|"
-                             r"locate|confirm|observe|identify)\b", re.I)
+# "unable to document" and the like say what the inspector could document: a note, never a check; any verb of finding
+# out after "unable to" / "could not" ("we were unable to determine whether the ceiling is intact", "could not verify":
+# 29 Nov round 2); "did not" keeps its own few ("did not see mould" is a plain negation)
+_NOT_DOCUMENTED = re.compile(r"\b(?:(?:unable to|could not|couldn't|cannot|can not|can't|(?:was|were|is|are) not able to) "
+                             r"(?:document|find|locate|confirm|observe|identify|determine|verify|establish|access|inspect|"
+                             r"assess|evaluate|see|view|tell)|did not (?:document|find|locate|confirm|observe|identify))\b",
+                             re.I)
+# hedges, and uncertainty, which says nothing is there or not ("it is not clear whether mould is present", "not known if
+# staining is present": NegEx read them as negations; 29 Nov round 2)
 _HEDGE = re.compile(r"\b(?:possible|possibly|suspected|suspect|may|might|could be|appears? to be|appeared to be|likely|"
-                    r"probable|probably|potential(?:ly)?|presumed)\b", re.I)
+                    r"probable|probably|potential(?:ly)?|presumed|whether|not (?:clear(?! of)|known|certain|sure|determined)|"
+                    r"(?:unclear|uncertain|unknown|undetermined) (?:whether|if))\b", re.I)
 _CLAUSE = re.compile(r"[;:]|\b(?:but|however|whereas|although|though|while)\b|\.\s", re.I)
 # words that never belong in a question about the photo (G14): conditions, negations, causes, attribution, numbers
 _CAUSE = re.compile(r"\b(?:due to|caused by|because|consistent with|result(?:ed|ing)? from|from the|leak\w*|failed|"
@@ -165,7 +196,10 @@ _DOMAIN = re.compile(r"\b(?:car|cab|cars|hoistway|shaft|pit|machine room|elevato
                      r"drives?|wiring|harness\w*|circuit boards?|control boards?|boards?|relays?|enclosures?|"
                      r"escalators?|outlets?|receptacles?|breakers?|panelboards?|electrical panels?|breaker panels?|"
                      r"switchgear|switchboards?|bus ?bars?|junction box(?:es)?|disconnects?|transformers?|contactors?|"
-                     r"fuses?|furnaces?|boilers?|pumps?|compressors?)\b", re.I)
+                     r"fuses?|furnaces?|boilers?|pumps?|compressors?|"
+                     # the rest of PART_GUIDE's electrical part ("burn marks around the light switch" read on the wall
+                     # was not locked: 29 Nov round 4)
+                     r"switch(?:es)?|conduits?)\b", re.I)
 _SIGN_NOUN = re.compile(r"\b(?:signs?|signage|placards?|exit signs?)\b(?!\s+of\b)", re.I)
 _CAR_WORDS = re.compile(r"\b(?:car|cab|elevator|lift)\b", re.I)
 _WINDOW_WORDS = re.compile(r"\b(?:window|glass|glazing|pane|windows)\b", re.I)
@@ -257,7 +291,7 @@ def clause_of(text: str, start: int, end: int) -> str:
 def negated(s: str, own_from: int = 0) -> bool:
     """Does a quote's clause `s` say the thing is not there? A negation cue anywhere in it, or a sound word ("dry",
     "intact") in the quote's own words (s[own_from:]) when they name no damage of their own beside it."""
-    s = s or ""
+    s = _no_process(s)
     if _NEG_CUE.search(s):
         return True
     own = s[own_from:]
@@ -430,8 +464,12 @@ def _part_checks(part: str, quote: str, subject: str) -> tuple[str, str | None]:
     if part == "window" and not _WINDOW_WORDS.search(words):
         part = "other"
     own = _PART_NOUNS.get(part)
-    if own is not None and own.search(_HEAD_END.split(subject or "", maxsplit=1)[0]):
-        return part, None  # the subject's own head names the part ("the window sill"; not "the controller on the wall")
+    if (own is not None and own.search(_HEAD_END.split(subject or "", maxsplit=1)[0])
+            and own.search(_LOCATIVE.split(quote or "", maxsplit=1)[0])):
+        # the subject's own head names the part ("the window sill"; not "the controller on the wall"), and so do the
+        # text's own words before any place word: "Rust on the brake drum" read as "the floor by the brake drum" is
+        # the brake's (29 Nov round 4: the model's subject alone unlocked a machinery statement)
+        return part, None
     for src in (subject, quote):
         head = _LOCATIVE.split(src or "", maxsplit=1)[0]
         for rx, p, ok in GLOSSARY:
@@ -546,12 +584,13 @@ def settle(text: str, *, kind: str, refs: list[str], target: str | None, data: d
         at = span[1] - len(clause)  # where the clause starts in the text
         rm = _REMOVAL.search(clause)
         removed = None  # where the removal verb ends: what it removed is now missing
-        if rm and (assertion == "past_action" or (assertion in ("present", "possible") and rm.start() >= own
-                                                  and _removal_stated(text, span[0], at + rm.start()))):
+        if rm and (assertion == "past_action" or (assertion in ("present", "possible") and rm.start() >= own)) \
+                and _removal_stated(text, span[0], at + rm.start()):
             head, after = _removed_head(text, at + rm.start(), at + rm.end())
-            if _SUBSTANCE.fullmatch(head):
+            if _SUBSTANCE.fullmatch(head) or _PRONOUN.fullmatch(head) or _put_back(text, at + rm.end()):
                 # "standing water was removed", "mould was removed from the wall": the thing removed is gone, and
-                # nothing of it is left for a photo to show (29 Nov review)
+                # nothing of it is left for a photo to show (29 Nov review); nor of "drywall was removed and replaced",
+                # and "crews removed it" names nothing (29 Nov round 2)
                 assertion = "past_action"
             else:
                 assertion, removed = "present", after  # "drywall was removed" leaves drywall missing
@@ -585,12 +624,15 @@ def settle(text: str, *, kind: str, refs: list[str], target: str | None, data: d
             words = (c.get("words") or "").strip()
             if words and find_quote(words, text) is None:
                 words = ""  # not the text's words: keep the types, not the words
-            if assertion == "absent" and not words and not set(c.get("damage") or []) & set(DAMAGE_TYPES):
+            # an absence typed "other" names no type of what is not there; its words do ("the ceiling shows no mould"
+            # typed "other" was asked about any visible damage: 29 Nov round 2)
+            damage = [d for d in c.get("damage") or [] if not (assertion == "absent" and d == "other")]
+            if assertion == "absent" and not words and not set(damage) & set(DAMAGE_TYPES):
                 # no words and no types of its own: what the absence says is not there comes from its own negated
                 # words (_absent_conditions), never from every look word of the quote ("the stained ceiling shows no
                 # mould" is no statement about stains: 29 Nov review)
                 continue
-            dmg, kind_c = condition_damage(words or q, c.get("damage") or [], assertion)
+            dmg, kind_c = condition_damage(words or q, damage, assertion)
             if set(dmg) <= {"other"} and _DAMAGED.search(words or q):
                 dmg, kind_c = list(ANY_DAMAGE), "any"  # "damaged baseboard": damage of any kind
             if dmg:
@@ -610,7 +652,7 @@ def settle(text: str, *, kind: str, refs: list[str], target: str | None, data: d
             no_condition = not conds
         # assertion against the words (NegEx-style cues in the quote's own clause, and one right after a short quote;
         # hedges)
-        neg = negated(clause, own) or bool(_POST_NEG.match(text[span[1]:]))
+        neg = negated(clause, own) or bool(_POST_NEG.match(_no_process(text)[span[1]:]))
         hedge = bool(_HEDGE.search(clause))
         why_not, doubtful = None, False
         if assertion in ("present", "possible") and neg and conds:
@@ -685,6 +727,9 @@ _SUBSTANCE = re.compile(r"water|moisture|mou?ld|mildew|growth|debris|rubble|soot
 _BE_END = re.compile(r"(?:\s*\b(?:was|were|is|are|been|being|be|has|have|had|get|got|gets|then|since|already|also|"
                      r"subsequently|previously|later|all|completely|fully|partially|properly)\b)+\s*$", re.I)
 # "otherwise intact", "intact apart from ...": a sound state relative to a damage the unit states
+# the same without "but" and "only" (they split clauses more often than they name an exception): a specific absence said
+# with an exception ("the room is otherwise dry", "no staining, apart from the ceiling tile") allows what it excepts
+_EXCEPT_NAMED = re.compile(r"\b(?:otherwise|apart from|aside from|except(?: for)?|other than|besides|save for)\b", re.I)
 _EXCEPT = re.compile(r"\b(?:otherwise|apart from|aside from|except|other than|besides|save for|but|only)\b", re.I)
 # a removal named as a place or a time of something else (_removal_stated)
 _SUBORDINATE = re.compile(r"\b(?:where|wherever|after|when|whenever|once|since|before|until|while|because|if|though|"
@@ -692,6 +737,23 @@ _SUBORDINATE = re.compile(r"\b(?:where|wherever|after|when|whenever|once|since|b
 _DETERMINER_END = re.compile(r"\b(?:the|a|an|this|that|these|those|its|their|our|his|her|any|some|each|every)\s+$", re.I)
 _RELATIVE_END = re.compile(r"\b(?:that|which|who)\s+(?:(?:was|were|is|are|has|have|had|been|being|be)\s+)+(?:\w+ly\s+)?$",
                            re.I)
+# a removal still to come ("the wet drywall will be removed", "needs to be removed"): nothing is missing yet; with any
+# one adverb between ("must first be removed", "will then be removed", "should still be removed": 29 Nov round 4)
+_FUTURE_END = re.compile(r"\b(?:will|shall|would|should|must|to|can|could|may|might)\s+(?:\w+\s+)?(?:be|have been)\s+"
+                         r"(?:\w+\s+)?$", re.I)
+# what a removal took out put back or replaced later in its sentence ("drywall was removed and replaced", "carpet was
+# removed, dried and reinstalled", "... and new drywall was installed"): nothing of the removal is left to show
+_PUT_BACK = re.compile(r"\b(?:replaced|reinstalled|re-installed|installed|put back|reattached|re-attached|rehung|"
+                       r"re-hung|reset|restored|reinstated|repaired|patched|rebuilt)\b", re.I)
+# a removed thing named only by a pronoun ("crews removed it", "they were removed") is named elsewhere
+_PRONOUN = re.compile(r"it|its|they|them|this|that|these|those|everything|all|some|both|one|ones|which|what|something|"
+                      r"anything", re.I)
+
+
+def _put_back(text: str, b: int) -> bool:
+    """Is what the removal verb ending at text[b] took out put back later in its sentence (_PUT_BACK)?"""
+    m = re.search(r"[.!?](?:\s|$)", text[b:])
+    return bool(_PUT_BACK.search(text[b:b + m.start()] if m else text[b:]))
 
 
 def _removed_head(text: str, a: int, b: int) -> tuple[str, int]:
@@ -715,11 +777,21 @@ def _removal_stated(text: str, qa: int, a: int) -> bool:
     """Is the removal verb at text[a:] what the present statement quoted from text[qa:] says ("wet drywall was
     removed", "crews removed the wet drywall"), not a place or a time it names for another damage ("mould remains on
     the wall where the wallpaper was removed", "rust behind the removed panel", "rust on the frame that was removed")?
-    (29 Nov review: the other damage was dropped for missing material)"""
+    (29 Nov review: the other damage was dropped for missing material). Nor one denied or still to come ("the drywall
+    was not removed", "has yet to be removed", "will be removed": 29 Nov round 2)."""
     pre = text[qa:a]
-    if _DETERMINER_END.search(pre) or _RELATIVE_END.search(pre):
+    seg = re.split(r"[,;:]", pre)[-1]
+    if (_DETERMINER_END.search(pre) or _RELATIVE_END.search(pre) or _NEGATOR.search(seg) or _NEGATOR_FAR.search(seg)
+            or _FUTURE_END.search(seg)):
         return False
-    return not _SUBORDINATE.search(_BE_END.sub("", re.split(r"[,;:]", pre)[-1]))
+    return not _SUBORDINATE.search(_BE_END.sub("", seg))
+
+
+_LITTLE = re.compile(r"\b(?:hardly|barely|scarcely) any\b|\b(?:little|next|close) to no\b|\b(?:virtually|almost|practically|"
+                     r"nearly) no\b", re.I)
+_NEG_ACTION = re.compile(rf"(?:\b(?:not|never|yet to)|n't)\s+(?:\w+\s+){{0,2}}?(?:been\s+)?(?:{_REPAIR_WORDS}|"
+                         r"removed|cut out|cut away|torn out|taken out|demolished|stripped|pulled (?:up|out)|gutted|"
+                         r"fixed|mitigated|addressed)\b", re.I)
 
 
 def _why_not(assertion: str, clause: str, q: str, conds: list[dict], scope: str | None,
@@ -732,6 +804,10 @@ def _why_not(assertion: str, clause: str, q: str, conds: list[dict], scope: str 
     not_documented = assertion == "absent" and bool(_NOT_DOCUMENTED.search(clause))
     if not_documented and not why_not:
         why_not = "says what the inspector could document"
+    if not why_not and _LITTLE.search(clause):
+        why_not = "says a little is there, not none"  # "hardly any staining": neither a presence nor an absence
+    if not why_not and assertion == "absent" and _NEG_ACTION.search(clause):
+        why_not = "the negation is about work not done"  # "the water was not removed": the water is still there
     if scope == "comparison" and not why_not:
         why_not = "a comparison"
     if not why_not and (_COMPARE_STRONG.search(q) or (not conds and assertion in ("present", "possible")
@@ -757,6 +833,9 @@ def _absent_conditions(text: str, span: tuple[int, int] | list[int]) -> list[dic
     # the negation reaches no further than its own noun phrase ("no mould on the ceiling, which shows staining")
     scope = re.split(r"\b(?:which|that|where|while|whereas|and|with|but|although|though)\b", scope, maxsplit=1,
                      flags=re.I)[0]
+    # nor does it reach an exception ("intact apart from a small stain": the stain is no thing the text says is absent;
+    # 29 Nov round 3)
+    scope = _EXCEPT.split(scope, maxsplit=1)[0]
     types, said = look_types(scope)
     if types:
         return [{"words": said[:80], "damage": types, "kind": "look"}]
@@ -791,6 +870,10 @@ def _unit_pass(claims: list[dict], text: str) -> list[dict]:
             span = c.get("span") or find_quote(c.get("quote") or "", text) or (0, len(text))
             if stated or _EXCEPT.search(text) or _states_damage(_sentence(text, span[0], span[1])):
                 c = {**c, "checkable": False, "why_not": "intact apart from the damage the text names"}
+        elif c["assertion"] == "absent" and c.get("checkable"):
+            span = c.get("span") or find_quote(c.get("quote") or "", text) or (0, len(text))
+            if _EXCEPT_NAMED.search(_sentence(text, span[0], span[1])):
+                c = {**c, "checkable": False, "why_not": "said apart from something the text names"}
         out.append(c)
     return out
 
@@ -853,7 +936,17 @@ def _demonstrative(subject: str, quote: str) -> bool:
 # amend-2 (29 Nov review): a sound state converts only when it is the quote's own and its clause names no other damage;
 # the converted absence gets settle's absence rules (could not document, a comparison, hedged); amounts come from the
 # quote, the words right after it, or a damage row's severity column, never from another part's words
-AMEND_VERSION = "amend-2"
+# amend-3 (29 Nov round 2): "dry" as a need or a time to come is no state ("needs to fully dry", "until it is dry"); a
+# removal denied, still to come, put back or named by a pronoun leaves nothing missing; an absence typed "other" is read
+# from its words; uncertainty ("not clear whether") is a hedge; any "could not determine/verify" is a note; a repaired
+# flip needs its cue right before the quote, with only its noun phrase between
+# amend-4 (29 Nov round 3): "intact apart from a small stain" names no stain as absent; "hardly any" and "almost no" say a
+# little is there; "was not removed / repaired" negates work, not the thing
+# amend-5 (29 Nov round 4): an absence whose only cue is a pseudo-negation ("no doubt that", "not limited to"), or whose
+# words deny a sound state ("not yet dry", "none of the tiles are intact"), is not checked; a removal still to come
+# with any adverb ("must first be removed") leaves nothing missing; a part kept from the model's subject must be named
+# by the text's own words too; "switch" and "conduit" lock a statement like the other electrical parts
+AMEND_VERSION = "amend-5"
 _COPULA = (r"(?:is|are|was|were|be|been|being|appears?|appeared|looks?|looked|seems?|seemed|remains?|remained|stays?|"
            r"stayed|left)")
 # a negation right after a short quote is the quote's own ("Mould growth" | "was not observed on the walls"; "The
@@ -879,9 +972,8 @@ SOUND = [
                 r"sign|evidence|indication|plastic|glass|coat\w*|seal\w*|tape|lens\w*|cover\w*)\b)|\bclear of\b", re.I),
      ["debris", "standing_water"], "look"),
     # not "dry rot", "dry-rotted", "dry wall", and not a process ("has yet to dry", "left to dry", "will dry out",
-    # "should dry within 72 hours")
-    (re.compile(rf"{_DRY_PROCESS}\bdry\b(?!\s*-?\s*(?:rot\w*|wall|walls|ice|clean\w*|out)\b)", re.I), list(WATER_LOOKS),
-     "look"),
+    # "should dry within 72 hours": sound_conditions masks those, _no_process)
+    (re.compile(r"\bdry\b(?!\s*-?\s*(?:rot\w*|wall|walls|ice|clean\w*|out)\b)", re.I), list(WATER_LOOKS), "look"),
 ]
 _SOUND_WORD = re.compile(r"\b(?:intact|undamaged|unaffected|unharmed|unremarkable|unscathed|unblemished|normal|sound|fine|"
                          r"good|clean|clear|dry|condition)\b", re.I)
@@ -901,6 +993,35 @@ def _governed(pre: str, notes: bool = True) -> bool:
     cues = [m for m in _NEG_CUE.finditer(pre or "") if notes or not _NOT_DOCUMENTED.match(pre, m.start())]
     return bool(cues) and not re.search(r"[,;]|\b(?:and|or|but|with|while|whereas|which|that|who|where)\b",
                                         pre[cues[-1].end():], re.I)
+
+
+_SOUND_NAMES = ("intact", "clean", "clear", "dry")  # SOUND's states, in its order
+
+
+def _denied_states(text: str, span: tuple[int, int] | list[int]) -> list[tuple[str, set[str]]]:
+    """(state, the damage types it rules out) for each sound state a negation denies in a quote's clause and the words
+    right after the quote ("the carpet is not yet dry", "the carpet | is no longer dry", "none of the tiles are intact",
+    "the floor is not clean"). Such words say the damage IS there: no absence reading of them is checked (29 Nov round
+    4: "the carpet is not yet dry" read absent was asked whether the carpet looks wet, and flagged the wet carpet)."""
+    at = span[1] - len(clause_of(text, span[0], span[1]))
+    region = text[at:span[1]] + _after_quote(text, span)  # unmasked: "is not expected to be dry" denies it too
+    out = []
+    for name, (rx, dmg, _) in zip(_SOUND_NAMES, SOUND):
+        for m in rx.finditer(region):
+            pre = region[:m.start()]
+            if _NEGATOR.search(pre) or _NEGATOR_FAR.search(pre) or _governed(pre, notes=False):
+                out.append((name, set(dmg)))
+                break
+    return out
+
+
+def _negates(text: str, span: tuple[int, int] | list[int]) -> bool:
+    """Do a quote's words say something is not there (settle's NegEx-style check) once pseudo-negations are taken out
+    ("there is no doubt that" | "mould is on the wall", "is not limited to" | "staining")?"""
+    clause = clause_of(text, span[0], span[1])
+    own = len(clause) - (span[1] - span[0])
+    masked = _PSEUDO_NEG.sub(lambda m: " " * len(m.group(0)), clause)  # same length: `own` still holds
+    return negated(masked, own) or bool(_POST_NEG.match(_no_process(text)[span[1]:]))
 # the bare "damaged" a sound reading may carry is sound only when the clause negates it ("not damaged", "no damage")
 _NEGATED_DAMAGE = re.compile(r"(?:\b(?:not|never|no|without|free (?:of|from))|n't)\s+(?:\w+\s+){0,2}?(?:damaged?|"
                              r"impacted)\b|\b(?:undamaged|unaffected|unimpacted)\b", re.I)
@@ -947,6 +1068,7 @@ def sound_conditions(clause: str, start: int = 0) -> list[dict]:
     per state named; a negated one ("is not intact", "no longer clean", "none of the tiles are intact") states
     nothing. "Intact" covers the rest. Only a state from clause[start:] counts (the quote's own words: "the wall is
     intact and" names no state of "the baseboard is damaged")."""
+    clause = _no_process(clause)  # "needs to fully dry", "until the carpet is dry": no state
     out = []
     for rx, dmg, kind in SOUND:
         for m in rx.finditer(clause or ""):
@@ -1037,6 +1159,15 @@ def amend(text: str, claim: dict, kind: str | None = None) -> dict:
         if _NOT_DOCUMENTED.search(clause) and not c.get("not_documented"):
             c.update(not_documented=True, why_not=c.get("why_not") or "says what the inspector could document",
                      checkable=False)
+        if span and c.get("checkable") and not c["hedged"]:
+            # an absence the words do not state: its only cue is a pseudo-negation ("no doubt that mould is on the
+            # wall"), or a negation of a sound state ("the carpet is not yet dry" says it is wet; 29 Nov round 4)
+            types = {d for x in c.get("conditions") or [] for d in x.get("damage") or []}
+            denied = [name for name, dmg in _denied_states(text, span) if dmg & types]
+            if not _negates(text, span):
+                c.update(doubtful=True, why_not="the reading says it is not there, the words do not", checkable=False)
+            elif denied:
+                c.update(why_not=f"the words say it is not {denied[0]}", checkable=False)
     if c.get("assertion") in ("present", "possible") and not (c.get("extent") and c.get("severity")):
         ext, sev, said = None, None, ""
         if kind == "damage_item" and "," in text:
@@ -1115,20 +1246,30 @@ def _flipped_without_cue(text: str, first: dict, second: dict) -> bool:
                 continue
             p1, p2 = pol(c1["assertion"]), pol(c2["assertion"])
             if p1 and p2 and p1 != p2:
-                said = (negated(c2.get("quote") or "") or bool(_POST_NEG.match(text[s2[1]:]))
+                said = (negated(c2.get("quote") or "") or bool(_POST_NEG.match(_no_process(text)[s2[1]:]))
                         or _neg_before(text, s2))
                 if (p2 == "neg") != said:
                     return True
     return False
 
 
+# what may stand between a negation cue and the quote it negates: the filler of its noun phrase ("no visible signs of" |
+# "mould", "found no" | "rust"), never a verb or a clause ("it is not clear whether" | "mould is present", "no one
+# disputes" | "the staining", "is not limited to" | "staining": 29 Nov round 2)
+_NP_FILLER = re.compile(r"(?:\s*\b(?:any|visible|apparent|obvious|observable|noticeable|discernible|detectable|evident|"
+                        r"significant|further|additional|active|new|other|recent|more|signs?|evidence|indications?|"
+                        r"traces?|of|the|a|an|some|such|clearly|readily)\b)*\s*", re.I)
+
+
 def _neg_before(text: str, span: tuple[int, int] | list[int]) -> bool:
     """A negation cue just before the quote in its clause, with only its noun phrase between them ("there was no
-    evidence of" | "mould on the walls", "found no" | "rust on the rails"); never across a comma, "and", "with" or a
-    relative clause ("there is no mould and" | "the wall is stained"). 29 Nov review: the repair of such a reading was
-    refused."""
+    evidence of" | "mould on the walls", "found no" | "rust on the rails"); never across a comma, "and", "with", a
+    relative clause or a verb ("there is no mould and" | "the wall is stained", "it is not clear whether" | "mould is
+    present"). 29 Nov review: the repair of such a reading was refused."""
     clause = clause_of(text, span[0], span[1])
-    return _governed(clause[:len(clause) - (span[1] - span[0])])
+    pre = clause[:len(clause) - (span[1] - span[0])]
+    cues = list(_NEG_CUE.finditer(pre))
+    return bool(cues) and bool(_NP_FILLER.fullmatch(pre[cues[-1].end():]))
 
 
 def reuse_read(content: dict, text: str, *, kind: str, refs: list[str], target: str | None) -> dict | None:

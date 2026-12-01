@@ -314,7 +314,7 @@ def sov_outputs(db: Session, doc: Document, sov: sheets.Sov, content) -> dict:
         flag = status not in ("verified", "computed")
         review += flag
         check = {"status": status, "note": note, **({"alternatives": alts} if alts else {})}
-        db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key="coverage", document_id=doc.id, output_type="extraction",
+        db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key="initial_review", document_id=doc.id, output_type="extraction",
                         key=key, content={"value": value, "kind": "money" if key.startswith("total_") else "text", "doc_type": "sov",
                                           "check": check, "method": "rules"},
                         source_refs=refs, confidence=1.0 if not flag else 0.6, model_metadata=meta, needs_review=flag))
@@ -354,7 +354,7 @@ def sov_outputs(db: Session, doc: Document, sov: sheets.Sov, content) -> dict:
             s = _parts_sum(it["cells"], parts)
             if s is not None:  # shown next to the row; a row that does not add up is a signal, not a correction
                 arith = {"calc": f"{s:.2f}", "ok": abs(s - Decimal(t)) <= Decimal("0.01"), "rule": f"{parts_txt} = TIV"}
-        db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key="coverage", document_id=doc.id, output_type="line_item",
+        db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key="initial_review", document_id=doc.id, output_type="line_item",
                         key=f"locations[{i}]", content={"table": "locations", "row": i, "sheet_row": it["row"], "doc_type": "sov",
                                                         "cells": cells, "cell_checks": {c: "verified" for c in cells},
                                                         "arith": arith, "method": "rules"},
@@ -366,3 +366,134 @@ def sov_outputs(db: Session, doc: Document, sov: sheets.Sov, content) -> dict:
     audit.record(db, "document.sov_read", claim_id=doc.claim_id, entity="document", entity_id=doc.id, actor=SOV_VERSION,
                  after={"locations": n, "totals_row": sov.totals_row, "needs_review": review, "cited_rows": len(rows)})
     return {"locations": n, "needs_review": review, "cited_rows": sum(1 for it in sov.items if it["row"] in rows)}
+
+
+# ---------- PRD v2.1 §7.2 bulk upload and the Ambiguous Intake queue ----------
+
+def auto_submit(db: Session, claim: Claim, *, user: User | None = None, source: str = "bulk upload") -> bool:
+    """The same step as POST /claims/{id}/submit (a new claim with documents moves to intake processing), for uploads
+    and mail that file by themselves. True when the claim was moved."""
+    if claim.status != "new" or not db.scalar(select(Document.id).where(Document.claim_id == claim.id).limit(1)):
+        return False
+    claim.status = "intake_processing"
+    n = len(db.scalars(select(Document.id).where(Document.claim_id == claim.id)).all())
+    audit.record(db, "claim.intake_submitted", user=user, claim_id=claim.id, entity="claim", entity_id=claim.id,
+                 after={"documents": n, "via": source}, actor=None if user else "intake")
+    from app.services import workflow  # late: workflow imports services that import this module
+
+    workflow.refresh(db, claim.id)
+    return True
+
+
+def open_claim(db: Session, claim_id: str, user: User, *, note: str, create: bool = True) -> tuple[Claim, bool]:
+    """The claim with this number, or (when `create`) a provisional one made through the same endpoint function the
+    New claim form uses, so numbering rules, the audit row and the stage rows stay in one place. (claim, created)."""
+    from fastapi import HTTPException
+
+    from app.api import claims as claims_api  # late: the api layer imports this module
+
+    c = db.get(Claim, claim_id)
+    if c is not None:
+        if c.removed_at:
+            raise HTTPException(410, f"Claim {claim_id} was removed. Restore it from the Removed list in Claims.")
+        if c.locked:
+            raise HTTPException(423, f"Claim {claim_id} is closed and locked")
+        return c, False
+    if not create:
+        raise HTTPException(404, f"Claim {claim_id} not found")
+    made = claims_api.create_claim(claims_api.ClaimIn(id=claim_id, description=note), db, user)
+    return db.get(Claim, made["id"]), True
+
+
+def named_claims(filename: str, data: bytes) -> list[str]:
+    """Claim numbers a file names in its name or in the text layer of its first PDF pages (cheap, no model)."""
+    from app.intake import claimno
+
+    text = [("filename", filename), ("attachment", claimno.pdf_text(data))]
+    return [c["claim_id"] for c in claimno.find(text, lambda cid: False)]
+
+
+def bulk_upload(db: Session, claim_number: str, files: list[tuple[str, bytes, str | None]], user: User) -> dict:
+    """One claim number and a batch of files. Every file gets its own outcome and one bad file never blocks the rest:
+    filed | duplicate | unreadable | conflict (the file names another claim: held in the Ambiguous queue, not filed)
+    | failed. The claim is submitted for processing once at least one file is filed."""
+    from fastapi import HTTPException
+
+    from app.intake import claimno
+    from app.models import IntakeItem
+    from app.services import workflow
+
+    cid = claimno.normalise(claim_number)
+    if not claimno.valid_format(cid):
+        raise HTTPException(400, "Enter the claim number, for example CLM-78452")
+    claim, created = open_claim(db, cid, user, note="Provisional claim created from a bulk upload: its details come from the "
+                                                    "documents once they are read.")
+    batch_started = now()
+    results: list[dict] = []
+    pool = dedupe_pool(db, cid)
+    for name, data, ctype in files:
+        res = {"filename": name, "size": len(data), "outcome": "failed", "message": "", "document_id": None, "detected": []}
+        try:
+            if not data:
+                res.update(outcome="unreadable", message="The file is empty")
+                audit.record(db, "intake.file_rejected", user=user, claim_id=cid, entity="file", entity_id=name[:60],
+                             after={"filename": name}, reason=res["message"])
+            elif len(data) > MAX_BYTES:
+                res.update(outcome="unreadable", message="Larger than 60 MB")
+                audit.record(db, "intake.file_rejected", user=user, claim_id=cid, entity="file", entity_id=name[:60],
+                             after={"filename": name, "size": len(data)}, reason=res["message"])
+            else:
+                sniffed = sniff(data, name, ctype)
+                others = [c for c in named_claims(name, data)]
+                if others and cid not in others:
+                    sha, rel = storage.save_original(data, name)
+                    item = IntakeItem(id=new_id("INT"), channel="upload", status="ambiguous",
+                                      reason=f"The document names {', '.join(others)}, not {cid}", sha256=sha, sender=user.name,
+                                      subject=name[:500], received_at=now(),
+                                      attachments=[{"filename": name, "size": len(data), "mime": sniffed[0], "sha256": sha}],
+                                      candidates=[{"claim_id": c, "where": "attachment", "also": [], "known": db.get(Claim, c) is not None}
+                                                  for c in others], storage_path=rel)
+                    db.add(item)
+                    audit.record(db, "intake.claim_conflict", user=user, claim_id=cid, entity="intake_item", entity_id=item.id,
+                                 after={"filename": name, "entered": cid, "document_names": others}, reason=item.reason)
+                    res.update(outcome="conflict", message=item.reason, detected=others, item_id=item.id)
+                else:
+                    d = register(db, claim, name, data, user=user, sniffed=sniffed, pool=pool)
+                    res.update(document_id=d.id, outcome="duplicate" if d.status == "duplicate" else "filed",
+                               message=d.status_detail or "Filed; being read")
+        except Unsupported as e:
+            res.update(outcome="unreadable", message=str(e)[:300])
+            audit.record(db, "intake.file_rejected", user=user, claim_id=cid, entity="file", entity_id=name[:60],
+                         after={"filename": name}, reason=res["message"])
+        except Exception as e:  # noqa: BLE001  (one bad file must not block the others)
+            db.rollback()
+            res.update(outcome="failed", message=f"{type(e).__name__}: {e}"[:300])
+            claim = db.get(Claim, cid) or claim
+            pool = dedupe_pool(db, cid)
+        res["needs_action"] = res["outcome"] != "filed"
+        results.append(res)
+        db.commit()
+    filed = sum(r["outcome"] in ("filed", "duplicate") for r in results)
+    submitted = False
+    if filed:
+        submitted = auto_submit(db, db.get(Claim, cid), user=user)
+    workflow.refresh(db, cid)
+    counts = {k: sum(r["outcome"] == k for r in results) for k in ("filed", "duplicate", "unreadable", "conflict", "failed")}
+    audit.record(db, "intake.bulk_upload", user=user, claim_id=cid, entity="claim", entity_id=cid,
+                 after={"files": len(results), "claim_created": created, "submitted": submitted, **counts})
+    db.commit()
+    return {"claim_id": cid, "claim_created": created, "submitted": submitted, "since": batch_started.isoformat(),
+            "counts": counts, "files": results}
+
+
+def item_file(db: Session, item, claim: Claim, user: User | None) -> Document:
+    """File what an Ambiguous Intake item holds into the claim: an email as an email document (its attachments are
+    filed when it is read), an uploaded file as itself. Used by assign and create-claim."""
+    data = storage.abs_path(item.storage_path).read_bytes()
+    if item.channel == "upload":
+        name = ((item.attachments or [{}])[0].get("filename")) or "upload"
+    else:
+        name = (re.sub(r"[^\w.\- ]+", "_", item.subject or "email").strip()[:80] or "email") + ".eml"
+    src = {"channel": "email" if item.channel != "upload" else "upload", "intake_item": item.id, "message_id": item.message_id,
+           "from": item.sender, "subject": item.subject, "received_at": item.received_at.isoformat() if item.received_at else None}
+    return register(db, claim, name, data, user=user, source={k: v for k, v in src.items() if v is not None})

@@ -39,7 +39,7 @@ export function DecisionControl({
   compact,
 }: {
   claimId: string;
-  stage: "coverage" | "adjuster";
+  stage: "initial_review" | "adjuster";
   subject: string;
   options: DecisionOption[];
   current: DecisionT | null;

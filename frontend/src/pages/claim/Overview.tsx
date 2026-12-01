@@ -17,12 +17,13 @@ import {
 import { api } from "../../api";
 import { useDocs, usePhotos } from "../../hooks";
 import type { AuditT, BriefFigureT, BriefT, ClaimDetail, DocT, InsightCardT, PhotoT } from "../../types";
-import { ACTION_VERB, ago, date, dateTime, money, STAGE_ROUTES, titleCase } from "../../format";
+import { ACTION_VERB, ago, date, dateTime, money, titleCase } from "../../format";
+import { stageLabel, stageRoute } from "../../stages";
 import { DOC_TYPES, OUTPUT_LABEL } from "../../docTypes";
 import { ProofChip } from "../../components/Evidence";
 import { BottomLine, InsightRow, topCards, useInsights, useInsightSummary } from "../../components/insights";
 import { JobsList } from "../../components/jobs";
-import { LossType, STAGE_LABEL } from "../../components/ClaimTable";
+import { LossType } from "../../components/ClaimTable";
 import { isWaiting } from "../../components/StageTracker";
 import { countedBoxes, SEV_COLOR, shownGroup, worstSeverity } from "../../components/PhotoViewer";
 import { vars } from "../../components/motion";
@@ -237,12 +238,12 @@ function ReviewQueue({ claimId }: { claimId: string }) {
       {rows.map((r) => (
         <li key={`${r.stage}:${r.type}`}>
           <Link
-            to={`/claims/${claimId}/${r.stage === "adjuster" && r.type === "image_observation" ? "photos" : (STAGE_ROUTES[r.stage] ?? "")}`}
+            to={`/claims/${claimId}/${r.stage === "adjuster" && r.type === "image_observation" ? "photos" : (stageRoute(r.stage))}`}
             className="flex items-center gap-3 rounded-md px-2 py-1.5 text-[13px] hover:bg-surface-3"
           >
             <span className="min-w-0 flex-1">
               <span className="text-fg">{titleCase(OUTPUT_LABEL[r.type] ?? r.type)}</span>
-              <span className="text-fg-3"> · {STAGE_LABEL[r.stage] ?? r.stage}</span>
+              <span className="text-fg-3"> · {stageLabel(r.stage)}</span>
             </span>
             <span className="font-medium text-warn tabular">{r.count}</span>
           </Link>
@@ -264,8 +265,8 @@ function Checks({ c, brief }: { c: ClaimDetail; brief?: BriefT }) {
           <ul className="-mx-2 space-y-0.5">
             {open.map(([stage, n]) => (
               <li key={stage}>
-                <Link to={`/claims/${c.id}/${STAGE_ROUTES[stage] ?? ""}`} className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-[13px] hover:bg-surface-3">
-                  <span className="text-fg">{STAGE_LABEL[stage] ?? stage}</span>
+                <Link to={`/claims/${c.id}/${stageRoute(stage)}`} className="flex items-center justify-between gap-3 rounded-md px-2 py-1.5 text-[13px] hover:bg-surface-3">
+                  <span className="text-fg">{stageLabel(stage)}</span>
                   <span className="font-medium text-fg-2 tabular">{n}</span>
                 </Link>
               </li>
@@ -326,8 +327,8 @@ function Stages({ c }: { c: ClaimDetail }) {
           {c.stages.map((s) => (
             <tr key={s.key}>
               <td>
-                <Link to={`/claims/${c.id}/${STAGE_ROUTES[s.key] ?? ""}`} className="font-medium text-fg hover:text-accent hover:underline">
-                  {s.seq}. {STAGE_LABEL[s.key] ?? s.label}
+                <Link to={`/claims/${c.id}/${stageRoute(s.key)}`} className="font-medium text-fg hover:text-accent hover:underline">
+                  {s.seq}. {stageLabel(s.key)}
                 </Link>
                 {s.note && (
                   <div className="max-w-[340px] truncate text-xs text-fg-3" title={s.note}>
@@ -425,7 +426,7 @@ function Details({ c }: { c: ClaimDetail }) {
 }
 
 function activityObject(a: AuditT, docs: DocT[] | undefined): ReactNode {
-  if (a.entity === "stage" && a.entity_id) return <b className="font-medium text-fg">{STAGE_LABEL[a.entity_id] ?? a.entity_id}</b>;
+  if (a.entity === "stage" && a.entity_id) return <b className="font-medium text-fg">{stageLabel(a.entity_id)}</b>;
   if (a.entity === "document" && a.entity_id) {
     const name = (a.after?.filename as string | undefined) ?? docs?.find((d) => d.id === a.entity_id)?.filename ?? a.entity_id;
     const change =
