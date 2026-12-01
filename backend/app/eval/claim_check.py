@@ -3,7 +3,7 @@ that? Texts and labels: app.eval.photo_texts (dev: the triage set and the first 
 photo-v5 and the questions were tuned on) and app.eval.photo_texts_test (test: seed/photos_claims, fresh photos
 labelled before the check ever ran on them).
 
-  python -m app.eval.claim_check --stage all [--split dev|test|all] [--only <photo>]
+  python -m app.eval.claim_check --stage all [--split dev|test|scope|held|all] [--only <photo>]
   python -m app.eval.claim_check --stage score --split dev --fit      (fit thresholds on dev, code only)
   python -m app.eval.claim_check --stage score --split test --th data/eval/claim_check/thresholds_fit.json
 
@@ -66,17 +66,23 @@ NO_TH = ("the test photos are scored once, with the thresholds fitted on dev: pa
 
 
 # ---------------------------------------------------------------- the eval set
+SPLITS = {"dev": ("photo_texts",), "test": ("photo_texts_test",), "scope": ("photo_texts_scope",),
+          "held": ("photo_texts_test", "photo_texts_scope"), "all": ("photo_texts", "photo_texts_test", "photo_texts_scope")}
+
+
 def _sets(split: str) -> list:
-    from app.eval import photo_texts as pt
+    """dev: photo_texts. test: photo_texts_test (the 28 Nov photos, scored once on 30 Nov). scope: photo_texts_scope (the
+    1 Dec photos: the frozen rung C4 is scored on them once, docs/scope_v1/prereg.md). held: test and scope pooled, for
+    the pre-registered Wilson bound. A held-out set not written yet is skipped; dev is required."""
+    import importlib
 
-    mods = [pt] if split in ("dev", "all") else []
-    if split in ("test", "all"):
+    mods = []
+    for n in SPLITS[split]:
         try:
-            from app.eval import photo_texts_test as ptt
-
-            mods.append(ptt)
+            mods.append(importlib.import_module(f"app.eval.{n}"))
         except ImportError:
-            pass
+            if n == "photo_texts":
+                raise
     return mods
 
 
@@ -785,7 +791,7 @@ def choose_layers(cv: dict) -> str:
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--stage", default="all", choices=["v5", "read", "ask", "second", "score", "all"])
-    ap.add_argument("--split", default="dev", choices=["dev", "test", "all"])
+    ap.add_argument("--split", default="dev", choices=list(SPLITS))
     ap.add_argument("--only", default=None, help="photos whose file name contains this")
     ap.add_argument("--fit", action="store_true", help="fit the thresholds on this split (dev only)")
     ap.add_argument("--th", default=None, help="a JSON file of thresholds to score with")
@@ -811,6 +817,12 @@ def main(argv=None) -> None:
                 stage_second(names, photos, units, reads)
     if "score" not in stages:
         return
+    if a.split in ("scope", "held"):  # the 1 Dec photos: only rung C4 as frozen before they were downloaded
+        from app.eval import prereg
+
+        if bad := prereg.verify("claims_v2_c4"):
+            sys.exit("the 1 Dec pre-registration (data/eval/prereg_1dec.json) froze these, and they changed: "
+                     + "; ".join(bad))
     # the held-out split is scored once, with the thresholds fitted on dev. These checks sit after the GPU stages, so
     # `--stage all --split test` still collects its answers, then stops here.
     if a.fit and a.split != "dev":

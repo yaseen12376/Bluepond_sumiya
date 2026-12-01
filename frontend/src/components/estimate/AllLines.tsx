@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Eye, Plus, Ruler } from "lucide-react";
+import { roomName } from "../../format";
 import type { EstFlagT } from "../../types";
 import type { EstLineT, SketchPagesT } from "../../types/estimate";
 import { useEvidence } from "../Evidence";
@@ -88,7 +89,7 @@ export function AllLines({
                   </td>
                   <td className="min-w-[240px]">
                     <span className={cx(l.excluded && "line-through")}>{cell("description", l.description ? itemName(l) : "—")}</span>
-                    {l.room && <span className="block text-[11.5px] text-fg-3">{l.room}</span>}
+                    {(l.what || roomName(l.room)) && <span className="block text-[11.5px] text-fg-3">{[l.what, roomName(l.room)].filter(Boolean).join(" · ")}</span>}
                     {l.excluded && <Pill tone="slate">{l.stagedExcluded ? "Set aside (unsaved)" : "Set aside"}</Pill>}
                   </td>
                   <td className="num text-right">{cell("qty", `${qty(l.qty)} ${l.unit ?? ""}`)}</td>

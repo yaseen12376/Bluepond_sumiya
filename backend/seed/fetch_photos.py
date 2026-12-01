@@ -5,6 +5,8 @@
     python -m seed.fetch_photos --set triage  the photo-v5 triage set (app.eval.triage): photos that show no damage
                                               (the context photos a claim file also holds) and photos that do
                                               -> seed/photos_triage/ + labels.json + ATTRIBUTION.md
+    python -m seed.fetch_photos --set claims  the claims-v2 test photos -> seed/photos_claims/
+    python -m seed.fetch_photos --set scope   the scope-v1 held-out photos (whole items) -> seed/photos_scope/
 """
 from __future__ import annotations
 
@@ -239,6 +241,102 @@ CLAIMS = [
 ]
 
 
+# scope-v1 held-out photos (1 Dec 2026, the owner approved about 40): whole items (doors, windows, signs, sinks and
+# toilets, light fixtures, cabinets, a bookcase, appliances) for the whole-item scope check (app.eval.scope) and a
+# fresh held-out set for claims-v2 rung C4 (app.eval.photo_texts_scope). Picked by eye from Commons thumbnails after
+# the pre-registration was frozen (data/eval/prereg_1dec.json, docs/scope_v1/prereg.md), before any model saw them.
+# group: how each was picked, to balance the set (heavy / small / clean damage at thumbnail size); never a label (the
+# labels are the texts' own, set blind). local name, Commons file name, licence, author, px (0: the original, smaller
+# than the standard width), scene, item (scope_photo.ITEMS), group, what the metadata says
+SCOPE_DEST = HERE / "photos_scope"
+SCOPE = [
+    # ---- picked as heavy damage
+    ("door_school_nepal.jpg", "Broken toilet door - WASH in schools - Nepal (38403503622).jpg", "CC BY-SA 2.0", "SuSanA Secretariat", 1280, "room", "door", "heavy",
+     "Broken toilet door, WASH in schools, Nepal"),
+    ("door_church_new_orleans.jpg", "Low9Wd1Nov08BattlegroundDoorRust.jpg", "CC BY-SA 3.0", "Infrogmation of New Orleans", 1280, "room", "door", "heavy",
+     "Battleground Baptist Church, Lower 9th Ward, New Orleans: interior view of a rusty door"),
+    ("door_double_saint_louis.jpg", "Old Metal Door.jpg", "CC BY-SA 3.0", "Adjoajo", 1280, "exterior", "door", "heavy",
+     "Old metal door, Saint-Louis, Senegal"),
+    ("door_school_kenya.jpg", "Damaged door of UDDT. (6914546427).jpg", "CC BY 2.0", "SuSanA Secretariat", 1280, "exterior", "door", "heavy",
+     "Damaged door of a toilet block, Khaimba Primary School"),
+    ("door_church_tyrvaa.jpg", "Burnt door of Saint Olav - Tyrvää 03.jpg", "CC BY-SA 4.0", "Periegetes", 1280, "room", "door", "heavy",
+     "Burnt door of the church of Saint Olav, Tyrvää"),
+    ("door_garage_geograph.jpg", "Peeling paint on a garage door - geograph.org.uk - 7826547.jpg", "CC BY-SA 2.0", "Neil Owen", 1920, "exterior", "door", "heavy",
+     "Peeling paint on a garage door"),
+    ("window_bars_castelazo.jpg", "Broken window large.jpg", "CC BY-SA 3.0", "Tomas Castelazo", 1920, "close_up", "window", "heavy",
+     "Broken window"),
+    ("window_industrial_brick.jpg", "Window cracked glass.jpg", "Public domain", "Titus Tscharntke", 1920, "exterior", "window", "heavy",
+     "Window, cracked glass"),
+    ("window_yellow_frame_portugal.jpg", "Old broken window, Castelo de Vide, Portugal (approx. GPS location) julesvernex2.jpg", "CC BY-SA 4.0", "Jules Verne Times Two", 1280, "exterior", "window", "heavy",
+     "Old broken window, Castelo de Vide, Portugal"),
+    ("sign_mining_park.jpg", "Damaged sign in You Bet, California.jpg", "CC BY-SA 4.0", "Cullen328", 1920, "exterior", "signage", "heavy",
+     "A sign damaged by gunfire in You Bet, California"),
+    ("sign_caution_cliffs.jpg", "Caution sign (5509604343).jpg", "CC BY 2.0", "studio tdes from Auckland, New Zealand", 1920, "exterior", "signage", "heavy",
+     "Caution sign by the sea, New Zealand"),
+    ("urinal_kharkov.jpg", "Old, broken urinal.jpg", "Public domain", "Канопус Киля", 1920, "room", "plumbing", "heavy",
+     "An old broken urinal in a university building, Kharkiv"),
+    ("toilets_abandoned_spain.jpg", "Broken toilet seats.jpg", "CC BY-SA 3.0", "Tiia Monto", 1920, "room", "plumbing", "heavy",
+     "Broken toilet seats inside an abandoned building, Spain"),
+    ("sink_wall_lek.jpg", "Broken sink.JPG", "CC BY-SA 4.0", "Steven Lek", 1920, "room", "plumbing", "heavy",
+     "A broken washbasin"),
+    ("light_fixture_floor.jpg", "Shattered light fixture 1.jpg", "CC0", "W.carter", 1920, "close_up", "fixture", "heavy",
+     "A shattered ceiling light fixture on a bamboo floor mat"),
+    ("bookcase_new_orleans.jpg", "WestendGGrandadBookcase.jpg", "CC BY 2.5", "Infrogmation", 1280, "room", "shelving", "heavy",
+     "New Orleans after Hurricane Katrina: a family heirloom bookcase in a flood-damaged house"),
+    ("refrigerator_biloxi.jpg", "Post-Katrina Refrigerator Biloxi.jpg", "CC BY 2.0", "Chris Metcalf", 0, "exterior", "appliance", "heavy",
+     "A refrigerator in Biloxi after Hurricane Katrina"),
+    # ---- picked as small or moderate damage
+    ("window_louvre_puerto_rico.jpg", "Broken Windows.jpg", "CC BY-SA 4.0", "Mulasa1", 1280, "room", "window", "small",
+     "Windows broken by Hurricane Maria in Aguas Buenas"),
+    ("window_bars_brussels.jpg", "Bruselas, ventana.jpg", "CC BY-SA 4.0", "LBM1948", 1280, "exterior", "window", "small",
+     "Window of an abandoned building, Brussels"),
+    ("sign_roadwork_ground.jpg", "Damaged roadwork warning sign laying on the ground in Finland, 2020.jpg", "CC BY 2.0", "Henry Söderlund", 1920, "close_up", "signage", "small",
+     "Roadworks warning sign left on the ground, Finland"),
+    ("door_blue_yellow_wall.jpg", "Baby blue door and yellow walls (Unsplash).jpg", "CC0", "André Branco", 1920, "exterior", "door", "small",
+     "Baby blue door and yellow walls"),
+    ("door_apartment_orange.jpg", "Wohnungstür durch Ramme beschädigt 165505.jpg", "CC BY-SA 4.0", "GeorgHH", 1280, "close_up", "door", "small",
+     "An apartment door damaged by a one-man door ram"),
+    ("window_double_pane.jpg", "Broken window.jpg", "CC0", "Votpuske", 1280, "exterior", "window", "small",
+     "Broken double-pane window"),
+    ("window_shutters_verona.jpg", "Old window in Verona.jpg", "CC BY 4.0", "sagesolar", 1920, "exterior", "window", "small",
+     "Old window with faded blue shutters, Verona"),
+    ("door_green_sydney.jpg", "The Door (515951667).jpg", "CC BY 2.0", "aussiegall from sydney, Australia", 0, "exterior", "door", "small",
+     "A door with peeling paint and rust"),
+    ("door_green_portugal.jpg", "Green door with peeling paint partially in the shadow of a nearby house, Castelo de Vide, Portugal julesvernex2.jpg",
+     "CC BY-SA 4.0", "Jules Verne Times Two", 1280, "exterior", "door", "small", "Green door with peeling paint, Castelo de Vide, Portugal"),
+    ("door_cottage_kencot.jpg", "Kencot distressed cottage door West Oxfordshire England 01.jpg", "CC BY-SA 4.0", "Acabashi", 1280, "exterior", "door", "small",
+     "Distressed cottage door at Kencot, West Oxfordshire"),
+    ("sink_art_school.jpg", "Abandoned Art School 85 Sink.jpg", "CC BY 2.0", "Tiffany Bailey", 1280, "room", "plumbing", "small",
+     "New Orleans: sink and soap dispenser in a school vacant since the levee failures"),
+    ("door_gallery_tiberias.jpg", "Door to \"Rivka's\" Art Gallery 1201 (511276771).jpg", "CC BY 2.0", "James Emery from Douglasville, United States", 1280, "exterior", "door", "small",
+     "Door to an art gallery, Tiberias"),
+    ("door_arched_geograph.jpg", "A damaged door - geograph.org.uk - 7702392.jpg", "CC BY-SA 2.0", "Neil Owen", 1280, "exterior", "door", "small",
+     "A damaged door"),
+    ("door_milan.jpg", "The door (Unsplash).jpg", "CC0", "Chris Barbalis", 1920, "exterior", "door", "small",
+     "A door in Milan"),
+    # ---- picked as clean
+    ("door_greenhouse.jpg", "Door (9120617343).jpg", "CC BY 2.0", "eileenmak", 1280, "exterior", "door", "clean", "Door"),
+    ("door_fire_station.jpg", "Woolwich Fire Station - Red Door (9655572512).jpg", "CC BY-SA 2.0", "Amanda Slater from Coventry, West Midlands, UK", 1280, "exterior", "door", "clean",
+     "Woolwich Fire Station, red door"),
+    ("sign_falling_rock.jpg", "Falling rock warning.jpg", "CC BY-SA 3.0", "Tiia Monto", 1920, "exterior", "signage", "clean",
+     "A falling rock sign on a hiking trail"),
+    ("sink_public_toilet.jpg", "San Francisco public toilet sink.JPG", "CC BY-SA 4.0", "BrokenSphere", 1920, "room", "plumbing", "clean",
+     "Sink in a San Francisco public toilet"),
+    ("toilet_sloan.jpg", "Toilet with Sloan dual-function handle.JPG", "CC BY-SA 3.0", "BrokenSphere", 1280, "room", "plumbing", "clean",
+     "A toilet with a dual-function flush handle"),
+    ("sink_casa_loma.jpg", "Antique porcelain sink - Casa Loma.jpg", "CC BY 2.0", "Thomas Quine", 1920, "room", "plumbing", "clean",
+     "Antique porcelain sink, Casa Loma, Toronto"),
+    ("light_recessed_cfl.jpg", "Recessed 4 socket CFL ceiling light.JPG", "CC BY-SA 3.0", "BrokenSphere", 1920, "close_up", "fixture", "clean",
+     "A recessed 4-socket CFL ceiling light in a bathroom"),
+    ("light_recessed_u.jpg", "Recessed U fluorescent bulb ceiling lighting with guard.JPG", "CC BY-SA 3.0", "BrokenSphere", 1920, "close_up", "fixture", "clean",
+     "A recessed U fluorescent ceiling light panel in an office building"),
+    ("cupboard_malbork.jpg", "Cupboard in Malbork.jpg", "CC BY-SA 3.0", "DerHexer", 1280, "room", "cabinet_counter", "clean", "Cupboard, Malbork"),
+    ("washer_arcelik.jpg", "ArçelikWashingMachine.jpg", "CC BY-SA 4.0", "Metuboy", 1280, "room", "appliance", "clean", "A washing machine"),
+    ("cabinets_kitchen_nj.jpg", "Kitchen cabinet display in 2009 in NJ.jpg", "Public domain", "Tomwsulcer", 1920, "room", "cabinet_counter", "clean",
+     "Kitchen cabinet display, New Jersey"),
+]
+
+
 def _curl(url: str, f: Path) -> None:
     time.sleep(4)  # stay well under the media servers' rate limit
     subprocess.run(["curl", "-sSfL", "--retry", "6", "--retry-delay", "30", "-A", UA, "-o", str(f), url], check=True)
@@ -395,12 +493,37 @@ def claims() -> None:
     print(f"{len(rows)} photos -> {CLAIMS_DEST}")
 
 
+def scope() -> None:
+    """The scope-v1 held-out photos (SCOPE): downloaded once, with sources.json and ATTRIBUTION.md. Their texts and
+    labels are in app/eval/scope_texts.py and app/eval/photo_texts_scope.py, written by looking at each photo before
+    any check ran on it."""
+    SCOPE_DEST.mkdir(parents=True, exist_ok=True)
+    rows, lines = [], ["# Scope-check test photo attribution", "", "Openly licensed photos from Wikimedia Commons "
+                       "(thumbnails made by Wikimedia's own resizer, or the original where it is smaller; otherwise "
+                       "unmodified), used only as local test inputs for the scope-v1 and claims-v2 evals "
+                       "(app/eval/scope.py, app/eval/photo_texts_scope.py). Not photos of any claim property.", "",
+                       "| File | Title | License | Author | Source |", "|---|---|---|---|---|"]
+    for name, title, lic, author, px, scene, item, group, what in SCOPE:
+        f = SCOPE_DEST / name
+        url = commons_url(title, px)
+        if not f.exists():
+            _curl(url, f)
+        page = "https://commons.wikimedia.org/wiki/File:" + urllib.parse.quote(title.replace(" ", "_"))
+        print(f"{name:34s} {f.stat().st_size / 1e6:5.2f} MB")
+        rows.append({"file": name, "title": title, "source": page, "url": url, "author": author, "license": lic,
+                     "scene": scene, "item": item, "group": group, "notes": what})
+        lines.append(f"| {name} | {title} | {lic} | {author} | {page} |")
+    (SCOPE_DEST / "sources.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False), encoding="utf-8")
+    (SCOPE_DEST / "ATTRIBUTION.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"{len(rows)} photos -> {SCOPE_DEST}")
+
+
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
-    ap.add_argument("--set", choices=("bakeoff", "triage", "claims"), default="bakeoff")
+    ap.add_argument("--set", choices=("bakeoff", "triage", "claims", "scope"), default="bakeoff")
     a = ap.parse_args()
-    {"triage": triage, "claims": claims}.get(a.set, bakeoff)()
+    {"triage": triage, "claims": claims, "scope": scope}.get(a.set, bakeoff)()
 
 
 if __name__ == "__main__":

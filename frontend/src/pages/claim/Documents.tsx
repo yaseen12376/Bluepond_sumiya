@@ -11,14 +11,12 @@ import { DOC_TYPES, PACKET } from "../../docTypes";
 import { AddFiles, Dropzone } from "../../components/Dropzone";
 import { isActive, JOB_LABEL, useJobs } from "../../components/jobs";
 import { vars } from "../../components/motion";
-import { Button, cx, Empty, ErrorBox, errText, Field, IconButton, Menu, Modal, Skeleton, toast, Verdict } from "../../components/ui";
+import { breakable, Button, cx, Empty, ErrorBox, errText, Field, IconButton, Menu, Modal, Skeleton, toast, Verdict } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
 
 const BUSY = new Set(["uploaded", "processing"]);
 const typeName = (k: string | null | undefined) => DOC_TYPES.find(([t]) => t === k)?.[1];
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-/** A file name that may wrap after "_", "." and "-" (on phones), so it splits at its parts rather than mid-word. */
-const breakable = (name: string) => name.split(/(?<=[_.-])/).flatMap((part, i) => (i ? [<wbr key={i} />, part] : [part]));
 
 /** Change a document's type. The machine classification is kept; the correction is stored and audited separately. */
 export function TypeModal({ doc, claimId, onClose }: { doc: DocT | null; claimId: string; onClose: () => void }) {

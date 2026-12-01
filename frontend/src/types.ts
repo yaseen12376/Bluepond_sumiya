@@ -772,6 +772,50 @@ export interface PricedLineT {
   review_status: string;
   /** the room cell the reader found (est.line_view), when the table has one */
   room?: string | null;
+  /** bills-v1: what the line bills for, read from its words (services/billing.py) */
+  bills?: BillsT;
+}
+
+/** bills-v1 (1 Dec 2026): what one estimate line bills for. `what` is the sentence ("Paints the countertop"); `sure`:
+ *  both the work and the item were read, so the line can be matched on them (otherwise only a word-for-word copy). */
+export interface BillsT {
+  work: string[];
+  items: string[];
+  qualifiers: string[];
+  components: string[];
+  what: string | null;
+  sure: boolean;
+  bare: boolean;
+  version: string;
+}
+
+/** Why two lines read as one charge billed twice: Same work, Same item (or Word for word), Same room or section,
+ *  Same quantity. ok null: the estimate does not show it. */
+export interface WhyChipT {
+  label: string;
+  ok: boolean | null;
+  detail: string;
+}
+
+/** A line in the look-alike list (bills-v1 `checked`). */
+export interface BriefLineT {
+  output_id: string;
+  document_id: string;
+  row: number;
+  code: string | null;
+  description: string | null;
+  room: string | null;
+  total: string | null;
+  what: string | null;
+  refs: Ref[];
+}
+
+/** Two lines the old word test called a repeat that bill for different things: checked, not flagged. */
+export interface CheckedPairT {
+  line: BriefLineT;
+  other: BriefLineT;
+  reason: string;
+  within: string | null;
 }
 
 export interface EstimateVersionT {
@@ -844,6 +888,12 @@ export interface EstFlagT {
   /** Price flags: the price-record version and what the line was checked against. */
   pricing_version?: string;
   pricing_basis?: PricingBasis;
+  /** Duplicate flags (bills-v1): "work" (the same work on the same item) or "copy" (word for word), the room or
+   *  section both lines sit in, the chips that say why, and the shared work in words ("Painting the walls"). */
+  match?: "work" | "copy";
+  within?: string | null;
+  why?: WhyChipT[];
+  shared?: string | null;
   finding: FindingT | null;
 }
 
@@ -978,6 +1028,10 @@ export interface EstimateViewT {
   reconciliation: ReconCheckT[];
   deltas: DeltaT[];
   flags: EstFlagT[];
+  /** bills-v1: the look-alike pairs checked and not flagged (at most 60 listed; `checked_count` says how many) */
+  checked?: CheckedPairT[];
+  checked_count?: number;
+  bills_version?: string;
   benchmarks: BenchmarkT[];
   scope: ScopeRowT[];
   scope_waits?: ScopeWaitsT | null;
@@ -1522,6 +1576,8 @@ export interface InsightCardT {
   origin: string;
   note: string | null;
   top: boolean;
+  /** disc-v1: the first of its findings that is a discrepancy, decided on Supporting (its card is #d-<id> there) */
+  disc_id?: string | null;
 }
 
 /** The Bottom line over the insight cards (the fast local model's once checked; a template until then). */

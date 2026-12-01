@@ -172,12 +172,20 @@ export function ShortcutSheet({ open, onClose }: { open: boolean; onClose: () =>
       title: "Photos and documents",
       rows: [{ keys: [["←"], ["→"]], text: "Previous or next photo, or page" }],
     },
+    {
+      // disc-v1 (1 Dec 2026): J and K keep stepping through claims until a card has the focus
+      title: "Discrepancies on Supporting",
+      rows: [
+        { keys: [["J"], ["K"]], text: "Next or previous card, once a card is selected", single: true },
+        { keys: [["O"]], text: "Open the selected card's photo or page", single: true },
+      ],
+    },
   ];
   return (
     <Modal open={open} onClose={onClose} title="Keyboard shortcuts" icon={<Keyboard className="size-4" />} width="max-w-2xl">
-      <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2 sm:grid-rows-[auto_1fr]">
+      <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2 sm:grid-rows-[auto_auto_1fr]">
         {groups.map((g, gi) => (
-          <section key={g.title} className={cx(gi === 0 && "sm:row-span-2")}>
+          <section key={g.title} className={cx(gi === 0 && "sm:row-span-3")}>
             <h4 className="mb-1.5 text-[12px] font-medium text-fg-3">{g.title}</h4>
             <dl className="divide-y divide-line">
               {g.rows.map((r) => (

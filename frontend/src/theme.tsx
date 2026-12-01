@@ -30,7 +30,7 @@ function modeOf(p: ThemePref): ThemeMode {
   return p === "system" ? (media().matches ? "dark" : "light") : p;
 }
 
-type VT = { finished: Promise<void> };
+type VT = { finished: Promise<void>; ready?: Promise<void>; updateCallbackDone?: Promise<void> };
 function paint(mode: ThemeMode, animate: boolean) {
   const root = document.documentElement;
   if (root.dataset.theme === mode) return;
@@ -42,7 +42,11 @@ function paint(mode: ThemeMode, animate: boolean) {
   if (!animate || !start || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return go();
   root.classList.add("theme-vt");
   const done = () => root.classList.remove("theme-vt");
-  start.call(document, go).finished.then(done, done);
+  const vt = start.call(document, go);
+  // a busy page can time the transition out: the theme still changes (go ran), so the rejections are expected
+  vt.ready?.catch(() => {});
+  vt.updateCallbackDone?.catch(() => {});
+  vt.finished.then(done, done);
 }
 
 function setPref(p: ThemePref) {

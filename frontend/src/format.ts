@@ -124,3 +124,10 @@ export const plural = (n: number, word: string, many = `${word}s`) => `${n} ${n 
 
 /** ["a", "b", "c"] -> "a, b and c". */
 export const andList = (parts: string[]) => (parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`);
+
+/** A line's room as a reader would name it: a measurement the reader took for the heading (6' 9" x 6' 8", a 2" pipe
+ * size) is no room name (mirrors rules/estimate.py room_label). */
+export const roomName = (r: string | null | undefined): string | null => {
+  const s = (r ?? "").trim();
+  return !s || (/^[\d\s'"′″’”“./x×X-]+$/.test(s) && /\d/.test(s)) ? null : s;
+};

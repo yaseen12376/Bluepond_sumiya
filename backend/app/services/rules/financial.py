@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import Claim, Payment
 from app.money import usd
-from app.services import facts
+from app.services import billing, facts
 from app.services.rules import estimate as est
 from app.services.rules import semantic
 from app.vision import grounding as g
@@ -290,19 +290,32 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
                 break
         else:
             for l in b["lines"]:
+                bl = billing.bills_for(l["description"], l.get("code"))
                 for a in invs[:j]:
                     if not (b["vendor"] and a["vendor"] and g.norm(b["vendor"]) == g.norm(a["vendor"])):
                         continue
-                    hit = next((x for x in a["lines"] if len(est.words(x["description"]) & est.words(l["description"])) >= 2
-                                and est.overlap(est.words(x["description"]), est.words(l["description"])) >= 0.6), None)
+                    # bills-v1: the same work on the same item, or a word-for-word copy (services/billing.py); sharing
+                    # words was enough until 1 Dec 2026
+                    hit = m = None
+                    for x in a["lines"]:
+                        bx = billing.bills_for(x["description"], x.get("code"))
+                        m = billing.compare(x, bx, l, bl)
+                        if m["kind"]:
+                            hit = x
+                            break
                     if hit:
+                        both = (billing.shared_phrase(m, bx).lower() if m["kind"] == "work"
+                                else "the same description, quantity and price")
                         flag("duplicate", b, l, f"{item_name(l)}: also billed on {inv_label(a)}",
                              f"Billed again after “{hit['description']}” ({usd(hit['total'])}) on {a['number']} "
-                             f"by the same vendor.", l["total"] or D0, l["refs"] + hit["refs"],
-                             {"other": a["number"], "other_document_id": a["document"].id, "match": "same vendor, similar charge"},
+                             f"by the same vendor: both bill {both}.", l["total"] or D0, l["refs"] + hit["refs"],
+                             {"other": a["number"], "other_document_id": a["document"].id,
+                              "match": "same vendor, same work on the same item" if m["kind"] == "work"
+                              else "same vendor, word-for-word copy"},
                              compare={"left": side("This invoice", inv_label(b), b["document"].id, [l]),
                                       "right": side("Earlier invoice", inv_label(a), a["document"].id, [hit]),
-                                      "same": "the same vendor and a similar charge",
+                                      # read after "Both carry" in the side-by-side drawer (components/Compare.tsx)
+                                      "same": f"the same vendor and the same charge: {both}",
                                       "steps": [step("Charged again", l["total"], printed=_pr(l, "total"), result=True)]},
                              printed=_pr(l, "total"))
                         dup_lines.add((b["document"].id, l["row"]))

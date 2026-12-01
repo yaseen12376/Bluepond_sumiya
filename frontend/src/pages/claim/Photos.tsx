@@ -10,7 +10,7 @@ import { titleCase } from "../../format";
 import { countedBoxes, PhotoViewer, sevColor, shownGroup, worstSeverity, type ShownGroup } from "../../components/PhotoViewer";
 import { useCanStage } from "../../components/StageControls";
 import { Skeleton, vars } from "../../components/motion";
-import { btnClass, Button, cx, Disclosure, Empty, ErrorBox, Modal, Spinner, Tabs } from "../../components/ui";
+import { breakable, btnClass, Button, cx, Disclosure, Empty, ErrorBox, Modal, Spinner, Tabs } from "../../components/ui";
 import { DescriptionsView } from "./Descriptions";
 import { useClaim } from "./ClaimLayout";
 
@@ -252,12 +252,14 @@ function WhyList({ tied, reasons, onPick, selected }: { tied: PhotoT[]; reasons:
         return (
           <li key={p.document_id} className="reveal flex items-start gap-3 px-4 py-2.5" style={vars({ "--i": Math.min(i, 10) })}>
             <Thumb p={p} on={p.document_id === selected} onPick={() => onPick(p.document_id)} />
-            <div className="min-w-0 flex-1 space-y-1">
+            {/* Finding titles quote file names ("Near-duplicate photo: mammoth_cave_hotel_water_damage.jpg"), which have no
+                spaces: they wrap at their "_" and "." (breakable), and anywhere as a last resort, never past a phone's edge. */}
+            <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
               {rs.length === 0 && <div className="text-[13px] text-fg-2">Needs a look: {p.verdict ?? "the checks did not agree, so a person decides."}</div>}
               {rs.slice(0, 3).map((r) => (
                 <div key={r.finding_id} className="flex items-start gap-2 text-[13px] text-fg">
                   <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: SEV_DOT[r.severity] ?? "#8891a1" }} />
-                  <span className="min-w-0 text-pretty">{r.title}</span>
+                  <span className="min-w-0 text-pretty">{breakable(r.title)}</span>
                 </div>
               ))}
               {rs.length > 3 && <div className="text-xs text-fg-3">+{rs.length - 3} more findings cite this photo</div>}

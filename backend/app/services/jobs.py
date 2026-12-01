@@ -36,6 +36,7 @@ HELD = "held"  # a removed claim's step: neither queued nor running, so no lane 
 HELD_MSG = "Held: the claim was removed"
 LANES = {"ingest": "cpu", "crosscheck": "cpu", "classify": "gpu", "extract": "gpu", "photo": "gpu", "second_opinion": "gpu",
          "evidence": "cpu", "claims": "gpu",
+         "item_box": "gpu",  # scope-v1 (services/scope_photo.py): find the item a text sizes up in each photo of it
          "prefill": "gpu"}  # services/prefill.py: a scanned page dropped on Create New Claim, read before the claim exists
 MAX_ATTEMPTS = 3
 HEARTBEAT_S = 15.0

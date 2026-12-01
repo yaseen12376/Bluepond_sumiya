@@ -32,6 +32,10 @@ export function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** Text holding a file name may wrap after "_", "." and "-" (on phones), so a long name splits at its parts rather
+ *  than mid-word or past the edge of the screen. */
+export const breakable = (text: string) => text.split(/(?<=[_.-])/).flatMap((part, i) => (i ? [<wbr key={i} />, part] : [part]));
+
 /* ---------- buttons ---------- */
 
 export type Variant = "primary" | "secondary" | "ghost" | "danger" | "success" | "subtle" | "dark";
@@ -991,11 +995,14 @@ export function ReasonModal({
   error,
   onClose,
   checkbox,
+  suggestions,
   onSubmit,
 }: {
   open: boolean;
   title: string;
   description?: ReactNode;
+  /** Quick reasons a click puts in the reason box, still editable (disc-v1, 1 Dec 2026). */
+  suggestions?: string[];
   /** An optional tick-box under the reason (for example "Apply as settlement adjustment"); its state is the third onSubmit argument. */
   checkbox?: { label: string; hint?: string; defaultChecked?: boolean };
   valueLabel?: string;
@@ -1050,6 +1057,24 @@ export function ReasonModal({
             <input className="input" value={value} autoFocus onChange={(e) => setValue(e.target.value)} />
           </Field>
         )}
+        {suggestions && suggestions.length > 0 && (
+          <div role="group" aria-label="Quick reasons" className="flex flex-wrap gap-1.5">
+            {suggestions.map((s) => (
+              <button
+                key={s}
+                type="button"
+                aria-pressed={reason === s}
+                onClick={() => setReason(s)}
+                className={cx(
+                  "press rounded-full px-2.5 py-1 text-[12.5px] ring-1 transition-colors focus-visible:outline-2 focus-visible:outline-accent max-md:py-2",
+                  reason === s ? "bg-accent-soft text-accent ring-[color-mix(in_oklab,var(--ac)_35%,transparent)]" : "bg-surface text-fg-2 ring-line hover:bg-surface-2",
+                )}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        )}
         <Field label="Reason" required={reasonRequired} hint="Stored in the audit trail with your name and the time.">
           <textarea
             className="input min-h-[84px]"
@@ -1076,11 +1101,13 @@ export function ReasonModal({
 
 /* ---------- toasts ---------- */
 
-type ToastT = { id: number; kind: "ok" | "error" | "info"; text: string; ms: number; leaving?: boolean };
-let push: (t: { kind: ToastT["kind"]; text: string }) => void = () => {};
+/** A toast's one action, e.g. "Undo" after a decision (disc-v1, 1 Dec 2026). */
+export type ToastAction = { label: string; onClick: () => void };
+type ToastT = { id: number; kind: "ok" | "error" | "info"; text: string; ms: number; leaving?: boolean; action?: ToastAction };
+let push: (t: { kind: ToastT["kind"]; text: string; ms?: number; action?: ToastAction }) => void = () => {};
 
-export function toast(text: string, kind: ToastT["kind"] = "ok") {
-  push({ text, kind });
+export function toast(text: string, kind: ToastT["kind"] = "ok", opts?: { ms?: number; action?: ToastAction }) {
+  push({ text, kind, ...opts });
 }
 
 export function Toaster() {
@@ -1092,7 +1119,7 @@ export function Toaster() {
     };
     push = (t) => {
       const id = Date.now() + Math.random();
-      const ms = t.kind === "error" ? 7000 : 4200;
+      const ms = t.ms ?? (t.kind === "error" ? 7000 : 4200);
       setItems((x) => [...x.slice(-3), { ...t, id, ms }]);
       window.setTimeout(() => dismiss(id), ms);
     };
@@ -1123,6 +1150,18 @@ export function Toaster() {
               {t.kind === "error" ? <CircleAlert className="size-3.5" /> : t.kind === "info" ? <Info className="size-3.5" /> : <CircleCheck className="size-3.5" />}
             </span>
             <span className="min-w-0 flex-1">{t.text}</span>
+            {t.action && (
+              <button
+                type="button"
+                onClick={() => {
+                  t.action?.onClick();
+                  close(t.id);
+                }}
+                className="press -my-1 shrink-0 rounded-md px-2 py-1 text-[13px] font-semibold text-accent hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-accent max-md:py-2"
+              >
+                {t.action.label}
+              </button>
+            )}
             <button type="button" onClick={() => close(t.id)} className="-mr-1 rounded p-0.5 text-fg-3 hover:text-fg" aria-label="Dismiss">
               <X className="size-3.5" />
             </button>

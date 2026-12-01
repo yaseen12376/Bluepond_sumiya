@@ -2541,3 +2541,331 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
      - It fails after `tests/test_standards_first_load.py`: that file loads the catalogue into the shared test database, and the catalogue's own IL jurisdiction row stays there.
      - `rules/estimate.py` `labour_taxability` takes the first IL row, so the catalogue's "no" wins over the test's row.
      - Fix in the tests, or give the lookup a stated order.
+
+**45. 1 Dec: Supporting gets a discrepancy desk (photos that differ from their text, documents that disagree), duplicates know what each line bills for, and a whole-item photo scope check is built but off** (branch `prd-v2-1`; nothing committed. Session `726a633e`. The user asked for the photos that differ from the text about them ("the text says change the whole door, the photo shows a small stain") and the text discrepancies on Supporting, for a person to decide; and for the billed-twice check to know what each line bills for. Their choices (1 Dec): "Damage, cause, reports" on the desk, with SOL, the settlement letter and intake left on their own pages behind a link; "A: side by side", photo first on a phone; "Yes, download them" (about 40 Commons photos); claims-v2 "Fresh check, then on". Memory: `discrepancy-desk-choices-1dec`.)
+- **What it does:**
+  - **Supporting → Needs you → "Discrepancies to decide"** (`disc-v1`) comes first. One answer line ("4 photos differ from the file · 7 differences between documents · 1 of 15 decided"), then one card per difference:
+    - the file's words (document chip, quote, value, page link) beside the photo, or one document beside the other;
+    - a "Why it's here" line, a folded "What a photo can't show", and the usual decision buttons, under the finding's own stage permission and lock;
+    - photo vs text: `PHO.*`, `EVD.text_photo` (claims-v2, still off) and `EVD.scope_photo` (off). Documents disagree: `ADJ.contradiction.*`, `ADJ.rpt.*`, `ADJ.progress.*`, `ADJ.scope_*`, `ADJ.expert_fee_vs_invoice`, `EVD.cross_doc`, `EST.X03`;
+    - one card per photo (EVD.*) and per topic within a stage. The strongest open reading leads; the others sit under "Also about this photo / on this topic" and are decided one by one. A card keeps its place until every reading on it is decided;
+    - open SOL.*, SET.letter.* and ICR.* differences are one link each (`elsewhere`). FIN.* leakage stays in its groups.
+  - **Quality of life:**
+    - J / K step through the cards once one is selected (elsewhere they still step claims); O opens its photo or page; Escape returns focus to the card;
+    - after a decision the next card takes the focus;
+    - quick reason chips per code family (`reasonChips`);
+    - a 6 s Undo that reopens with the reason "Undone" (a second audited change);
+    - deep links `#d-<finding id>`, used by the Brief's insight cards;
+    - 44 px tap areas on a phone (`hit-44`).
+  - **Duplicates (`bills-v1`, `services/billing.py`):**
+    - each line is read as activity + items + qualifiers + place ("Paints the countertop · Kitchen · 24 SF");
+    - `EST.duplicate` and line-level `FIN.duplicate` flag only the same work on the same item in the same place, or a word-for-word copy;
+    - why-chips (Same work / Same item / Same room or section / Same quantity) sit between the two lines;
+    - look-alike pairs are listed under the flags ("Look alike, different work · N pairs, not flagged") and never raised;
+    - a measurement read as a room heading (`2"`, `6' 9"`, `10x12`) is called "the same section" (`room_label`, `roomName`).
+  - **Whole-item scope check (`scope-v1`, `EVD.scope_photo`; `PHOTO_SCOPE=off`):**
+    - a blind item-box read ("find the {item}: its box, or none"; `vision/tasks/item_box.py`, `item-box-v1`), stored as an `item_box` ai_output and reused by hash, on the gpu lane;
+    - share = the kept damage boxes centred in the item box (48×48 grid union); "whole" = the item box clears the photo edges;
+    - raised when every whole-item photo shows at most 15% damage, nothing worse than minor and nothing unsure, while the text says replace / all / most / severe; and the reverse, at 50% or severe damage against repair / minor;
+    - the thresholds (`SCOPE_SMALL` 0.15, `SCOPE_BIG` 0.5) are provisional until they are fitted (open item 2). The wording never names cause, coverage or fraud.
+  - **Wording:** adjuster summaries print money as "$16,500.00", with no double period ("The invoice is $500.00 more than the fee the report states").
+  - **Theme switch:** a busy page can time out the View Transition. Its rejections are now caught, so the console stays clean; the theme still changes.
+- **Backend:**
+  - New: `api/discrepancies.py` (`GET /api/claims/{id}/discrepancies`), `services/disc.py` (the two-sided payload), `services/billing.py`, `services/scope_photo.py`, `vision/tasks/item_box.py`.
+  - Changed: `rules/estimate.py`, `rules/financial.py`, `rules/adjuster.py`, `rules/evidence.py`; `api/settlement.py` (`checked`, `checked_count` on `/estimate`); `api/estimate.py`; `services/insights.py`; `services/pipeline.py` (the `item_box` job); `services/jobs.py` (its lane); `config.py`; `main.py`.
+- **Frontend:**
+  - New: `components/Discrepancy.tsx`, `queries/discrepancies.ts`, `types/discrepancies.ts`.
+  - Changed: `pages/claim/Supporting.tsx`, `pages/claim/Estimate.tsx`, `components/estimate/AllLines.tsx`, `Compare.tsx`, `EvidenceCrop.tsx`, `review.tsx`, `Shortcuts.tsx`, `insights.tsx`, `ui.tsx`, `hooks.ts`, `format.ts`, `index.css`, `theme.tsx`, `types.ts`, `types/estimate.ts`.
+- **Checks:**
+  - New tests: `test_bills_v1.py` (51), `test_discrepancies_api.py` (7), `test_scope_photo.py` (34). Rewritten on purpose: `test_room_repeats.py`, `test_rule_precision.py`. `conftest.py` sets `PHOTO_SCOPE=off`.
+  - Full suite: 931 passed, 6 skipped, 1 failed (the known order leak, entry 44's open item 4). tsc is clean; ruff F,E9 is clean.
+  - Open `EST.duplicate`, counts only, on a copy of the real database:
+
+    | Claim | Live | With bills-v1 | Look-alike pairs listed |
+    |---|---|---|---|
+    | CLM-78452 | 1 | 1 | none (the F1/F4 debris pair stays flagged) |
+    | CLM-90009 | 27 | **7** | 20, all different items |
+    | CLM-90010 | 26 | **3** | 34, all different items |
+    | CLM-90011 | 2 | 2 | |
+
+    No decided duplicate changed. Open `FIN.duplicate` stays at 1.
+  - Sandbox `backend/data/disc` on 127.0.0.1:8006 (launch entry `claims-disc`; models off: `OLLAMA_URL` on a dead port, `GPU_LOCK=off`; its own UI build), so **no GPU was used**:
+    - CLM-78500's desk: 11 cards carrying 15 decisions; merge, decide and reopen;
+    - J / K / O / Escape with real key presses;
+    - 1440 px (Midnight) and 390 px (light and Midnight): no sideways scroll, photo first;
+    - CLM-78452's duplicate pair;
+    - a theme flip on a heavy page: 0 unhandled errors.
+- **Not checked:**
+  - anything on the GPU: no item box has been read, and claims-v2 has not had its fresh check;
+  - the signed-in pages on :8000 and through the tunnel: their passwords are secrets, so only signed-out checks were run there.
+- **Open items:**
+  1. **Live since 11:58 on 1 Dec, with the user's OK ("Built it and restart and port forward the link").**
+     - **How it runs:** the `claims-app` preview of this session (uvicorn PID 17196), serving this backend. The old server (PID 15908, started by the auto-fill session) was stopped; that session was idle.
+     - **UI:** `index-BEaudlH9.js`. Rolling back: copy `backend/data/static_before_disc` (entry 44's build, `index-Dee-Tgce.js`) over `backend/static`.
+     - **Startup re-check:** done, no jobs left queued. Open `EST.duplicate` now matches the sandbox: CLM-90009 27 → 7 and CLM-90010 26 → 3 (43 resolved by the system, still listed as look-alikes); CLM-78452 1; CLM-90011 2. Open `FIN.duplicate`: 1.
+     - **Tunnel:** https://impossible-sing-politicians-jill.trycloudflare.com, running in the app's Terminal tab "tunnel :8000" (`cloudflared tunnel --url http://127.0.0.1:8000`, PID 31520). Checked from outside: 200 on `/`, the new build, and 401 on `/api/auth/me` and on the discrepancies endpoint when signed out. The URL changes on every start.
+     - **SUPERADMIN is on**, and the sign-in page shows its card ("Can do everything, even delete claims"). The user's 27 Nov choice keeps it on while only they use the link. Set `SUPERADMIN=off` and restart :8000 before the link goes to anyone else.
+     - The sandbox is stopped and its `claims-disc` launch entry is removed. `backend/data/disc` stays.
+  2. **Plan step 7, GPU, with OK:** about 40 Commons photos (approved), texts written by one Sonnet agent and labelled blind by another, scope-v1 fitted on dev and scored once on held-out, frozen claims-v2 C4 scored on the new photos. Switch on only what passes (at least 9 in 10 right, Wilson ≥ 0.80), with OK. Not written yet: `seed.fetch_photos --set scope`, `app/eval/scope.py`, `app/eval/scope_texts.py`.
+  3. The extractor reads dimension lines and pipe sizes as room headings on CLM-90009 and CLM-90010; only the display filters them.
+  4. A same-work duplicate with a different quantity counts the whole later line as its potential impact (the existing convention), even when only part of it may overlap.
+  5. "Seal/prime the surface area" against "Paint the walls" stays as different items (conservative).
+  6. Supporting's action bar counts only Supporting's own decisions ("2 decisions to make" on CLM-78500). The desk's decisions belong to their stages (mostly Adjuster) and hold those stages instead.
+  7. Still open from entry 44: item 3 (ruff hits from other sessions) and item 4 (the test-order leak).
+
+**46. 1 Dec: fresh held-out photos and texts for claims-v2 C4 and scope-v1 are ready, frozen before the download; the GPU scoring waits for an OK** (branch `prd-v2-1`; nothing committed. Session `726a633e`. The user's "Yes start it" for the CPU part of entry 45's open item 2: the code, the Commons photos (approved earlier) and texts written and labelled blind by Sonnet agents. Nothing ran on the GPU. This entry replaces entry 45's open item 2.)
+- **Pre-registration, frozen 1 Dec 14:53:17 +0530, before any new photo was on disk:** `app/eval/prereg.py` (`python -m app.eval.prereg freeze|verify`), `data/eval/prereg_1dec.json`, `docs/scope_v1/prereg.md`. It holds SHA-256 hashes of the code, the model settings, C4's thresholds, and scope-v1's grid, prior, labels and bars. `verify` reported both groups unchanged after the texts were written.
+  - **Do not edit these frozen files, or held-out scoring refuses to run:**
+    - `app/eval/claim_check.py`, `app/eval/prereg.py`;
+    - `app/vision/claim_check.py`, `claim_reader.py`, `photo_claims.py`, `panels.py`, `document.py`, `tasks/photo_v5.py`, `tasks/photo.py`, `tasks/item_box.py`, `providers/ollama.py`;
+    - `app/services/evidence.py`, `scope_photo.py`, `descriptions.py`;
+    - `data/eval/claim_check/thresholds_fit.json`;
+    - the photo and claims model settings, and `PHOTO_PANELS` / `PHOTO_WATER_CHECK`.
+  - **C4 passes if** precision ≥ 0.90 on the 1 Dec photos alone, and `gates_pass` on the 30 Nov and 1 Dec photos pooled (precision ≥ 0.90, Wilson ≥ 0.80, true texts flagged ≤ 2%, none-texts never flagged, unseen ≤ max(1, 5%)).
+  - **scope-v1 passes if**, on the 30 Nov and 1 Dec photos, precision ≥ 0.90, Wilson ≥ 0.80, fits flagged ≤ 2% and unseen flagged ≤ max(1, 5%). Its thresholds are fitted on dev only, from the frozen grid; if no grid setting passes, the prior (0.15 / 0.5) is used.
+- **Photos:** 42 Commons photos in `backend/seed/photos_scope/` (git-ignored; about 27 MB; `python -m seed.fetch_photos --set scope`; `sources.json`, `ATTRIBUTION.md`). 17 show heavy damage, 14 small damage, 11 none: doors, windows, signs, plumbing and light fixtures, shelving, appliances, cabinets.
+- **Texts, written the 28 Nov way:** a Sonnet writer per batch (both were resumed once after the 5-hour limit), a blind Sonnet labeller (texts shuffled under random ids, never a label), and a Sonnet decider for each disagreement (two unnamed labels, or drop). Then I audited every decision against the rules; scratch work is in the session scratchpad (`scope_texts/`, `label/`, `decide/`, `keys/`, `tools/`).
+
+  | Texts | Agreed | Decided | Audited | Dropped | Kept |
+  |---|---|---|---|---|---|
+  | claims-v2, 1 Dec photos (`app/eval/photo_texts_scope.py`) | 250 of 252 (99.2%) | 0 | 0 | 2 | **250**: true 84, false 84, unseen 40, none 42 |
+  | scope-v1, every set (`app/eval/scope_texts.py`) | 171 of 186 (91.9%) | 7 | 3 | 5 | **181**: smaller 50, larger 24, fits 79, unseen 28 (dev 51, test 48, 1 Dec 82) |
+
+  - The audit changed 5 decisions that broke the whole-item rule, each with its reason in the file:
+    - P77 fridge in pieces: 2 dropped;
+    - P102 cabinet run cut off at the bottom and right: 2 changed to unseen;
+    - `clean_elevator_buttons.jpg`, a dev photo whose panel runs off the top and bottom: 1 changed to unseen.
+- **Code:**
+  - `app/eval/scope.py` (not frozen; the dev fit records its hash), with stages:
+    - `plan`: code only; prints which texts the app's text side can check;
+    - `v5` and `items`: GPU, under the GPU lock;
+    - `score`: dev with `--fit`, or held-out once, after which it prints the stored result.
+  - It refuses to score:
+    - with gaps in the cache;
+    - with code, texts or the pre-registration changed since the fit;
+    - with a photo outside its pre-registered set.
+  - The claims eval got the splits `scope` and `held`, which check the pre-registration before scoring.
+- **Checks:**
+  - New `tests/test_scope_eval.py` (18): verdicts on hand-placed boxes, the gates, the fit's tie-breaks, score-once, and the sets.
+  - Full suite: 947 passed, 6 skipped, 1 failed (the known order leak). Ruff F,E9 is clean on the new files.
+  - CPU checks:
+    - today's panel step splits none of the 86 cached photo readings, so all of them are reused;
+    - `claim_check.load`: dev 230, test 252, 1 Dec 250, held 502.
+- **Dry run (`--stage plan`), checkable texts per label:**
+
+  | Set | smaller | larger | fits | unseen | Item boxes to read |
+  |---|---|---|---|---|---|
+  | dev | 11 of 18 | 0 of 1 | 5 of 19 | 10 of 13 | 21 |
+  | test (30 Nov) | 9 of 11 | 1 of 7 | 5 of 21 | 6 of 9 | 18 |
+  | 1 Dec | 17 of 21 | 8 of 16 | 18 of 39 | 6 of 6 | 34 |
+
+  - **Power:** scope-v1 has only 35 checkable gap texts held out. It needs at least 16 right flags with none wrong, and a "replace" text over a clean item cannot flag, because the rule needs a damage box on the item. Dev has 11 checkable gaps, so the fit will fall back to the prior. A fail from too few flags is likely; precision is still measured.
+  - **C4:** 30 Nov gave 12 right of 12 flags. The 1 Dec photos must add at least 4 right with none wrong (or about 12 right with 1 wrong) to clear Wilson 0.80.
+  - The text side reads about half of the scope texts. Phrases like "R&R Wall-hung sink" or "reglaze 1 pane" give no mention. It is frozen for this test; widening it needs a new pre-registration.
+- **Open items:**
+  1. **GPU scoring, only with the user's OK and never during a presentation (about 1.5 to 2 h).** Run from `backend/` with `.venv/Scripts/python`, in this order:
+     1. `-m app.eval.scope --stage v5 --split held`: photo-v5 on the 1 Dec photos, about 12 min;
+     2. `-m app.eval.claim_check --stage v5 --split scope` (picks up P77), then `--stage read`, `--stage ask`, `--stage second`, each with `--split scope`: about 1 h;
+     3. `-m app.eval.scope --stage items --split all`: 73 item boxes;
+     4. `-m app.eval.scope --stage score --split dev --fit`, then `--stage score --split held`: once;
+     5. `-m app.eval.claim_check --stage score --split scope --th data/eval/claim_check/thresholds_fit.json`, then the same with `--split held`: once.
+
+     Then report both results in a table, and switch on only what passed, with the user's OK.
+  2. Entry 45's items 3–7 are still open. Nothing is committed.
+
+**47. 1 Dec: held-out scoring done. claims-v2 C4 passes, scope-v1 fails; nothing is switched on yet** (branch `prd-v2-1`; nothing committed. Session `726a633e`. The user's "Yes run them" for entry 46's open item 1. GPU 17:26–19:26, each held-out split scored once at 19:27. This entry replaces entry 46's open item 1.)
+- **Pre-flight:**
+  - `prereg verify`: both groups unchanged;
+  - GPU lock free, main app 0 jobs;
+  - the one other open session (intake auto-fill) idle;
+  - Ollama up.
+- **Ran, in `docs/scope_v1/prereg.md`'s order.** Logs are in the session scratchpad, `gpu_run/`.
+
+  | Stage | When | Notes |
+  |---|---|---|
+  | photo-v5, 41 new photos (`scope --stage v5 --split held`) | 17:26–17:41 | 20 damage, 12 context, 9 look |
+  | item boxes, dev (21) | 17:41–17:44 | |
+  | dev fit (`scope --stage score --split dev --fit`) | 17:44 | 0 of 20 grid settings pass, so the prior 0.15 / 0.5 is used. At the prior, dev makes 0 flags (smaller 0/18, larger 0/1) |
+  | item boxes, held (52) | 17:44–17:50 | |
+  | scope-v1 held score | 17:50 | once; stored in `data/eval/scope/held_results.json` |
+  | claims-v2 `v5` (P77), `read` (250 texts), `ask`, `second`, split `scope` | 17:50–19:26 | read 30 min, ask 45 min, second 21 min |
+  | claims-v2 score, `scope` then `held`, with `--th thresholds_fit.json` | 19:27 | once each; `data/eval/claim_check/{scope,held}_results.json` |
+
+- **Results:**
+
+  | Check | 1 Dec photos alone | 30 Nov + 1 Dec pooled | Verdict |
+  |---|---|---|---|
+  | **claims-v2 C4** (pre-registered rung) | 18 of 19 flags right (0.947 ≥ 0.90) | **30 of 31 right (0.968), Wilson 0.838**; true texts flagged 0%; none-texts flagged 0; unseen flagged 1 (bar 4) | **PASS** |
+  | scope-v1 (at the prior) | 6 flags, 5 right | 6 flags, 5 right (0.833), Wilson 0.436; fits flagged 1.7%; unseen flagged 0 of 15. Smaller caught 0/32, larger 5/23 | **FAIL** |
+
+  - **C4's one wrong flag on the 1 Dec photos:** "The post holding the sign is rotted at its base (Photo 71)", labelled unseen.
+  - **scope-v1's one wrong flag:** `sign_mining_park.jpg`, "Sign - patch holes and touch-up paint, localized" (fits, flagged larger). The 30 Nov photos gave it 0 flags.
+  - **C4's limits.** These are the design gates, not the pass rule:
+    - Its flags can be trusted, but it is quiet. It flags 18 of 84 false texts on the 1 Dec photos (21%), and 30 of 185 pooled (16%).
+    - On the 1 Dec photos, 38 of 84 false texts end as Can't tell, and 8 of 84 are accepted as fitting (9.5%; G7's bar is 3%).
+    - Only 46 of 84 true texts are shown as fitting (55%; G6's bar is 80%).
+    - So a statement with no flag, or one accepted as fitting, is not proof.
+  - **Report only, not pre-registered:**
+    - C5 (C4 plus photo-v5 boxes) gives the same pooled flags (30 of 31). It accepts more true texts (52%) and more false ones (7%).
+    - The G12 "fitted" layers fail (0.818 pooled).
+  - **Why scope-v1 fails:**
+    - **Its "smaller" side never fired (0 of 32).** Over a clean item, the rule needs a damage box first (`NEEDS_A_BOX`). On the damaged photos, the item box often came back cut off at the frame (`whole=False`), so the photo is not judged.
+    - **Its "larger" side works, but rarely:** 5 of 23 caught, 1 wrong.
+    - **A fix means changing the rule.** That needs a new pre-registration and fresh photos, because these photos are now spent for scope-v1. The same holds for claims-v2 on the 1 Dec photos.
+- **Now true:**
+  - The scoring is done, so editing the frozen files no longer spoils a test. A re-run on these photos would not be a fresh test, though.
+  - Nothing is switched on: `PHOTO_CHECK` is unset (v3) and `PHOTO_SCOPE` is off. `:8000` and the tunnel were not touched and have been up since 11:58.
+- **Open items:**
+  1. **Switch claims-v2 on at C4, only with the user's OK.**
+     - The live app uses `vision/claim_check.py` `TH`, which is t1: photo-v5 boxes on, t1 values. That is not C4.
+     - Going live as tested means:
+       - set the live thresholds to `data/eval/prereg_1dec.json` → `claims_v2_c4.thresholds` (crop and second model on, photo-v5 boxes off);
+       - set `PHOTO_CHECK=v5`;
+       - run the tests;
+       - restart `:8000` (OK needed);
+       - re-check the stored photos on the GPU (OK needed): 143 photos on 4 of the 13 claims.
+     - The UI should not present an "accepted" row as proof (see C4's limits above).
+  2. **scope-v1 stays off.** `EVD.scope_photo` never raises while `PHOTO_SCOPE` is off.
+  3. **Still open from before:**
+     - Entry 45's items 3–7.
+     - Nothing is committed (55 files).
+     - `SUPERADMIN=on` while the tunnel is up.
+
+**48. 1 Dec: claims-v2 is switched on at rung C4 (live since 19:44); the stored photos are being re-checked** (branch `prd-v2-1`; nothing committed. Session `726a633e`. The user's "Yes, switch it on" for entry 47's open item 1, which covered the tested thresholds, the restart and the GPU re-check.)
+- **Code:**
+  - `services/claims_check.py` has its own `TH`: `cc.TH` plus `version` "t2-c4", `use_v5` False and `second_flag_v3` 0.3. That is rung C4 exactly as scored.
+  - `vision/claim_check.py` and every other frozen file are untouched; `prereg verify` still reports both groups unchanged.
+  - Every verdict stores "t2-c4", and the photo fingerprint includes it, so every stored check came due again.
+- **Tests:**
+  - New `tests/test_claims_live_th.py` (2 tests) holds `TH` to `prereg_1dec.json`.
+  - `conftest.py` forces `PHOTO_CHECK=v3` under pytest, because `backend/.env` now says v5.
+  - In `test_claims_v2_app_fix.py`:
+    - the two box-dismissal tests pin `use_v5` on, because a verdict rests on a photo-v5 box only under t1;
+    - the second-model test patches `ccs.TH`.
+  - Results: claims tests 375 passed. Full suite 951 passed, 6 skipped, 1 failed (the known order leak). Ruff is clean.
+- **`.env`:** `PHOTO_CHECK=v5` was appended with a comment. No other line was read or changed.
+- **`:8000`:** restarted at 19:44 from the `claims-app` launch entry. Startup was clean and the port is the same, so the cloudflared tunnel carries on.
+- **Re-check:**
+  - Queued once for the 4 open claims with photos (175 image documents), with an audit row for each (`photo.check_requested`, actor system).
+  - 2 claims finished at once ("Every photo is checked against the texts that describe it": nothing was due). The other 2 run in the GPU lane, 4 photos a run, about 6 min each.
+  - It is watched by `tools/watch_recheck.py` in the session scratchpad, logging to `gpu_run/12_recheck_watch.log`. The script is read only and prints counts only.
+- **Open items:**
+  1. The re-check's totals. Real claims are reported as counts only.
+  2. The UI shows a "supported" verdict as a green "Photo shows it" (`PhotoClaims.tsx` `VERDICT`). C4 accepts 9.5% of false texts as fitting, so softer wording may be needed. That needs a UI build and the user's OK.
+  3. Entry 45's items 3–7. Nothing is committed. `SUPERADMIN=on` while the tunnel is up.
+
+**49. 1 Dec: the reason chips on the duplicate cards no longer cover the right-hand line (live since 20:07); 21 of the 23 open drywall repeat flags look like false alarms** (branch `prd-v2-1`; nothing committed. Session `726a633e`. The user's "fix this UI issue." with a screenshot of the Estimate duplicate cards.)
+- **Cause:**
+  - `Estimate.tsx` `WhyChips` is a fixed-width column (`md:w-[168px] md:flex-col`) that also had `flex-wrap`.
+  - A wrapping column sizes its line to the widest chip's max-content, so the chips grew to 212 px and ran 16 px into the right-hand line card, and `truncate` never applied.
+  - Long room names trigger it, e.g. "WALLS, CEILING, CABINETS & TRIM".
+- **Fix:**
+  - `md:flex-nowrap`, plus `md:gap-1` and `lg:w-[184px]`, on the chips list.
+  - Chip text truncates; the full detail stays in the chip's tooltip.
+  - One className and a docstring changed.
+- **Checked** in a UI-only sandbox (a copy of `data/disc` with models and mailbox off) on CLM-78452:
+  - At 1440 px the chips are 184 px in their 184 px column, with a 12 px gap to each card. With the old CSS they were 212 px and ran 16 px over the right-hand card.
+  - At 375 px they stack, with no sideways scroll.
+  - The sandbox and its temporary launch entry were removed.
+- **Live:**
+  - `backend/static` was backed up to `backend/data/static_before_dupfix`, then built with `npm run build` (index-CPVAkN8-.js). No restart was needed.
+  - Rollback: copy the backup back.
+  - The code graph was updated with `.claude/graphify_code_update.py` (6691 nodes, PRD kept).
+- **Found while checking, not changed: the drywall pairs in the screenshot are not repeats.**
+  - 21 of the 23 open drywall `EST.duplicate` flags (all on one real claim) pair a face-layer line with a back-layer line: the two layers of a fire-rated wall.
+    - The face-layer line is "hung, taped, ready for texture"; 20 of the 21 also say "Front Layer".
+    - The back-layer line is "hung & fire taped only, Layer 2".
+  - `billing.py` keeps items apart only by interior/exterior and upper/base/tall, so it reads both lines as the same work on the same item.
+  - The other 2 pair a per-LF flood cut with a per-SF wet-drywall tear-out in the same room. Those deserve a person's look and should stay.
+- **Re-check (entry 48)** at 20:08: 32 of 175 photos done, 68 statements read, 0 flags. Most statements were about things not in the photo. It should finish around 22:00.
+- **Open items:**
+  1. **Teach `billing.py` drywall layers and finish levels, only with the user's OK.**
+     - Front/face/layer 1 vs layer 2/back; fire taped only vs ready for texture or paint. Add tests.
+     - It needs a `:8000` restart, which pauses the re-check until its job is picked up again.
+     - The 21 flags would close on the next rule pass (`close_unseen`).
+  2. Entry 48's items.
+
+**50. 1 Dec: the duplicate rule knows drywall layers (bills-v2, live since 20:24); the 21 false repeat flags are closed; the stored-photo re-check is done** (branch `prd-v2-1`; nothing committed. Session `726a633e`. The user's "Yes, fix the rule" for entry 49's open item 1.)
+- **Rule** (`services/billing.py`, `VERSION` bills-v2):
+  - **A drywall line gets a layer:**
+    - "face layer" when it is finished: ready for texture or paint, floated, or labelled front/face/outer layer;
+    - "base layer" when it is fire taped or hung only, or labelled back/base/inner layer;
+    - neither, when it reads as both;
+    - numbers ("Layer 2", "second layer") are kept as "layer 2".
+  - **What counts as different:**
+    - `layer_clash`: a face and a base layer are different items, and so are two base layers with different numbers (a three-layer wall).
+    - Two finished lines stay one face, whatever their labels say, so they still match.
+  - The layer is read from the description before `NOT_WORK` drops the finish words, and on drywall lines only (a second layer of shingles is not a drywall layer).
+  - **Listing:** `compare()` returns `layers`. In `rules/estimate.py` such pairs are listed as checked ("Different drywall layers: the face layer and the base layer (layer 2)"), because the B4 word test never listed them.
+  - `FIN.duplicate` uses the same `compare`.
+  - Unchanged: the per-line sentence, titles and flag keys.
+- **Tests:**
+  - `test_bills_v1.py` has 8 more: 7 pairs, plus one test of the checked list and its reasons.
+  - Full suite: 959 passed, 6 skipped, 1 failed (the known order leak, which passes on its own). Ruff F,E9 is clean.
+- **Counted on a copy first** (`tools/dup_effect.py` in the session scratchpad; models off):
+  - 7 claims re-run.
+  - Real claims: open `EST.duplicate` went from 34 to 13 (drywall 23 to 2). Exactly 21 went from open to resolved; nothing new; no other code changed. Demo claims are unchanged.
+  - The real claim's look-alike list gains the 21 pairs.
+- **Live:**
+  - `:8000` was restarted at 20:24 from `claims-app`, with no job running and the GPU lock free. Startup was clean, and the tunnel carries on.
+  - The startup rule pass gave the same counts on the live data: open 13 (drywall 2). The 21 were resolved by `close_unseen`.
+  - No UI build was needed.
+  - The 2 pairs of per-LF flood cut vs per-SF wet-drywall tear-out stay open for a person.
+- **Re-check (entry 48), finished 20:13:**
+  - Every photo that has texts describing it was re-checked under t2-c4: 39 photos, 85 statements, and none is left on an older version.
+    - 47 statements are about something not in the photo.
+    - 20 the check can't tell.
+    - 17 are not checkable from a photo.
+    - 1 the photo shows.
+  - No flag was raised. The other 136 image files had nothing to check them against.
+- **Open items:**
+  1. The softer wording for the green "Photo shows it" (entry 48 item 2).
+  2. Entry 45's items 3–7.
+  3. Nothing is committed. `SUPERADMIN=on` while the tunnel is up.
+
+**51. 1 Dec: the photo "fits" verdicts are softened (live since 20:39)** (branch `prd-v2-1`; nothing committed. Session `726a633e`. The user's "Yes, soften it", for entry 48's open item 2.)
+- **Why:**
+  - On the held-out photos, rung C4 read 109 statements as fitting, and 21 of them were wrong:
+    - 11 were false statements;
+    - 10 were statements no photo can show.
+  - By photo set: 3 of 45 wrong on the 30 Nov photos, 18 of 64 on the 1 Dec photos.
+  - The "1 in 10" said in chat earlier was the false-acceptance rate (9.5% of false statements on the 1 Dec photos), not the share of wrong "fits".
+- **What changed** (frontend only, `components/PhotoClaims.tsx`):
+  - "Photo shows it" (green) is now "Seems to match" (blue). Its hover says: not a confirmation; in testing about 1 in 5 statements it read as fitting were wrong; look at the photo.
+  - "Nothing seen" is now blue too. It had been drawn green, because `ui.tsx` TONES draws "teal" with the green classes.
+  - The set verdict "The photos show it" is now "The photos seem to match" (blue), with the same hover.
+    - The server's label (`vision/claim_check.py` `VERDICT_LABEL`, frozen) is unchanged; the UI maps the verdict to its own label.
+  - The answer line "All N statements fit this photo" (green) is now "All N statements seem to match this photo" (neutral), under it "A model's reading, not a confirmation". The count line says "seem to match".
+  - Long photo names in a set line now wrap instead of running under the label, and the label never shrinks.
+  - A person's "Looks right" stays green.
+- **Checked:**
+  - In a UI-only sandbox (a copy of `data/disc`, models and mailbox off) with made-up statement rows on demo claim CLM-78500. Only one real "supported" verdict exists, on a real claim, so it was not used.
+  - At desktop width and at 375 px. tsc is clean.
+  - The sandbox, its rows, its launch entry and its data were removed.
+- **Found, not changed:**
+  1. The Photos page scrolls sideways by 23 px at 375 px. The live UI from before this change does the same.
+  2. A photo whose only statements are read as a set shows the headline "Its texts make no statement a photo could show" above the set line.
+- **Live:**
+  - `backend/static` was backed up to `backend/data/static_before_softfit`, then built with `npm run build` (index-BHb50myo.js). No restart was needed.
+  - Rollback: copy the backup back.
+- **Open items:** the two found above; entry 45's items 3–7. Nothing is committed. `SUPERADMIN=on` while the tunnel is up.
+
+**52. 1 Dec: the Photos page fits a phone screen, and a photo read only as a set gets a true headline (live since 20:50)** (branch `prd-v2-1`; nothing committed. Session `726a633e`. The user's "Yes, fix both", for entry 51's two "found, not changed" items.)
+- **Sideways scroll at 375 px:**
+  - Cause: the "tied to findings" list (`pages/claim/Photos.tsx` `WhyList`) prints finding titles that quote file names, e.g. "Near-duplicate photo: mammoth_cave_hotel_water_damage.jpg". A file name has no spaces, so it could not wrap and ran 23 px past the screen. The bottom bar only looked wide: it is `fixed inset-x-0`, so it stretched with the page.
+  - Fix: those titles wrap after "_", "." and "-", and anywhere as a last resort (`[overflow-wrap:anywhere]` on the column). The `breakable` helper moved from `Documents.tsx` to `components/ui.tsx`, so both pages share it.
+- **Headline of a photo read only as a set** (`components/PhotoClaims.tsx`):
+  - A statement read with other photos ("Photos 3-5 show ...") now counts once, as its set's answer. A set that no photo could show (verdict "not checked") still counts as no statement.
+  - What the headline says:
+    - the set seems to match: "The statement seems to match, read as a set", with "A model's reading, not a confirmation";
+    - the photos can't settle it: "No statement differs from this photo", with "Read as a set with other photos: they cannot settle it";
+    - a photo of the set is not checked yet: "Its statement waits for the other photos in its set";
+    - several sets with mixed answers: "No statement differs from this photo" ("... so far" while one waits), with the counts.
+  - A photo with its own statements and a set: the line under its answer adds "1 more is read with other photos, below", so "All N statements" no longer hides the set.
+- **Checked:**
+  - In a UI-only sandbox (a copy of `data/disc`, models and mailbox off), with made-up rows on demo claim CLM-78500, one per state above.
+  - At 375 px the page is 375 wide on every photo tried (was 398). Desktop is fine too. File names on the Documents page still break at their parts. tsc is clean.
+  - The made-up rows have no source text, so the sandbox panel also said "No text on this claim describes this photo yet". Real rows come from texts.
+  - The sandbox, its rows, its launch entry and its data were removed.
+- **Live:** the session "Application port forwarding" updated the tunnel at 20:50. It backed up `backend/static` (the 20:39 build) to `backend/data/backups/static-20261201-2050`, then built index-z-gHGPcx.js. That is the same hash as the build checked in the sandbox, and :8000 serves it. No restart. Rollback: copy the backup back.
+- **Open items:** entry 45's items 3–7. Nothing is committed. `SUPERADMIN=on` while the tunnel is up.

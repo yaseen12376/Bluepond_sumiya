@@ -25,7 +25,7 @@ from app.config import settings
 from app.db import new_id
 from app.models import OPEN_FINDING, STAGES, AIOutput, Claim, Document, Finding, Job
 from app.money import fmt, usd
-from app.services import jobs
+from app.services import disc, jobs
 from app.services.docs import is_active
 
 VERSION = "insights-v1"
@@ -219,7 +219,9 @@ def _finding_card(fam: str, items: list[Finding]) -> dict:
             "count": charges, "amount": fmt(amount) if amount else None, "amount_label": amount_label(fam) if amount else None,
             "headline": headline, "evidence": evidence,
             "next_step": next_step, "page": None, "refs": _refs(f.source_refs for f in items),
-            "finding_ids": [f.id for f in items], "origin": lead.origin, "note": note_of(fam)}
+            "finding_ids": [f.id for f in items], "origin": lead.origin, "note": note_of(fam),
+            # disc-v1: a discrepancy is decided on Supporting, so the card opens its card there (#d-<finding id>)
+            "disc_id": next((f.id for f in items if disc.kind_of(f.code, f.data)), None)}
 
 
 def clip(text: str, limit: int = EVIDENCE_CHARS) -> str:

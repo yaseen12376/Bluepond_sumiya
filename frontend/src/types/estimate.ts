@@ -99,6 +99,8 @@ export interface EstLineT {
   printed?: { qty?: boolean | null; unit_price?: boolean | null; total?: boolean | null };
   /** the reader was not sure of this row */
   needs_review?: boolean;
+  /** bills-v1: what the line bills for, in words ("Paints the walls"); null when its words do not say */
+  what?: string | null;
 }
 
 /** lines-v1: the lines add up to one of the estimate's printed totals (and which), the proof the page leads with. */

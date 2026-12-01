@@ -60,7 +60,8 @@ def test_duplicates_are_looked_for_within_a_room():
     d = _dups(lines, groups=groups, basis=basis)
     # 3 repeats 1 in the kitchen; 2 is in another room; 4 has no room, so it is compared with every line
     assert [(a, b) for a, b, _ in d] == [("3", "1"), ("4", "1")]
-    assert d[0][2].endswith("in the same room") and d[1][2] == "Near-duplicate description with the same kind of work"
+    # bills-v1 (1 Dec 2026): the rule says what matched, the same work on the same item, not "near-duplicate" words
+    assert d[0][2] == "The same work on the same item, in the same room" and d[1][2] == "The same work on the same item"
 
 
 def test_lines_on_different_building_parts_are_not_duplicates():
@@ -78,7 +79,7 @@ def test_lines_on_different_building_parts_are_not_duplicates():
 def test_without_rooms_or_sections_every_line_is_compared_as_before():
     v2 = [_l(n, x.code, x.description, x.unit, str(x.qty), str(x.unit_price)) for n, x in enumerate(CD.ESTIMATES["v2"]["lines"], 1)]
     assert est.grouping(None, {"lines": v2}) == ({}, None)
-    assert _dups(v2) == [("F4", "F1", "Near-duplicate description with the same kind of work")]  # the planted duplicate
+    assert _dups(v2) == [("F4", "F1", "The same work on the same item")]  # the planted duplicate: debris hauled twice
     lines = [_l(1, "1", "Remove baseboard"), _l(2, "2", "Remove baseboard"), _l(3, "3", "Remove baseboard")]
     assert [(a, b) for a, b, _ in _dups(lines)] == [("2", "1"), ("3", "1")]
 

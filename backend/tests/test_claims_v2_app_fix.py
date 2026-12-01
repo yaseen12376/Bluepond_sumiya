@@ -786,6 +786,8 @@ BOXED = {**V5_CLEAN, "group": "damage",
 
 
 def test_dismissing_the_box_a_verdict_rests_on_checks_the_photo_again(client, monkeypatch, tmp_path):  # noqa: F811
+    # a verdict rests on a photo-v5 box only while use_v5 is on (t1); the live C4 thresholds leave it off
+    monkeypatch.setitem(ccs.TH, "use_v5", True)
     m = Models(monkeypatch, tmp_path)
     m.readings["Brown water stains"] = _stains()
     m.seen["P7_ceiling.jpg"] = UNSURE  # the questions are unsure: only photo-v5's confirmed box makes it "shown"
@@ -818,6 +820,7 @@ def test_a_box_dismissed_on_the_copy_checked_counts_when_its_reading_is_reused_f
     smaller copy read first, and the verdict rests on its box. The reviewer opens the copy checked and sets the box
     aside there: the same box of the same reading, so the picture is due again and the verdict no longer rests on it.
     A copy whose boxes are no longer the reading's (the first copy read again since) lends it no dismissal."""
+    monkeypatch.setitem(ccs.TH, "use_v5", True)  # resting on a photo-v5 box needs use_v5 (t1); C4 leaves it off
     m = Models(monkeypatch, tmp_path)
     m.readings["Brown water stains"] = _stains()
     m.seen["P7_original.jpg"] = UNSURE  # the questions are unsure: only photo-v5's confirmed box makes it "shown"
@@ -969,8 +972,8 @@ def test_a_reading_is_never_shared_across_claims_and_a_new_reader_model_reads_ag
 def test_the_second_model_is_asked_on_a_flag_candidate_whenever_a_rule_or_the_collection_wants_it(
         client, monkeypatch, tmp_path, n, th, assertion, want):  # noqa: F811
     m = Models(monkeypatch, tmp_path)
-    for k, v in th.items():
-        monkeypatch.setitem(cc.TH, k, v)
+    for k, v in th.items():  # the app's own thresholds (services/claims_check.TH: rung C4 since 1 Dec)
+        monkeypatch.setitem(ccs.TH, k, v)
     if assertion == "absent":  # "no stains": a candidate when the stains are plainly seen
         sentence = "No water stains were seen on the ceiling tiles (Photo 7)."
         m.readings["No water stains"] = _one("No water stains were seen on the ceiling tiles", assertion="absent",

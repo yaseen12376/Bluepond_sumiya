@@ -107,19 +107,39 @@ export function useAcceptPhotos(claimId: string) {
   });
 }
 
+/** The reason an Undo records (disc-v1, 1 Dec 2026): the decision is reversed in the audit trail, never erased. */
+export const UNDONE = "Undone";
+
+/** Decide a finding. For 6 s after a decision the toast offers Undo, which puts the finding back where it was (open, or
+ *  under review) with the reason "Undone": a second audited change, like Reopen. */
 export function useDisposition(claimId: string) {
   const refresh = useRefreshClaim(claimId);
   return useMutation({
-    mutationFn: (v: { id: string; status: FindingStatus; reason: string; amount?: string; treatment?: Treatment }) =>
+    mutationFn: (v: { id: string; status: FindingStatus; reason: string; amount?: string; treatment?: Treatment; prev?: string }) =>
       api.post<FindingT>(`/api/findings/${v.id}/disposition`, {
         status: v.status,
         reason: v.reason,
         amount: v.amount || null,
         ...(v.treatment ? { treatment: v.treatment } : {}),
       }),
-    onSuccess: () => {
+    onSuccess: (_f, v) => {
       refresh();
-      toast("Decision recorded in the audit trail");
+      if (v.status === "open") return toast("Reopened. Recorded in the audit trail");
+      const back = v.prev === "under_review" && v.status !== "under_review" ? "under_review" : "open";
+      toast("Decision recorded in the audit trail", "ok", {
+        ms: 6000,
+        action: {
+          label: "Undo",
+          onClick: () =>
+            void api
+              .post<FindingT>(`/api/findings/${v.id}/disposition`, { status: back, reason: UNDONE, amount: null })
+              .then(() => {
+                refresh();
+                toast("Decision undone. The item is open again");
+              })
+              .catch((e) => toast(errText(e), "error")),
+        },
+      });
     },
     onError: (e) => toast(errText(e), "error"),
   });

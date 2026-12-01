@@ -578,6 +578,21 @@ def crosscheck_job(db: Session, job: Job) -> None:
 
     n = run_all(db, job.claim_id)
     job.message = f"{n} open finding(s)"
+    if settings.photo_scope:  # scope-v1: the item reads the whole-item check still needs (off by default)
+        from app.services import scope_photo
+
+        scope_photo.queue_reads(db, job.claim_id)
+
+
+@handler("item_box")
+def item_box_job(db: Session, job: Job) -> None:
+    """scope-v1: a blind read of each photo for the item a text sizes up (services/scope_photo.py), then a rule pass."""
+    from app.services import scope_photo
+
+    reads, stored = scope_photo.read_missing(db, job.claim_id, job.model)
+    job.message = f"Looked for the item in {stored} photo(s), {reads} new read(s)"
+    if stored:
+        enqueue(db, "crosscheck", job.claim_id, message="Waiting for rule checks")
 
 
 def _failed(db: Session, job: Job) -> None:

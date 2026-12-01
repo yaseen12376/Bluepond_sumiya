@@ -57,6 +57,14 @@ DECISIONS = ("ai_output.accept", "ai_output.reject", "ai_output.correct", "ai_ou
              "photo.observation_dismissed")
 
 
+# The live thresholds (1 Dec 2026, HANDOFF 47): rung C4 of the claims-v2 ladder, pre-registered before the 1 Dec photos
+# were downloaded (docs/scope_v1/prereg.md) and passed on them: 30 of 31 flags right on the 30 Nov and 1 Dec photos,
+# Wilson low 0.838. It is the check's TH with C4's layers (the close look and the second model on; photo-v5's boxes not
+# used as evidence) and C4's own dev fit (second_flag_v3 0.30). vision/claim_check.py stays exactly as tested;
+# tests/test_claims_live_th.py holds this dict to the pre-registration record.
+TH = {**cc.TH, "version": "t2-c4", "use_v5": False, "second_flag_v3": 0.3}
+
+
 def enabled() -> bool:
     return settings.photo_check == "v5" and settings.photo_pipeline == "v5"
 
@@ -107,7 +115,7 @@ def fingerprint(g: ev.Group, obs: AIOutput, units: list[dict], gone, ix: ev.Inde
     checked on another copy, or a missing one is filed, the set's other photos are checked again with it)."""
     rows = sorted(json.dumps([u["kind"], u["text"], u["context"], u["refs"], u["target"], u["t"].document_id,
                               u["t"].page, _resolved(ix, u)], default=str) for u in units)
-    head = [VERSION, cr.READER_PROMPT_VERSION, cr.AMEND_VERSION, cc.VERSION, cc.TH["version"], cr.default_model(),
+    head = [VERSION, cr.READER_PROMPT_VERSION, cr.AMEND_VERSION, cc.VERSION, TH["version"], cr.default_model(),
             obs.id, obs.review_status, sorted(gone)]
     return hashlib.sha1("\n".join([json.dumps(head)] + rows).encode()).hexdigest()[:16]
 
@@ -253,7 +261,7 @@ def _wants_second(claim: dict) -> bool:
     """Is the second model asked about this flag candidate? Whenever a flag rule may need it: require_second (a
     "Photo differs" on a present statement), abs_require_second (on a "no X" statement), and on every candidate while
     collect_second is on. Its answers only ever hold a flag back."""
-    th = cc.TH
+    th = TH
     if th.get("collect_second") or th.get("require_second"):
         return True
     return claim.get("assertion") == "absent" and bool(th.get("abs_require_second", True))
@@ -474,7 +482,7 @@ def _store_photo(db: Session, item: dict, asked: dict | None, seconds: float) ->
             s = asked["subjects"][c["visual_subject"]]
             sec = (asked.get("second") or {}).get(todo_i)
             todo_i += 1
-        res = cc.settle_claim(c, a, s, ev5, cc.TH, sec)
+        res = cc.settle_claim(c, a, s, ev5, TH, sec)
         v = res["verdict"]
         verdicts.append(v)
         flag = v == "not_supported" and not (x["set_key"] and c.get("scope") != "each")
@@ -485,7 +493,7 @@ def _store_photo(db: Session, item: dict, asked: dict | None, seconds: float) ->
         models = {"reader": reader, "photo": ((asked or {}).get("meta") or {}).get("model") if a else None,
                   "second": (sec or {}).get("model") if sec else None}  # None: not asked about this statement
         content = {
-            "version": VERSION, "check_version": cc.VERSION, "thresholds": cc.TH["version"],
+            "version": VERSION, "check_version": cc.VERSION, "thresholds": TH["version"],
             "attribute": "statement", "asserted": c["quote"], "says": c["quote"], "quote": c["quote"],
             "assertion": c["assertion"], "component": c["part"], "subject": c["visual_subject"],
             "damage": sorted({d for k in c.get("conditions") or [] for d in k["damage"]}),
@@ -532,7 +540,7 @@ def _store_photo(db: Session, item: dict, asked: dict | None, seconds: float) ->
     reader_s = ", ".join(sorted(r for r in readers if r)) or None
     db.add(AIOutput(id=new_id("AIO"), claim_id=doc.claim_id, stage_key="adjuster", document_id=doc.id,
                     output_type="claims_check", key="claims", needs_review=False, confidence=None,
-                    content={"version": VERSION, "check_version": cc.VERSION, "thresholds": cc.TH,
+                    content={"version": VERSION, "check_version": cc.VERSION, "thresholds": TH,
                              "fingerprint": item["fp"], "counts": n, "units": len(item["units"]),
                              "units_left_out": item["capped"], "statements": len(item["claims"]),
                              "observation_id": obs.id, "observation_document": obs.document_id,
@@ -558,7 +566,7 @@ def _meta(asked: dict | None, reader: str | None, second: str | None) -> dict:
     model of the reading used, `second` the second model (None when it was not asked)."""
     m = (asked or {}).get("meta") or {}
     return {"provider": "ollama", "model": m.get("model"), "reader": reader, "second": second,
-            "claims_version": VERSION, "check_version": cc.VERSION, "thresholds": cc.TH["version"],
+            "claims_version": VERSION, "check_version": cc.VERSION, "thresholds": TH["version"],
             "calls": m.get("calls"), "latency_s": m.get("latency_s")}
 
 

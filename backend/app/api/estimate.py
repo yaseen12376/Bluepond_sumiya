@@ -15,7 +15,7 @@ from app.api.claims import finding_view
 from app.api.common import get_claim, j
 from app.db import get_db
 from app.models import AIOutput, Correction, Finding, User
-from app.services import audit, facts, linekinds, workflow
+from app.services import audit, billing, facts, linekinds, workflow
 from app.services.auth import can, current_user, require
 from app.services.exports import estimate_xlsx
 from app.services.jobs import enqueue
@@ -46,7 +46,9 @@ def _line(l: dict, flags: list[dict]) -> dict:
             "excluded": bool(l.get("excluded")), "corrected": corrected, "flags": flags, "arith_ok": l.get("arith_ok"),
             # lines-v1: which amounts the page prints where the line points, and the reader's own doubt, so the screen
             # can list only the lines whose reading is not sure
-            "printed": l.get("printed") or {}, "needs_review": bool(l.get("needs_review"))}
+            "printed": l.get("printed") or {}, "needs_review": bool(l.get("needs_review")),
+            # bills-v1: what the line bills for, in words ("Paints the walls"), beside its room in the line list
+            "what": billing.bills_for(l["description"], l["code"])["what"]}
 
 
 @router.get("/claims/{claim_id}/estimate-review")

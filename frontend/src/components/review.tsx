@@ -711,17 +711,52 @@ export const isOpenFinding = (status: string) => status === "open" || status ===
 
 const LEAKAGE = new Set(["quantity", "price", "duplicate", "scope", "out_of_scope", "leakage"]);
 
-/** The reason dialog for one disposition. Accepting a finding with an amount (or a leakage category) offers "Apply as settlement adjustment". */
+/* Quick reasons (disc-v1, 1 Dec 2026): a click puts one in the reason box, still editable, for the findings people
+ * decide most: a photo against the text, documents that differ, and lines that may repeat. A reviewer's words only:
+ * never the photo reader's conclusion about cause, coverage or fraud. */
+// by code, or by the rule family a Brief card carries ("ADJ.contradiction"); mirrors services/disc.py
+const PHOTO_TEXT = /^(PHO\.(count(\.|$)|scope\.(carpet|paint|dishwasher$)|roof_condition)|EVD\.(scope_photo|text_photo))/;
+const TEXT_TEXT = /^(ADJ\.((contradiction|rpt|progress)(\.|$)|scope_expanded|scope_missing|expert_fee_vs_invoice)|EVD\.cross_doc|EST\.X03)/;
+const DUPLICATE = /^(EST|FIN)\.duplicate(\.|$)/;
+const REASONS: Record<"photo" | "text" | "duplicate", Partial<Record<DispStatus, string[]>>> = {
+  photo: {
+    accepted: ["The photo shows less damage than the text says", "The scope is larger than the damage shown"],
+    rejected: ["Damage can be hidden from the camera", "Another photo shows the rest of the item", "Agreed with the contractor"],
+    under_review: ["Ask for photos of the whole item", "Ask the adjuster to confirm the scope"],
+  },
+  text: {
+    accepted: ["The documents disagree; the later one stands", "Confirmed with the adjuster"],
+    rejected: ["Both say the same in different words", "The later document corrects the earlier one"],
+    under_review: ["Ask the adjuster which is right", "Ask for the document that settles it"],
+  },
+  duplicate: {
+    accepted: ["The same work is billed twice"],
+    rejected: ["Different work on the same item", "Different items", "Different rooms or areas"],
+    under_review: ["Ask the contractor what each line covers"],
+  },
+};
+
+export function reasonChips(f: { code?: string | null; category?: string | null }, status: DispStatus | null): string[] {
+  if (!status) return [];
+  const code = f.code ?? "";
+  const fam = f.category === "duplicate" || DUPLICATE.test(code) ? "duplicate" : PHOTO_TEXT.test(code) ? "photo" : TEXT_TEXT.test(code) ? "text" : null;
+  return fam ? (REASONS[fam][status] ?? []) : [];
+}
+
+/** The reason dialog for one disposition. Accepting a finding with an amount (or a leakage category) offers "Apply as settlement adjustment".
+ *  `onDecided`: called after a decision is saved (not after a reopen), e.g. to move on to the next card. */
 export function DispositionDialog({
   claimId,
   finding,
   status,
   onClose,
+  onDecided,
 }: {
   claimId: string;
-  finding: { id: string; title: string; amount?: string | null; category?: string | null };
+  finding: { id: string; title: string; amount?: string | null; category?: string | null; code?: string | null; status?: string | null };
   status: DispStatus | null;
   onClose: () => void;
+  onDecided?: () => void;
 }) {
   const disp = useDisposition(claimId);
   const d = status ? DISPOSITIONS[status] : null;
@@ -736,6 +771,7 @@ export function DispositionDialog({
       valueLabel={withAmount ? "Amount" : undefined}
       initialValue={finding.amount ?? ""}
       checkbox={adjustable ? { label: "Apply as settlement adjustment", hint: "Without this, accepting records the finding but deducts nothing." } : undefined}
+      suggestions={reasonChips(finding, status)}
       confirmLabel={d?.confirm}
       confirmVariant="primary"
       busy={disp.isPending}
@@ -744,15 +780,27 @@ export function DispositionDialog({
       onSubmit={(reason, value, adjust) =>
         status &&
         disp.mutate(
-          { id: finding.id, status, reason, amount: withAmount ? value : undefined, treatment: adjustable && adjust ? "adjust" : undefined },
-          { onSuccess: onClose },
+          {
+            id: finding.id,
+            status,
+            reason,
+            amount: withAmount ? value : undefined,
+            treatment: adjustable && adjust ? "adjust" : undefined,
+            prev: finding.status ?? undefined,
+          },
+          {
+            onSuccess: () => {
+              onClose();
+              if (status !== "open") onDecided?.();
+            },
+          },
         )
       }
     />
   );
 }
 
-export function FindingActions({ f, claimId }: { f: FindingT; claimId: string }) {
+export function FindingActions({ f, claimId, onDecided }: { f: FindingT; claimId: string; onDecided?: () => void }) {
   const [mode, setMode] = useState<DispStatus | null>(null);
   const more: DispStatus[] = ["waived", "unable_to_verify", "not_applicable"];
   return (
@@ -789,7 +837,7 @@ export function FindingActions({ f, claimId }: { f: FindingT; claimId: string })
           </Button>
         )}
       </div>
-      <DispositionDialog claimId={claimId} finding={f} status={mode} onClose={() => setMode(null)} />
+      <DispositionDialog claimId={claimId} finding={f} status={mode} onClose={() => setMode(null)} onDecided={onDecided} />
     </>
   );
 }

@@ -140,6 +140,14 @@ class Settings:
     # "reflection" (>= 0.96) for every floor, the flooded storage room and a matte tile floor too, so it would drop
     # real water. Leave it off (HANDOFF 38).
     photo_water_check = os.environ.get("PHOTO_WATER_CHECK", "off").strip().lower() in ("on", "1", "true", "yes")
+    # scope-v1 (1 Dec 2026, services/scope_photo.py, vision/tasks/item_box.py): the whole-item check behind
+    # EVD.scope_photo. A text replaces an item (or calls its damage severe) and every photo of the whole item shows minor
+    # damage on a small share of it, or the reverse. A blind read finds the item's box; the share is box geometry, not a
+    # model's answer. Off until it passes its held-out gate (precision >= 0.9 with a Wilson lower bound >= 0.80). The two
+    # shares are provisional until fitted on the dev photos (app.eval.scope --fit)
+    photo_scope = os.environ.get("PHOTO_SCOPE", "off").strip().lower() in ("on", "1", "true", "yes")
+    scope_small = float(os.environ.get("SCOPE_SMALL", "0.15"))  # at most this share of the item damaged: "small"
+    scope_big = float(os.environ.get("SCOPE_BIG", "0.5"))  # at least this share: "large"
     ruleset = "RS-DEMO-1"
     # the claims the made-up demo price list (services/pricing.py ITEMS) may check: the seeded demo claim. Every other
     # claim's unit prices are checked against applicable public records only, and a line no applicable record covers is

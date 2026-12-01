@@ -10,9 +10,14 @@ import { Skeleton, vars } from "./motion";
 import { ReviewPill } from "./review";
 import { btnClass, Button, cx, errText, Pill, ReasonModal, Spinner, toast, type Tone } from "./ui";
 
-/** Verdict words: what the photo shows against what a text says. Prompts for review, never findings. */
+/** Verdict words: what the photo shows against what a text says. Prompts for review, never findings. A fit is a
+ *  model's reading, never a confirmation (1 Dec 2026): on the held-out photos, 21 of the 109 statements the live check
+ *  read as fitting were wrong. Both fits ("Seems to match", "Nothing seen") are blue, the colour of information, not
+ *  the green of a person's decision ("teal" is drawn green, ui.tsx TONES). */
+const FIT_HINT =
+  "The model read the photo as showing what the text says. Not a confirmation: in testing, about 1 in 5 statements it read as fitting were wrong. Look at the photo before relying on it.";
 export const VERDICT: Record<PhotoVerdict, { tone: Tone; label: string; hint: string }> = {
-  supported: { tone: "green", label: "Photo shows it", hint: "The photo shows what the text says." },
+  supported: { tone: "blue", label: "Seems to match", hint: FIT_HINT },
   partly_supported: { tone: "amber", label: "Partly", hint: "The photo shows part of what the text says, or less of it." },
   not_supported: {
     tone: "orange",
@@ -21,7 +26,7 @@ export const VERDICT: Record<PhotoVerdict, { tone: Tone; label: string; hint: st
   },
   cannot_tell: { tone: "slate", label: "Can't tell", hint: "The photo cannot settle it: too small, too far, too dark or the answers are not clear." },
   consistent: {
-    tone: "teal",
+    tone: "blue",
     label: "Nothing seen",
     hint: "The text says something is not there, and the part is in view with none of it seen. Not a confirmation.",
   },
@@ -130,7 +135,9 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 const keyText = (k: string) => (/^P\d+$/.test(k) ? k.slice(1) : k);
 const listText = (ks: string[]) => (ks.length > 1 ? `${ks.slice(0, -1).join(", ")} and ${ks[ks.length - 1]}` : ks.join(""));
 const whereText = (c: PhotoClaimT) => [c.source.document_name, c.source.page ? `p. ${c.source.page}` : null].filter(Boolean).join(" · ");
-const SET_TONE: Record<string, Tone> = { set_supported: "green", set_not_supported: "orange", set_cannot_tell: "slate", set_pending: "slate" };
+const SET_TONE: Record<string, Tone> = { set_supported: "blue", set_not_supported: "orange", set_cannot_tell: "slate", set_pending: "slate" };
+/** The server's set label for a fit says "The photos show it" (vision/claim_check.py, kept as tested): softened here. */
+const SET_LABEL: Record<string, string> = { set_supported: "The photos seem to match" };
 
 /** The answers a verdict rests on: questions built by code, never carrying the file's words. */
 function Proof({ c }: { c: PhotoClaimT }) {
@@ -271,12 +278,14 @@ function SetLine({ s, here }: { s: PhotoSetT; here: string }) {
   return (
     <li className="rounded-md bg-surface-2 px-2.5 py-2 text-xs shadow-[0_0_0_1px_var(--bd)]">
       <div className="flex items-start justify-between gap-2">
-        <span className="inline-flex min-w-0 items-center gap-1 font-medium text-fg-2">
+        <span className="inline-flex min-w-0 items-center gap-1 font-medium text-fg-2 [overflow-wrap:anywhere]">
           <Layers className="size-3.5 shrink-0" aria-hidden /> Photos {listText(s.photos.map(keyText))}
         </span>
-        <Pill tone={SET_TONE[s.verdict] ?? "slate"} dot>
-          {s.label}
-        </Pill>
+        <span className="shrink-0" title={s.verdict === "set_supported" ? FIT_HINT : undefined}>
+          <Pill tone={SET_TONE[s.verdict] ?? "slate"} dot>
+            {SET_LABEL[s.verdict] ?? s.label}
+          </Pill>
+        </span>
       </div>
       <p className="mt-1 text-[12.5px] text-fg">{s.quote ?? s.says}</p>
       <div className="mt-0.5 text-fg-3">
@@ -320,17 +329,61 @@ function PhotoClaimsV5({
   const chips = ORDER.filter((v) => rest.some((c) => c.verdict === v));
   const nDiff = flagged.length + setFlags.length;
   const canCheck = p.texts.length > 0 && !p.job && (p.check !== "full" || p.stale);
+  // Statements read with other photos ("Photos 3-5 show ..."): this photo alone neither shows nor contradicts them, so
+  // each counts once, as its set's answer (on the set line below). A set none of whose photos could show it is "not
+  // checked", like a single statement. Until 1 Dec 2026 a photo with only set statements was headed "no statement".
+  const setsHere = mySets.filter((s) => s.scope !== "each" && s.verdict !== "not_checked");
+  const setFits = setsHere.filter((s) => s.verdict === "set_supported").length;
+  const setWaits = setsHere.filter((s) => s.verdict === "set_pending").length;
+  const setUnsettled = setsHere.length - setFits - setWaits; // set flags are counted in nDiff and answered first
+  const setNote = setsHere.length ? `${setsHere.length} more ${plural(setsHere.length, "is", "are")} read with other photos, below` : "";
+  const fitSub = "A model's reading, not a confirmation";
 
   let answer: { text: string; tone: string; sub?: string } | null = null;
   if (p.check === "full" && !p.job) {
     if (nDiff) answer = { text: `${nDiff} ${plural(nDiff, "statement differs", "statements differ")} from this photo`, tone: "text-warn" };
     else if (checkable.length && fits.length === checkable.length)
-      answer = { text: checkable.length === 1 ? "The statement fits this photo" : `All ${checkable.length} statements fit this photo`, tone: "text-ok" };
+      answer = {
+        text: checkable.length === 1 ? "The statement seems to match this photo" : `All ${checkable.length} statements seem to match this photo`,
+        tone: "text-fg",
+        sub: [fitSub, setNote].filter(Boolean).join(" · "),
+      };
     else if (checkable.length)
       answer = {
         text: "No statement differs from this photo",
         tone: "text-fg",
-        sub: `${fits.length} ${plural(fits.length, "fits", "fit")}, ${checkable.length - fits.length} the photo cannot settle`,
+        sub: [
+          `${fits.length} ${plural(fits.length, "seems to match", "seem to match")}, ${checkable.length - fits.length} the photo cannot settle`,
+          setNote,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      };
+    else if (setsHere.length && setWaits === setsHere.length)
+      answer = {
+        text: setsHere.length === 1 ? "Its statement waits for the other photos in its set" : `Its ${setsHere.length} statements wait for the other photos in their sets`,
+        tone: "text-fg-2",
+      };
+    else if (setsHere.length && setFits === setsHere.length)
+      answer = {
+        text: setsHere.length === 1 ? "The statement seems to match, read as a set" : `All ${setsHere.length} statements seem to match, read as sets`,
+        tone: "text-fg",
+        sub: fitSub,
+      };
+    else if (setsHere.length)
+      answer = {
+        text: setWaits ? "No statement differs so far" : "No statement differs from this photo",
+        tone: "text-fg",
+        sub:
+          setsHere.length === 1
+            ? "Read as a set with other photos: they cannot settle it"
+            : `Read as sets with other photos: ${[
+                setFits && `${setFits} ${plural(setFits, "seems", "seem")} to match`,
+                setUnsettled && `${setUnsettled} the photos cannot settle`,
+                setWaits && `${setWaits} ${plural(setWaits, "waits", "wait")} for more photos`,
+              ]
+                .filter(Boolean)
+                .join(", ")}`,
       };
     else if (p.claims.length || mySets.length) answer = { text: "Its texts make no statement a photo could show", tone: "text-fg-2" };
   }

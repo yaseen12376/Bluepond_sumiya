@@ -17,15 +17,29 @@ import {
   Tag,
 } from "lucide-react";
 import { api } from "../../api";
-import type { DeltaChangeT, DeltaT, EstFlagT, EstimateVersionT, EstimateViewT, PricedLineT, PriceRecordT, PublicPricesT, ScopeRowT, ScopeWaitsT } from "../../types";
-import { date, money, plural, titleCase } from "../../format";
+import type {
+  BriefLineT,
+  CheckedPairT,
+  DeltaChangeT,
+  DeltaT,
+  EstFlagT,
+  EstimateVersionT,
+  EstimateViewT,
+  PricedLineT,
+  PriceRecordT,
+  PublicPricesT,
+  ScopeRowT,
+  ScopeWaitsT,
+  WhyChipT,
+} from "../../types";
+import { date, money, plural, roomName, titleCase } from "../../format";
 import { SourceButton } from "../../components/Evidence";
 import { FindingActions, isOpenFinding } from "../../components/review";
 import { isDone, StageBar, useCanStage } from "../../components/StageControls";
 import { NeedRow, OutOf, scrollToDetails, StageScreen } from "../../components/StageScreen";
 import { Amt, CategoryBreakdown, FLAG, FlagChip, ReadMethod, Signed } from "../../components/finance";
 import { vars } from "../../components/motion";
-import { Amount, btnClass, cx, Empty, ErrorBox, Figure, Notice, Pill, Skeleton, Tabs } from "../../components/ui";
+import { Amount, btnClass, cx, Disclosure, Empty, ErrorBox, Figure, Notice, Pill, Skeleton, Tabs } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
 import { AllLines } from "../../components/estimate/AllLines";
 import { AddFindingModal, EditLineModal, SaveBar } from "../../components/estimate/ActionPanel";
@@ -381,17 +395,24 @@ function Discrepancies({ flags, claimId, canAct, lit }: { flags: EstFlagT[]; cla
   );
 }
 
+/** One line of a pair (bills-v1, 1 Dec 2026): what it bills for first ("Paints the walls"), then its own words, its
+ *  room as a chip (it was a tooltip), its amounts and its source. */
 function LineMini({ l, label }: { l: PricedLineT; label: string }) {
+  const what = l.bills?.what;
   return (
     <div className="min-w-0 flex-1 rounded-xl bg-surface-2 p-4 shadow-[0_0_0_1px_var(--bd)]">
-      <div className="eyebrow">{label}</div>
-      <div className="mt-1.5 flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="eyebrow">{label}</span>
         <span className="mono-id rounded-md bg-surface px-1.5 py-0.5 text-[11px] font-medium text-fg-2 ring-1 ring-line ring-inset">{lineNo(l)}</span>
-        <span className="truncate font-medium text-ink" title={[l.description, l.room].filter(Boolean).join(" · ") || undefined}>
-          {itemName(l)}
-        </span>
+        {roomName(l.room) && <span className="chip">{roomName(l.room)}</span>}
       </div>
-      <div className="mt-2 flex items-baseline justify-between gap-3 text-[13px] text-slate-600">
+      <div className="mt-1.5 text-[14px] leading-snug font-medium text-pretty text-fg">{what ?? itemName(l)}</div>
+      {what && (
+        <div className="mt-0.5 truncate text-[12.5px] text-fg-3" title={l.description ?? undefined}>
+          “{itemName(l)}”
+        </div>
+      )}
+      <div className="mt-2 flex items-baseline justify-between gap-3 text-[13px] text-fg-2">
         <span className="num">
           {qty(l.qty)} {l.unit} × {money(l.unit_price, true)}
         </span>
@@ -404,55 +425,150 @@ function LineMini({ l, label }: { l: PricedLineT; label: string }) {
   );
 }
 
+/** Why the two lines read as one charge billed twice, between them: a tick where they agree, a cross where they
+ *  differ, a dash where the estimate does not show it (no room or section). Beside the lines (md and up) the column
+ *  must not wrap: a wrapping flex column sizes its line to the widest chip's text, not to the column, so a long room
+ *  name ("WALLS, CEILING, CABINETS & TRIM") widened every chip past the column and under the next line (1 Dec). Held
+ *  to the column, each detail truncates and the chip's title gives it in full. */
+function WhyChips({ why }: { why: WhyChipT[] }) {
+  return (
+    <ul
+      aria-label="Why they may be one charge"
+      className="flex shrink-0 flex-wrap justify-center gap-1.5 self-center md:w-[168px] md:flex-col md:flex-nowrap md:items-stretch md:gap-1 lg:w-[184px]"
+    >
+      {why.map((w) => (
+        <li
+          key={w.label}
+          title={w.detail}
+          className={cx(
+            "flex min-w-0 items-start gap-1.5 rounded-lg px-2 py-1 text-[11.5px] ring-1",
+            w.ok === true ? "bg-warn-soft/60 text-fg ring-[color-mix(in_oklab,var(--am)_30%,transparent)]" : "bg-surface text-fg-3 ring-line",
+          )}
+        >
+          {w.ok === true ? (
+            <CircleCheck className="mt-px size-3.5 shrink-0 text-warn" aria-hidden />
+          ) : w.ok === false ? (
+            <CircleX className="mt-px size-3.5 shrink-0" aria-hidden />
+          ) : (
+            <CircleMinus className="mt-px size-3.5 shrink-0" aria-hidden />
+          )}
+          <span className="min-w-0">
+            <span className="font-medium">{w.label}</span>
+            <span className="sr-only">{w.ok === true ? ": yes" : w.ok === false ? ": no" : ": not shown"}</span>
+            <span className="block truncate text-[11px] text-fg-3 max-md:hidden">{w.detail}</span>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** A line in the look-alike list: what it bills for, its words, room, amount and source. */
+function BriefLine({ l }: { l: BriefLineT }) {
+  return (
+    <div className="min-w-0">
+      <div className="text-[13px] leading-snug font-medium text-pretty text-fg">{l.what ?? itemName(l)}</div>
+      <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-fg-3">
+        <span className="mono-id">{lineNo(l)}</span>
+        {l.what && <span className="min-w-0 truncate">“{itemName(l)}”</span>}
+        {roomName(l.room) && <span className="chip">{roomName(l.room)}</span>}
+        <Amt v={l.total} />
+        <SourceButton refs={l.refs} documentId={l.document_id} title={lineTitle(l)} value={money(l.total, true)} />
+      </div>
+    </div>
+  );
+}
+
+/** bills-v1: the pairs the old word check called repeats that bill for different things. Checked, not flagged, and
+ *  folded: nothing to decide, but a reviewer can see why each one is not a repeat. */
+function LookAlikes({ pairs, count }: { pairs: CheckedPairT[]; count: number }) {
+  if (!count) return null;
+  return (
+    <div className="border-t border-line px-5 py-2">
+      <Disclosure plain title="Look alike, different work" summary={`${plural(count, "pair")}, not flagged`}>
+        <p className="text-[12.5px] text-pretty text-fg-3">
+          Their words are close, so the earlier word check called them repeats. Each pair bills for different work or a different item, so neither line is flagged.
+        </p>
+        <ul className="mt-2.5 divide-y divide-line rounded-xl ring-1 ring-line">
+          {pairs.map((p) => (
+            <li key={`${p.other.output_id}-${p.line.output_id}`} className="grid gap-x-4 gap-y-2 px-3.5 py-3 md:grid-cols-2">
+              <BriefLine l={p.other} />
+              <BriefLine l={p.line} />
+              <p className="text-[12.5px] text-pretty text-fg-2 md:col-span-2">
+                <span className="font-medium text-fg">Not a repeat: </span>
+                {p.reason}
+              </p>
+            </li>
+          ))}
+        </ul>
+        {count > pairs.length && <p className="mt-2 text-[12px] text-fg-3">The first {pairs.length} of {count} are listed.</p>}
+      </Disclosure>
+    </div>
+  );
+}
+
 /** `lit`: the pair a flag chip in the line list opened, outlined for a moment: 4 px out, so the outline clears the two
  * line boxes and the buttons under them. `anchor`: off where the same pairs are listed twice on the page ("Needs you"),
- * so each id stays unique. */
+ * so each id stays unique. Each pair leads with what both lines bill for (its title), then the two lines with the
+ * reasons between them (bills-v1). */
 function Duplicates({
   flags,
   claimId,
   canAct,
   lit = null,
   anchor = true,
+  checked,
+  checkedCount = 0,
 }: {
   flags: EstFlagT[];
   claimId: string;
   canAct: boolean;
   lit?: string | null;
   anchor?: boolean;
+  checked?: CheckedPairT[];
+  checkedCount?: number;
 }) {
+  const alike = checked && checkedCount > 0 ? <LookAlikes pairs={checked} count={checkedCount} /> : null;
   if (!flags.length)
     return (
-      <Empty icon={<Copy className="size-6" />} title="No duplicate lines">
-        No two lines of this version describe the same kind of work.
-      </Empty>
+      <>
+        <Empty icon={<Copy className="size-6" />} title="No duplicate lines">
+          No two lines of this version bill for the same work on the same item.
+        </Empty>
+        {alike}
+      </>
     );
   return (
-    <ul className="space-y-4 p-5">
-      {flags.map((f, i) => (
-        <li
-          key={flagId(f)}
-          id={anchor ? flagId(f) : undefined}
-          className={cx(
-            "reveal scroll-mt-12 rounded-xl outline-2 outline-offset-4 transition-[outline-color] duration-700",
-            lit === flagId(f) ? "outline-accent/50" : "outline-transparent",
-          )}
-          style={vars({ "--i": i })}
-        >
-          <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-center">
-            {f.other && <LineMini l={f.other} label="Earlier line" />}
-            <Copy aria-hidden className="size-4 shrink-0 self-center text-fg-3" />
-            <LineMini l={f.line} label="May repeat it" />
-          </div>
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-500">
-            <span>
-              {f.rule}. Potential impact <b className="text-ink">{money(f.acv_impact, true)}</b> ACV.
-            </span>
-            {f.finding && <Pill status={f.finding.status} />}
-          </div>
-          {f.finding && canAct && <FindingActions f={f.finding} claimId={claimId} />}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="space-y-6 p-5">
+        {flags.map((f, i) => (
+          <li
+            key={flagId(f)}
+            id={anchor ? flagId(f) : undefined}
+            className={cx(
+              "reveal scroll-mt-12 rounded-xl outline-2 outline-offset-4 transition-[outline-color] duration-700",
+              lit === flagId(f) ? "outline-accent/50" : "outline-transparent",
+            )}
+            style={vars({ "--i": i })}
+          >
+            <div className="mb-2.5 flex flex-wrap items-start justify-between gap-x-3 gap-y-1 px-1">
+              <h4 className="min-w-0 flex-1 basis-[260px] text-[14px] leading-snug font-medium text-pretty text-fg">{f.title}</h4>
+              {f.finding && <Pill status={f.finding.status} />}
+            </div>
+            <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-center">
+              {f.other && <LineMini l={f.other} label="Earlier line" />}
+              {f.why?.length ? <WhyChips why={f.why} /> : <Copy aria-hidden className="size-4 shrink-0 self-center text-fg-3" />}
+              <LineMini l={f.line} label="May repeat it" />
+            </div>
+            <div className="mt-2.5 px-1 text-xs text-fg-3">
+              {f.rule}. Potential impact <b className="text-fg">{money(f.acv_impact, true)}</b> ACV.
+            </div>
+            {f.finding && canAct && <FindingActions f={f.finding} claimId={claimId} />}
+          </li>
+        ))}
+      </ul>
+      {alike}
+    </>
   );
 }
 
@@ -1052,7 +1168,8 @@ export default function Estimate() {
           initiallyOpen={!flagGroups.length || openDups.length <= 2}
           i={k++}
         >
-          <Duplicates flags={openDups} claimId={c.id} canAct={canAct} anchor={false} />
+          {/* bills-v1: the look-alike pairs (different work) fold under the flags, so the reviewer sees what was checked */}
+          <Duplicates flags={openDups} claimId={c.id} canAct={canAct} anchor={false} checked={v.checked} checkedCount={v.checked_count ?? 0} />
         </NeedGroup>
       )}
       {rv && unsure.length > 0 && (
@@ -1158,7 +1275,7 @@ export default function Estimate() {
                   ))}
                 {tab === "rules" && rv && <RuleLedger rules={rv.rules} />}
                 {tab === "discrepancies" && <Discrepancies flags={others} claimId={c.id} canAct={canAct} lit={lit} />}
-                {tab === "duplicates" && <Duplicates flags={dups} claimId={c.id} canAct={canAct} lit={lit} />}
+                {tab === "duplicates" && <Duplicates flags={dups} claimId={c.id} canAct={canAct} lit={lit} checked={v.checked} checkedCount={v.checked_count ?? 0} />}
                 {tab === "scope" && <ScopeCheck rows={v.scope} waits={v.scope_waits} />}
                 {tab === "prices" && <Prices v={v} />}
                 {tab === "changes" && <Changes deltas={v.deltas} />}

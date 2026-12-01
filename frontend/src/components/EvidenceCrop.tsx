@@ -38,6 +38,7 @@ export function EvidenceCrop({
   src,
   box,
   region,
+  outline,
   alt,
   label,
   pad = 0.35,
@@ -47,6 +48,8 @@ export function EvidenceCrop({
   box?: number[] | null;
   /** the area to frame around the box (default: the box itself), e.g. a printed row while the box is its value */
   region?: number[] | null;
+  /** a second box drawn dashed, e.g. the whole item around its damage (disc-v1) */
+  outline?: number[] | null;
   alt: string;
   label?: string;
   pad?: number;
@@ -81,6 +84,17 @@ export function EvidenceCrop({
           className={cx("absolute max-w-none select-none transition-opacity duration-300", ready ? "opacity-100" : "opacity-0")}
           style={{ width: pct(1 / cw), height: pct(1 / ch), left: pct(-cx0 / cw), top: pct(-cy0 / ch) }}
         />
+        {ready && outline && outline.length >= 4 && (
+          <div
+            className="crop-item pointer-events-none absolute"
+            style={{
+              left: pct((outline[0] - cx0) / cw),
+              top: pct((outline[1] - cy0) / ch),
+              width: pct((outline[2] - outline[0]) / cw),
+              height: pct((outline[3] - outline[1]) / ch),
+            }}
+          />
+        )}
         {ready && (
           <div
             className="crop-box pointer-events-none absolute"

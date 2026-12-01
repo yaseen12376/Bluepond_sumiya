@@ -32,9 +32,12 @@ VARIANTS = ("room cells", "no room cells", "loose refs", "wide refs")
 # with its ceiling (one line covers the other's walls)
 REAL = {("Kitchen", PAINT, "Kitchen", PAINT), ("Main Level Bath", TOILET, "Main Level Bath", TOILET),
         ("Bedroom 2", "Paint the walls and ceiling (2 coats)", "Bedroom 2", PAINT)}
-# two pairs within one room the near-duplicate test (B4) flags as it always has: alike in words, the same kind of work
+# two pairs within one room the B4 word test flagged (alike in words, the same kind of work) and bills-v1 does not
+# (1 Dec 2026): a dryer is not a washing machine, carpet pad is not carpet. They are listed as checked, never flagged
 NEAR = {("Laundry Room", "Dryer - remove & reset", "Laundry Room", "Washing machine - remove & reset"),
         ("Bedroom 2", "Remove Carpet pad", "Bedroom 2", "Remove Carpet")}
+WHY_NOT = {"Dryer - remove & reset": "Different items: the washing machine and the dryer",
+           "Remove Carpet pad": "Different items: the carpet and the carpet pad"}
 
 
 def planted() -> list:
@@ -103,10 +106,15 @@ def _lines(est_, variant):
     return lines, room, groups, basis
 
 
-def _pairs(lines, room, inventory=(), **kw):
-    """The duplicate flags as (room, description, room of the line it repeats, its description)."""
-    fl, _, _ = est.flags({"lines": lines}, list(inventory), {}, None, **kw)
+def _pairs(lines, room, inventory=(), checked=None, **kw):
+    """The duplicate flags as (room, description, room of the line it repeats, its description). `checked`: a list the
+    look-alike pairs (checked, not flagged) are added to, as (room, description, room, description, why not)."""
+    chk = []
+    fl, _, _ = est.flags({"lines": lines}, list(inventory), {}, None, checked=chk, **kw)
     d = {l["row"]: l["description"] for l in lines}
+    if checked is not None:
+        checked += [(room[c["line"]["row"]], c["line"]["description"], room[c["other"]["row"]], c["other"]["description"],
+                     c["reason"]) for c in chk]
     return [(room[f["line"]["row"]], d[f["line"]["row"]], room[f["other"]["row"]], d[f["other"]["row"]])
             for f in fl if f["category"] == "duplicate"]
 
@@ -139,17 +147,23 @@ def test_without_room_cells_each_room_is_a_section(estimates, fmt, variant):
 def test_real_duplicates_are_flagged_and_per_room_repeats_are_not(estimates, fmt, variant):
     lines, room, groups, basis = _lines(estimates["planted", fmt], variant)
     assert basis == ("room" if variant == "room cells" else "section")
-    flagged = _pairs(lines, room, groups=groups, basis=basis)
-    assert set(flagged) == REAL | NEAR and len(flagged) == 5
+    checked = []
+    flagged = _pairs(lines, room, groups=groups, basis=basis, checked=checked)
+    assert set(flagged) == REAL and len(flagged) == 3
+    # the look-alikes the word test flagged are checked, not flagged, each with why it is other work
+    assert {c[:4] for c in checked} == NEAR and all(c[4] == WHY_NOT[c[1]] for c in checked)
     # the standard estimate holds per-room repeats only (the walls painted in all five rooms; drywall, baseboard and
-    # the carpet work in two): nothing is flagged but the two near-duplicates
+    # the carpet work in two): nothing is flagged, and the same two pairs are checked
     lines0, room0, groups0, basis0 = _lines(estimates["standard", fmt], variant)
-    assert sorted(_pairs(lines0, room0, groups=groups0, basis=basis0)) == sorted(NEAR)
+    checked0 = []
+    assert _pairs(lines0, room0, groups=groups0, basis=basis0, checked=checked0) == []
+    assert {c[:4] for c in checked0} == NEAR
     # compared line by line across the whole estimate (as before, with no room and no section) the repeats in the
-    # other rooms are flagged: 17 of the planted estimate's 19 flags and 13 of the standard one's 14 cross rooms
+    # other rooms are flagged: 13 of the planted estimate's 15 flags and all 10 of the standard one's cross rooms
+    # (the word test: 17 of 19 and 13 of 14, carpet and its pad among them)
     every, every0 = _pairs(lines, room), _pairs(lines0, room0)
-    assert (len(every), sum(a != b for a, _, b, _ in every)) == (19, 17)
-    assert (len(every0), sum(a != b for a, _, b, _ in every0)) == (14, 13)
+    assert (len(every), sum(a != b for a, _, b, _ in every)) == (15, 13)
+    assert (len(every0), sum(a != b for a, _, b, _ in every0)) == (10, 10)
 
 
 def _item(i, comp):
@@ -240,7 +254,7 @@ def test_the_rule_run_raises_one_finding_per_item_and_closes_the_per_line_ones(c
         run_all(db, CID)
         db.commit()
         dup, oos = _open(db, "EST.duplicate"), _open(db, "EST.out_of_scope")
-        assert len(dup) == 5 and {f.data["submitted"] for f in oos} == OUTSIDE
+        assert len(dup) == 3 and {f.data["submitted"] for f in oos} == OUTSIDE  # the three REAL pairs (bills-v1)
         c = next(f for f in oos if f.data["submitted"] == CONTENTS[0])
         assert c.id == finding_id(CID, "EST.out_of_scope", f"{doc_id}:{codes[0]}")
         assert c.data["lines"] == 3 and c.data["codes"] == codes and c.amount == D("164.16")
@@ -257,12 +271,19 @@ def test_the_rule_run_raises_one_finding_per_item_and_closes_the_per_line_ones(c
 
     v = client.get(f"/api/claims/{CID}/estimate").json()
     fl = [f for f in v["flags"] if f["category"] in ("duplicate", "out_of_scope")]
-    assert len(fl) == 9 and all(f["finding"] for f in fl)
+    assert len(fl) == 7 and all(f["finding"] for f in fl)
+    assert {(c["line"]["description"], c["other"]["description"]) for c in v["checked"]} == {(x[1], x[3]) for x in NEAR}
+    dup = next(f for f in fl if f["category"] == "duplicate" and f["line"]["description"] == TOILET)
+    # the title says what is billed twice and where; the chips say why the two lines read as one charge
+    assert dup["title"] == ("Detaching and resetting the toilet may be billed twice in the same section "
+                            f"(lines {dup['other']['code']} and {dup['code']})")
+    assert [c["label"] for c in dup["why"]] == ["Same work", "Same item", "Same section", "Same quantity"]
+    assert all(c["ok"] for c in dup["why"]) and dup["line"]["bills"]["what"] == "Detaches and resets the toilet"
     cf = next(f for f in fl if f["category"] == "out_of_scope" and f["line"]["description"] == CONTENTS[0])
     assert cf["lines"] == 3 and [x["code"] for x in cf["repeats"]] == codes[1:] and cf["finding"]["id"] == c.id
     assert sum(r["status"] == "no_match" for r in v["scope"]) == 6  # the Scope tab lists every line outside the scope
     cards = {x["code"]: x for x in client.get(f"/api/claims/{CID}/insights").json()}
-    assert cards["EST.out_of_scope"]["count"] == 6 and cards["EST.duplicate"]["count"] == 5
+    assert cards["EST.out_of_scope"]["count"] == 6 and cards["EST.duplicate"]["count"] == 3
     assert cards["EST.out_of_scope"]["headline"] == "6 estimate lines outside the adjuster's scope"
     assert D(cards["EST.out_of_scope"]["amount"]) == D("164.16") + D("58.03") + D("47.66") + D("70.92")
 
@@ -274,7 +295,7 @@ def test_the_rule_run_raises_one_finding_per_item_and_closes_the_per_line_ones(c
         db.commit()
         assert db.get(Finding, c.id).status == "rejected"
         assert {f.data["submitted"] for f in _open(db, "EST.out_of_scope")} == OUTSIDE - {CONTENTS[0]}
-        assert len(_open(db, "EST.duplicate")) == 5
+        assert len(_open(db, "EST.duplicate")) == 3
         for code in old[:2]:
             assert db.get(Finding, finding_id(CID, "EST.out_of_scope", f"{doc_id}:{code}")).status == "resolved"
 

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import AIOutput, Claim, Document
-from app.services import facts
+from app.services import disc, facts
 from app.services.rules.initial import CAUSE_WORDS
 from app.vision import grounding as g
 
@@ -361,13 +361,16 @@ def _run_core(db: Session, claim_id: str, sink, multi: bool = False) -> None:
         if multi and c["key"] in ("cause", "scope", "location", "circumstances"):
             continue  # with several reports each one is compared on its own (analyse_reports), so a finding names its report
         refs = c["fnol"]["refs"] + c["adjuster"]["refs"]
+        # disc-v1: both sides for the Supporting page's discrepancies (services/disc.py)
+        both = disc.payload("text_text", c["label"], disc.side("FNOL", text=c["fnol"]["text"], refs=c["fnol"]["refs"]),
+                            disc.side("Adjuster report", text=c["adjuster"]["text"], refs=c["adjuster"]["refs"]), c["summary"])
         if c["outcome"] == "contradiction":
             sink.add("adjuster", f"ADJ.contradiction.{c['key']}", f"FNOL vs adjuster: {c['label'].lower()} contradicts",
-                     severity="high", category="comparison", detail=c["summary"], refs=refs, key=c["key"])
+                     severity="high", category="comparison", detail=c["summary"], refs=refs, key=c["key"], data=both)
         elif c["outcome"] in ("expanded", "missing"):
             sink.add("adjuster", f"ADJ.scope_{c['outcome']}", "Damage scope expanded beyond the FNOL" if c["outcome"] == "expanded"
                      else "FNOL damage missing from the adjuster inventory", severity="medium", category="comparison",
-                     detail=c["summary"], refs=refs, data={"details": c["details"]})
+                     detail=c["summary"], refs=refs, data={"details": c["details"], **both})
     for i in b["inventory"]:
         if i["pre_existing"]:
             v = i["values"]
@@ -431,6 +434,25 @@ def _money(f: dict | None) -> Decimal | None:
 
 def _fmt_pct(d: Decimal | None) -> str:
     return "—" if d is None else f"{d.normalize():f}%"
+
+
+def _moved(d: Decimal) -> str:
+    """A signed amount as printed: "+$16,500.00", "-$250.00"."""
+    return f"{'-' if d < 0 else '+'}${abs(d):,.2f}"
+
+
+def _fee_gap(v: Decimal | None) -> str:
+    """The expert-fee card's one line (the variance is the invoice minus the stated fee): "The invoice is $500.00 more
+    than the fee the report states"."""
+    if not v:
+        return "The invoice differs from the fee the report states"
+    return f"The invoice is ${abs(v):,.2f} {'more' if v > 0 else 'less'} than the fee the report states"
+
+
+def _sentence(parts: list[str], head: str) -> str:
+    """"Newly named: Dana Whitfield, P.E." (a name that ends in a full stop gets no second one)."""
+    s = head + ", ".join(parts)
+    return s if s.endswith(".") else s + "."
 
 
 def _refs(*fs: dict | None) -> list:
@@ -542,7 +564,7 @@ def progression(prev: dict, cur: dict) -> list[dict]:
     r = {"key": "estimate_of_loss", "label": "Estimate of Loss", "before": side(a), "after": side(b), "changed": bool(ch),
          "material": bool(ch and pct is not None and abs(pct) > BAND), "delta": None if xa is None or xb is None else f"{xb - xa:.2f}",
          "delta_pct": None if pct is None else f"{pct}",
-         "summary": "Unchanged." if not ch else (f"Estimate of Loss moved by {xb - xa:+.2f}" + (f" ({pct:+}%)." if pct is not None else "."))
+         "summary": "Unchanged." if not ch else (f"Estimate of Loss moved by {_moved(xb - xa)}" + (f" ({pct:+}%)." if pct is not None else "."))
          if xa is not None and xb is not None else "Estimate of Loss changed."}
     rows.append(r)
     for key, label in (("recommended_reserve", "Recommended reserve"), ("expense_reserve", "Expense reserve")):
@@ -550,7 +572,7 @@ def progression(prev: dict, cur: dict) -> list[dict]:
         xa, xb = _money(a), _money(b)
         ch = xa != xb if xa is not None and xb is not None else _changed((a or {}).get("value"), (b or {}).get("value"))
         rows.append({"key": key, "label": label, "before": side(a), "after": side(b), "changed": bool(ch), "material": False,
-                     "summary": f"Moved by {xb - xa:+.2f}." if ch and xa is not None and xb is not None else "Changed." if ch else "Unchanged."})
+                     "summary": f"Moved by {_moved(xb - xa)}." if ch and xa is not None and xb is not None else "Changed." if ch else "Unchanged."})
     a, b = prev.get("damage_scope"), cur.get("damage_scope")
     added = sorted(terms((b or {}).get("value")) - terms((a or {}).get("value")))
     rows.append(row("damage_scope", "Damage scope", "text", a, b, bool(added),
@@ -563,7 +585,7 @@ def progression(prev: dict, cur: dict) -> list[dict]:
     gone = sorted(k for k in ea if k not in eb)
     rows.append({"key": "experts", "label": "Experts", "before": side(prev.get("experts")), "after": side(cur.get("experts")),
                  "changed": bool(new or gone), "material": bool(new),
-                 "summary": ("Newly named: " + ", ".join(new) + ".") if new else "An expert is no longer listed." if gone else "Unchanged."})
+                 "summary": _sentence(new, "Newly named: ") if new else "An expert is no longer listed." if gone else "Unchanged."})
     rows.append(row("referenced_reports", "Referenced reports", "text", prev.get("referenced_reports"), cur.get("referenced_reports"),
                     False, "The list of referenced reports changed."))
     return rows
@@ -718,10 +740,15 @@ def analyse_reports(db: Session, claim: Claim) -> dict:
             if d["outcome"] in ("contradiction", "expanded", "missing"):
                 refs = d["fnol"]["refs"] + d["adjuster"]["refs"]
                 sev = "high" if d["outcome"] == "contradiction" else "medium"
+                src = d["fnol"].get("name") or "FNOL"
                 d["raise"] = {"code": f"ADJ.rpt.{d['key']}", "key": r["key"], "severity": sev, "refs": refs,
-                              "title": f"{label}: {d['label'].lower()} differs from the {d['fnol'].get('name') or 'FNOL'}"
+                              "title": f"{label}: {d['label'].lower()} differs from the {src}"
                                        if d["outcome"] == "contradiction" else f"{label}: damage scope {d['outcome']} against the FNOL",
-                              "detail": f"{label} ({r['doc'].filename}). {d['summary']}"}
+                              "detail": f"{label} ({r['doc'].filename}). {d['summary']}",
+                              "data": disc.payload("text_text", d["label"],
+                                                   disc.side(src[:1].upper() + src[1:], text=d["fnol"]["text"], refs=d["fnol"]["refs"]),
+                                                   disc.side(label, r["doc"].filename, text=d["adjuster"]["text"],
+                                                             refs=d["adjuster"]["refs"], document_id=r["doc"].id), d["summary"])}
         eol = _money(f.get("estimate_of_loss"))
         experts = expert_panel(f, invoices, dlv)
         refd = referenced_status(f, [o for o in reps if o is not r], dlv)
@@ -743,7 +770,12 @@ def analyse_reports(db: Session, claim: Claim) -> dict:
                 x["raise"] = {"code": f"ADJ.progress.{x['key']}", "key": f"{a['key']}-{b['key']}", "severity": "medium",
                               "refs": x["before"]["refs"] + x["after"]["refs"],
                               "title": f"{b['label']} changes {x['label'].lower()} from {a['label']}",
-                              "detail": f"{a['label']} to {b['label']}: {x['summary']}"}
+                              "detail": f"{a['label']} to {b['label']}: {x['summary']}",
+                              "data": disc.payload("text_text", x["label"],
+                                                   disc.side(a["label"], a["doc"].filename, text=x["before"]["text"],
+                                                             refs=x["before"]["refs"], document_id=a["doc"].id),
+                                                   disc.side(b["label"], b["doc"].filename, text=x["after"]["text"],
+                                                             refs=x["after"]["refs"], document_id=b["doc"].id), x["summary"])}
         steps.append({"from": a["key"], "to": b["key"], "label": f"{a['label']} to {b['label']}", "rows": rows})
     miss, seen = [], set()
     for rp in reports:
@@ -763,7 +795,16 @@ def analyse_reports(db: Session, claim: Claim) -> dict:
                 ex["raise"] = {"code": "ADJ.expert_fee_vs_invoice", "key": ex["key"], "severity": "medium", "refs": ex["refs"] + inv["refs"],
                                "amount": ex["variance"], "title": f"{ex['name']}: invoice differs from the fee in {rp['label']}",
                                "detail": f"{rp['label']} states a fee of {ex['fee']}; the invoice ({inv['filename']}) totals {inv['total']}, "
-                                         f"a difference of {ex['variance']}. A reviewer confirms which figure stands."}
+                                         f"a difference of {ex['variance']}. A reviewer confirms which figure stands.",
+                               "data": disc.payload(
+                                   "text_text", f"{ex['name']}'s fee",
+                                   disc.side(rp["label"], rp["filename"], values=[disc.value("Fee stated", ex["fee"], True)],
+                                             refs=ex["refs"], document_id=rp["document_id"]),
+                                   disc.side("Invoice", inv["filename"], values=[disc.value("Invoice total", inv["total"], True)],
+                                             refs=inv["refs"]),
+                                   _fee_gap(g.to_decimal(ex["variance"])),
+                                   [disc.step("Invoice total", inv["total"]), disc.step("Fee stated", ex["fee"], "−"),
+                                    disc.step("Difference", ex["variance"], "=", result=True)])}
             elif ex["outcome"] in ("no_invoice", "no_fee") or ex["deliverable"] is None:
                 gaps = [t for t, ok in (("no invoice from the expert is in the file", ex["invoice"] is not None),
                                         ("the expert's own report is not in the file", ex["deliverable"] is not None)) if not ok]
@@ -786,7 +827,7 @@ def _emit_reports(a: dict, sink, multi: bool) -> None:
         if raised:
             sink.add(stage, raised["code"], raised["title"], severity=raised["severity"], category="comparison",
                      detail=raised["detail"], refs=raised["refs"], key=raised["key"], amount=Decimal(raised["amount"]) if raised.get("amount") else None,
-                     data={"submitted": value, "reference": reference})
+                     data={"submitted": value, "reference": reference, **(raised.get("data") or {})})
         else:
             sink.check(stage, rid, label, outcome, value=value, reference=reference, refs=refs, reason=reason)
 
@@ -814,7 +855,8 @@ def _emit_reports(a: dict, sink, multi: bool) -> None:
                                "no_invoice": "No invoice from this expert is in the file.", "no_fee": "No fee stated in the report."}[ex["outcome"]])
             if fin:
                 sink.add("adjuster", fin["code"], fin["title"], severity=fin["severity"], category="experts", detail=fin["detail"],
-                         refs=fin["refs"], key=fin["key"], amount=Decimal(fin["amount"]) if fin.get("amount") else None, check=False)
+                         refs=fin["refs"], key=fin["key"], amount=Decimal(fin["amount"]) if fin.get("amount") else None, check=False,
+                         data=fin.get("data"))
         for rf in rp["referenced"]:
             if rf["present"] or not rf["raise"]:
                 sink.check("adjuster", f"ADJ.referenced[{rf['key']}]", f"{rp['label']} cites: {rf['text'][:80]}",
@@ -827,7 +869,7 @@ def _emit_reports(a: dict, sink, multi: bool) -> None:
         for x in st["rows"]:
             if x["raise"]:
                 sink.add("adjuster", x["raise"]["code"], x["raise"]["title"], severity="medium", category="progression",
-                         detail=x["raise"]["detail"], refs=x["raise"]["refs"], key=x["raise"]["key"])
+                         detail=x["raise"]["detail"], refs=x["raise"]["refs"], key=x["raise"]["key"], data=x["raise"].get("data"))
             else:
                 sink.check("adjuster", f"ADJ.progress.{x['key']}[{st['from']}-{st['to']}]", f"{st['label']}: {x['label'].lower()}",
                            "review" if x["changed"] else "pass", value=x["after"]["text"], reference=x["before"]["text"],
@@ -914,6 +956,18 @@ def scope_prompts(lines: list[dict], photos: list[dict], roof: dict | None, loss
     def lref(ln):
         return list(ln.get("refs") or [])
 
+    # disc-v1: the two sides a reviewer sees on the Supporting page, the estimate line and the photo with its box
+    def est_side(ln):
+        q, u = ln["values"].get("qty"), ln["values"].get("unit")
+        return disc.side("Estimate", text=desc(ln), refs=lref(ln),
+                         values=[disc.value("Quantity", f"{q} {u or ''}".strip())] if q not in (None, "") else [])
+
+    def pho(hits, note):
+        if not hits:
+            return disc.side("Photos", note=note)
+        p, b = max(hits, key=lambda h: _box_area(h[1]["bbox"]) or 0)
+        return disc.photo_side(p, b, note=note)
+
     # count evidence: a repeated item the estimate lists more of than the images evidence
     for ln in lines:
         if re.search(r"water\s*heater", desc(ln), re.I) and (qty(ln) or 0) >= 2 and analysed:
@@ -926,7 +980,15 @@ def scope_prompts(lines: list[dict], photos: list[dict], roof: dict | None, loss
             seen = max(per.values(), default=0)
             refs = lref(ln) + [_pref(p) for p in photos if p["document_id"] in per][:3]
             if seen < n:
+                wh = [(p, b) for p in photos if p["document_id"] in per for b in p["boxes"]
+                      if re.search(r"water\s*heater", _box_text(b))]
+                first = next((p for p in photos if p["document_id"] in per), None)
+                right = pho(wh, f"{seen} evidenced in the supplied images") if wh else (
+                    disc.photo_side(first, None, note=f"{seen} evidenced in the supplied images") if first
+                    else disc.side("Photos", note="None evidenced in the supplied images"))
                 out.append({"code": "PHO.count.water_heater", "key": "", "severity": "low", "outcome": "review", "refs": refs,
+                            "data": disc.payload("photo_text", "Water heaters", est_side(ln), right,
+                                                 f"The estimate lists {n}; the photos evidence {seen if seen else 'none'}"),
                             "title": f"Estimate lists {n} water heaters; {seen if seen else 'none'} evidenced in the supplied images",
                             "detail": (f"The estimate line \"{desc(ln)[:80]}\" lists {n} units. {seen} {'is' if seen == 1 else 'are'} evidenced in the supplied images; "
                                        "the other unit is not evidenced in the supplied images. It may appear in another image or report, so this is an "
@@ -943,11 +1005,17 @@ def scope_prompts(lines: list[dict], photos: list[dict], roof: dict | None, loss
             refs = lref(ln) + [_pref(p, b) for p, b in hits][:3]
             if not hits:
                 out.append({"code": "PHO.scope.carpet", "key": "none", "severity": "low", "outcome": "review", "refs": refs,
+                            "data": disc.payload("photo_text", "Carpet replacement", est_side(ln),
+                                                 pho([], "No supplied photo was read as showing visible carpet or floor-covering damage"),
+                                                 "The estimate replaces carpet; no photo shows carpet damage"),
                             "title": "Carpet replacement: carpet damage is not evidenced in the supplied images",
                             "detail": f"The estimate line \"{d[:80]}\" replaces carpet; no supplied image was read as showing visible carpet or floor-covering damage. "
                                       "Review whether the images supplied are the right ones; this is not a conclusion about the carpet."})
             elif areas and max(areas) < LIMITED_AREA:
                 out.append({"code": "PHO.scope.carpet", "key": "limited", "severity": "low", "outcome": "review", "refs": refs,
+                            "data": disc.payload("photo_text", "Carpet replacement", est_side(ln),
+                                                 pho(hits, "Staining visible over a limited area of the photo"),
+                                                 "The estimate replaces the carpet; the photos show staining over a limited area"),
                             "title": "Carpet replacement line against limited visible staining",
                             "detail": f"The estimate line \"{d[:80]}\" replaces carpet; the images show visible staining over a limited area. Review whether full "
                                       "replacement is supported by the image set. Cleaning versus replacement also depends on material, backing and professional evidence."})
@@ -963,6 +1031,10 @@ def scope_prompts(lines: list[dict], photos: list[dict], roof: dict | None, loss
             small = q is not None and unit in ("SF", "SQ FT", "SQFT") and q <= 150
             refs = lref(ln) + [_pref(p, b) for p, b in boxes(r"wall|drywall|paint|ceiling")][:2]
             out.append({"code": "PHO.scope.paint", "key": "", "severity": "low" if small else "info", "outcome": "review" if small else "pass", "refs": refs,
+                        **({"data": disc.payload("photo_text", "Paint coats", est_side(ln),
+                                                 pho(boxes(r"wall|drywall|paint|ceiling"),
+                                                     "The number of coats cannot be set from a photo; compare the visible surface damage"),
+                                                 f"{n} coats proposed over a small area")} if small else {}),
                         "title": f"Paint scope: {n} coats over {q} {unit}".strip() if small else "Paint scope",
                         "detail": (f"The estimate line \"{d[:80]}\" proposes {n} coats over a small area. Compare with the visible surface damage in the images; "
                                    "the number of coats cannot be set from an image alone.") if small else ""})
@@ -981,6 +1053,9 @@ def scope_prompts(lines: list[dict], photos: list[dict], roof: dict | None, loss
             refs = lref(rr[0]) + [_pref(p, b) for p, b in hits][:2]
             if not hits:
                 out.append({"code": "PHO.scope.dishwasher", "key": "", "severity": "low", "outcome": "review", "refs": refs,
+                            "data": disc.payload("photo_text", "Dishwasher replacement", est_side(rr[0]),
+                                                 pho([], "No supplied photo was read as showing visible impact to the dishwasher itself"),
+                                                 "The estimate replaces the dishwasher; no photo shows visible impact to it"),
                             "title": "Dishwasher replacement: visible impact is not evidenced in the supplied images",
                             "detail": "The estimate replaces the dishwasher. The supplied images were read as showing the floor or cabinets near it, not visible impact to "
                                       "the dishwasher itself. Review remove-and-replace against detach-and-reset. Internal condition cannot be judged from an exterior photograph."})
@@ -993,6 +1068,10 @@ def scope_prompts(lines: list[dict], photos: list[dict], roof: dict | None, loss
         if hits and recent:
             out.append({"code": "PHO.roof_condition", "key": "", "severity": "low", "outcome": "review",
                         "refs": roof["refs"] + [_pref(p, b) for p, b in hits][:3],
+                        "data": disc.payload("photo_text", "Roof condition",
+                                             disc.side("SOV", text=f"Roof year {roof['year']}", refs=roof["refs"]),
+                                             pho(hits, "A photo cannot show the roof's age or replacement year"),
+                                             f"The SOV records a roof year of {roof['year']}; the photos show visible weathering"),
                         "title": "Roof: visual condition appears inconsistent with the recorded roof information",
                         "detail": f"The SOV records a roof year of {roof['year']}. The images show visible weathering on the roof. Review required. "
                                   "The images cannot show the roof's age, replacement year or remaining life."})
@@ -1029,7 +1108,8 @@ def _emit_photos(db: Session, claim: Claim, sink) -> None:
         if p["outcome"] == "pass":
             sink.check("adjuster", p["code"] + (f"[{p['key']}]" if p["key"] else ""), p["title"], "pass", refs=p["refs"])
         else:
-            sink.add("adjuster", p["code"], p["title"], severity=p["severity"], category="photos", detail=p["detail"], refs=p["refs"], key=p["key"])
+            sink.add("adjuster", p["code"], p["title"], severity=p["severity"], category="photos", detail=p["detail"], refs=p["refs"],
+                     key=p["key"], data=p.get("data"))
 
 
 def run(db: Session, claim_id: str, sink) -> None:

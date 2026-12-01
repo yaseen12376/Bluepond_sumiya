@@ -49,8 +49,9 @@ function stepValue(s: CmpStepT): string {
   return s.qty ? `${qty(s.value)} ${s.unit ?? ""}`.trim() : money(s.value, true);
 }
 
-/** How the amount is worked out: "Billed 4 EA" − "Estimate allows 1 EA" = "3 EA over" × "$66.35" = "$199.05". */
-function Steps({ steps }: { steps: CmpStepT[] }) {
+/** How the amount is worked out: "Billed 4 EA" − "Estimate allows 1 EA" = "3 EA over" × "$66.35" = "$199.05".
+ *  Also used by the discrepancy cards on Supporting (components/Discrepancy.tsx). */
+export function Steps({ steps }: { steps: CmpStepT[] }) {
   return (
     <ol className="flex flex-wrap items-center gap-x-2 gap-y-2.5" aria-label="How the amount is worked out">
       {steps.map((s, i) => (

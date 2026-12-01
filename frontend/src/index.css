@@ -907,6 +907,35 @@ body {
     0 0 16px rgb(250 204 21 / 0.4);
   animation: pop-in var(--d-4) var(--ease-snap) both;
 }
+/* disc-v1: the selected discrepancy card (clicked, J/K, the next one after a decision, a #d- link): a quiet tint and
+ * an accent bar at its edge */
+.disc-card {
+  position: relative;
+  transition: background-color var(--d-3) var(--ease-standard);
+}
+.disc-card:focus-within {
+  background-color: color-mix(in oklab, var(--ac) 4%, transparent);
+}
+.disc-card[data-lit] {
+  background-color: color-mix(in oklab, var(--ac) 9%, transparent);
+}
+.disc-card:focus-within::before,
+.disc-card[data-lit]::before {
+  content: "";
+  position: absolute;
+  inset-block: 12px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--ac);
+}
+/* disc-v1: the whole item around its damage, dashed so the damage box stays the thing the eye lands on */
+.crop-item {
+  border-radius: 8px;
+  border: 2px dashed rgb(255 255 255 / 0.85);
+  box-shadow: 0 0 0 1px rgb(8 11 18 / 0.45);
+  animation: fade-in var(--d-4) var(--ease-standard) both;
+}
 
 /* ---------- signature: photo markup (boxes draw themselves) ---------- */
 

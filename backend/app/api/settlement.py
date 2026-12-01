@@ -169,6 +169,8 @@ def estimate_view(claim_id: str, db: Session = Depends(get_db), user: User = Dep
     return {"stage": _stage(c, "estimate"), "versions": [version_view(v, v is cur) for v in b["versions"]],
             "current": cur["label"] if cur else None, "reconciliation": b["reconciliation"], "deltas": b["deltas"],
             "flags": flags, "benchmarks": b["benchmarks"], "scope": b["scope"], "scope_waits": b["scope_waits"],
+            # bills-v1: the pairs that look alike but bill for different things, checked and not flagged
+            "checked": b["checked"], "checked_count": b["checked_count"], "bills_version": b["bills_version"],
             "pricing_source": pricing.SOURCE,
             "pricing_sources": pricing.sources_view(), "pricing_version": pricing.VERSION, "region_policy": pricing.policy(),
             "loss_state": b["loss_state"]["state"], "loss_state_from": b["loss_state"]["from"],

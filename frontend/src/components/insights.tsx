@@ -103,7 +103,7 @@ function DecideMenu({ card, claimId }: { card: InsightCardT; claimId: string }) 
       />
       <DispositionDialog
         claimId={claimId}
-        finding={{ id: card.finding_ids[0], title: card.headline, amount: card.amount }}
+        finding={{ id: card.finding_ids[0], title: card.headline, amount: card.amount, code: card.code, status: "open" }}
         status={mode}
         onClose={() => setMode(null)}
       />
@@ -128,9 +128,12 @@ export function InsightRow({
   const { can } = useAuth();
   const sev = SEV[card.severity] ?? SEV.low;
   const photo = card.page === "photos";
+  // a discrepancy (a photo against the text, documents that differ) opens its card on Supporting, where it is decided
   const to = photo
     ? `/claims/${claimId}/photos${card.refs[0] ? `?photo=${card.refs[0].document_id}` : ""}`
-    : `/claims/${claimId}/${stageRoute(card.stage)}`;
+    : card.disc_id
+      ? `/claims/${claimId}/supporting#d-${card.disc_id}`
+      : `/claims/${claimId}/${stageRoute(card.stage)}`;
   const decidable = !locked && card.kind === "finding" && card.finding_ids.length === 1 && can(stagePerm(card.stage));
   const ai = /ai|model|vision/i.test(card.origin);
   const how = (
@@ -190,7 +193,7 @@ export function InsightRow({
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           {decidable && <DecideMenu card={card} claimId={claimId} />}
           <Link to={to} onClick={onNavigate} className={btnClass("ghost", "sm")}>
-            {photo ? "Open photo" : "Open stage"} <ArrowRight className="size-3.5" aria-hidden />
+            {photo ? "Open photo" : card.disc_id ? "Compare side by side" : "Open stage"} <ArrowRight className="size-3.5" aria-hidden />
           </Link>
         </span>
       </div>

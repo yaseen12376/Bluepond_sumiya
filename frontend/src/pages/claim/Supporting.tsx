@@ -1,11 +1,13 @@
 import { Link } from "react-router";
 import { CircleCheck, FileSearch, Hourglass } from "lucide-react";
 import { date, money } from "../../format";
+import { DecidedFold, DiscrepancyBlock, Elsewhere } from "../../components/Discrepancy";
 import { SourceButton } from "../../components/Evidence";
 import { FindingActions } from "../../components/review";
 import { useCanStage } from "../../components/StageControls";
 import { NeedRow } from "../../components/StageScreen";
 import { Card, cx } from "../../components/ui";
+import { useDiscrepancies } from "../../queries/discrepancies";
 import { useSupportingView } from "../../queries/settlement";
 import type { EvidenceGroupT, ExpertInvoiceT } from "../../types/settlement";
 import { useClaim } from "./ClaimLayout";
@@ -13,7 +15,10 @@ import Financials from "./Financials";
 
 /** Stage 5, Supporting Reports & Invoices (PRD v2.1 §12): one line per report grouped by peril, the evidence still missing,
  *  expert invoices against the fee the adjuster report states, and invoices waiting for an estimate. The invoice lines,
- *  leakage and payments are the Financials screen below it. A later invoice updates invoice findings only. */
+ *  leakage and payments are the Financials screen below it. A later invoice updates invoice findings only.
+ *  disc-v1 (1 Dec 2026): "Discrepancies to decide" comes first in Needs you: the photos that differ from the text about
+ *  them and the documents that differ, side by side (components/Discrepancy.tsx). An expert fee that differs from its
+ *  invoice is one of them, so its own row here gives way to the card. */
 
 function Group({ g }: { g: EvidenceGroupT }) {
   return (
@@ -77,14 +82,21 @@ export default function Supporting() {
   const canStage = useCanStage("supporting");
   const q = useSupportingView(c.id);
   const v = q.data;
+  const dv = useDiscrepancies(c.id).data;
   const canAct = canStage && !!v?.can_review && !c.locked;
 
+  // the findings the discrepancy cards carry (an expert fee that differs from its invoice is one of them)
+  const onCards = new Set((dv ? [...dv.open, ...dv.decided].flatMap((x) => [x, ...x.also]) : []).map((x) => x.id));
   const missing = (v?.groups ?? []).flatMap((g) => (g.reported ? g.missing.map((m) => ({ ...m, peril: g.label })) : []));
-  const experts = (v?.expert_invoices ?? []).filter((e) => e.status === "fee_differs" || e.status === "not_tied").filter((e) => !e.finding || ["open", "under_review"].includes(e.finding.status));
+  const experts = (v?.expert_invoices ?? [])
+    .filter((e) => e.status === "fee_differs" || e.status === "not_tied")
+    .filter((e) => !e.finding || (["open", "under_review"].includes(e.finding.status) && !onCards.has(e.finding.id)));
   const pending = v?.pending_reconciliation ?? [];
+  const discOpen = dv?.counts.open_findings ?? 0;
   let k = 0;
   const extraNeeds = v && (
     <>
+      {dv && dv.open.length > 0 && <DiscrepancyBlock v={dv} claimId={c.id} i={k++} />}
       {missing.length > 0 && (
         <ul>
           {missing.map((m) => (
@@ -127,7 +139,15 @@ export default function Supporting() {
       )}
     </>
   );
-  const extraCount = missing.length + experts.length + (pending.length > 0 ? 1 : 0);
+  const extraCount = discOpen + missing.length + experts.length + (pending.length > 0 ? 1 : 0);
+
+  // nothing left to decide: the decided cards and the links to the other pages stay one fold away
+  const discDone = dv && dv.open.length === 0 && (dv.decided.length > 0 || dv.elsewhere.length > 0) && (
+    <section aria-label="Discrepancies" className="space-y-2">
+      <DecidedFold cards={dv.decided} claimId={c.id} />
+      <Elsewhere v={dv} claimId={c.id} className="px-1" />
+    </section>
+  );
 
   const reports = v && (
     <Card
@@ -151,5 +171,17 @@ export default function Supporting() {
     </Card>
   );
 
-  return <Financials title="Supporting reports & invoices" after={reports} extraNeeds={extraNeeds} extraNeedsCount={extraCount} />;
+  return (
+    <Financials
+      title="Supporting reports & invoices"
+      after={
+        <>
+          {discDone}
+          {reports}
+        </>
+      }
+      extraNeeds={extraNeeds}
+      extraNeedsCount={extraCount}
+    />
+  );
 }

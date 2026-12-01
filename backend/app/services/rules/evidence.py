@@ -7,7 +7,10 @@ compared across documents. No money effect, and no accusation: a person reads th
   note, not a prompt); a statement about several photos read as a set raises one finding for the set; a statement
   a reviewer marked "Not an issue" (rejected) raises nothing.
 - EVD.cross_doc: documents describe one area and part differently: extent, severity, presence, repair against replace,
-  or two measurements (services/descriptions.py, rules only)."""
+  or two measurements (services/descriptions.py, rules only).
+- EVD.scope_photo (scope-v1, 1 Dec 2026, PHOTO_SCOPE, off by default): a text replaces an item, or calls its damage
+  severe, and every photo of the whole item shows minor damage on a small share of it; or the reverse
+  (services/scope_photo.py). Raised from stored item reads only; the share is box geometry."""
 from __future__ import annotations
 
 from sqlalchemy import select
@@ -17,6 +20,7 @@ from app.config import settings
 from app.models import AIOutput, Document
 from app.services import claims_check as ccs
 from app.services import descriptions as ds
+from app.services import disc
 from app.services import evidence as ev
 from app.vision import photo_claims as pc
 
@@ -60,13 +64,23 @@ def text_photo_v5(db: Session, claim_id: str, sink) -> None:
         lines = [f"{_says_v5(o.content, names, db)} · {o.content.get('observed') or 'the photo differs'}"
                  for o in outs[:MAX_IN_DETAIL]]
         more = f" (and {len(outs) - MAX_IN_DETAIL} more)" if len(outs) > MAX_IN_DETAIL else ""
+        # disc-v1: the first statement next to the photo, for the Supporting page's discrepancies
+        c0 = outs[0].content
+        src = c0.get("source") or {}
+        tref = [{k: v for k, v in src.items() if k in ("document_id", "page", "bbox", "lines")}] if src.get("document_id") else []
         sink.add("adjuster", "EVD.text_photo",
                  f"{_photo_name(doc)}: the photo differs from {len(outs)} statement(s) about it",
                  severity="medium", category="evidence",
                  detail="; ".join(lines) + more + ". A review signal: compare the text with the photo.",
                  refs=[r for o in outs[:MAX_IN_DETAIL] for r in (o.source_refs or [])],
                  data={"photo": photo_id, "claims": [o.id for o in outs], "worst": "not_supported",
-                       "version": ccs.VERSION},
+                       "version": ccs.VERSION,
+                       **disc.payload("photo_text", "What the file says about this photo",
+                                      disc.side("The file", names.get(src.get("document_id")) or None,
+                                                text=c0.get("quote") or c0.get("says"), refs=tref),
+                                      disc.photo_side({"document_id": photo_id, "filename": doc.filename}, None,
+                                                      note=c0.get("observed") or "The photo differs"),
+                                      f"The photo differs from {len(outs)} statement(s) about it")},
                  key=photo_id)
     for s in ccs.set_findings(db, claim_id):
         if s["verdict"] != "set_not_supported" or s.get("scope") == "each":
@@ -136,14 +150,35 @@ def cross_doc(db: Session, claim_id: str, sink) -> None:
                          f"{b['doc_type_label'] or 'another document'} ({b['document']}): {d['b_says']} — "
                          f"\"{b['says'][:110]}\"")
             refs += a["refs"] + b["refs"]
+        d0 = diffs[0]  # disc-v1: the first difference's two statements, side by side on the Supporting page
+        a0, b0 = st[d0["a"]], st[d0["b"]]
         sink.add("adjuster", "EVD.cross_doc",
                  f"{card['title']}: the documents differ on {', '.join(KIND_LABEL[k] for k in kinds)}",
                  severity="low" if kinds == ["severity"] else "medium", category="scope",
                  detail=" | ".join(parts) + ". A review signal with no money effect.", refs=refs,
-                 data={"card": card["key"], "kinds": kinds, "differences": diffs[:10], "version": ds.VERSION},
+                 data={"card": card["key"], "kinds": kinds, "differences": diffs[:10], "version": ds.VERSION,
+                       **disc.payload("text_text", card["title"],
+                                      disc.side(a0["doc_type_label"] or "A document", a0["document"], text=a0["says"],
+                                                refs=a0["refs"], note=d0["a_says"]),
+                                      disc.side(b0["doc_type_label"] or "Another document", b0["document"], text=b0["says"],
+                                                refs=b0["refs"], note=d0["b_says"]),
+                                      f"They differ on {KIND_LABEL[d0['kind']]}"
+                                      + (f" (and {len(diffs) - 1} more difference{'s' if len(diffs) > 2 else ''})" if len(diffs) > 1 else ""))},
                  key=card["key"])
+
+
+def scope_photo(db: Session, claim_id: str, sink) -> None:
+    """EVD.scope_photo: the scope a text asks for against the damage every photo of the whole item shows. A review
+    signal for the Supporting page; it never names a cause, coverage or fraud."""
+    from app.services import scope_photo as sp
+
+    for r in sp.results(db, claim_id):
+        sink.add("adjuster", "EVD.scope_photo", r["title"], severity="medium", category="evidence", detail=r["detail"],
+                 refs=r["refs"], data=r["data"], key=r["key"])
 
 
 def run(db: Session, claim_id: str, sink) -> None:
     text_photo(db, claim_id, sink)
     cross_doc(db, claim_id, sink)
+    if settings.photo_scope:
+        scope_photo(db, claim_id, sink)

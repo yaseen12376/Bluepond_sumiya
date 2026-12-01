@@ -23,6 +23,13 @@ duplicate and 211 out-of-scope findings (82 distinct descriptions over 319 lines
   row cites by mistake (112 of those 319 rows cite one) are never taken for part of a row;
 - the lines of one item that no damage item supports are one out-of-scope flag: the first line carries it, with the
   others as `repeats` and the amounts of all of them. One decision covers the item in every room.
+
+What each line bills for (bills-v1, 1 Dec 2026): the word test above (two shared words, an overlap of 0.6) let generic
+words carry a match, so a dryer and a washing machine reset in one room, or carpet and its pad removed, were "billed
+twice". A duplicate is now two lines that do some of the same work to some of the same item (services/billing.py:
+painting the walls and ceiling covers painting the walls) with no qualifier that tells them apart, or a word-for-word
+copy with the same quantity and price, in the same room or section as before. The pairs the word test flagged and this
+does not are listed as checked (`checked`, with why they differ), never raised. Every line's view says what it bills for.
 """
 from __future__ import annotations
 
@@ -36,7 +43,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import Claim
 from app.money import fmt, q, usd
-from app.services import facts, pricing
+from app.services import billing, disc, facts, pricing
 from app.services.docs import pages_of
 from app.services.rules import adjuster as adj
 from app.services.rules import semantic
@@ -138,7 +145,68 @@ def line_view(l: dict) -> dict:
             "qty": plain(l["qty"]), "unit_price": money(l["unit_price"]), "total": money(l["total"]),
             "dep_pct": plain(l["dep_pct"]), "depreciation": money(l["depreciation"]), "acv": money(l["acv"]),
             "room": l.get("room"), "tax": money(l.get("tax")), "op": money(l.get("op")), "cond": l.get("cond"),
-            "dep_kind": l.get("dep_kind")}
+            "dep_kind": l.get("dep_kind"), "bills": billing.bills_for(l["description"], l["code"])}
+
+
+CHECKED_MAX = 60  # look-alike pairs listed as checked (the count says how many there were)
+
+
+def b4_alike(a: str | None, b: str | None) -> bool:
+    """The B4 near-duplicate test (two shared words, an overlap of 0.6, the same kind of work, no building part only one
+    of them names): what flagged a duplicate until bills-v1. Kept only to list the pairs it flags and bills-v1 does not.
+    The drywall layers bills-v2 keeps apart are listed as well (`compare()["layers"]`): bills-v1 flagged them."""
+    return billing.alike(a, b) and action(a) == action(b) and not other_parts(a, b)
+
+
+def pair_names(a: dict, b: dict) -> str:
+    """"lines 12 and 31", else each line's name ("F1 and F4", "“Paint walls” and Row 7")."""
+    ca, cb = str(a.get("code") or "").strip(), str(b.get("code") or "").strip()
+    return f"lines {ca} and {cb}" if ca.isdigit() and cb.isdigit() else f"{line_name(a)} and {line_name(b)}"
+
+
+def _qty(l: dict) -> str:
+    return f"{plain(l['qty'])} {l.get('unit') or ''}".strip() if l.get("qty") is not None else "not read"
+
+
+_MEASURE = re.compile(r"[\d\s'\"′″’”“./x×X-]+")
+
+
+def room_label(room: str | None) -> str | None:
+    """The room as a reader would name it. Some estimates print each room's size under its name (6' 9" x 6' 8"), and
+    the reader can take that line, or a pipe size (2"), as the heading: a measurement is no room name. The raw value
+    still groups the lines (it does separate the sections); only the words shown leave it out."""
+    r = (room or "").strip()
+    return None if not r or (_MEASURE.fullmatch(r) and re.search(r"\d", r)) else r
+
+
+def why_chips(a: dict, b: dict, m: dict, ba: dict, within: str | None) -> list[dict]:
+    """Why two lines read as one charge billed twice, as the chips between them: the same work, the same item (or a
+    word-for-word copy), the same room or section, the same quantity. ok None: not shown on the estimate."""
+    same_qty = a.get("qty") is not None and a.get("qty") == b.get("qty") and (a.get("unit") or "") == (b.get("unit") or "")
+    chips = ([{"label": "Same work", "ok": True, "detail": billing.verb(m["work"], m["items"], gerund=True)},
+              {"label": "Same item", "ok": True, "detail": billing.items_phrase(m["items"], ba["qualifiers"])}]
+             if m["kind"] == "work" else [{"label": "Word for word", "ok": True, "detail": "the same description, quantity and price"}])
+    name = room_label(b.get("room")) or room_label(a.get("room"))
+    as_room = within == "room" and bool(name)  # a measurement under the heading: the same section, not a named room
+    place = name if as_room else "the same section" if within else None
+    return chips + [{"label": "Same room" if as_room or not within else "Same section", "ok": True if within else None,
+                     "detail": place or "not shown on the estimate"},
+                    {"label": "Same quantity", "ok": same_qty, "detail": _qty(b) if same_qty else f"{_qty(a)} and {_qty(b)}"}]
+
+
+def dup_title(a: dict, b: dict, m: dict, ba: dict, within: str | None) -> str:
+    if m["kind"] != "work":
+        return f"{line_name(b)} repeats {line_name(a)} word for word, with the same quantity and price"
+    room = room_label(b.get("room")) or room_label(a.get("room"))
+    place = f" in {room}" if within == "room" and room else " in the same section" if within else ""
+    return f"{billing.shared_phrase(m, ba)} may be billed twice{place} ({pair_names(a, b)})"
+
+
+def brief(l: dict, bills: dict) -> dict:
+    """A line in the look-alike list: enough to name it, say what it bills for and open its source."""
+    return {"output_id": l["output_id"], "document_id": l["document_id"], "row": l["row"], "code": l["code"],
+            "description": l["description"], "room": room_label(l.get("room")), "total": money(l["total"]), "what": bills["what"],
+            "refs": (l["refs"] or [])[:3]}
 
 
 def line_name(l: dict) -> str:
@@ -607,14 +675,15 @@ def measured(text: str | None) -> tuple[Decimal, str] | None:
 
 def flags(v: dict, inventory: list[dict], cov_decisions: dict[str, dict], where: dict | None = None, *,
           groups: dict | None = None, basis: str | None = None, vectors: semantic.Vectors | None = None,
-          excluded: set[str] | frozenset[str] = frozenset()) -> tuple[list[dict], list[dict], list[dict]]:
+          excluded: set[str] | frozenset[str] = frozenset(), checked: list | None = None) -> tuple[list[dict], list[dict], list[dict]]:
     """(flags, benchmarked lines, scope rows) for one estimate version. `where`: the loss's {"state", "loss_date"},
     which decide the public price records that may flag a line (pricing.REGION_POLICY). `groups`: {row: room or
     section} (grouping(); `basis` says which), duplicates are looked for within one. `vectors`: matching by meaning
     for the lines no damage item matches otherwise (scope_vectors()). `excluded`: the output ids of the lines a
     reviewer set aside (excluded_ids()). No check looks at them, as none of the ten legacy rules does (effective()),
     and they get no bench or scope row. An item whose first line is set aside keeps that line's finding key
-    (`finding_key`, flag_key()), so a decision on the item is not lost."""
+    (`finding_key`, flag_key()), so a decision on the item is not lost. `checked`: a list the pairs that look alike but
+    bill for different things are added to (bills-v1), with why they differ."""
     out, bench, scope = [], [], []
     lines = [l for l in v["lines"] if l["output_id"] not in excluded]  # the lines the checks look at
     groups = groups or {}
@@ -626,24 +695,32 @@ def flags(v: dict, inventory: list[dict], cov_decisions: dict[str, dict], where:
                     "rcv_impact": money(rcv_impact), "acv_impact": money(acv_share(l, rcv_impact)),
                     "refs": l["refs"] + refs, **(extra or {})})
 
-    # duplicates within the version (EST-05): near-identical work, same kind of action, on the same building parts, in
-    # the same room or section when the estimate shows them (a line without one is compared with every line, as before B4)
+    # duplicates within the version (EST-05; bills-v1): the same work on the same item, or a word-for-word copy, in the
+    # same room or section when the estimate shows them (a line without one is compared with every line, as before B4)
+    bl = [billing.bills_for(l["description"], l["code"]) for l in lines]
     for j, b in enumerate(lines):
         gb = groups.get(b["row"])
-        for a in lines[:j]:
+        for i, a in enumerate(lines[:j]):
             ga = groups.get(a["row"])
             if ga is not None and gb is not None and ga != gb:
                 continue
-            wa, wb = words(a["description"]), words(b["description"])
-            if (len(wa & wb) >= 2 and overlap(wa, wb) >= 0.6 and action(a["description"]) == action(b["description"])
-                    and not other_parts(a["description"], b["description"])):
-                same = SAME.get(basis) if ga is not None and gb is not None else None
-                flag("duplicate", b, f"{line_name(b)} may repeat {line_name(a)}",
-                     "Near-duplicate description with the same kind of work" + (f", {same}" if same else ""),
+            m = billing.compare(a, bl[i], b, bl[j])
+            same = SAME.get(basis) if ga is not None and gb is not None else None
+            within = basis if same else None
+            if within == "room" and not (room_label(a.get("room")) or room_label(b.get("room"))):
+                same = SAME["section"]  # a measurement read as the heading: the same section, not a named room
+            if m["kind"]:
+                flag("duplicate", b, dup_title(a, b, m, bl[i], within),
+                     ("The same work on the same item" if m["kind"] == "work" else "The same description, quantity and price")
+                     + (f", {same}" if same else ""),
                      f"Line {a['code'] or a['row']} of this estimate",
                      f"{b['description']} · {usd(b['total'])}", f"{a['description']} · {usd(a['total'])}",
-                     b["total"] or D0, a["refs"], {"other": line_view(a), "within": basis if same else None})
+                     b["total"] or D0, a["refs"],
+                     {"other": line_view(a), "within": within, "match": m["kind"], "why": why_chips(a, b, m, bl[i], within),
+                      "shared": billing.shared_phrase(m, bl[i]) if m["kind"] == "work" else None})
                 break
+            if checked is not None and (b4_alike(a["description"], b["description"]) or m["layers"]):
+                checked.append({"line": brief(b, bl[j]), "other": brief(a, bl[i]), "reason": m["reason"], "within": within})
 
     # quantities against the adjuster's measured scope (EST-03)
     items = [i for i in inventory if not i.get("pre_existing")]
@@ -785,10 +862,12 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
     # every line's vectors, a set-aside one's too: a line put back is matched by meaning on the screens at once
     vec = scope_vectors(db, current["lines"], inventory, embed == "compute") if current else None
     out = excluded_ids(db, claim.id) if current else set()
+    checked: list[dict] = []
     fl, bench, scope = flags(current, inventory, decisions_for(db, claim.id, "initial_review"), where, groups=groups,
-                             basis=basis, vectors=vec, excluded=out) if current else ([], [], [])
+                             basis=basis, vectors=vec, excluded=out, checked=checked) if current else ([], [], [])
     return {"versions": vs, "current": current, "reconciliation": reconcile(current) if current else [],
             "deltas": [delta(a, b) for a, b in zip(vs, vs[1:])], "flags": fl, "benchmarks": bench, "scope": scope,
+            "checked": checked[:CHECKED_MAX], "checked_count": len(checked), "bills_version": billing.VERSION,
             "grouping": {"basis": basis, "groups": len(set(groups.values()))},
             "meaning": vec.info() if vec else {"version": semantic.VERSION, "mode": semantic.mode(), "texts": 0},
             "price_coverage": price_coverage(current, bench, where["demo_list"], out) if current else None,
@@ -1472,7 +1551,17 @@ def legacy_run(db: Session, claim: Claim, cur: dict, sink) -> None:
     e = r["eol"]
     out = {"match": "pass", "mismatch": "flag", "unable": "unable", "missing": "missing"}[e["status"]]
     if e["status"] == "mismatch":
+        c = next((x for x in e["compare"] if x["basis"] == e["basis"]), None) or {"label": "Total", "value": None, "difference": None}
+        trefs = (r["totals"].get(e["basis"]) or {}).get("refs") or [{"document_id": cur["document"].id, "page": cur["document"].page_from or 1}]
         sink.add("estimate", "EST.X03", "Estimate of Loss differs from the estimate total", severity="medium", category="reconciliation",
-                 key=cur["document"].id, refs=e["refs"], detail=e["reason"], data={"submitted": e["value"], "reference": None})
+                 key=cur["document"].id, refs=e["refs"], detail=e["reason"],
+                 data={"submitted": e["value"], "reference": None,
+                       # disc-v1: the adjuster's figure next to the estimate's total on the same basis (Supporting page)
+                       **disc.payload("text_text", "Estimate of Loss",
+                                      disc.side("Adjuster report", values=[disc.value("Estimate of Loss", e["value"], True)], refs=e["refs"]),
+                                      disc.side("Estimate", cur["document"].filename, values=[disc.value(c["label"], c["value"], True)],
+                                                refs=trefs, document_id=cur["document"].id),
+                                      e["reason"], [disc.step("Estimate of Loss", e["value"]), disc.step(c["label"], c["value"], "−"),
+                                                    disc.step("Difference", c["difference"], "=", result=True)])})
     else:
         sink.check("estimate", "EST.X03", "Estimate of Loss vs estimate total (same basis)", out, value=e["value"], reason=e["reason"], refs=e["refs"])
