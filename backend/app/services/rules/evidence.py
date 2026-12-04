@@ -134,14 +134,34 @@ def text_photo(db: Session, claim_id: str, sink) -> None:
                  key=photo_id)
 
 
+def _rooms_judged(db: Session, claim_id: str, sink) -> set:
+    """The estimate lines rooms-v1 (ROOMS=on) weighs against the adjuster report's words for their room and item
+    (ROOM.scope, consistent or flagged); empty while ROOMS is off."""
+    from app.models import Claim
+    from app.services.rooms import checks as room_checks
+
+    return room_checks.covered(db, db.get(Claim, claim_id), sink)["scope"]
+
+
+def rooms_has_it(d: dict, st: list[dict], judged: set) -> bool:
+    """A "repair or replace" difference between an estimate line and the adjuster report that rooms-v1 already weighs
+    room by room: not raised a second time. One with any other document (the FNOL, an invoice) stays."""
+    if d["kind"] != "action" or not judged:
+        return False
+    a, b = st[d["a"]], st[d["b"]]
+    return any(x["kind"] == "estimate_line" and y["doc_type"] == "adjuster_report"
+               and any(r.get("output_id") in judged for r in x["refs"] or []) for x, y in ((a, b), (b, a)))
+
+
 def cross_doc(db: Session, claim_id: str, sink) -> None:
     view = ds.build(db, claim_id)
+    judged = _rooms_judged(db, claim_id, sink)
     for card in view["cards"]:
-        diffs = [d for d in card["differences"] if d["kind"] != "photo"]
+        st = card["statements"]
+        diffs = [d for d in card["differences"] if d["kind"] != "photo" and not rooms_has_it(d, st, judged)]
         if not diffs:
             continue
         kinds = list(dict.fromkeys(d["kind"] for d in diffs))
-        st = card["statements"]
         parts = []
         refs: list[dict] = []
         for d in diffs[:MAX_IN_DETAIL]:

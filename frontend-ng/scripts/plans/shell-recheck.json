@@ -1,0 +1,7 @@
+{
+  "user": "rachel",
+  "in": [
+    { "route": "/nope", "name": "palette", "steps": [{ "press": "Control+k" }] },
+    { "route": "/nope", "name": "go-hint", "after": 250, "steps": [{ "press": "g" }] }
+  ]
+}

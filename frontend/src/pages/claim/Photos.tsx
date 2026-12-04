@@ -1,12 +1,13 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router";
-import { Camera, Check, FileText, X } from "lucide-react";
+import { ArrowRight, Camera, Check, FileText, X } from "lucide-react";
 import { useAcceptPhotos, useDescriptions, usePhotos } from "../../hooks";
 import type { PhotoT } from "../../types";
 import type { PhotoReason, ScopePrompt } from "../../types/adjuster";
 import { usePhotosRelevant, useScopePrompts } from "../../queries/adjuster";
 import { ProofChip } from "../../components/Evidence";
 import { titleCase } from "../../format";
+import { stageRoute, stageShort } from "../../stages";
 import { countedBoxes, PhotoViewer, sevColor, shownGroup, worstSeverity, type ShownGroup } from "../../components/PhotoViewer";
 import { useCanStage } from "../../components/StageControls";
 import { Skeleton, vars } from "../../components/motion";
@@ -242,27 +243,118 @@ function Groups({ g, selected, onPick, canReview, claimId }: { g: Grouped; selec
 }
 
 const SEV_DOT: Record<string, string> = { blocker: "#d64533", high: "#d64533", medium: "#e8862a", low: "#d4a017", info: "#8891a1" };
+const SEV_ORDER: Record<string, number> = { blocker: 4, high: 3, medium: 2, low: 1, info: 0 };
 
-/** PRD v2.1 §10.1: the default view lists only the photos tied to a finding, each with why. */
-function WhyList({ tied, reasons, onPick, selected }: { tied: PhotoT[]; reasons: Map<string, PhotoReason[]>; onPick: (id: string) => void; selected: string | null }) {
+/** "Photo dated before the loss: ceiling_water_damage.jpg" → "Photo dated before the loss": a tail of one word (a file
+ *  name, an id) names the photo, which the thumbnails show. A tail with spaces is part of the reason and stays. */
+const reasonLabel = (title: string) => {
+  const i = title.lastIndexOf(": ");
+  return i > 0 && !/\s/.test(title.slice(i + 2).trim()) ? title.slice(0, i) : title;
+};
+
+interface ReasonRow {
+  key: string;
+  label: string;
+  severity: string;
+  photos: PhotoT[];
+  findings: PhotoReason[];
+}
+
+/** One row per reason (its check and label), worst first, then the photos that need a look without one. */
+function reasonRows(tied: PhotoT[], reasons: Map<string, PhotoReason[]>): ReasonRow[] {
+  const at = new Map<string, ReasonRow>();
+  const look: PhotoT[] = [];
+  for (const p of tied) {
+    const rs = reasons.get(p.document_id) ?? [];
+    if (!rs.length) look.push(p);
+    for (const r of rs) {
+      const label = reasonLabel(r.title);
+      const key = `${r.code}|${label}`;
+      const row = at.get(key) ?? { key, label, severity: r.severity, photos: [], findings: [] };
+      if (!row.photos.includes(p)) row.photos.push(p);
+      if (!row.findings.some((f) => f.finding_id === r.finding_id)) row.findings.push(r);
+      if ((SEV_ORDER[r.severity] ?? 0) > (SEV_ORDER[row.severity] ?? 0)) row.severity = r.severity;
+      at.set(key, row);
+    }
+  }
+  const rows = [...at.values()].sort((a, b) => (SEV_ORDER[b.severity] ?? 0) - (SEV_ORDER[a.severity] ?? 0) || b.photos.length - a.photos.length);
+  return look.length ? [...rows, { key: "look", label: "Needs a look", severity: "info", photos: look, findings: [] }] : rows;
+}
+
+/** Where a reason's findings are decided: a discrepancy on Supporting, else its stage's list (null on an old server). */
+function decidedAt(claimId: string, r: ReasonRow): { to: string; where: string } | null {
+  const f = r.findings[0];
+  if (!f) return null;
+  if (f.disc) return { to: `/claims/${claimId}/${stageRoute("supporting")}#d-${f.finding_id}`, where: stageShort("supporting") };
+  if (!f.stage) return null;
+  return { to: `/claims/${claimId}/${stageRoute(f.stage)}?item=${encodeURIComponent(f.finding_id)}`, where: stageShort(f.stage) };
+}
+
+const STRIP = 8;
+
+/** PRD v2.1 §10.1: the default view lists only the photos tied to a finding, grouped by why (calm review, 2 Dec 2026):
+ *  "Photo dated before the loss" once with its five photos, not five times. A thumbnail opens the photo below; the
+ *  link goes to the row where the finding is decided. */
+function WhyList({
+  claimId,
+  tied,
+  reasons,
+  onPick,
+  selected,
+}: {
+  claimId: string;
+  tied: PhotoT[];
+  reasons: Map<string, PhotoReason[]>;
+  onPick: (id: string) => void;
+  selected: string | null;
+}) {
+  const rows = useMemo(() => reasonRows(tied, reasons), [tied, reasons]);
+  const [more, setMore] = useState<Record<string, boolean>>({});
   return (
     <ul className="card divide-y divide-line">
-      {tied.map((p, i) => {
-        const rs = reasons.get(p.document_id) ?? [];
+      {rows.map((r, i) => {
+        const at = decidedAt(claimId, r);
+        const shown = more[r.key] ? r.photos : r.photos.slice(0, STRIP);
         return (
-          <li key={p.document_id} className="reveal flex items-start gap-3 px-4 py-2.5" style={vars({ "--i": Math.min(i, 10) })}>
-            <Thumb p={p} on={p.document_id === selected} onPick={() => onPick(p.document_id)} />
-            {/* Finding titles quote file names ("Near-duplicate photo: mammoth_cave_hotel_water_damage.jpg"), which have no
-                spaces: they wrap at their "_" and "." (breakable), and anywhere as a last resort, never past a phone's edge. */}
-            <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
-              {rs.length === 0 && <div className="text-[13px] text-fg-2">Needs a look: {p.verdict ?? "the checks did not agree, so a person decides."}</div>}
-              {rs.slice(0, 3).map((r) => (
-                <div key={r.finding_id} className="flex items-start gap-2 text-[13px] text-fg">
-                  <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full" style={{ background: SEV_DOT[r.severity] ?? "#8891a1" }} />
-                  <span className="min-w-0 text-pretty">{breakable(r.title)}</span>
-                </div>
+          <li key={r.key} className="reveal px-4 py-3 sm:px-5" style={vars({ "--i": Math.min(i, 10) })}>
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              {/* labels can still quote a file name: they wrap at its "_" and "." (breakable), and anywhere as a last
+                  resort, never past a phone's edge */}
+              <p className="flex min-w-0 flex-1 basis-56 items-baseline gap-2 text-[13.5px] [overflow-wrap:anywhere]">
+                <span aria-hidden className="size-2 shrink-0 translate-y-[-1px] rounded-full" style={{ background: SEV_DOT[r.severity] ?? "#8891a1" }} />
+                <span className="min-w-0 text-pretty">
+                  <span className="font-medium text-fg">{breakable(r.label)}</span>
+                  <span className="text-fg-3">
+                    {" "}
+                    · <span className="num">{r.photos.length}</span> {r.photos.length === 1 ? "photo" : "photos"}
+                    {r.key === "look" && ": the checks did not agree, so a person decides"}
+                  </span>
+                </span>
+              </p>
+              {at && (
+                <Link
+                  to={at.to}
+                  className="link inline-flex shrink-0 items-center gap-1 text-[12.5px] font-medium"
+                  aria-label={`Decide "${r.label}" in ${at.where}`}
+                >
+                  Decide in {at.where}
+                  <ArrowRight className="size-3.5" aria-hidden />
+                </Link>
+              )}
+            </div>
+            <div className="mt-2.5 flex flex-wrap gap-2 pl-4">
+              {shown.map((p) => (
+                <Thumb key={p.document_id} p={p} on={p.document_id === selected} onPick={() => onPick(p.document_id)} />
               ))}
-              {rs.length > 3 && <div className="text-xs text-fg-3">+{rs.length - 3} more findings cite this photo</div>}
+              {r.photos.length > STRIP && !more[r.key] && (
+                <button
+                  type="button"
+                  onClick={() => setMore((m) => ({ ...m, [r.key]: true }))}
+                  className="press grid h-16 w-[88px] place-items-center rounded-[8px] bg-surface-3 text-[12.5px] font-medium text-fg-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                >
+                  +{r.photos.length - STRIP} more
+                </button>
+              )}
             </div>
           </li>
         );
@@ -454,7 +546,7 @@ function PhotosView({ switcher }: { switcher: ReactNode }) {
         </div>
       ) : (
         <>
-          {!showAllPhotos && <WhyList tied={g.order} reasons={reasons} onPick={pick} selected={selected ?? g.order[0]?.document_id ?? null} />}
+          {!showAllPhotos && <WhyList claimId={c.id} tied={g.order} reasons={reasons} onPick={pick} selected={selected ?? g.order[0]?.document_id ?? null} />}
           <PhotoViewer
             claimId={c.id}
             photos={g.order}

@@ -852,6 +852,10 @@ body {
   animation-timing-function: linear;
   animation-fill-mode: forwards;
 }
+/* the countdown stops while the pointer or the focus is on the toast (Toaster) */
+.toast[data-paused] .toast-timer {
+  animation-play-state: paused;
+}
 
 /* ---------- signature: evidence highlighter ---------- */
 
@@ -925,6 +929,38 @@ body {
   position: absolute;
   inset-block: 12px;
   left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--ac);
+}
+/* calm review (1 Dec 2026): a review-list row that is open, selected (clicked, J/K, the next one after a decision) or
+ * linked to gets the discrepancy card's quiet tint, and a short accent bar beside its line */
+.rv-row {
+  position: relative;
+  transition: background-color var(--d-3) var(--ease-standard);
+}
+.rv-row[data-open="true"],
+.rv-row:focus-within {
+  background-color: color-mix(in oklab, var(--ac) 3.5%, transparent);
+}
+.rv-row[data-lit] {
+  background-color: color-mix(in oklab, var(--ac) 9%, transparent);
+}
+/* the caret: down while closed, up while open */
+.rv-chev {
+  transition: transform var(--d-4) var(--ease-out-soft);
+}
+.rv-row[data-open="true"] > div > .rv-chev {
+  transform: rotate(180deg);
+}
+.rv-row[data-open="true"]::before,
+.rv-row:focus-within::before,
+.rv-row[data-lit]::before {
+  content: "";
+  position: absolute;
+  top: 10px;
+  left: 0;
+  height: 20px;
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--ac);

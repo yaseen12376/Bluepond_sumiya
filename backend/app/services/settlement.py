@@ -15,7 +15,7 @@ import hashlib
 import json
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -39,15 +39,20 @@ def m(x: Decimal | None) -> str | None:
 
 
 def adjustments(db: Session, claim_id: str) -> list[dict]:
-    """Reviewer-confirmed estimate flags (AC-045: category, source, amount, reviewer and status)."""
+    """Reviewer-confirmed estimate flags (AC-045: category, source, amount, reviewer and status). A room flag (rooms-v1,
+    ROOM.*) counts only with the amount the reviewer typed: its own amount is at stake, not a saving (2 Dec 2026)."""
     out = []
     for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == "estimate",
-                                              Finding.status == "accepted", Finding.code.like("EST.%"),
+                                              Finding.status == "accepted",
+                                              or_(Finding.code.like("EST.%"), Finding.code.like("ROOM.%")),
                                               Finding.code.notlike("EST.reconcile%")).order_by(Finding.created_at)):
         disp = f.disposition or {}
         if disp.get("treatment") != "adjust":  # PRD §15.3: accepted is not deducted until treatment is decided
             continue
-        amt = Decimal(str(disp["amount"])) if disp.get("amount") not in (None, "") else f.amount
+        typed = disp.get("amount") not in (None, "")
+        if f.code.startswith("ROOM.") and not typed:
+            continue
+        amt = Decimal(str(disp["amount"])) if typed else f.amount
         if amt is None:
             continue
         data = f.data or {}
@@ -85,10 +90,11 @@ def exceptions(db: Session, claim_id: str) -> list[dict]:
     return out
 
 
-def compute(db: Session, claim: Claim) -> dict:
-    """The live recommendation: inputs, ordered steps, result and what still stands in the way of submitting it."""
-    eb = est.build(db, claim)
-    cur = eb["current"]
+def compute(db: Session, claim: Claim, current: dict | None = None) -> dict:
+    """The live recommendation: inputs, ordered steps, result and what still stands in the way of submitting it.
+    `current`: the current estimate version (est.current_version) when the caller has read it already."""
+    # its header only: the estimate checks (est.build) are not needed here
+    cur = current if current is not None else est.current_version(db, claim)
     pol = facts.fields(db, claim.id, "policy")
     ded_f = pol.get("deductible") or {}
     rcv, dep, acv_printed = ((est.hval(cur, k) if cur else None) for k in ("rcv", "depreciation", "acv"))

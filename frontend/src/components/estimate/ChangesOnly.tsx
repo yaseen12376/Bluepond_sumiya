@@ -1,4 +1,5 @@
 import { ArrowRight, GitCompareArrows } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 import { date, money } from "../../format";
 import type { DiffChangeT, DiffLineT, EstDiffT } from "../../types/estimate";
 import { Signed } from "../finance";
@@ -57,10 +58,32 @@ function What({ c }: { c: DiffChangeT }) {
   );
 }
 
+/** A long diff opens folded (calm review, 2 Dec 2026: the rest folded). CLM-90009 has 633 changed lines, about 37,000 px
+ *  of table under the review list. Folded, it keeps the FOLD changes that matter most: increases with no new evidence
+ *  first, then the largest effect either way, still in line order. One click shows them all. */
+const FOLD = 10;
+/** Display order only: no money is calculated from this. */
+const size = (c: DiffChangeT) => Math.abs(Number(c.delta) || 0);
+
 /** Changes only between two estimate versions (PRD v2.1 §11.6): added, removed and modified lines, the net effect and
  * whether new evidence supports the increases. Unchanged lines are not shown here; "View All Line Items" has them. */
 export function ChangesOnly({ diff, onViewAll }: { diff: EstDiffT; onViewAll: () => void }) {
   const hdr = diff.header.filter((h) => h.before !== null || h.after !== null);
+  const [all, setAll] = useState(false);
+  const top = useRef<HTMLDivElement>(null);
+  const many = diff.changes.length > FOLD + 2; // folding away one or two rows would hide almost nothing
+  const unsupported = diff.changes.filter((c) => c.unsupported).length;
+  const shown = useMemo(() => {
+    const rows = diff.changes.map((c, i) => ({ c, i }));
+    if (!many || all) return rows;
+    const keep = new Set(
+      [...rows]
+        .sort((a, b) => Number(b.c.unsupported) - Number(a.c.unsupported) || size(b.c) - size(a.c))
+        .slice(0, FOLD)
+        .map((r) => r.i),
+    );
+    return rows.filter((r) => keep.has(r.i));
+  }, [diff.changes, many, all]);
   return (
     <section className="card overflow-hidden" aria-label={`Changes from ${diff.from} to ${diff.to}`}>
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-line px-5 py-3.5 sm:px-6">
@@ -116,7 +139,7 @@ export function ChangesOnly({ diff, onViewAll }: { diff: EstDiffT; onViewAll: ()
       {diff.changes.length === 0 ? (
         <p className="px-5 pb-4 text-[13.5px] text-fg-2 sm:px-6">No line changed between these versions.</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div ref={top} className="scroll-mt-24 overflow-x-auto">
           <table className="tbl w-full">
             <thead>
               <tr>
@@ -128,7 +151,7 @@ export function ChangesOnly({ diff, onViewAll }: { diff: EstDiffT; onViewAll: ()
               </tr>
             </thead>
             <tbody>
-              {diff.changes.map((c, i) => (
+              {shown.map(({ c, i }) => (
                 <tr key={`${c.kind}-${c.code}-${i}`} className={cx(c.kind === "removed" && "text-fg-3")}>
                   <td>
                     <Pill tone={KIND[c.kind].tone}>{KIND[c.kind].label}</Pill>
@@ -150,6 +173,30 @@ export function ChangesOnly({ diff, onViewAll }: { diff: EstDiffT; onViewAll: ()
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {many && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line px-5 py-2.5 sm:px-6">
+          <p className="text-[12.5px] text-fg-3">
+            {all
+              ? `All ${diff.changes.length} changes, in line order.`
+              : unsupported
+                ? `${FOLD} of ${diff.changes.length} changes: increases with no new evidence first, then the largest.`
+                : `The ${FOLD} largest of ${diff.changes.length} changes, by their effect on the total.`}
+          </p>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto max-sm:h-11"
+            aria-expanded={all}
+            onClick={() => {
+              setAll(!all);
+              // folding up from the end of a long table: come back to where the table starts, not 37,000 px below it
+              if (all) requestAnimationFrame(() => top.current?.scrollIntoView({ block: "start" }));
+            }}
+          >
+            {all ? `Show the ${FOLD} that matter most` : `Show all ${diff.changes.length} changes`}
+          </Button>
         </div>
       )}
     </section>

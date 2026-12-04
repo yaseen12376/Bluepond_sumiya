@@ -1,0 +1,11 @@
+# Portable Node 24.23 used only by this Angular port (never on the system PATH)
+.node/
+node_modules/
+dist/
+.angular/
+coverage/
+*.tsbuildinfo
+
+# Parity screenshots (scripts/parity.py)
+.parity/
+.ngc-out/

@@ -1,0 +1,57 @@
+/* The React app's stylesheet, as it is (src/app/lib/index.css is a byte-for-byte copy of frontend/src/index.css: the
+ * Tailwind import, the design tokens, the Midnight remap and every shared class). Only Angular-specific rules follow. */
+@import "./app/lib/index.css";
+
+/* The router inserts each page after its outlet element, so the outlet itself must take no room (it would count as a
+ * flex or grid item and add a gap). */
+router-outlet {
+  display: none;
+}
+
+/* React mounts into <div id="root">; <app-root id="root"> must be a block too, or `#root { height: 100% }` does nothing. */
+app-root {
+  display: block;
+}
+
+/* Tailwind's space-y-* gives every child of a list but the last a bottom margin. A React component puts its own root
+ * element in the list; an Angular component whose host is `display: contents` puts the host there, which takes the
+ * margin but has no box to show it (the Overview's "Needs your decision" sat 20 px too high). Hand the margin on to what
+ * the host renders, one nested contents host deep. Zero specificity and the utilities layer, like Tailwind's own rule,
+ * so a child's own margin class still wins. scripts/check_gaps.mjs lists the cases this cannot cover. */
+@layer utilities {
+  :where([class*="space-y-"] > .contents:not(:last-child) > *),
+  :where([class*="space-y-"] > .contents:not(:last-child) > .contents > *) {
+    margin-block-end: inherit;
+  }
+
+  /* A component that renders nothing (React's `return null`) still leaves its display: contents host in the list, so the
+   * visible child before it is not :last-child and keeps a gap, or a divider, that React does not draw: on the first
+   * adjuster report the Experts card kept 16 px above an empty Referenced. A child followed only by empty contents hosts
+   * ends the list. (`:has(+ …)` first: it fails at once for nearly every element.) */
+  :where([class*="space-y-"] > :has(+ .contents:empty):not(:has(~ :not(.contents:empty)))) {
+    margin-block-end: 0;
+  }
+  :where([class*="space-x-"] > :has(+ .contents:empty):not(:has(~ :not(.contents:empty)))) {
+    margin-inline-end: 0;
+  }
+  :where([class*="divide-y"] > :has(+ .contents:empty):not(:has(~ :not(.contents:empty)))) {
+    border-bottom-width: 0;
+  }
+  :where([class*="divide-x"] > :has(+ .contents:empty):not(:has(~ :not(.contents:empty)))) {
+    border-inline-end-width: 0;
+  }
+}
+
+/* index.css drops the first stacked row's top line under a flush Card header with a child-combinator chain:
+ * `.card > header + div > .overflow-x-auto:first-child > .tbl-stack > tbody > tr:first-child`. In Angular the table
+ * comes from <ui-field-table>, whose display: contents host sits between the card body and .overflow-x-auto, so the
+ * chain never matched and every flush field table on a phone drew a second line (Initial Review › FNOL: 1 px). The same
+ * rule, with one or two contents hosts allowed in between; same layer and width as React's. */
+@layer components {
+  @media (width < 48rem) {
+    .card > header + div > .contents:first-child > .overflow-x-auto:first-child > .tbl-stack > tbody > tr:first-child,
+    .card > header + div > .contents:first-child > .contents:first-child > .overflow-x-auto:first-child > .tbl-stack > tbody > tr:first-child {
+      border-top-width: 0;
+    }
+  }
+}

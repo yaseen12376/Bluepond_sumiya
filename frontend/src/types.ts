@@ -69,8 +69,22 @@ export interface StageT {
   completed_at: string | null;
   completed_by: string | null;
   open_items: number;
+  /** Calm review (1 Dec 2026): what a person settled, and open + decided. The tracker, the page and the sign-off bar
+   *  read these, so their counts agree. Optional while an older server is live. */
+  decided_items?: number;
+  total_items?: number;
+  /** The readings part of open_items, by document: what "Readings to check" lists (largest first). */
+  readings?: ReadingDocT[];
   blocker: boolean;
   can_act: boolean;
+}
+
+/** AI readings of one document (or of the whole claim, document_id null) waiting for a person, by kind of reading. */
+export interface ReadingDocT {
+  document_id: string | null;
+  filename: string | null;
+  n: number;
+  kinds: Record<string, number>;
 }
 
 export interface AuditT {
@@ -233,8 +247,18 @@ export interface FindingT {
   origin: string;
   rule_version: string | null;
   status: string;
-  disposition: { by: string; at: string; reason: string; amount?: string | null } | null;
+  /** `reason` is null for an accept made in one click (calm review, 1 Dec 2026). */
+  disposition: { by: string; at: string; reason: string | null; amount?: string | null; treatment?: string | null } | null;
   created_at: string;
+}
+
+/** POST /api/claims/{id}/findings/disposition: one decision for a group, each finding with its own audit row. `before`
+ *  holds each decided finding's status before, which its Undo puts back. */
+export interface GroupDecisionT {
+  group: string;
+  done: FindingT[];
+  before: Record<string, string>;
+  skipped: { id: string; why: string }[];
 }
 
 export interface ValidationT {
@@ -255,6 +279,8 @@ export interface CompletenessT {
   requested_from: string;
   status: "received" | "processing" | "missing" | "pending";
   documents: { id: string; filename: string }[];
+  /** A missing document's finding (DOC.missing.*): waived by a person, or closed by the upload. */
+  finding?: FindingT | null;
 }
 
 export interface SummarySentence {
@@ -1550,6 +1576,8 @@ export interface FnolCandidateT {
 
 export interface InitialReviewT {
   fnol_candidate?: FnolCandidateT | null;
+  /** Every finding of the stage (the page lists the ones no check carries, such as a coverage sub-limit). */
+  findings?: FindingT[];
 }
 
 export interface ValidationT {
@@ -1578,6 +1606,8 @@ export interface InsightCardT {
   top: boolean;
   /** disc-v1: the first of its findings that is a discrepancy, decided on Supporting (its card is #d-<id> there) */
   disc_id?: string | null;
+  /** calm review: the lead item's status (open, or under_review while it waits for information); none on a photo card */
+  status?: string | null;
 }
 
 /** The Bottom line over the insight cards (the fast local model's once checked; a template until then). */

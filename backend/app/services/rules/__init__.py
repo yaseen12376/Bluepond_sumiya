@@ -78,6 +78,17 @@ class FindingSink:
             f.source_refs, f.data, f.amount = refs, data, amount
         return f
 
+    def step_back(self, fid: str, reason: str, *, into: str | None = None) -> None:
+        """A finding another check now raises instead (rooms-v1, 2 Dec 2026: EST.L10 where a ROOM.scope flag stands). An
+        open one is resolved by the system with that reason (and `folded_into`, the finding that carries it); it opens
+        again on the run it is raised again. A decided one keeps its decision."""
+        self.seen.add(fid)
+        f = self.db.get(Finding, fid)
+        if f is not None and f.status in OPEN_FINDING:
+            f.status = "resolved"
+            f.disposition = {"by": "system", "at": now().isoformat(), "reason": reason,
+                             **({"folded_into": into} if into else {})}
+
     def save_checks(self) -> None:
         """Replace this claim's ledger with this run's checks (derived data; exported checklists are snapshots)."""
         self.db.execute(delete(RuleCheck).where(RuleCheck.claim_id == self.claim_id))
@@ -98,7 +109,7 @@ def run_all(db: Session, claim_id: str) -> int:
 
     sink = FindingSink(db, claim_id)
     initial.run(db, claim_id, sink)
-    for mod in ("adjuster", "coverage", "estimate", "financial", "sol", "evidence", "standards"):
+    for mod in ("adjuster", "coverage", "estimate", "financial", "sol", "evidence", "rooms", "standards"):
         try:
             m = __import__(f"app.services.rules.{mod}", fromlist=["run"])
         except ModuleNotFoundError as e:

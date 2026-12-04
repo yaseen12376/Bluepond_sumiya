@@ -1,11 +1,11 @@
 import { Link } from "react-router";
-import { CircleCheck, FileSearch, Hourglass } from "lucide-react";
+import { CircleCheck, FileSearch } from "lucide-react";
 import { date, money } from "../../format";
 import { DecidedFold, DiscrepancyBlock, Elsewhere } from "../../components/Discrepancy";
 import { SourceButton } from "../../components/Evidence";
-import { FindingActions } from "../../components/review";
-import { useCanStage } from "../../components/StageControls";
-import { NeedRow } from "../../components/StageScreen";
+import { isOpenFinding } from "../../components/review";
+import { byPerson, genericRow } from "../../components/reviewlist/ReviewList";
+import type { ReviewGroupVM, ReviewRowVM, WaitingVM } from "../../components/reviewlist/model";
 import { Card, cx } from "../../components/ui";
 import { useDiscrepancies } from "../../queries/discrepancies";
 import { useSupportingView } from "../../queries/settlement";
@@ -55,91 +55,81 @@ function Group({ g }: { g: EvidenceGroupT }) {
   );
 }
 
-function Expert({ e, claimId, canAct, i }: { e: ExpertInvoiceT; claimId: string; canAct: boolean; i: number }) {
-  return (
-    <NeedRow
-      i={i}
-      tone="warn"
-      title={
-        e.status === "fee_differs"
-          ? `Expert invoice ${e.invoice ?? ""} is ${money(e.difference?.replace("-", ""), true)} ${e.difference?.startsWith("-") ? "below" : "above"} the fee the adjuster report states`
-          : `Expert invoice ${e.invoice ?? ""} is not clearly tied to a reported expert`
-      }
-      detail={
-        e.status === "fee_differs"
-          ? `${e.vendor} bills ${money(e.amount, true)}; the report states ${money(e.fee, true)} for ${e.expert}. Review the engagement and scope. The invoice is not assumed invalid.`
-          : `${e.vendor} looks like an expert fee, but the adjuster report does not name it. Review the engagement; the fee is not assumed invalid.`
-      }
-      proof={<SourceButton refs={[...e.refs, ...(e.expert_refs ?? [])]} documentId={e.document_id} title={`Invoice ${e.invoice ?? ""}`} value={e.amount} />}
-    >
-      {e.finding && canAct && <FindingActions f={e.finding} claimId={claimId} />}
-    </NeedRow>
-  );
+/** An expert invoice against the fee the adjuster report states, as one review row (calm review, 1 Dec 2026). */
+function expertRow(e: ExpertInvoiceT): ReviewRowVM {
+  const differs = e.status === "fee_differs";
+  const base = {
+    key: e.finding?.id ?? `expert-${e.document_id}`,
+    tone: "warn" as const,
+    name: `Expert invoice ${e.invoice ?? ""}`.trim(),
+    reason: differs
+      ? `${money(e.difference?.replace("-", ""), true)} ${e.difference?.startsWith("-") ? "below" : "above"} the fee in the adjuster report`
+      : "Not clearly tied to a reported expert",
+    amount: e.amount,
+    panel: () => (
+      <div className="space-y-2">
+        <p className="max-w-[80ch] text-[13.5px] text-pretty text-fg-2">
+          {differs
+            ? `${e.vendor} bills ${money(e.amount, true)}; the report states ${money(e.fee, true)} for ${e.expert}. Review the engagement and scope. The invoice is not assumed invalid.`
+            : `${e.vendor} looks like an expert fee, but the adjuster report does not name it. Review the engagement; the fee is not assumed invalid.`}
+        </p>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <SourceButton refs={[...e.refs, ...(e.expert_refs ?? [])]} documentId={e.document_id} title={`Invoice ${e.invoice ?? ""}`} value={e.amount} />
+        </div>
+      </div>
+    ),
+  };
+  return e.finding ? genericRow(e.finding, base) : { ...base, open: true };
 }
 
 export default function Supporting() {
   const c = useClaim();
-  const canStage = useCanStage("supporting");
   const q = useSupportingView(c.id);
   const v = q.data;
-  const dv = useDiscrepancies(c.id).data;
-  const canAct = canStage && !!v?.can_review && !c.locked;
+  const dq = useDiscrepancies(c.id);
+  const dv = dq.data;
 
   // the findings the discrepancy cards carry (an expert fee that differs from its invoice is one of them)
   const onCards = new Set((dv ? [...dv.open, ...dv.decided].flatMap((x) => [x, ...x.also]) : []).map((x) => x.id));
   const missing = (v?.groups ?? []).flatMap((g) => (g.reported ? g.missing.map((m) => ({ ...m, peril: g.label })) : []));
+  // an expert fee raised as a discrepancy shows on its card, not twice
   const experts = (v?.expert_invoices ?? [])
     .filter((e) => e.status === "fee_differs" || e.status === "not_tied")
-    .filter((e) => !e.finding || (["open", "under_review"].includes(e.finding.status) && !onCards.has(e.finding.id)));
+    .filter((e) => !e.finding || (!onCards.has(e.finding.id) && (isOpenFinding(e.finding.status) || byPerson(e.finding))));
   const pending = v?.pending_reconciliation ?? [];
   const discOpen = dv?.counts.open_findings ?? 0;
-  let k = 0;
-  const extraNeeds = v && (
-    <>
-      {dv && dv.open.length > 0 && <DiscrepancyBlock v={dv} claimId={c.id} i={k++} />}
-      {missing.length > 0 && (
-        <ul>
-          {missing.map((m) => (
-            <NeedRow
-              key={`${m.peril}-${m.key}`}
-              i={k++}
-              tone="warn"
-              title={`${m.label} not received`}
-              detail={`${m.peril}: this is usually part of the evidence. Request it, or note why it is not needed.`}
-              meta={
-                <Link to={`/claims/${c.id}/documents`} className="link">
-                  Documents
-                </Link>
-              }
-            />
-          ))}
-        </ul>
-      )}
-      {experts.length > 0 && (
-        <ul>
-          {experts.map((e) => (
-            <Expert key={e.document_id} e={e} claimId={c.id} canAct={canAct} i={k++} />
-          ))}
-        </ul>
-      )}
-      {pending.length > 0 && (
-        <ul>
-          <NeedRow
-            i={k++}
-            tone="neutral"
-            title={
-              <span className="inline-flex items-center gap-2">
-                <Hourglass className="size-4 text-fg-3" aria-hidden />
-                {pending.length === 1 ? `Invoice ${pending[0]} is kept and waits for an estimate` : `${pending.length} invoices are kept and wait for an estimate`}
-              </span>
-            }
-            detail="Reconciliation is pending until a comparable estimate or supported scope is available. Nothing is discarded or flagged meanwhile."
-          />
-        </ul>
-      )}
-    </>
-  );
-  const extraCount = discOpen + missing.length + experts.length + (pending.length > 0 ? 1 : 0);
+  const extraGroups: ReviewGroupVM[] = experts.length
+    ? [{ key: "experts", label: "Expert invoices", shared: "Each against the fee the adjuster report states", rows: experts.map(expertRow) }]
+    : [];
+  // not decisions: what is still to come in, outside the count and with no buttons
+  const waiting: WaitingVM[] = [
+    ...missing.map((m) => ({
+      key: `${m.peril}-${m.key}`,
+      text: (
+        <>
+          {m.label} not received <span className="text-fg-3">· {m.peril}. Request it, or note why it is not needed.</span>
+        </>
+      ),
+      link: (
+        <Link to={`/claims/${c.id}/documents`} className="link shrink-0 text-[12.5px]">
+          Documents
+        </Link>
+      ),
+    })),
+    ...(pending.length
+      ? [
+          {
+            key: "pending",
+            text:
+              (pending.length === 1 ? `Invoice ${pending[0]} waits for an estimate` : `${pending.length} invoices wait for an estimate`) +
+              ". Reconciliation is pending; nothing is discarded or flagged meanwhile.",
+          },
+        ]
+      : []),
+  ];
+  // the findings shown on a discrepancy card or an expert row stay out of the list's "Other checks"
+  const shownHere = new Set([...onCards, ...experts.flatMap((e) => (e.finding ? [e.finding.id] : []))]);
+  const extraNeeds = dv && dv.open.length > 0 ? <DiscrepancyBlock v={dv} claimId={c.id} i={0} /> : undefined;
 
   // nothing left to decide: the decided cards and the links to the other pages stay one fold away
   const discDone = dv && dv.open.length === 0 && (dv.decided.length > 0 || dv.elsewhere.length > 0) && (
@@ -181,7 +171,12 @@ export default function Supporting() {
         </>
       }
       extraNeeds={extraNeeds}
-      extraNeedsCount={extraCount}
+      extraNeedsCount={discOpen}
+      extraGroups={extraGroups}
+      waiting={waiting}
+      exclude={shownHere}
+      // one skeleton until all three answers are in, so cards and counts do not jump in one after another
+      loading={q.isPending || dq.isPending}
     />
   );
 }

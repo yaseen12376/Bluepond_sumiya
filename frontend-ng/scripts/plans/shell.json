@@ -1,0 +1,39 @@
+{
+  "user": "rachel",
+  "out": [
+    "/login",
+    { "route": "/login", "name": "login-pick", "steps": [{ "click": "button[aria-label^='Use Sam']" }] },
+    {
+      "route": "/login",
+      "name": "login-error",
+      "steps": [
+        { "fill": "input[autocomplete=username]", "text": "sam" },
+        { "fill": "input[autocomplete=current-password]", "text": "not-the-password" },
+        { "click": "form button[type=submit]" },
+        { "wait": 800 }
+      ]
+    },
+    {
+      "route": "/login",
+      "name": "login-show-pw",
+      "steps": [{ "fill": "input[autocomplete=current-password]", "text": "abc" }, { "click": "button[aria-label='Show password']" }]
+    }
+  ],
+  "in": [
+    "/nope",
+    "/claims/{claim}/nope",
+    { "route": "/nope", "name": "account-menu", "steps": [{ "click": "button[aria-label$=': account and theme']" }] },
+    { "route": "/nope", "name": "palette", "steps": [{ "press": "Control+k" }] },
+    {
+      "route": "/nope",
+      "name": "palette-query",
+      "steps": [{ "press": "Control+k" }, { "wait": 300 }, { "press": "w" }, { "press": "o" }, { "press": "r" }, { "wait": 500 }]
+    },
+    { "route": "/nope", "name": "shortcut-sheet", "steps": [{ "press": "?" }] },
+    { "route": "/nope", "name": "go-hint", "after": 250, "steps": [{ "press": "g" }] },
+    { "route": "/nope", "name": "ai-chip", "widths": [1440], "steps": [{ "click": "header button[aria-haspopup=dialog]" }] },
+    { "route": "/nope", "name": "rail", "widths": [1440], "steps": [{ "click": "button[aria-label='Collapse the sidebar']" }, { "wait": 400 }] },
+    { "route": "/nope", "name": "more-drawer", "widths": [390], "steps": [{ "click": "button[aria-label^='More']" }, { "wait": 300 }] },
+    { "route": "/nope", "name": "theme-toggle", "steps": [{ "click": "header button[aria-label^='Switch to']" }, { "wait": 300 }] }
+  ]
+}

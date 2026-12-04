@@ -1,0 +1,13 @@
+{
+  "user": "rachel",
+  "in": [
+    "/workbench",
+    { "route": "/workbench", "name": "wb-second-queue", "steps": [{ "click": "[role=tab] >> nth=1" }] },
+    { "route": "/workbench", "name": "wb-search", "steps": [{ "fill": "input[placeholder='Claim, insured, policy']", "text": "GHI" }] },
+    "/workbench?view=all",
+    { "route": "/workbench?view=all", "name": "all-search", "steps": [{ "fill": "input[aria-label='Search claims']", "text": "Harbor" }] },
+    "/workbench?removed=1",
+    "/audit",
+    { "route": "/audit", "name": "audit-open-event", "steps": [{ "click": "main button[aria-expanded] >> nth=0" }] }
+  ]
+}

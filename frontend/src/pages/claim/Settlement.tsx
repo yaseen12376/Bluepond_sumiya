@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowRight,
   BadgeCheck,
   Banknote,
   Calculator,
@@ -30,8 +29,10 @@ import { date, dateTime, money, plural, todayIso } from "../../format";
 import { useRefreshClaim } from "../../hooks";
 import { SourceButton } from "../../components/Evidence";
 import { NeedRow, StageScreen } from "../../components/StageScreen";
-import { FindingActions } from "../../components/review";
-import { BridgeTable, RowChip } from "../../components/finance";
+import { FindingHow, ReviewList } from "../../components/reviewlist/ReviewList";
+import { findingRow, firstSentence, quickOn, readingsGroup, stageProgress, type ReviewGroupVM, type WaitingVM } from "../../components/reviewlist/model";
+import { BridgeProof, BridgeTable, RowChip } from "../../components/finance";
+import { stageRoute, stageShort } from "../../stages";
 import { vars } from "../../components/motion";
 import { Amount, btnClass, Button, Card, cx, Disclosure, ErrorBox, Field, Modal, Pill, Skeleton, toast, type Tone } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
@@ -1450,88 +1451,83 @@ export default function Settlement() {
                   : `Approved: ${money(net)} net. Next, request the payment.`
               : `The recommendation was ${calc.status_label.toLowerCase()}. Recalculate and submit it again.`;
 
-  let k = 0;
+  // calm review (2 Dec 2026): the letter's lines that differ are this stage's decisions, in the list; what the settlement
+  // still waits for (readiness, another stage's blocking exception, decided in that stage) sits outside the count; the
+  // workflow's next step (submit, approve, pay, close) stays the card above the list
+  const st = c.stages.find((x) => x.key === "settlement");
   const letterRows = !v.locked && v.letter ? v.letter.rows.filter((r) => (r.status === "flag" || r.status === "review") && r.key !== "release") : [];
-  const letterNeeds = letterRows.length > 0 && (
+  const blocks = new Set(blocking.map((e) => e.finding_id));
+  const letter: ReviewGroupVM = {
+    key: "letter",
+    label: "Settlement letter",
+    shared: "Each figure of the settlement letter against the app's own: the recommendation, the Statement of Loss and the payments.",
+    rows: letterRows.flatMap((r) => {
+      const f = r.finding;
+      if (!f) return [];
+      return [
+        findingRow(f, {
+          tone: r.status === "flag" ? "danger" : "warn",
+          name: r.label,
+          full: `Settlement letter, ${r.label}: ${r.reason}`,
+          // first, so it survives the one-line cut: the readiness list's "N exceptions block approval" line is not shown
+          reason: blocks.has(f.id) ? `Blocks approval. ${firstSentence(r.reason)}` : firstSentence(r.reason),
+          deduct: false, // a letter figure is not leakage
+          panel: () => <BridgeProof r={r} claimId={c.id} doc="Settlement letter" />,
+          how: () => <FindingHow f={f} />,
+        }),
+      ];
+    }),
+  };
+  const reads = v.locked ? null : readingsGroup(c.id, st);
+  const groups = [letter, ...(reads ? [reads] : [])].filter((g) => g.rows.length);
+  const go = (to: string, label: string) => (
+    <Link to={to} className="link shrink-0 text-[12.5px]">
+      {label}
+    </Link>
+  );
+  const here = new Set(letter.rows.map((r) => r.key)); // a blocker that is a row on this page is decided in the list, not waited for
+  const waiting: WaitingVM[] = [
+    ...issues.map((x) => ({ key: x.code, text: x.text, link: x.link ? go(`/claims/${c.id}/${x.link}`, "Open") : undefined })),
+    ...(v.locked
+      ? []
+      : blocking.filter((e) => !here.has(e.finding_id)).map((e) => ({
+          key: e.finding_id,
+          text: (
+            <>
+              {e.title}
+              {e.amount ? (
+                <>
+                  {" "}
+                  · <span className="num">{money(e.amount, true)}</span>
+                </>
+              ) : null}
+              . Blocks approval until it is decided in {e.stage_label}.
+            </>
+          ),
+          link: go(`/claims/${c.id}/${stageRoute(e.stage)}?item=${encodeURIComponent(e.finding_id)}`, stageShort(e.stage)),
+        }))),
+    ...letterRows.filter((r) => !r.finding).map((r) => ({ key: `letter-${r.key}`, text: `Settlement letter, ${r.label}: waiting for the rules to record this line.` })),
+  ];
+  const progress = stageProgress(c.stages, "settlement");
+  const openRows = groups.reduce((n, g) => n + g.rows.filter((r) => r.open).length, 0);
+  const needs = next && (
     <ul>
-      {letterRows.map((r) => (
-        <NeedRow
-          key={r.key}
-          tone={r.status === "flag" ? "danger" : "warn"}
-          i={k++}
-          title={
-            <span className="flex flex-wrap items-center gap-2">
-              Settlement letter: {r.label} <RowChip status={r.status} />
-            </span>
-          }
-          detail={r.reason}
-          proof={r.refs.length > 0 ? <SourceButton refs={r.refs} title={r.label} value={r.sol} /> : undefined}
-        >
-          {r.finding && v.can.recommend && <FindingActions f={r.finding} claimId={c.id} />}
-        </NeedRow>
-      ))}
+      <NextStep
+        v={v}
+        claimId={c.id}
+        kind={next}
+        i={0}
+        payee={c.insured_name}
+        onSubmit={() => setSubmit(true)}
+        onDecide={setDecide}
+        onRequest={() => setPay(true)}
+        onStatus={(p, s) => setPayStatus({ p, s })}
+        onClose={() => setClosing(true)}
+      />
     </ul>
   );
-  const needs = (
-    <>
-      {issues.length > 0 && (
-        <ul>
-          {issues.map((x) => (
-            <NeedRow
-              key={x.code}
-              tone="warn"
-              i={k++}
-              title={x.text}
-              actions={
-                x.link && (
-                  <Link to={`/claims/${c.id}/${x.link}`} className={btnClass("secondary", "sm")}>
-                    Open <ArrowRight className="size-3.5" />
-                  </Link>
-                )
-              }
-            />
-          ))}
-        </ul>
-      )}
-      {!v.locked && blocking.length > 0 && (
-        <ul>
-          {blocking.map((e) => (
-            <NeedRow
-              key={e.finding_id}
-              tone="danger"
-              i={k++}
-              title={e.title}
-              detail={`Blocks approval. Decide it in ${e.stage_label}.`}
-              meta={e.amount ? <span className="num">{money(e.amount, true)}</span> : null}
-              actions={
-                <Link to={`/claims/${c.id}/${e.stage.replace("_", "-")}`} className={btnClass("secondary", "sm")}>
-                  {e.stage_label} <ArrowRight className="size-3.5" />
-                </Link>
-              }
-            />
-          ))}
-        </ul>
-      )}
-      {letterNeeds}
-      {next && (
-        <ul>
-          <NextStep
-            v={v}
-            claimId={c.id}
-            kind={next}
-            i={k++}
-            payee={c.insured_name}
-            onSubmit={() => setSubmit(true)}
-            onDecide={setDecide}
-            onRequest={() => setPay(true)}
-            onStatus={(p, s) => setPayStatus({ p, s })}
-            onClose={() => setClosing(true)}
-          />
-        </ul>
-      )}
-    </>
-  );
-  const needsCount = issues.length + (v.locked ? 0 : blocking.length) + letterRows.length + (next ? 1 : 0);
+  // the heading stays while the workflow step waits, even with every letter line decided
+  const needsCount = openRows + (next ? 1 : 0);
 
   return (
     <>
@@ -1542,6 +1538,8 @@ export default function Settlement() {
         before={<Hero v={v} />}
         needs={needs}
         needsCount={needsCount}
+        progress={progress}
+        list={<ReviewList claimId={c.id} groups={groups} canAct={!v.locked && v.can.recommend} quick={quickOn(c.stages)} waiting={waiting} />}
         allClear={
           v.locked
             ? null

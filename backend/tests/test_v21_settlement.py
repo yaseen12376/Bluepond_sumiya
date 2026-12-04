@@ -86,6 +86,10 @@ def test_letter_against_the_sol_net_and_the_expert_fee(client):  # noqa: F811
     sol_state = client.get("/api/claims/CLM-V21S/settlement").json()
     assert sol_state["letter"]["difference_vs_sol"] == "-1250.00" and [x["key"] for x in sol_state["states"]] == ["offer", "requested", "confirmed"]
     assert sol_state["states"][1]["state"] == "none" and sol_state["states"][2]["state"] == "none"  # an offer is not a payment
+    # the letter's lines that differ are decided on the settlement page, so they carry their findings there too
+    srows = {r["key"]: r for r in sol_state["letter"]["rows"]}
+    assert srows["net"]["finding"]["id"] == rows["net"]["finding"]["id"] and srows["arith"]["finding"]
+    assert srows["release"]["finding"] is None and srows["gross"]["finding"] is None  # listed for people / passed: nothing to decide
 
 
 def test_an_invoice_only_file_stays_pending_reconciliation(client):  # noqa: F811

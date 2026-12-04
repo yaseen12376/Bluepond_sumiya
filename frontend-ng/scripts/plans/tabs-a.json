@@ -1,0 +1,18 @@
+{
+  "user": "rachel",
+  "in": [
+    "/claims/{claim}/adjuster?tab=reports",
+    "/claims/CLM-78500/adjuster?tab=reports",
+    { "route": "/claims/CLM-78500/adjuster?tab=reports", "name": "c2-adj-first-report", "after": 1200, "steps": [{ "click": "main [role=tablist][aria-label='Adjuster reports'] button >> nth=0" }, { "wait": 600 }] },
+    "/claims/{claim}/supporting?tab=invoices",
+    "/claims/{claim}/supporting?tab=recon",
+    "/claims/{claim}/supporting?tab=summary",
+    "/claims/{claim}/supporting?tab=leakage",
+    "/claims/{claim}/supporting?tab=payments",
+    "/claims/CLM-78500/supporting?tab=invoices",
+    "/claims/CLM-78500/supporting?tab=recon",
+    "/claims/CLM-78500/supporting?tab=summary",
+    "/claims/CLM-78500/supporting?tab=leakage",
+    "/claims/CLM-78500/supporting?tab=payments"
+  ]
+}

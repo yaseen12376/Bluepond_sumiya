@@ -56,7 +56,8 @@ export function EstimateHeader({
             ))}
           </select>
         </label>
-        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 text-xs text-fg-3">
+        {/* min-w-fit: on a phone the export link wraps to its own line instead of sliding over "Changes since" */}
+        <div className="flex min-w-fit flex-1 flex-wrap items-center justify-end gap-2 text-xs text-fg-3">
           {sel?.estimate_id && <span className="mono-id chip">{sel.estimate_id}</span>}
           {sel?.date && <span>{date(sel.date)}</span>}
           <a href={estimateXlsxUrl(d.claim_id, d.selected)} download className={btnClass("secondary", "sm")} title="Export the findings of this estimate version to Excel">

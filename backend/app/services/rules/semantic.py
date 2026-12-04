@@ -186,17 +186,31 @@ class Vectors:
 
     def best(self, text, candidates: list[str]) -> tuple[int, float] | None:
         """(index, cosine) of the candidate closest in meaning to `text`, among those with a vector."""
-        v = self.vec.get(clean(text))
-        if v is None:
-            return None
-        idx = [i for i, c in enumerate(candidates) if clean(c) in self.vec]
-        if not idx:
-            return None
-        m = np.stack([self.vec[clean(candidates[i])] for i in idx])
-        s = m @ v
-        j = int(np.argmax(s))
-        return idx[j], float(s[j])
+        return Pool(self, candidates).best(text) if self.has(text) else None
+
+    def pool(self, candidates: list[str]) -> Pool:
+        """best() against one list of candidates for many texts (the estimate lines every invoice charge is matched to)."""
+        return Pool(self, candidates)
 
     def info(self) -> dict:
         return {"version": VERSION, "model": model(), "threshold": THRESHOLD, "mode": self.mode,
                 "texts": self.wanted, "with_vector": len(self.vec), "computed": self.computed, "skipped_because": self.why}
+
+
+class Pool:
+    """Vectors.best() over a fixed list of candidates: they are cleaned and their vectors stacked once, not once per
+    text. The same matrix and the same product, so the same index and cosine (2 Dec 2026: re-stacking ~600 estimate
+    lines for each of CLM-90009's 874 unmatched charges took 1.5 s of every /financials and /supporting call)."""
+
+    def __init__(self, vectors: Vectors, candidates: list[str]):
+        self.vec = vectors.vec
+        self.idx = [i for i, c in enumerate(candidates) if clean(c) in self.vec]
+        self.m = np.stack([self.vec[clean(candidates[i])] for i in self.idx]) if self.idx else None
+
+    def best(self, text) -> tuple[int, float] | None:
+        v = self.vec.get(clean(text))
+        if v is None or not self.idx:
+            return None
+        s = self.m @ v
+        j = int(np.argmax(s))
+        return self.idx[j], float(s[j])

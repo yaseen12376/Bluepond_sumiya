@@ -25,3 +25,4 @@ os.environ["PHOTO_SCOPE"] = "off"  # scope-v1 off whatever backend/.env says (te
 if "pytest" in sys.modules:
     os.environ.update(PHOTO_PIPELINE="v3", PHOTO_CHECK="v3", PHOTO_QUICK_MODEL="", PHOTO_SECOND_MODEL="",
                       PHOTO_READ_SIDE="")
+    os.environ["ROOMS"] = "off"  # rooms-v1 off whatever backend/.env says (test_rooms_checks turns it on per test)

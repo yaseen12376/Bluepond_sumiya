@@ -57,6 +57,8 @@ def test_cards_group_rank_and_total_the_demo_claim(client):  # noqa: F811
         assert c["evidence"] and "\n" not in c["evidence"] and len(c["evidence"]) <= ins.EVIDENCE_CHARS + 60
         assert c["next_step"].endswith(".") and c["count"] >= 1
         assert "not a saving" not in c["evidence"] and "not a finding of" not in c["evidence"]  # notes are listed once
+        # the lead item's status, so a one-item card decided on the Brief can be put back as it was (calm review)
+        assert c["kind"] == "photo" or c["status"] in ("open", "under_review")
     assert sum(c["top"] for c in cards) == min(len(cards), ins.TOP_MAX) or sum(c["top"] for c in cards) >= ins.TOP_MIN
     s = client.get("/api/claims/CLM-INS1/insights/summary").json()
     assert s["total_groups"] == len(cards) and s["raw"] >= len(cards) and s["shown"] == sum(c["top"] for c in cards)

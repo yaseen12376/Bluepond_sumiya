@@ -21,7 +21,8 @@ import { ACTION_VERB, ago, date, dateTime, money, titleCase } from "../../format
 import { stageLabel, stageRoute } from "../../stages";
 import { DOC_TYPES, OUTPUT_LABEL } from "../../docTypes";
 import { ProofChip } from "../../components/Evidence";
-import { BottomLine, InsightRow, topCards, useInsights, useInsightSummary } from "../../components/insights";
+import { BottomLine, InsightList, topCards, useInsights, useInsightSummary } from "../../components/insights";
+import { quickOn } from "../../components/reviewlist/model";
 import { JobsList } from "../../components/jobs";
 import { LossType } from "../../components/ClaimTable";
 import { isWaiting } from "../../components/StageTracker";
@@ -41,23 +42,25 @@ const amount = (a: string) => money(a, !a.endsWith(".00"));
 
 /* ---------- needs your decision ---------- */
 
+/** The most important open cards as calm review rows, one group per stage (calm review, 2 Dec 2026): the same heading,
+ *  rows and decisions as a stage's "Needs you". */
 function Decisions({ c, cards, onAll }: { c: ClaimDetail; cards: InsightCardT[] | undefined; onAll: () => void }) {
   if (!cards) return <Skeleton className="h-80 rounded-xl" />;
   const shown = topCards(cards);
   return (
-    <section aria-labelledby="needs" className="card reveal" style={vars({ "--i": 1 })}>
-      <header className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1 px-5 pt-4 pb-3 sm:px-6">
-        <div className="min-w-0">
-          <h2 id="needs" className="text-[15px] font-semibold text-fg">
+    <section aria-labelledby="needs" className="space-y-3">
+      <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-1 pt-1">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+          <h2 id="needs" className="text-[15px] font-semibold tracking-[-0.01em] text-fg">
             Needs your decision
           </h2>
-          <p className="mt-0.5 text-[12.5px] text-fg-3">
-            {!cards.length
-              ? "Nothing open on this claim"
-              : shown.length < cards.length
+          {cards.length > 0 && (
+            <span className="text-[13px] text-fg-3">
+              {shown.length < cards.length
                 ? `The ${shown.length} most important of ${cards.length} open groups`
                 : `${plural(cards.length, "open group")}, most important first`}
-          </p>
+            </span>
+          )}
         </div>
         {cards.length > shown.length && (
           <button type="button" onClick={onAll} className="link text-[13px]">
@@ -66,13 +69,9 @@ function Decisions({ c, cards, onAll }: { c: ClaimDetail; cards: InsightCardT[] 
         )}
       </header>
       {shown.length ? (
-        <ol className="divide-y divide-line border-t border-line" aria-label="Items that need a decision, most important first">
-          {shown.map((card, i) => (
-            <InsightRow key={card.id} card={card} i={i + 2} claimId={c.id} locked={c.locked} />
-          ))}
-        </ol>
+        <InsightList claimId={c.id} cards={shown} locked={c.locked} quick={quickOn(c.stages)} />
       ) : (
-        <p className="flex items-center gap-2.5 border-t border-line px-5 py-5 text-[13.5px] text-fg-2 sm:px-6">
+        <p className="reveal flex items-center gap-2 rounded-xl bg-surface px-4 py-3 text-[13.5px] text-fg-2 shadow-[var(--shadow-card)]">
           <CircleCheck className="size-4 shrink-0 text-ok" aria-hidden /> No open findings or photo observations need a decision.
         </p>
       )}

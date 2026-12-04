@@ -146,6 +146,20 @@ class Settings:
     # model's answer. Off until it passes its held-out gate (precision >= 0.9 with a Wilson lower bound >= 0.80). The two
     # shares are provisional until fitted on the dev photos (app.eval.scope --fit)
     photo_scope = os.environ.get("PHOTO_SCOPE", "off").strip().lower() in ("on", "1", "true", "yes")
+    # rooms-v1 (2 Dec 2026, services/rooms/): the estimate and the adjuster report read separately, then checked room
+    # by room (replacement vs the report's words, counts, overlapping work, paint coats). Off until its dry run passes
+    # and the user says to switch it on, so a restart never picks up half-finished work
+    rooms = _on("ROOMS", "off")
+    # rooms-v1 photo reads (vision/tasks/room_photo.py, services/rooms/photo_room.py): off (default); shadow = each
+    # estimate and adjuster-report photo is read on its own and shown on its room's card as a note, never a flag; on =
+    # reserved for after the photo paths pass their held-out gate (plan part 8) and the user's OK (until it is built,
+    # on reads as shadow). Needs ROOMS=on
+    room_photo = (os.environ.get("ROOM_PHOTO", "off").strip().lower() or "off")
+    # the models of rooms-v1 and the Bottom line (plan A1): their own settings, so a stronger model can go in without
+    # touching the frozen MODEL_PHOTO / MODEL_FAST. "llamacpp:<name>" runs a model through llama.cpp
+    # (vision/providers/__init__.py). Empty: today's photo and text models
+    model_room_photo = os.environ.get("MODEL_ROOM_PHOTO", "").strip() or model_photo
+    model_brief = os.environ.get("MODEL_BRIEF", "").strip() or model_fast
     scope_small = float(os.environ.get("SCOPE_SMALL", "0.15"))  # at most this share of the item damaged: "small"
     scope_big = float(os.environ.get("SCOPE_BIG", "0.5"))  # at least this share: "large"
     ruleset = "RS-DEMO-1"

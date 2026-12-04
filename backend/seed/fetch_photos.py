@@ -7,16 +7,22 @@
                                               -> seed/photos_triage/ + labels.json + ATTRIBUTION.md
     python -m seed.fetch_photos --set claims  the claims-v2 test photos -> seed/photos_claims/
     python -m seed.fetch_photos --set scope   the scope-v1 held-out photos (whole items) -> seed/photos_scope/
+    python -m seed.fetch_photos --set rooms   the rooms-v1 showcase photos (seed/generate_rooms.py) -> seed/photos_rooms/
+    python -m seed.fetch_photos --set rooms_eval  the rooms-v1 eval candidates (app/eval/rooms_photo.py), licence and
+                                              size checked -> seed/photos_rooms_eval/
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -337,6 +343,20 @@ SCOPE = [
 ]
 
 
+ROOMS_DEST = HERE / "photos_rooms"
+# The rooms-v1 showcase photos (2 Dec 2026, seed/generate_rooms.py): each was looked at before its caption was written.
+# The showcase also prints photos_claims/room_laundry_panorama.jpg and photos_scope/light_recessed_cfl.jpg.
+ROOMS = [  # local name, Commons file name, licence, author, px (0 = the original), view, what it shows
+    ("bedroom2_carpet_stain.jpg", "Stained Paprika carpet at the Yale School of Architecture, 2018.jpg", "CC BY-SA 4.0",
+     "RukshanV", 0, "close_up", "red carpet with one dark stain about a hand wide and a few small spots; a white plinth "
+     "at the right"),
+    ("bedroom2_ceiling_light.jpg", "A Ceiling Lamp.jpg", "CC0", "Wikiediter2029", 1280, "part_of_room",
+     "one pendant ceiling light with a fabric shade; only part of the ceiling and a curtain rod are in view"),
+    ("utility_water_heater.jpg", "Hot water heater with pipe.jpg", "CC0", "Tomwsulcer", 0, "close_up",
+     "one tank water heater in a basement corner, its base and the floor around it in view"),
+]
+
+
 def _curl(url: str, f: Path) -> None:
     time.sleep(4)  # stay well under the media servers' rate limit
     subprocess.run(["curl", "-sSfL", "--retry", "6", "--retry-delay", "30", "-A", UA, "-o", str(f), url], check=True)
@@ -518,12 +538,227 @@ def scope() -> None:
     print(f"{len(rows)} photos -> {SCOPE_DEST}")
 
 
+def rooms() -> None:
+    """The rooms-v1 showcase photos (ROOMS), with sources.json and ATTRIBUTION.md."""
+    ROOMS_DEST.mkdir(parents=True, exist_ok=True)
+    rows, lines = [], ["# Rooms showcase photo attribution", "", "Openly licensed photos from Wikimedia Commons "
+                       "(thumbnails made by Wikimedia's own resizer, or the original where it is smaller; otherwise "
+                       "unmodified), printed in the synthetic showcase claim CLM-78600 (seed/generate_rooms.py). Not "
+                       "photos of any claim property.", "",
+                       "| File | Title | License | Author | Source |", "|---|---|---|---|---|"]
+    for name, title, lic, author, px, view, what in ROOMS:
+        f = ROOMS_DEST / name
+        url = commons_url(title, px)
+        if not f.exists():
+            _curl(url, f)
+        page = "https://commons.wikimedia.org/wiki/File:" + urllib.parse.quote(title.replace(" ", "_"))
+        print(f"{name:34s} {f.stat().st_size / 1e6:5.2f} MB")
+        rows.append({"file": name, "title": title, "source": page, "url": url, "author": author, "license": lic,
+                     "view": view, "notes": what})
+        lines.append(f"| {name} | {title} | {lic} | {author} | {page} |")
+    (ROOMS_DEST / "sources.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False), encoding="utf-8")
+    (ROOMS_DEST / "ATTRIBUTION.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"{len(rows)} photos -> {ROOMS_DEST}")
+
+
+# ---------------------------------------------------------------- the rooms-v1 eval sets (plan A3 part 7, 3 Dec 2026)
+EVAL_DEST = HERE / "photos_rooms_eval"
+API = "https://commons.wikimedia.org/w/api.php"
+# Where the candidates come from: (set, subject, "cat" | "search", category or query, subcategory depth, most kept).
+# The count set holds rooms and fixtures (lights, recessed lights, fans, water heaters, toilets) in whole-room and
+# partial views; the condition set holds carpets, walls and ceilings from clean to heavily damaged. A candidate is not
+# yet a set member: each one is screened, then labelled blind from the photo and the rubric (app/eval/rooms_photo.py).
+EVAL_SOURCES = [
+    ("count", "light", "cat", "Ceiling light fixtures", 1, 70),
+    ("count", "light", "cat", "Pendant lights", 0, 30),
+    ("count", "room", "cat", "Bedrooms in the United States", 1, 60),
+    ("count", "room", "cat", "Hotel rooms in the United States", 1, 60),
+    ("count", "room", "cat", "Hotel rooms", 1, 40),
+    ("count", "room", "cat", "Living rooms in the United States", 1, 30),
+    ("count", "room", "cat", "Kitchens in the United States", 1, 30),
+    ("count", "room", "cat", "Laundry rooms", 1, 30),
+    ("count", "room", "cat", "Basements", 1, 30),
+    ("count", "recessed_light", "cat", "Recessed light fixtures", 1, 50),
+    ("count", "recessed_light", "cat", "Downlights", 0, 25),
+    ("count", "fan", "cat", "Ceiling fans in the United States", 1, 40),
+    ("count", "fan", "cat", "Ceiling fans by number of blades", 1, 40),
+    ("count", "fan", "cat", "Ceiling fans in Pakistan", 0, 20),
+    ("count", "water_heater", "cat", "Hot water storage tanks", 1, 35),
+    ("count", "water_heater", "cat", "Water heating devices", 1, 45),
+    ("count", "water_heater", "search", '"water heater" basement OR garage OR closet OR utility', 0, 40),
+    ("count", "toilet", "cat", "Flush toilets", 1, 40),
+    ("count", "toilet", "cat", "Bathrooms in the United States", 1, 50),
+    ("count", "toilet", "cat", "Hotel bathrooms", 1, 40),
+    ("condition", "ceiling", "cat", "Damaged ceilings", 1, 60),
+    ("condition", "ceiling", "cat", "Dropped ceilings", 1, 40),
+    ("condition", "ceiling", "search", 'ceiling "water damage" OR "water stain" OR "water stained" OR leak', 0, 60),
+    ("condition", "wall", "cat", "Peeling paint", 1, 60),
+    ("condition", "wall", "cat", "Efflorescence", 1, 20),
+    ("condition", "wall", "search", 'interior wall "water damage" OR mold OR mould OR damp OR stain', 0, 50),
+    ("condition", "carpet", "cat", "Fitted carpets", 1, 50),
+    ("condition", "carpet", "cat", "Carpet cleaning", 1, 40),
+    ("condition", "carpet", "search", 'carpet stain OR stained OR "water damage" OR flooded', 0, 50),
+    ("condition", "mixed", "cat", "Abandoned interiors", 1, 60),
+    ("condition", "mixed", "cat", "Water damage", 1, 40),
+    ("condition", "mixed", "cat", "Stains", 1, 30),
+]
+EVAL_PX = 1280  # a standard thumbnail width (the reader sends 1024 on the long side)
+HELD_SHARE = 60  # % of candidates in the held-out split (plan: count 120 dev / 180 held, condition 100 / 160)
+LICENCE_OK = re.compile(r"^(?:cc0(?: 1\.0)?|public domain|pd\b.*|cc[- ]by(?:-sa)?[- ][1-4]\.[05](?: [a-z]{2,3})?)$",
+                        re.IGNORECASE)
+SKIP_TITLE = re.compile(r"\b(?:logo|diagram|drawing|floor ?plan|map|scheme|schematic|advert\w*|poster|catalog\w*|"
+                        r"postcard|painting|illustration|icon|render\w*|cgi|3d|sketch|patent|manual|brochure|"
+                        r"screenshot|miniature|museum|exhibit\w*|toy|dollhouse)\b", re.IGNORECASE)
+TAG = re.compile(r"<[^>]+>")
+
+
+def _api(params: dict) -> dict:
+    """One Commons API call (a POST: 50 long file titles overflow a GET address), spaced 2 s apart, backing off on a
+    429."""
+    body = urllib.parse.urlencode({**params, "format": "json", "formatversion": 2, "maxlag": 5}).encode()
+    for k in range(6):
+        time.sleep(2)
+        try:
+            req = urllib.request.Request(API, data=body, headers={"User-Agent": UA,
+                                                                   "Content-Type": "application/x-www-form-urlencoded"})
+            with urllib.request.urlopen(req, timeout=90) as r:
+                d = json.load(r)
+            if "error" in d and d["error"].get("code") == "maxlag":
+                time.sleep(10 * (k + 1))
+                continue
+            return d
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 503):
+                raise
+            time.sleep(30 * (k + 1))
+    raise RuntimeError("Commons API: rate limited")
+
+
+def _members(cat: str, kind: str) -> list[str]:
+    out, cont = [], {}
+    while True:
+        d = _api({"action": "query", "list": "categorymembers", "cmtitle": "Category:" + cat, "cmtype": kind,
+                  "cmlimit": 500, **cont})
+        out += [m["title"] for m in d.get("query", {}).get("categorymembers", [])]
+        if "continue" not in d or len(out) >= 2000:
+            return out
+        cont = {"cmcontinue": d["continue"]["cmcontinue"]}
+
+
+def _files_in(cat: str, depth: int) -> list[str]:
+    """The files of a category and, to `depth`, of its subcategories (at most 30 per level)."""
+    files = _members(cat, "file")
+    if depth > 0:
+        for sub in _members(cat, "subcat")[:30]:
+            files += _files_in(sub.split(":", 1)[1], depth - 1)
+    return files
+
+
+def _search(query: str, n: int) -> list[str]:
+    d = _api({"action": "query", "list": "search", "srnamespace": 6, "srlimit": min(500, n),
+              "srsearch": f"{query} filemime:image/jpeg"})
+    return [x["title"] for x in d.get("query", {}).get("search", [])]
+
+
+def _info(titles: list[str]) -> dict[str, dict]:
+    """imageinfo of each title (50 per call): size, mime, sha1, licence, author, restrictions, a 1280 px thumbnail."""
+    out = {}
+    for i in range(0, len(titles), 50):
+        d = _api({"action": "query", "titles": "|".join(titles[i:i + 50]), "prop": "imageinfo",
+                  "iiprop": "url|size|mime|sha1|extmetadata", "iiurlwidth": EVAL_PX,
+                  "iiextmetadatafilter": "LicenseShortName|Artist|Restrictions|UsageTerms"})
+        for p in d.get("query", {}).get("pages", []):
+            if p.get("imageinfo"):
+                out[p["title"]] = p["imageinfo"][0]
+    return out
+
+
+def _fit(ii: dict) -> str | None:
+    """Why a candidate is left out, or None: a JPEG photo at least 900 x 600, not a panorama, openly licensed, with no
+    personality or trademark restriction."""
+    md = ii.get("extmetadata") or {}
+    lic = TAG.sub("", (md.get("LicenseShortName") or {}).get("value", "")).strip()
+    w, h = ii.get("width", 0), ii.get("height", 0)
+    if ii.get("mime") != "image/jpeg":
+        return "not a JPEG"
+    if max(w, h) < 900 or min(w, h) < 600:
+        return "too small"
+    if max(w, h) > 2.2 * min(w, h):
+        return "panorama"
+    if not LICENCE_OK.match(lic):
+        return f"licence {lic!r}"
+    if TAG.sub("", (md.get("Restrictions") or {}).get("value", "")).strip():
+        return "restrictions"
+    return None
+
+
+def harvest() -> list[dict]:
+    """The candidates of EVAL_SOURCES, each source's own files shuffled by their SHA-1 (so a rerun picks the same ones)
+    and cut to its cap; a file already taken by an earlier source is skipped. -> photos_rooms_eval/candidates.json"""
+    taken, rows, why = set(), [], {}
+    for set_, subject, kind, name, depth, cap in EVAL_SOURCES:
+        titles = _files_in(name, depth) if kind == "cat" else _search(name, cap * 4)
+        titles = [t for t in dict.fromkeys(titles) if t not in taken and not SKIP_TITLE.search(t)]
+        info = _info(titles)
+        keep = []
+        for t in sorted(info, key=lambda t: info[t]["sha1"]):
+            ii = info[t]
+            if (r := _fit(ii)) or ii["sha1"] in {x["sha1"] for x in rows}:
+                why[r or "a copy"] = why.get(r or "a copy", 0) + 1
+                continue
+            keep.append(t)
+            if len(keep) >= cap:
+                break
+        for t in keep:
+            ii, md = info[t], info[t].get("extmetadata") or {}
+            taken.add(t)
+            rows.append({"set": set_, "subject": subject, "from": f"{kind}:{name}", "title": t[5:], "sha1": ii["sha1"],
+                         "split": "held" if int(ii["sha1"][:8], 16) % 100 < HELD_SHARE else "dev",
+                         "width": ii["width"], "height": ii["height"], "url": ii.get("thumburl") or ii["url"],
+                         "source": ii["descriptionurl"],
+                         "license": TAG.sub("", (md.get("LicenseShortName") or {}).get("value", "")).strip(),
+                         "author": TAG.sub("", (md.get("Artist") or {}).get("value", "")).strip()[:120]})
+        print(f"{set_:9s} {subject:14s} {kind}:{name[:44]:44s} {len(titles):5d} found, {len(keep):3d} kept")
+    print("left out:", json.dumps(why))
+    EVAL_DEST.mkdir(parents=True, exist_ok=True)
+    (EVAL_DEST / "candidates.json").write_text(json.dumps(rows, indent=1, ensure_ascii=False), encoding="utf-8")
+    return rows
+
+
+def rooms_eval() -> None:
+    """Harvest the rooms-v1 eval candidates (once: candidates.json pins them), then download each one's 1280 px
+    thumbnail to photos_rooms_eval/<set>/, with sources.json and ATTRIBUTION.md."""
+    f = EVAL_DEST / "candidates.json"
+    rows = json.loads(f.read_text(encoding="utf-8")) if f.exists() else harvest()
+    lines = ["# Rooms eval photo attribution", "",
+             ("Openly licensed photos from Wikimedia Commons (thumbnails made by Wikimedia's own resizer, otherwise "
+              "unmodified), used only as test inputs for the rooms-v1 photo reader (app/eval/rooms_photo.py). Not "
+              "photos of any claim property."), "",
+             "| File | Title | License | Author | Source |", "|---|---|---|---|---|"]
+    for r in rows:
+        r["file"] = f"{r['set']}/{r['set'][:2]}_{r['sha1'][:12]}.jpg"
+        p = EVAL_DEST / r["file"]
+        p.parent.mkdir(parents=True, exist_ok=True)
+        if not p.exists():
+            try:
+                _curl(r["url"], p)
+            except (subprocess.CalledProcessError, RuntimeError) as e:
+                print("skipped", r["title"], e)
+                r["file"] = None
+                continue
+        lines.append(f"| {r['file']} | {r['title']} | {r['license']} | {r['author'].replace('|', '/')} | {r['source']} |")
+    got = [r for r in rows if r.get("file")]
+    (EVAL_DEST / "sources.json").write_text(json.dumps(got, indent=1, ensure_ascii=False), encoding="utf-8")
+    (EVAL_DEST / "ATTRIBUTION.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print(f"{len(got)} of {len(rows)} candidates -> {EVAL_DEST}")
+
+
 def main() -> None:
     sys.stdout.reconfigure(encoding="utf-8")
     ap = argparse.ArgumentParser()
-    ap.add_argument("--set", choices=("bakeoff", "triage", "claims", "scope"), default="bakeoff")
+    ap.add_argument("--set", choices=("bakeoff", "triage", "claims", "scope", "rooms", "rooms_eval"), default="bakeoff")
     a = ap.parse_args()
-    {"triage": triage, "claims": claims, "scope": scope}.get(a.set, bakeoff)()
+    {"triage": triage, "claims": claims, "scope": scope, "rooms": rooms, "rooms_eval": rooms_eval}.get(a.set, bakeoff)()
 
 
 if __name__ == "__main__":

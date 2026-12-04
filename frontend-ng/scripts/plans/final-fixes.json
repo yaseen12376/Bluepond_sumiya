@@ -1,0 +1,11 @@
+{
+  "user": "rachel",
+  "in": [
+    { "route": "/claims/CLM-78500/documents", "name": "c2-docs-scrolled", "after": 800, "steps": [{ "press": "End" }, { "wait": 2500 }, { "press": "Home" }, { "wait": 600 }] },
+    "/claims/CLM-78500/estimate",
+    "/claims/CLM-78500/settlement",
+    "/claims/CLM-78500/photos",
+    "/claims/{claim}/estimate?tab=prices",
+    "/claims/{claim}/estimate?tab=changes"
+  ]
+}

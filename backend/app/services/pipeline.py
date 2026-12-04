@@ -582,6 +582,11 @@ def crosscheck_job(db: Session, job: Job) -> None:
         from app.services import scope_photo
 
         scope_photo.queue_reads(db, job.claim_id)
+    if settings.rooms:  # rooms-v1: the photos still to read room by room (ROOM_PHOTO), the flags' "what to check" lines
+        from app.services.rooms import brief, photo_room
+
+        photo_room.queue_reads(db, job.claim_id)
+        brief.queue(db, job.claim_id)
 
 
 @handler("item_box")

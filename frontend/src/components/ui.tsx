@@ -539,23 +539,25 @@ export function Amount({ value, className }: { value: string; className?: string
 }
 
 /** Key figures as one statement strip: hairline-divided cells in a single card, read left to right like a ledger
- *  header (not a row of identical tiles). Two columns on phones. */
+ *  header (not a row of identical tiles). Two columns when narrow.
+ *  The strip answers to its own width, not the window's (2 Dec 2026): beside a side column a window breakpoint put
+ *  four cells in 700px and cut money to "$12,34…". It goes one row once each cell gets about 10.5rem, and each value
+ *  scales down with its cell (Figure) before anything truncates. */
 export function Figures({ children, className, cols = 4 }: { children: ReactNode; className?: string; cols?: 3 | 4 | 5 }) {
   return (
-    <div
-      className={cx(
-        "card grid grid-cols-2 overflow-hidden",
-        cols === 5 ? "lg:grid-cols-5" : cols === 4 ? "lg:grid-cols-4" : "lg:grid-cols-3",
-        "[&>*]:border-line max-lg:[&>*:nth-child(odd)]:border-r max-lg:[&>*:nth-child(n+3)]:border-t lg:[&>*:not(:last-child)]:border-r",
-        // an odd one out on phones (the 3rd of 3, the 5th of 5) takes the whole row instead of leaving a half cell
-        "max-lg:[&>*:last-child:nth-child(odd)]:col-span-2 max-lg:[&>*:last-child:nth-child(odd)]:border-r-0",
-        className,
-      )}
-    >
-      {children}
+    <div className={cx("@container", className)}>
+      <div className={cx("card grid grid-cols-2 overflow-hidden [&>*]:border-line", FIGURE_ROW[cols])}>{children}</div>
     </div>
   );
 }
+
+// Literal class lists, since Tailwind reads the source: one row from a container width, hairlines between cells, and
+// below it two columns where an odd one out (the 3rd of 3, the 5th of 5) takes the whole row instead of half a cell.
+const FIGURE_ROW: Record<3 | 4 | 5, string> = {
+  3: "@lg:grid-cols-3 @lg:[&>*:not(:last-child)]:border-r @max-lg:[&>*:nth-child(odd)]:border-r @max-lg:[&>*:nth-child(n+3)]:border-t @max-lg:[&>*:last-child:nth-child(odd)]:col-span-2 @max-lg:[&>*:last-child:nth-child(odd)]:border-r-0",
+  4: "@2xl:grid-cols-4 @2xl:[&>*:not(:last-child)]:border-r @max-2xl:[&>*:nth-child(odd)]:border-r @max-2xl:[&>*:nth-child(n+3)]:border-t @max-2xl:[&>*:last-child:nth-child(odd)]:col-span-2 @max-2xl:[&>*:last-child:nth-child(odd)]:border-r-0",
+  5: "@4xl:grid-cols-5 @4xl:[&>*:not(:last-child)]:border-r @max-4xl:[&>*:nth-child(odd)]:border-r @max-4xl:[&>*:nth-child(n+3)]:border-t @max-4xl:[&>*:last-child:nth-child(odd)]:col-span-2 @max-4xl:[&>*:last-child:nth-child(odd)]:border-r-0",
+};
 
 export function Figure({
   label,
@@ -587,14 +589,15 @@ export function Figure({
         <span className="truncate text-[12.5px] font-medium text-fg-2">{label}</span>
         {action}
       </div>
-      <div className="num mt-2 truncate text-[26px] leading-none font-semibold text-fg">
+      {/* 26px where the cell has room, down to 18px in a narrow one (15% of the cell's width), so money fits whole */}
+      <div className="num mt-2 truncate text-[clamp(18px,15cqi,26px)] leading-none font-semibold text-fg">
         {typeof value === "number" ? <CountUp value={value} id={id} delay={i * 45} /> : value}
       </div>
       {extra}
       {sub && <div className="mt-1.5 text-[11.5px] leading-snug text-fg-3">{sub}</div>}
     </>
   );
-  const cls = cx("reveal min-w-0 px-4 py-3.5 text-left sm:px-5 sm:py-4", className);
+  const cls = cx("@container reveal min-w-0 px-4 py-3.5 text-left sm:px-5 sm:py-4", className);
   if (onClick)
     return (
       <button
@@ -1112,32 +1115,70 @@ export function toast(text: string, kind: ToastT["kind"] = "ok", opts?: { ms?: n
 
 export function Toaster() {
   const [items, setItems] = useState<ToastT[]>([]);
+  // Each toast's countdown stops while the pointer rests on it or it holds the keyboard focus, and picks up where it
+  // left off after (WCAG 2.2.1, timing adjustable): an Undo is not lost while someone reaches for it (calm review, 1 Dec).
+  const timers = useRef(new Map<number, { left: number; at: number; handle: number }>());
+  const [paused, setPaused] = useState<ReadonlySet<number>>(() => new Set());
+  const close = useCallback((id: number) => {
+    const t = timers.current.get(id);
+    if (t) window.clearTimeout(t.handle);
+    timers.current.delete(id);
+    setItems((x) => x.map((i) => (i.id === id ? { ...i, leaving: true } : i)));
+    window.setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), 160);
+  }, []);
+  const run = useCallback(
+    (id: number, ms: number) => timers.current.set(id, { left: ms, at: Date.now(), handle: window.setTimeout(() => close(id), ms) }),
+    [close],
+  );
+  const pause = (id: number) => {
+    const t = timers.current.get(id);
+    if (!t || paused.has(id)) return;
+    window.clearTimeout(t.handle);
+    t.left = Math.max(1000, t.left - (Date.now() - t.at));
+    setPaused((p) => new Set(p).add(id));
+  };
+  const resume = (id: number) => {
+    const t = timers.current.get(id);
+    if (!t || !paused.has(id)) return;
+    run(id, t.left);
+    setPaused((p) => new Set([...p].filter((x) => x !== id)));
+  };
+  // What a screen reader hears: one region that is always on the page, filled a beat after each toast (a region added
+  // together with its text is often not read, MDN). Errors go to an assertive one. The visible toasts carry no role.
+  const [said, setSaid] = useState<{ polite: string; assertive: string }>({ polite: "", assertive: "" });
   useEffect(() => {
-    const dismiss = (id: number) => {
-      setItems((x) => x.map((i) => (i.id === id ? { ...i, leaving: true } : i)));
-      window.setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), 160);
-    };
     push = (t) => {
       const id = Date.now() + Math.random();
       const ms = t.ms ?? (t.kind === "error" ? 7000 : 4200);
       setItems((x) => [...x.slice(-3), { ...t, id, ms }]);
-      window.setTimeout(() => dismiss(id), ms);
+      run(id, ms);
+      const which = t.kind === "error" ? "assertive" : "polite";
+      setSaid((s) => ({ ...s, [which]: "" }));
+      // "… audit trail. Undo is available": one full stop, whether or not the message ends with one
+      const said = t.action ? `${t.text.replace(/[.!?]\s*$/, "")}. ${t.action.label} is available` : t.text;
+      window.setTimeout(() => setSaid((s) => ({ ...s, [which]: said })), 60);
     };
     return () => {
       push = () => {};
     };
-  }, []);
-  const close = (id: number) => {
-    setItems((x) => x.map((i) => (i.id === id ? { ...i, leaving: true } : i)));
-    window.setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), 160);
-  };
+  }, [run]);
   return createPortal(
     <div className="pointer-events-none fixed right-4 bottom-[calc(1rem+var(--bottom-nav,0px))] z-[90] flex w-[min(380px,calc(100vw-2rem))] flex-col gap-2">
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {said.polite}
+      </div>
+      <div role="alert" aria-live="assertive" aria-atomic="true" className="sr-only">
+        {said.assertive}
+      </div>
       {items.map((t) => (
         <div
           key={t.id}
-          role="status"
           data-state={t.leaving ? "closed" : "open"}
+          data-paused={paused.has(t.id) || undefined}
+          onMouseEnter={() => pause(t.id)}
+          onMouseLeave={(e) => !e.currentTarget.contains(document.activeElement) && resume(t.id)}
+          onFocus={() => pause(t.id)}
+          onBlur={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && !e.currentTarget.matches(":hover") && resume(t.id)}
           className="toast pointer-events-auto relative overflow-hidden rounded-xl bg-surface text-sm text-fg shadow-[var(--shadow-pop)]"
         >
           <div className="flex items-start gap-2.5 px-4 py-3">

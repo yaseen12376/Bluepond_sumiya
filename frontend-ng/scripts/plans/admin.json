@@ -1,0 +1,10 @@
+{
+  "user": "superadmin",
+  "in": [
+    "/admin",
+    "/admin?tab=system",
+    "/admin?tab=standards",
+    "/admin?tab=danger",
+    { "route": "/claims/{claim}/documents", "name": "delete-dialog", "widths": [1440], "steps": [{ "click": "button[aria-label='Claim actions']" }, { "wait": 200 }, { "click": "[role=menuitem]:has-text('Delete permanently')" }] }
+  ]
+}

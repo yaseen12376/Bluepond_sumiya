@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.claims import finding_view
-from app.api.common import get_claim, j
+from app.api.common import JSONBody, get_claim, j
 from app.api.stages import _fields, _stage
 from app.config import settings
 from app.db import get_db, new_id, now
@@ -240,7 +240,7 @@ def financials_view(claim_id: str, db: Session = Depends(get_db), user: User = D
             cats.setdefault(f.category, []).append(f)
     leak = {"by_category": [{"category": k, "label": fin_rules.CATEGORY[k], **by_status(cats.get(k, []))} for k in LEAKAGE],
             "total": by_status([f for v in cats.values() for f in v])}
-    live = stl.compute(db, c)
+    live = stl.compute(db, c, b["estimate"])
     res = live["result"] or {}
     prior = db.scalars(select(Payment).where(Payment.claim_id == claim_id, Payment.kind == "prior").order_by(Payment.created_at)).all()
     paid = sum((p.amount for p in prior if p.status == "verified"), D0) + sum(
@@ -268,12 +268,13 @@ def financials_view(claim_id: str, db: Session = Depends(get_db), user: User = D
                                                "adjustments", "net", "currency")},
         "issues": [i for i in live["issues"] if i["kind"] == "input" or i["code"] in ("payment_evidence", "reconcile")],
     }
-    return {"stage": _stage(c, "supporting"), "invoices": invoices, "reconciliation": b["reconciliation"], "flags": flags,
-            "needs": leak_groups(flags),
-            "leakage": leak, "summary": summary, "payment_evidence": fin_rules.payment_evidence(db, c),
-            "prior_payments": [payment_view(p, users) for p in prior], "findings": [finding_view(f) for f in fs.values()],
-            "estimate_label": cur["label"] if cur else None, "rule_version": b["rule_version"], "pending_reconciliation": b["pending"],
-            "can_review": can(user, "financial.review"), "locked": c.locked}
+    # sent as JSONBody: on CLM-90009 this body is 8.3 MB, and FastAPI's jsonable_encoder pass alone took 1.1 s
+    return JSONBody({"stage": _stage(c, "supporting"), "invoices": invoices, "reconciliation": b["reconciliation"], "flags": flags,
+                     "needs": leak_groups(flags),
+                     "leakage": leak, "summary": summary, "payment_evidence": fin_rules.payment_evidence(db, c),
+                     "prior_payments": [payment_view(p, users) for p in prior], "findings": [finding_view(f) for f in fs.values()],
+                     "estimate_label": cur["label"] if cur else None, "rule_version": b["rule_version"],
+                     "pending_reconciliation": b["pending"], "can_review": can(user, "financial.review"), "locked": c.locked})
 
 
 @router.get("/claims/{claim_id}/supporting")
@@ -281,7 +282,8 @@ def supporting_view(claim_id: str, db: Session = Depends(get_db), user: User = D
     """Supporting reports by peril (one line each), missing-evidence callouts, invoices pending reconciliation and expert
     invoices (PRD v2.1 §12). The invoice and leakage detail stays on /financials."""
     c = get_claim(db, claim_id)
-    sb = fin_rules.supporting_build(db, c)
+    invs = fin_rules.invoices(db, c)
+    sb = fin_rules.supporting_build(db, c, invs)
     fs = {f.id: f for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.stage_key == "supporting",
                                                             Finding.code.in_(("FIN.expert_fee", "FIN.expert_untied"))))}
     # a fee difference is raised once, in Adjuster Findings beside the report that states the fee (rules/financial.py)
@@ -293,9 +295,11 @@ def supporting_view(claim_id: str, db: Session = Depends(get_db), user: User = D
         else:
             f = fs.get(finding_id(claim_id, "FIN.expert_untied", e["document_id"]))
         e["finding"] = finding_view(f) if f else None
-    pending = fin_rules.build(db, c)
-    return {**sb, "pending_reconciliation": pending["pending_invoices"], "stage": _stage(c, "supporting"),
-            "can_review": can(user, "financial.review"), "locked": c.locked}
+    # pending reconciliation needs only whether the current estimate has lines, not the invoice checks (fin_rules.build,
+    # 5.6 s on CLM-90009, whose results this page never showed; they are on /financials)
+    cur = est_rules.current_version(db, c)
+    return {**sb, "pending_reconciliation": fin_rules.pending_invoices(invs, cur["lines"] if cur else []),
+            "stage": _stage(c, "supporting"), "can_review": can(user, "financial.review"), "locked": c.locked}
 
 
 class VerifyIn(BaseModel):
@@ -476,6 +480,10 @@ def settlement_state(db: Session, c: Claim, user: User) -> dict:
     users = _users(db)
     live = stl.compute(db, c)
     sb = sol_rules.build(db, c)
+    if sb["letter"]:  # each letter line that differs carries its finding, as on the SOL page, so it is decided on this page
+        ids = [r["finding_id"] for r in sb["letter"]["rows"] if r.get("finding_id")]
+        fs = {f.id: f for f in db.scalars(select(Finding).where(Finding.id.in_(ids)))} if ids else {}
+        sb["letter"]["rows"] = [{**r, "finding": finding_view(fs[r["finding_id"]]) if r.get("finding_id") in fs else None} for r in sb["letter"]["rows"]]
     fp = live["inputs"]["fingerprint"]
     calc = stl.latest(db, c.id)
     calcs = db.scalars(select(Calculation).where(Calculation.claim_id == c.id, Calculation.kind == "settlement")

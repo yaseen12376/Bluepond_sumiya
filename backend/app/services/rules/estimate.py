@@ -47,6 +47,7 @@ from app.services import billing, disc, facts, pricing
 from app.services.docs import pages_of
 from app.services.rules import adjuster as adj
 from app.services.rules import semantic
+from app.services.rules import finding_id
 from app.vision import grounding as g
 
 D0 = Decimal("0")
@@ -257,6 +258,13 @@ def versions(db: Session, claim: Claim) -> list[dict]:
     for i, v in enumerate(out):
         v["label"] = f"v{v['version']}" if v["version"] is not None else f"Estimate {i + 1}"
     return out
+
+
+def current_version(db: Session, claim: Claim) -> dict | None:
+    """The estimate every check runs on (build()'s `current`: the last of versions()), for a caller that needs only it
+    and not the checks. The settlement and the Supporting page ran all of build() for it: 0.9 s on CLM-90009."""
+    vs = versions(db, claim)
+    return vs[-1] if vs else None
 
 
 def _version_confirmed(f: dict | None) -> bool:
@@ -626,10 +634,23 @@ def component(i: dict) -> str:
     return str(i["values"].get("component") or "")
 
 
+@functools.lru_cache(maxsize=8192)
+def _id_key(ident: str) -> str | None:
+    """A damage id as a normalized text names it (" dmg 03 "), or None: a bare number is not an id."""
+    n = g.norm(ident)
+    return f" {n} " if re.search(r"[a-z]", n) and re.search(r"\d", n) else None
+
+
+@functools.lru_cache(maxsize=8192)
+def _padded(text: str) -> str:
+    return f" {g.norm(text)} "
+
+
 def _cites(text: str | None, ident: str | None) -> bool:
-    """The text names a damage id such as DMG-03. Bare numbers are not ids: "3" would match "3 coats"."""
-    n = g.norm(ident or "")
-    return bool(re.search(r"[a-z]", n) and re.search(r"\d", n)) and f" {n} " in f" {g.norm(text or '')} "
+    """The text names a damage id such as DMG-03. Bare numbers are not ids: "3" would match "3 coats". Each text and id
+    is normalized once (lexical() checks every line against every damage item: 58,000 pairs on CLM-90009)."""
+    k = _id_key(str(ident or ""))
+    return bool(k) and k in _padded(str(text or ""))
 
 
 @functools.lru_cache(maxsize=8192)
@@ -724,12 +745,13 @@ def flags(v: dict, inventory: list[dict], cov_decisions: dict[str, dict], where:
 
     # quantities against the adjuster's measured scope (EST-03)
     items = [i for i in inventory if not i.get("pre_existing")]
+    # each item's terms and measurement, read once rather than once per line (36,000 reads on CLM-90009)
+    read = [(i, adj.terms(i["values"].get("component")), measured(i["values"].get("measured"))) for i in items]
     for l in lines:
         if l["qty"] is None or not l["unit"] or l["unit_price"] is None:
             continue
         lt = adj.terms(l["description"])
-        hits = [(i, m) for i in items if lt & adj.terms(i["values"].get("component"))
-                for m in [measured(i["values"].get("measured"))] if m and m[1] == l["unit"]]
+        hits = [(i, m) for i, it, m in read if lt & it and m and m[1] == l["unit"]]
         if not hits:
             continue
         meas = sum((m[0] for _, m in hits), D0)
@@ -1517,12 +1539,28 @@ def review(db: Session, claim: Claim, v: dict) -> dict:
 
 def legacy_run(db: Session, claim: Claim, cur: dict, sink) -> None:
     """The legacy ten rules and the extra controls into the check ledger and the findings (PRD v2.1 §11.4, §11.5)."""
+    from app.services.rooms import checks as room_checks
+
     r = review(db, claim, cur)
+    folded = room_checks.folded(db, claim, sink)  # rooms-v1: the carpet lines a room flag raises (ROOMS=on only)
     for rule in r["rules"]:
-        if not rule["hits"]:
+        hits, gone = rule["hits"], []
+        if rule["id"] == "EST.L10" and folded:
+            gone = [h for h in hits if finding_id(claim.id, rule["id"], h["key"]) in folded]
+            hits = [h for h in hits if h not in gone]
+            for h in gone:
+                into, title = folded[finding_id(claim.id, rule["id"], h["key"])]
+                sink.step_back(finding_id(claim.id, rule["id"], h["key"]), f"Raised room by room instead: {title}",
+                               into=into)
+        if not hits and gone:
+            sink.check("estimate", rule["id"], rule["name"], "na", value=rule["value"], reference=rule["reference"],
+                       reason="Raised room by room against the adjuster report: "
+                              + "; ".join(folded[finding_id(claim.id, rule["id"], h["key"])][1] for h in gone),
+                       data={"config_version": CONFIG_VERSION, "version": cur["label"]})
+        elif not hits:
             sink.check("estimate", rule["id"], rule["name"], rule["outcome"], value=rule["value"], reference=rule["reference"],
                        reason=rule["reason"], data={"config_version": CONFIG_VERSION, "version": cur["label"]})
-        for h in rule["hits"]:
+        for h in hits:
             sink.add("estimate", rule["id"], h["title"], severity=h["severity"], category="legacy", detail=h["detail"],
                      refs=h["refs"], key=h["key"],
                      data={"submitted": h["value"], "reference": h["reference"], "rule_no": rule["no"], "rule": rule["name"],

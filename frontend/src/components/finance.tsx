@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { Link } from "react-router";
-import { ChevronRight, Copy, FileText, MapPinOff, ScanText, Tag, TrendingUp } from "lucide-react";
+import { ArrowRight, ChevronRight, Copy, FileText, MapPinOff, ScanText, Tag, TrendingUp } from "lucide-react";
 import type { CategoryAmountsT, FlagCategory } from "../types";
 import type { BridgeRowT, RowStatus } from "../types/settlement";
 import { money, titleCase } from "../format";
@@ -260,6 +260,61 @@ function Cell({ label, v, strong }: { label: string; v: string | null; strong?: 
       <span className={cx("text-[13px]", numeric ? "num" : "text-pretty", strong ? "font-semibold text-fg" : "text-fg-2")}>
         {v === null || v === "" ? "—" : numeric ? money(v, true) : v}
       </span>
+    </div>
+  );
+}
+
+const isNumText = (v: string | null) => v !== null && /^-?[\d.]+$/.test(v);
+const shownText = (v: string | null) => (v === null || v === "" ? "—" : isNumText(v) ? money(v, true) : v);
+
+/** An open bridge line's proof in a review row (calm review, 2 Dec 2026): why it differs, the document (`doc`: the
+ *  Statement of Loss, the settlement letter) and the app side by side with the difference, how the app got its figure,
+ *  the source and the page the app's figure comes from. */
+export function BridgeProof({ r, claimId, doc }: { r: BridgeRowT; claimId: string; doc: string }) {
+  return (
+    <div className="space-y-3">
+      <p className="max-w-[80ch] text-[13.5px] text-pretty text-fg-2">{r.reason}</p>
+      <dl className="grid max-w-xl grid-cols-1 gap-2 sm:grid-cols-3">
+        {(
+          [
+            [doc, r.sol],
+            ["The app", r.app],
+            ["Difference", r.difference],
+          ] as const
+        ).map(([label, v], i) => (
+          <div key={label} className="rounded-lg bg-surface-2 px-3 py-2">
+            <dt className="text-[11.5px] text-fg-3">{label}</dt>
+            <dd className={cx("mt-0.5 text-[15px] text-fg", isNumText(v) ? "num" : "text-pretty", i === 2 && "font-semibold")}>{shownText(v)}</dd>
+          </div>
+        ))}
+      </dl>
+      {r.steps && (
+        <div className="max-w-md">
+          <div className="text-[12px] font-medium text-fg-2">How the app got there</div>
+          <ul className="mt-1 space-y-1 rounded-lg bg-surface-2 px-3 py-2 text-[12.5px]">
+            {r.steps.map((x) => (
+              <li key={x.label} className="flex justify-between gap-3">
+                <span className="text-fg-2">{x.label}</span>
+                <span className="num text-fg">{money(x.app, true)}</span>
+              </li>
+            ))}
+            <li className="flex justify-between gap-3 border-t border-line pt-1 font-medium">
+              <span>Net rebuilt (participation as printed, not allocated)</span>
+              <span className="num">{money(r.app, true)}</span>
+            </li>
+          </ul>
+        </div>
+      )}
+      {(r.refs.length > 0 || r.link) && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+          {r.refs.length > 0 && <SourceButton refs={r.refs} title={r.label} value={r.sol} />}
+          {r.link && (
+            <Link to={`/claims/${claimId}/${r.link}`} className="link inline-flex items-center gap-1">
+              Where the app's figure comes from <ArrowRight className="size-3.5" aria-hidden />
+            </Link>
+          )}
+        </div>
+      )}
     </div>
   );
 }

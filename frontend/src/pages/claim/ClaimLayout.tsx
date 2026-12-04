@@ -25,6 +25,7 @@ import { stageRoute } from "../../stages";
 import { DeleteClaimModal } from "../../components/DeleteClaim";
 import { EvidenceProvider } from "../../components/Evidence";
 import { InsightsDrawer, useInsights, useInsightSummary } from "../../components/insights";
+import { quickOn } from "../../components/reviewlist/model";
 import { JOB_LABEL, JobsBanner, useJobs } from "../../components/jobs";
 import { StageTracker } from "../../components/StageTracker";
 import { AddFiles, DropOverlay, useDropAnywhere } from "../../components/Dropzone";
@@ -81,7 +82,7 @@ JOB_LABEL.bottom_line ??= "Writing the Bottom line";
 function ClaimSkeleton() {
   return (
     <div className="space-y-4" aria-busy="true">
-      <Skeleton className="h-[136px] rounded-2xl" />
+      <Skeleton className="h-[118px] rounded-2xl" />
       <Skeleton className="h-8 w-72" />
       <div className="grid gap-5 *:min-w-0 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-5">
@@ -236,10 +237,13 @@ export default function ClaimLayout() {
   const openGroups = insights.data?.length ?? 0;
   const canUpload = can("document.upload") && !c.locked;
   const canSubmit = c.status === "new" && can("document.upload");
-  const hasNext = !canSubmit && !!nextStepTo(c, path);
+  // one next step (calm review, 2 Dec 2026): on a stage page its sign-off bar is the way on, so the header offers the
+  // workflow's next step only on Brief, Documents and Photos
+  const hasNext = !canSubmit && tab !== "stage" && !!nextStepTo(c, path);
   const showUpload = canUpload && tab !== "documents";
   const lossKind = c.loss_type ? sentence(titleCase(c.loss_type)) : null;
-  const lossLine = [lossKind, c.loss_date ? `Loss on ${date(c.loss_date)}` : null].filter(Boolean).join(" · ");
+  // the loss and the address ride after the id as one muted line that gives way first (the Brief lists them in full)
+  const facts = [lossKind, c.loss_date ? `Loss on ${date(c.loss_date)}` : null, c.property_address].filter(Boolean).join(" · ");
 
   const submit = async () => {
     setSubmitting(true);
@@ -307,36 +311,28 @@ export default function ClaimLayout() {
       <div className="space-y-4">
         <header className="reveal rounded-[14px] bg-surface shadow-[var(--shadow-card)]">
           {/* Phones: the name with the ⋯ menu at its right, then the next step and Upload on a line of their own (27 Nov:
-              the menu used to wrap alone under them). Wider: the name, then next step, Upload and ⋯ in one row. */}
-          <div className="flex flex-wrap items-start gap-x-2 gap-y-3 px-5 pt-5 pb-4 sm:px-6">
-            <div className="order-1 min-w-0 flex-1 sm:mr-4 sm:min-w-[min(100%,16rem)]">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-                <h1 className="min-w-0 font-display text-[25px] leading-[1.15] font-semibold tracking-[-0.03em] text-balance text-fg">
-                  {c.insured_name ?? "Insured not recorded"}
-                </h1>
-                <Verdict tone={STATUS_TONE[c.status] ?? "neutral"}>{c.status_label}</Verdict>
-                {c.priority === "high" && <Verdict tone="danger">High priority</Verdict>}
-                {c.locked && (
-                  <Verdict tone="neutral" icon={<Lock />}>
-                    Locked
-                  </Verdict>
-                )}
-              </div>
-              <p className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] text-fg-3">
-                {/* each separator travels with its item, so a wrap never leaves a dot alone on a line */}
-                <span className="mono-id text-fg-2">{c.id}</span>
-                {lossLine && (
-                  <span className="flex gap-2">
-                    <span aria-hidden>·</span>
-                    {lossLine}
-                  </span>
-                )}
-                {c.property_address && (
-                  <span className="flex min-w-0 gap-2 max-sm:basis-full">
-                    <span aria-hidden className="max-sm:hidden">
-                      ·
-                    </span>
-                    <span className="min-w-0 truncate">{c.property_address}</span>
+              the menu used to wrap alone under them). Wider: the name, then next step, Upload and ⋯ in one row.
+              The identity is one line where it fits (2 Dec): name, status, id, then the loss and address, which
+              truncate first; a long name truncates rather than pushing the menu off a phone. */}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-3 px-5 pt-4 pb-3 sm:px-6">
+            <div className="order-1 flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 sm:mr-4 sm:min-w-[min(100%,16rem)]">
+              <h1 className="max-w-full min-w-0 truncate font-display text-[21px] leading-[1.3] font-semibold tracking-[-0.025em] text-fg sm:text-[23px]">
+                {c.insured_name ?? "Insured not recorded"}
+              </h1>
+              <Verdict tone={STATUS_TONE[c.status] ?? "neutral"}>{c.status_label}</Verdict>
+              {c.priority === "high" && <Verdict tone="danger">High priority</Verdict>}
+              {c.locked && (
+                <Verdict tone="neutral" icon={<Lock />}>
+                  Locked
+                </Verdict>
+              )}
+              {/* phones show the id alone, which sits beside the chips when it fits; wider, the line takes what is left */}
+              <p className="flex min-w-0 flex-1 basis-auto items-center gap-2 text-[13px] text-fg-3 md:basis-24" title={facts || undefined}>
+                <span className="mono-id shrink-0 text-fg-2">{c.id}</span>
+                {facts && (
+                  <span className="min-w-0 truncate max-md:hidden">
+                    <span aria-hidden>· </span>
+                    {facts}
                   </span>
                 )}
               </p>
@@ -357,9 +353,9 @@ export default function ClaimLayout() {
                   >
                     <Send className="size-4" /> Submit for processing
                   </Button>
-                ) : (
+                ) : hasNext ? (
                   <NextStep c={c} path={path} />
-                )}
+                ) : null}
                 {/* the Documents tab has its own Add files beside the list */}
                 {showUpload && (
                   <AddFiles onFiles={(f) => up.mutate(f)} loading={up.isPending} title="Choose files, or drop them anywhere on the claim">
@@ -369,7 +365,7 @@ export default function ClaimLayout() {
                 )}
               </div>
             )}
-            <div className="order-2 shrink-0 sm:order-3">
+            <div className="order-2 shrink-0 max-sm:self-start sm:order-3">
               <Menu
                 label="Claim actions"
                 trigger={<Ellipsis className="size-4" />}
@@ -379,7 +375,7 @@ export default function ClaimLayout() {
               />
             </div>
           </div>
-          <div className="px-5 pt-1 pb-4 sm:px-6">
+          <div className="px-5 pb-3.5 sm:px-6">
             <StageTracker claim={c} />
           </div>
         </header>
@@ -413,6 +409,7 @@ export default function ClaimLayout() {
         cards={insights.data ?? []}
         summary={summary.data}
         locked={c.locked}
+        quick={quickOn(c.stages)}
       />
       <DropOverlay show={dropping} title={`Drop to add to ${c.id}`} hint="Each file is read on this machine." />
       <ReasonModal

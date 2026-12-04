@@ -1,0 +1,6 @@
+{
+  "user": "rachel",
+  "in": [
+    { "route": "/claims/{claim}", "name": "brief-lens", "widths": [1440], "after": 4000, "steps": [{ "click": "button[title^='Show the source'] >> nth=0" }] }
+  ]
+}

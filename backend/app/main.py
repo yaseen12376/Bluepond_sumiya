@@ -10,6 +10,8 @@ from fastapi.staticfiles import StaticFiles
 from app.api import auth, brief, claims, documents, evidence, reports, review, settlement, stages, system
 from app.api import adjuster, audit, estimate, intake, leadership, sol, standards, workbench  # PRD v2.1 modules
 from app.api import discrepancies  # disc-v1: the Supporting page's discrepancies to decide (1 Dec 2026)
+from app.api import rooms  # rooms-v1: the Estimate > Rooms tab (2 Dec 2026; ROOMS, off by default)
+from app.compress import JSONGzip
 from app.config import settings
 from app.db import init_db
 from app.services import gpu
@@ -87,9 +89,10 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
+app.add_middleware(JSONGzip)  # JSON only, when the browser accepts gzip (app/compress.py)
 for r in (auth.router, claims.router, documents.router, review.router, stages.router, settlement.router, reports.router,
           system.router, evidence.router, brief.router, intake.router, workbench.router, leadership.router,
-          audit.router, adjuster.router, estimate.router, sol.router, standards.router, discrepancies.router):
+          audit.router, adjuster.router, estimate.router, sol.router, standards.router, discrepancies.router, rooms.router):
     app.include_router(r)
 
 

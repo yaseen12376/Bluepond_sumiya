@@ -4,9 +4,10 @@ import { ArrowRight, CircleCheck, Lock, RotateCcw, TriangleExclamationPoint as T
 import { api, ApiError } from "../api";
 import { useAuth } from "../auth";
 import { useRefreshClaim } from "../hooks";
-import { dateTime } from "../format";
+import { dateTime, plural } from "../format";
 import { normStage, stageLabel, stagePerm, stageRoute, stageShort, STAGE_ORDER } from "../stages";
-import { ActionBar, btnClass, Button, ErrorBox, errText, Field, Modal, Notice, ReasonModal, toast } from "./ui";
+import type { Progress } from "./reviewlist/model";
+import { ActionBar, btnClass, Button, cx, ErrorBox, errText, Field, Modal, Notice, ReasonModal, toast } from "./ui";
 
 export function useCanStage(stage: string): boolean {
   const { can } = useAuth();
@@ -15,7 +16,39 @@ export function useCanStage(stage: string): boolean {
 
 export const isDone = (status: string) => status === "completed" || status === "waived";
 
-/** Sticky sign-off bar: complete (with the 409 problems gate and override-with-reason), proceed, reopen. */
+/** "3 of 12 decided" over a thin line (calm review, 1 Dec 2026), then what the count does not say (`extra`). */
+function ProgressHint({ p, extra }: { p: Progress; extra?: ReactNode }) {
+  const share = p.total ? p.decided / p.total : 1;
+  return (
+    <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span className="font-medium whitespace-nowrap text-fg">
+          <span className="num">{p.decided}</span> of <span className="num">{p.total}</span> decided
+        </span>
+        {extra}
+      </span>
+      <span
+        role="progressbar"
+        aria-label="Items decided"
+        aria-valuemin={0}
+        aria-valuemax={p.total}
+        aria-valuenow={p.decided}
+        aria-valuetext={`${p.decided} of ${p.total} decided`}
+        className="block h-[3px] w-full max-w-[320px] overflow-hidden rounded-full bg-line"
+      >
+        <span
+          className={cx("block h-full origin-left rounded-full transition-transform duration-500 ease-out", p.open ? "bg-accent" : "bg-ok")}
+          style={{ transform: `scaleX(${share})` }}
+        />
+      </span>
+    </span>
+  );
+}
+
+/** Sticky sign-off bar: complete (with the 409 problems gate and override-with-reason), proceed, reopen.
+ *  `progress` (calm review, 1 Dec 2026; the server's count for this stage): the bar leads with "n of N decided", `hint`
+ *  follows it (keep it to what the count does not say), and the button stays a quiet "Sign off with k open" until
+ *  nothing is open. The server's gate and the override are the same either way. */
 export function StageBar({
   claimId,
   stage,
@@ -24,6 +57,7 @@ export function StageBar({
   note,
   locked,
   hint,
+  progress,
 }: {
   claimId: string;
   stage: string;
@@ -32,6 +66,7 @@ export function StageBar({
   note?: string | null;
   locked?: boolean;
   hint?: ReactNode;
+  progress?: Progress | null;
 }) {
   const nav = useNavigate();
   const refresh = useRefreshClaim(claimId);
@@ -43,6 +78,7 @@ export function StageBar({
   const [reopen, setReopen] = useState(false);
   const [reopenErr, setReopenErr] = useState<unknown>(null);
   const [reopening, setReopening] = useState(false);
+  const [early, setEarly] = useState(false);
   const done = isDone(status);
   const next = STAGE_ORDER[STAGE_ORDER.indexOf(normStage(stage)) + 1];
   const nextHref = next ? `/claims/${claimId}/${stageRoute(next)}` : null;
@@ -93,6 +129,8 @@ export function StageBar({
       <span className="max-sm:hidden">{stageLabel(next)}</span>
     </>
   );
+  const counted = !!progress && progress.total > 0;
+  const openLeft = counted ? progress.open : 0;
 
   return (
     <>
@@ -105,6 +143,8 @@ export function StageBar({
               <span className="hidden text-fg-3 sm:inline">{dateTime(completedAt)}</span>
               {note && <span className="hidden truncate text-xs text-fg-3 md:inline">· {note}</span>}
             </>
+          ) : counted ? (
+            <ProgressHint p={progress} extra={hint} />
           ) : (
             hint
           )
@@ -122,13 +162,19 @@ export function StageBar({
           <Button variant="secondary" onClick={() => setReopen(true)}>
             <RotateCcw className="size-4" /> Reopen
           </Button>
+        ) : openLeft > 0 ? (
+          // quiet until everything is decided, and asked once (a stage may sign off with items open); the server's gate
+          // and its override come after, as before
+          <Button variant="secondary" loading={busy} onClick={() => setEarly(true)}>
+            Sign off with {openLeft} open
+          </Button>
         ) : (
           <Button loading={busy} onClick={() => void complete(false)}>
             {/* one span: the words keep normal spaces (each child of a button is a flex item, spaced by its gap) */}
             {nextHref ? (
               <span>
                 <span className="sm:hidden">Complete, go to </span>
-                <span className="max-sm:hidden">Complete & proceed to </span>
+                <span className="max-sm:hidden">Complete and go to </span>
                 {nextName}
               </span>
             ) : (
@@ -144,6 +190,33 @@ export function StageBar({
           </Link>
         )}
       </ActionBar>
+
+      <Modal
+        open={early}
+        onClose={() => setEarly(false)}
+        title={`Sign off with ${plural(openLeft, "item")} open?`}
+        icon={<TriangleAlert className="size-4 text-warn" />}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setEarly(false)}>
+              Keep reviewing
+            </Button>
+            <Button
+              onClick={() => {
+                setEarly(false);
+                void complete(false);
+              }}
+            >
+              Sign off anyway
+            </Button>
+          </>
+        }
+      >
+        <p className="text-sm text-pretty text-fg-2">
+          {progress?.decided ?? 0} of {progress?.total ?? 0} items in {label} are decided. The {openLeft === 1 ? "open one stays" : `${openLeft} open ones stay`}{" "}
+          open on the claim. Signing off records your name and the time in the audit trail.
+        </p>
+      </Modal>
 
       <Modal
         open={!!problems}

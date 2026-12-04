@@ -1,0 +1,22 @@
+{
+  "user": "rachel",
+  "in": [
+    "/claims/{claim}/initial-review?tab=fnol",
+    "/claims/{claim}/initial-review?tab=policy",
+    "/claims/{claim}/initial-review?tab=sov",
+    "/claims/{claim}/initial-review?tab=endorsements",
+    "/claims/{claim}/initial-review?tab=checks",
+    "/claims/{claim}/initial-review?tab=completeness",
+    "/claims/{claim}/initial-review?tab=summary",
+    "/claims/CLM-78500/initial-review?tab=fnol",
+    "/claims/CLM-78500/initial-review?tab=policy",
+    "/claims/CLM-78500/initial-review?tab=sov",
+    "/claims/CLM-78500/initial-review?tab=endorsements",
+    "/claims/CLM-78500/initial-review?tab=checks",
+    "/claims/CLM-78500/initial-review?tab=completeness",
+    "/claims/CLM-78500/initial-review?tab=summary",
+    "/leadership?tab=settlement",
+    "/leadership?tab=ai",
+    "/leadership?tab=productivity"
+  ]
+}

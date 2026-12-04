@@ -318,12 +318,19 @@ function PhotoClaimsV5({
 }) {
   const [chip, setChip] = useState<PhotoVerdict | null>(null);
   const [more, setMore] = useState(false);
+  // calm review (2 Dec 2026): only what differs shows; the statements that do not (the fits, what the photo cannot
+  // settle, the set lines that are not flags) stay one click away, so every reading can still be checked
+  const [quiet, setQuiet] = useState(false);
   const isLit = (c: PhotoClaimT) => !!lit && !!c.box && lit.join() === c.box.join();
   const inSet = (c: PhotoClaimT) => !!c.set_key && c.scope !== "each"; // read with the other photos, shown as a set line
   const flagged = p.claims.filter((c) => c.flag);
   const rest = p.claims.filter((c) => !c.flag && !inSet(c));
   const mySets = sets.filter((s) => s.members.includes(p.document_id) || s.members.includes(documentId));
   const setFlags = mySets.filter((s) => s.verdict === "set_not_supported" && s.scope !== "each");
+  const otherSets = mySets.filter((s) => !setFlags.includes(s));
+  // no number on the toggle: it opens set lines and unchecked statements too, which the panel's "n statements checked"
+  // does not count, so a number there would read as a contradiction
+  const nQuiet = rest.length + otherSets.length;
   const checkable = rest.filter((c) => c.verdict !== "not_checked");
   const fits = checkable.filter((c) => c.verdict === "supported" || c.verdict === "consistent");
   const chips = ORDER.filter((v) => rest.some((c) => c.verdict === v));
@@ -336,7 +343,8 @@ function PhotoClaimsV5({
   const setFits = setsHere.filter((s) => s.verdict === "set_supported").length;
   const setWaits = setsHere.filter((s) => s.verdict === "set_pending").length;
   const setUnsettled = setsHere.length - setFits - setWaits; // set flags are counted in nDiff and answered first
-  const setNote = setsHere.length ? `${setsHere.length} more ${plural(setsHere.length, "is", "are")} read with other photos, below` : "";
+  // (2 Dec 2026: no longer "…, below": the set lines that do not differ are folded with the other quiet statements)
+  const setNote = setsHere.length ? `${setsHere.length} more ${plural(setsHere.length, "is", "are")} read with other photos` : "";
   const fitSub = "A model's reading, not a confirmation";
 
   let answer: { text: string; tone: string; sub?: string } | null = null;
@@ -432,15 +440,29 @@ function PhotoClaimsV5({
         </button>
       )}
 
-      {mySets.length > 0 && (
+      {setFlags.length > 0 && (
         <ul className="space-y-1.5">
-          {mySets.map((s) => (
+          {setFlags.map((s) => (
             <SetLine key={s.set_key} s={s} here={p.document_id} />
           ))}
         </ul>
       )}
 
-      {chips.length > 0 && (
+      {nQuiet > 0 && (
+        <button type="button" aria-expanded={quiet} onClick={() => setQuiet((x) => !x)} className="link text-xs">
+          {quiet ? "Hide the ones that do not differ" : nQuiet === 1 ? "Show the one that does not differ" : "Show the ones that do not differ"}
+        </button>
+      )}
+
+      {quiet && otherSets.length > 0 && (
+        <ul className="space-y-1.5">
+          {otherSets.map((s) => (
+            <SetLine key={s.set_key} s={s} here={p.document_id} />
+          ))}
+        </ul>
+      )}
+
+      {quiet && chips.length > 0 && (
         <div>
           <div className="flex flex-wrap gap-1">
             {chips.map((v) => {

@@ -1,0 +1,7 @@
+{
+  "user": "rachel",
+  "in": [
+    { "route": "/claims/{claim}/documents", "name": "remove-dialog", "steps": [{ "click": "button[aria-label='Claim actions']" }, { "wait": 200 }, { "click": "[role=menuitem]:has-text('Remove claim')" }] },
+    { "route": "/claims/{claim}/documents", "name": "insights-drawer", "after": 1200, "steps": [{ "click": "button[aria-label='Claim actions']" }, { "wait": 200 }, { "click": "[role=menuitem]:has-text('All open items')" }] }
+  ]
+}

@@ -1,13 +1,12 @@
 import { useState } from "react";
-import { Link } from "react-router";
-import { ArrowRight } from "lucide-react";
 import { date, money, plural } from "../../format";
 import { SourceButton } from "../../components/Evidence";
-import { FindingActions } from "../../components/review";
+import { FindingHow, ReviewList } from "../../components/reviewlist/ReviewList";
+import { findingRow, firstSentence, quickOn, readingsGroup, stageProgress, type ReviewGroupVM, type WaitingVM } from "../../components/reviewlist/model";
 import { isDone, StageBar, useCanStage } from "../../components/StageControls";
-import { NeedRow, StageScreen } from "../../components/StageScreen";
-import { BridgeTable, RowChip } from "../../components/finance";
-import { Amount, btnClass, Card, cx, ErrorBox, Figure, Pill, Skeleton } from "../../components/ui";
+import { StageScreen } from "../../components/StageScreen";
+import { BridgeProof, BridgeTable } from "../../components/finance";
+import { Amount, Card, cx, ErrorBox, Figure, Pill, Skeleton } from "../../components/ui";
 import { useSolView } from "../../queries/settlement";
 import type { BridgeRowT, SolVersionT } from "../../types/settlement";
 import { useClaim } from "./ClaimLayout";
@@ -57,37 +56,6 @@ function Versions({ versions }: { versions: SolVersionT[] }) {
   );
 }
 
-function Need({ r, claimId, canAct, i }: { r: BridgeRowT; claimId: string; canAct: boolean; i: number }) {
-  return (
-    <NeedRow
-      i={i}
-      tone={r.status === "flag" ? "danger" : "warn"}
-      title={
-        <span className="flex flex-wrap items-center gap-2">
-          {r.label} <RowChip status={r.status} />
-        </span>
-      }
-      detail={r.reason}
-      proof={r.refs.length > 0 ? <SourceButton refs={r.refs} title={r.label} value={r.sol} /> : undefined}
-      meta={
-        <span className="num">
-          SOL {money(r.sol, true)} · App {money(r.app, true)}
-          {r.difference && r.difference !== "0.00" ? ` · Difference ${money(r.difference, true)}` : ""}
-        </span>
-      }
-      actions={
-        r.link && (
-          <Link to={`/claims/${claimId}/${r.link}`} className={btnClass("secondary", "sm")}>
-            Open <ArrowRight className="size-3.5" />
-          </Link>
-        )
-      }
-    >
-      {r.finding && canAct && <FindingActions f={r.finding} claimId={claimId} />}
-    </NeedRow>
-  );
-}
-
 export default function Sol() {
   const c = useClaim();
   const canStage = useCanStage("sol");
@@ -110,44 +78,78 @@ export default function Sol() {
   const net = v.bridge.find((r) => r.key === "net");
   const latest = v.latest;
   const done = isDone(v.stage.status);
-  const needsCount = exceptions.length + (v.ambiguity ? 1 : 0);
+
+  // calm review (2 Dec 2026): one row per line that differs, decided as its finding; the server's count for the stage
+  // (the tracker and the sign-off bar read it too) is these rows plus the statement's readings. Which statement is the
+  // latest is a check of the ledger, not a decision, so it waits outside the count, as a line whose finding the rules
+  // have not written yet does.
+  const st = c.stages.find((x) => x.key === "sol");
+  const lines: ReviewGroupVM = {
+    key: "bridge",
+    label: "Lines that differ from the app",
+    shared: "Each line of the Statement of Loss against the app's own figures: the estimate, the policy and the payment records.",
+    rows: exceptions.flatMap((r) => {
+      const f = r.finding;
+      if (!f) return [];
+      return [
+        findingRow(f, {
+          tone: r.status === "flag" ? "danger" : "warn",
+          name: r.label,
+          full: `${r.label}: ${r.reason}`,
+          reason: firstSentence(r.reason),
+          deduct: false, // a Statement of Loss line is not leakage
+          panel: () => <BridgeProof r={r} claimId={c.id} doc="Statement of Loss" />,
+          how: () => <FindingHow f={f} />,
+        }),
+      ];
+    }),
+  };
+  const reads = readingsGroup(c.id, st);
+  const groups = [lines, ...(reads ? [reads] : [])].filter((g) => g.rows.length);
+  const waiting: WaitingVM[] = [
+    ...(v.ambiguity
+      ? [
+          {
+            key: "latest",
+            text: (
+              <>
+                <span className="font-medium text-fg">Which statement is the latest?</span> {v.ambiguity}
+              </>
+            ),
+          },
+        ]
+      : []),
+    ...exceptions.filter((r) => !r.finding).map((r) => ({ key: r.key, text: `${r.label}: waiting for the rules to record this line.` })),
+  ];
+  const progress = stageProgress(c.stages, "sol");
+  const openRows = groups.reduce((n, g) => n + g.rows.filter((r) => r.open).length, 0);
+  const readN = (st?.readings ?? []).reduce((n, d) => n + d.n, 0);
+  const lineN = (progress ? progress.open : openRows) - readN;
+  const needsCount = openRows;
 
   const lead = !latest
     ? "No Statement of Loss has been received. When one is uploaded and read, its bridge is compared with the estimate, the policy and the payment records."
     : [
         `Statement of Loss ${latest.label}${latest.status ? ` (${STATUS_LABEL[latest.status].toLowerCase()})` : ""}${v.versions.length > 1 ? `, ${plural(v.versions.length - 1, "earlier version")} superseded` : ""}.`,
-        exceptions.length > 0
-          ? `${plural(exceptions.length, "line")} differ from the app's own figures and need a decision.`
-          : "Every line agrees with the app's own figures.",
+        lineN > 0
+          ? `${plural(lineN, "line")} ${lineN === 1 ? "differs" : "differ"} from the app's own figures and ${lineN === 1 ? "needs" : "need"} a decision.`
+          : exceptions.length > 0
+            ? "Every line that differs from the app's own figures is decided."
+            : "Every line agrees with the app's own figures.",
+        readN > 0 && `${plural(readN, "reading")} of the statement to check.`,
         unable.length > 0 && `${plural(unable.length, "line")} could not be verified.`,
       ]
         .filter(Boolean)
         .join(" ");
-
-  const needs = (
-    <>
-      {v.ambiguity && (
-        <ul>
-          <NeedRow tone="warn" title="Which statement is the latest?" detail={v.ambiguity} i={0} />
-        </ul>
-      )}
-      {exceptions.length > 0 && (
-        <ul className="divide-y divide-line">
-          {exceptions.map((r, i) => (
-            <Need key={r.key} r={r} claimId={c.id} canAct={canAct} i={i + 1} />
-          ))}
-        </ul>
-      )}
-    </>
-  );
 
   return (
     <StageScreen
       title="Statement of Loss"
       status={v.stage.status}
       lead={lead}
-      needs={needs}
       needsCount={needsCount}
+      progress={progress}
+      list={<ReviewList claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} waiting={waiting} />}
       allClear={done ? null : latest ? `Nothing here needs you. ${v.counts.pass} lines pass${unable.length ? `, ${unable.length} could not be verified` : ""}.` : "No Statement of Loss to review yet."}
       figureCols={4}
       figures={
@@ -200,10 +202,15 @@ export default function Sol() {
           completedAt={v.stage.completed_at}
           note={v.stage.note}
           locked={c.locked}
+          progress={progress}
           hint={
-            <span className={cx(exceptions.length ? "text-warn" : "text-fg-2")}>
-              {!latest ? "No Statement of Loss received" : exceptions.length ? `${plural(exceptions.length, "line")} to decide` : "Every line agrees or is decided"}
-            </span>
+            progress && progress.total > 0 ? (
+              unable.length > 0 && <span className="text-fg-3">· {plural(unable.length, "line")} could not be verified</span>
+            ) : (
+              <span className={cx(openRows ? "text-warn" : "text-fg-2")}>
+                {!latest ? "No Statement of Loss received" : openRows ? `${plural(openRows, "line")} to decide` : "Every line agrees or is decided"}
+              </span>
+            )
           }
         />
       }

@@ -220,6 +220,9 @@ def _finding_card(fam: str, items: list[Finding]) -> dict:
             "headline": headline, "evidence": evidence,
             "next_step": next_step, "page": None, "refs": _refs(f.source_refs for f in items),
             "finding_ids": [f.id for f in items], "origin": lead.origin, "note": note_of(fam),
+            # calm review (2 Dec 2026): open, or under_review while it waits for information. A one-item card is decided
+            # on the Brief, and its Undo puts the item back as it was
+            "status": lead.status,
             # disc-v1: a discrepancy is decided on Supporting, so the card opens its card there (#d-<finding id>)
             "disc_id": next((f.id for f in items if disc.kind_of(f.code, f.data)), None)}
 
@@ -450,10 +453,11 @@ def _date_known(d: tuple, known: set[tuple]) -> bool:
     return any(_same_day(r, k) for r in readings for k in flat)
 
 
-def check(text: str, f: dict) -> dict:
-    """Every number (digits or words) and every date must be one the facts hold; no forbidden claim; 2-3 sentences."""
+def check(text: str, f: dict, *, sentences: tuple[int, int] = SENTENCES, chars: tuple[int, int] = (20, 600)) -> dict:
+    """Every number (digits or words) and every date must be one the facts hold; no forbidden claim; 2-3 sentences
+    (rooms-v1's one-line advice passes its own `sentences` and `chars`: services/rooms/brief.py)."""
     facts_text = json.dumps(f, ensure_ascii=False)
-    sentences = [x for x in re.split(r"(?<=[.!?])\s+", (text or "").strip()) if x]
+    found = [x for x in re.split(r"(?<=[.!?])\s+", (text or "").strip()) if x]
     known = numbers(facts_text)
     unknown = sorted(str(x) for x in numbers(text) - known)
     unknown += sorted(f"{w}" for w in word_numbers(text) if Decimal(w) not in known)
@@ -463,21 +467,23 @@ def check(text: str, f: dict) -> dict:
     banned = sorted({m.lower() for m in _BANNED.findall(text or "")})
     if _SAVING.search(text or "") and not _SAVING_OK.search(text or ""):
         banned.append("saving")
-    lo, hi = SENTENCES
-    ok = (bool(text) and lo <= len(sentences) <= hi and 20 <= len(text) <= 600 and not unknown and not unknown_dates
-          and not banned)
-    return {"ok": ok, "sentences": len(sentences), "unknown_numbers": unknown, "unknown_dates": unknown_dates,
+    lo, hi = sentences
+    ok = (bool(text) and lo <= len(found) <= hi and chars[0] <= len(text) <= chars[1] and not unknown
+          and not unknown_dates and not banned)
+    return {"ok": ok, "sentences": len(found), "unknown_numbers": unknown, "unknown_dates": unknown_dates,
             "banned": banned}
 
 
 def write(f: dict) -> tuple[str, dict]:
-    """One call to the fast text model; the answer is checked by the caller."""
-    from app.vision.providers.ollama import compact, provider
+    """One call to the text model (MODEL_BRIEF, MODEL_FAST unless set: plan A1); the answer is checked by the caller."""
+    from app.vision import providers
+    from app.vision.providers.ollama import compact
 
     prompt = "Facts (JSON):\n" + json.dumps(f, ensure_ascii=False, indent=1) + "\n\nWrite the Bottom line."
-    data, meta = provider.chat_json(model=settings.model_fast, system=SYSTEM, prompt=prompt, schema=SCHEMA,
-                                    task="summary", num_predict=220)
-    return str((data or {}).get("bottom_line") or "").strip(), {"provider": "ollama", **compact(meta)}
+    data, meta = providers.chat_json(model=settings.model_brief, system=SYSTEM, prompt=prompt, schema=SCHEMA,
+                                     task="summary", num_predict=220)
+    return str((data or {}).get("bottom_line") or "").strip(), {"provider": meta.get("server") or "ollama",
+                                                                **compact(meta)}
 
 
 def _cached(db: Session, claim_id: str, h: str) -> AIOutput | None:
@@ -494,7 +500,7 @@ def _request(db: Session, claim_id: str, h: str) -> str | None:
         return live.status
     if any((j.payload or {}).get("facts_hash") == h for j in js):
         return None  # asked for these facts already (the model was down, or nothing new): the template stands
-    jobs.enqueue(db, KIND, claim_id, model=settings.model_fast, payload={"facts_hash": h, "setup": "text"},
+    jobs.enqueue(db, KIND, claim_id, model=settings.model_brief, payload={"facts_hash": h, "setup": "text"},
                  priority=PRIORITY, message="Waiting to write the insights summary")
     return "queued"
 
@@ -529,7 +535,12 @@ def bottom_line_job(db: Session, job: Job) -> None:
         job.message = "The insights summary is up to date"
         return
     db.commit()  # no write lock held while the model answers
-    text, meta = write(b["facts"])
+    from app.vision import providers
+
+    try:
+        text, meta = write(b["facts"])
+    finally:
+        providers.release(settings.model_brief)  # a llama.cpp model's server gives the card back to Ollama
     chk = check(text, b["facts"])
     for old in db.scalars(select(AIOutput).where(AIOutput.claim_id == claim.id, AIOutput.output_type == "summary",
                                                  AIOutput.key.like(f"{KIND}:%"), AIOutput.review_status == "unreviewed")):

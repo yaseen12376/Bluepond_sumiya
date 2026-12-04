@@ -709,7 +709,18 @@ export const DISPOSITIONS: Record<DispStatus, { label: string; icon: ReactNode; 
 /** Findings still waiting on a person: open or under review (the old "evidence requested" counts as under review). */
 export const isOpenFinding = (status: string) => status === "open" || status === "under_review" || status === "evidence_requested";
 
+/** A decision's reason after `sep`, in quotes, or nothing: an accept in one click has no reason (calm review, 1 Dec 2026). */
+export const quoted = (reason: string | null | undefined, sep = " · ") => (reason?.trim() ? `${sep}“${reason.trim()}”` : "");
+
 const LEAKAGE = new Set(["quantity", "price", "duplicate", "scope", "out_of_scope", "leakage"]);
+/** A room flag (rooms-v1, 2 Dec 2026: ROOM.scope, .count, .overlap, .paint). Its amount is what is at stake, never a
+ *  saving: it is deducted only as an amount the reviewer types (the user's choice), never prefilled. */
+export const isRoomFlag = (code?: string | null) => !!code?.startsWith("ROOM.");
+/** The settlement deducts accepted estimate findings only (services/settlement.py adjustments: EST.*, not the totals
+ *  reconciliation, and ROOM.* with a typed amount). An invoice finding has no deduction of its own: accepting it is what
+ *  confirms its leakage. */
+export const settlesFromEstimate = (code?: string | null) =>
+  (!!code?.startsWith("EST.") && !code.startsWith("EST.reconcile")) || isRoomFlag(code);
 
 /* Quick reasons (disc-v1, 1 Dec 2026): a click puts one in the reason box, still editable, for the findings people
  * decide most: a photo against the text, documents that differ, and lines that may repeat. A reviewer's words only:
@@ -744,36 +755,55 @@ export function reasonChips(f: { code?: string | null; category?: string | null 
 }
 
 /** The reason dialog for one disposition. Accepting a finding with an amount (or a leakage category) offers "Apply as settlement adjustment".
- *  `onDecided`: called after a decision is saved (not after a reopen), e.g. to move on to the next card. */
+ *  `onDecided`: called after a decision is saved (not after a reopen), e.g. to move on to the next card.
+ *  `deduct` (calm review, 1 Dec 2026): "Accept and deduct", its own deliberate choice: the amount, prefilled and editable,
+ *  becomes a settlement adjustment. `quick`: the server takes an accept with no reason, so the reason box is optional. */
 export function DispositionDialog({
   claimId,
   finding,
   status,
   onClose,
   onDecided,
+  deduct,
+  quick,
 }: {
   claimId: string;
   finding: { id: string; title: string; amount?: string | null; category?: string | null; code?: string | null; status?: string | null };
   status: DispStatus | null;
   onClose: () => void;
   onDecided?: () => void;
+  deduct?: boolean;
+  quick?: boolean;
 }) {
   const disp = useDisposition(claimId);
   const d = status ? DISPOSITIONS[status] : null;
   const accepting = status === "accepted";
-  const withAmount = accepting && !!finding.amount;
-  const adjustable = accepting && (!!finding.amount || LEAKAGE.has(finding.category ?? ""));
+  // a room flag's amount is at stake, not a saving: accepting it deducts nothing, and deducting takes only an amount the
+  // reviewer types, with how they worked it out (rooms-v1, the user's choice of 2 Dec 2026; api/claims.py checks it too)
+  const room = isRoomFlag(finding.code);
+  const deducting = accepting && !!deduct && (!!finding.amount || room);
+  const withAmount = accepting && (room ? deducting : !!finding.amount);
+  const adjustable = accepting && !deducting && !room && settlesFromEstimate(finding.code) && (!!finding.amount || LEAKAGE.has(finding.category ?? ""));
   return (
     <ReasonModal
       open={!!status}
-      title={`${d?.label ?? ""}: ${finding.title}`}
-      description={d?.text(!!finding.amount)}
-      valueLabel={withAmount ? "Amount" : undefined}
-      initialValue={finding.amount ?? ""}
+      title={deducting ? `Accept and deduct: ${finding.title}` : `${d?.label ?? ""}: ${finding.title}`}
+      description={
+        deducting
+          ? room
+            ? `${finding.amount ? `${money(finding.amount, true)} is what the flagged lines put at stake, not a saving: the lighter work still costs something. ` : ""}Type the amount to deduct and say how you worked it out. It becomes a settlement adjustment; reopen the item to take it back.`
+            : "The amount becomes a settlement adjustment: it is deducted from this claim's settlement. Reopen the item to take it back. A reason is needed only if you change the amount."
+          : room && accepting
+            ? "Accepts the room flag. Nothing is deducted: its amount is what is at stake, not a saving. To deduct, use Accept and deduct on the Rooms tab and type the amount."
+            : d?.text(!!finding.amount)
+      }
+      valueLabel={withAmount ? (deducting ? "Amount to deduct" : "Amount") : undefined}
+      initialValue={room ? "" : (finding.amount ?? "")}
       checkbox={adjustable ? { label: "Apply as settlement adjustment", hint: "Without this, accepting records the finding but deducts nothing." } : undefined}
-      suggestions={reasonChips(finding, status)}
-      confirmLabel={d?.confirm}
+      suggestions={deducting ? [] : reasonChips(finding, status)}
+      confirmLabel={deducting ? "Accept and deduct" : d?.confirm}
       confirmVariant="primary"
+      reasonRequired={(room && deducting) || !(quick && accepting)}
       busy={disp.isPending}
       error={status ? disp.error : null}
       onClose={onClose}
@@ -785,7 +815,7 @@ export function DispositionDialog({
             status,
             reason,
             amount: withAmount ? value : undefined,
-            treatment: adjustable && adjust ? "adjust" : undefined,
+            treatment: deducting || (adjustable && adjust) ? "adjust" : undefined,
             prev: finding.status ?? undefined,
           },
           {
@@ -925,7 +955,8 @@ export function FindingList({
                 )}
                 {f.disposition && (
                   <span>
-                    {titleCase(f.status)} by {f.disposition.by} · {ago(f.disposition.at)} · “{f.disposition.reason}”
+                    {titleCase(f.status)} by {f.disposition.by} · {ago(f.disposition.at)}
+                    {quoted(f.disposition.reason)}
                     {f.disposition.amount ? ` · ${money(f.disposition.amount, true)}` : ""}
                   </span>
                 )}

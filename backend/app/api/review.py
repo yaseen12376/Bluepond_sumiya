@@ -46,12 +46,17 @@ def initial_review(claim_id: str, db: Session = Depends(get_db), user: User = De
     for v in vals:
         f = by_code.get(f"ICR.{v['code']}")
         v["finding"] = finding_view(f) if f else None
+    for x in comp:  # a missing document is a finding: a person waives it, or the upload closes it (calm review, 2 Dec 2026)
+        f = by_code.get(f"DOC.missing.{x['doc_type']}")
+        x["finding"] = finding_view(f) if f else None
     stage = next(s for s in c.stages if s.key == "initial_review")
     return {"claim_id": claim_id, "stage": {"status": stage.status, "note": stage.note, "completed_at": j(stage.completed_at)},
             "can_review": can(user, "intake.review"),
             "fields": [{"name": k, "label": _label(k), "hint": FIELD_LABELS.get(k), **v} for k, v in fn.items()],
             "validations": vals, "completeness": comp, "summary": summary(db, c, fn, vals, comp),
             "fnol_candidate": next((v["candidate"] for v in vals if v.get("candidate")), None),
+            # every finding of the stage, so the page can list the ones no check above carries (a coverage sub-limit)
+            "findings": [finding_view(f) for f in fnd],
             "blocking": [v for v in vals if v["blocking"] and not (v["finding"] and v["finding"]["status"] in ("waived", "rejected", "not_applicable"))]}
 
 

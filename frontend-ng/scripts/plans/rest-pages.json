@@ -1,0 +1,10 @@
+{
+  "user": "rachel",
+  "in": [
+    "/leadership",
+    "/intake",
+    "/claims/{claim}/adjuster",
+    "/claims/{claim}/estimate",
+    "/claims/{claim}/settlement"
+  ]
+}

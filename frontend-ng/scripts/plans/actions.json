@@ -1,0 +1,8 @@
+{
+  "user": "rachel",
+  "in": [
+    { "route": "/claims/{claim}/initial-review", "name": "ir-open-row", "after": 1200, "steps": [{ "click": "main button[aria-expanded='false'] >> nth=0" }, { "wait": 600 }] },
+    { "route": "/claims/{claim}/settlement", "name": "set-open-fold", "after": 1200, "steps": [{ "click": "main button[aria-expanded='false'] >> nth=0" }, { "wait": 600 }] },
+    { "route": "/leadership", "name": "lead-tab-2", "after": 1200, "steps": [{ "click": "main [role=tab] >> nth=1" }, { "wait": 800 }] }
+  ]
+}

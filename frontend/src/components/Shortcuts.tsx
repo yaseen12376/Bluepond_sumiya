@@ -173,6 +173,19 @@ export function ShortcutSheet({ open, onClose }: { open: boolean; onClose: () =>
       rows: [{ keys: [["←"], ["→"]], text: "Previous or next photo, or page" }],
     },
     {
+      // calm review (1 Dec 2026): once an item in a stage's review list has the focus (clicked or tabbed to)
+      title: "Review lists",
+      rows: [
+        { keys: [["N"]], text: "Go to the next open item", single: true },
+        { keys: [["J"], ["K"]], text: "Next or previous item, once an item is selected", single: true },
+        { keys: [["O"]], text: "Open or close the item's proof", single: true },
+        { keys: [["A"]], text: "Accept (Undo shows for 10 seconds)", single: true },
+        { keys: [["R"]], text: "Reject, with a reason", single: true },
+        { keys: [["I"]], text: "Request information", single: true },
+        { keys: [["U"]], text: "Reopen a decided item", single: true },
+      ],
+    },
+    {
       // disc-v1 (1 Dec 2026): J and K keep stepping through claims until a card has the focus
       title: "Discrepancies on Supporting",
       rows: [

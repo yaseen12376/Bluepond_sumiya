@@ -24,6 +24,8 @@ backend/seed/photos_triage/
 backend/seed/photos_claims/
 # Third-party held-out photos for the scope-v1 and claims-v2 evals (python -m seed.fetch_photos --set scope)
 backend/seed/photos_scope/
+# Third-party photos for the rooms-v1 photo eval, 1,354 files, 471 MB (python -m seed.fetch_photos --set rooms_eval)
+backend/seed/photos_rooms_eval/
 
 # browser checks (Playwright MCP snapshots and screenshots)
 .playwright-mcp/

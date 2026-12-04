@@ -9,7 +9,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.common import STATUS_LABELS, claim_card, exposure, get_claim, j
-from app.db import get_db, now
+from app.db import get_db, new_id, now
 from app.models import FINDING_STATUSES, LEGACY_FINDING_STATUS, OPEN_FINDING, AIOutput, AuditEvent, Claim, Finding, Job, User, stage_key
 from app.services import audit, removal, workflow
 from app.services.auth import STAGE_PERM, can, current_user, require
@@ -173,17 +173,15 @@ def get_claim_detail(claim_id: str, db: Session = Depends(get_db), user: User = 
     c = get_claim(db, claim_id)
     users = {u.id: u for u in db.scalars(select(User))}
     card = claim_card(db, c, users)
-    pending = dict(db.execute(select(AIOutput.stage_key, func.count()).where(
-        AIOutput.claim_id == claim_id, AIOutput.needs_review.is_(True), AIOutput.review_status == "unreviewed")
-        .group_by(AIOutput.stage_key)).all())
-    findings = {}
-    for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status.in_(OPEN_FINDING))):
-        findings.setdefault(f.stage_key, []).append(f.severity)
+    counts = workflow.stage_counts(db, claim_id)  # the same count the stage status, the page and the bar use
+    readings = workflow.readings_to_check(db, claim_id)  # the readings part of open_items, by document
+    none = workflow.StageCount()
     stages = [{"key": s.key, "seq": s.seq, "label": LABELS[s.key], "status": s.status, "note": s.note,
                "started_at": j(s.started_at), "completed_at": j(s.completed_at),
                "completed_by": users[s.completed_by].name if s.completed_by in users else None,
-               "open_items": pending.get(s.key, 0) + len(findings.get(s.key, [])),
-               "blocker": "blocker" in findings.get(s.key, []) or s.status == "blocked",
+               "open_items": counts.get(s.key, none).open, "decided_items": counts.get(s.key, none).decided,
+               "total_items": counts.get(s.key, none).total, "readings": readings.get(s.key, []),
+               "blocker": counts.get(s.key, none).blocker or s.status == "blocked",
                "can_act": can(user, STAGE_PERM[s.key])} for s in c.stages]
     activity = db.scalars(select(AuditEvent).where(AuditEvent.claim_id == claim_id).order_by(AuditEvent.id.desc()).limit(40)).all()
     return {**card, "property_type": c.property_type, "cause_of_loss": c.cause_of_loss, "description": c.description,
@@ -336,11 +334,33 @@ def c_locked(db: Session, claim_id: str) -> bool:
 
 class Disposition(BaseModel):
     """PRD v2.1 §15.2: accept | reject | resolve | waive | request information (under_review) | unable_to_verify |
-    not_applicable | reopen (open). v1 names (confirmed, dismissed, evidence_requested) are still accepted."""
+    not_applicable | reopen (open). v1 names (confirmed, dismissed, evidence_requested) are still accepted.
+    An accept needs no reason (calm review, 1 Dec 2026: accept in one click, with Undo); every other decision keeps one,
+    and so does an accept that deducts an amount other than the flagged one."""
     status: str
-    reason: str
+    reason: str = ""
     amount: Decimal | None = None
     treatment: str | None = None  # "adjust": an accepted leakage finding becomes a settlement adjustment (§15.3)
+    # an Undo names the status it reverses: when someone changed the finding since, it stays as they left it (409)
+    expect: str | None = None
+
+
+def _needs_reason(status: str, reason: str) -> None:
+    if len(reason) < 3 and status != "accepted":
+        raise HTTPException(400, "A reason is required")
+
+
+def _decide(db: Session, f: Finding, user: User, status: str, reason: str, *, asked: str | None = None,
+            amount: Decimal | None = None, treatment: str | None = None, group: str | None = None) -> None:
+    """One finding's decision and its audit row. A decision with no reason stores none (never an empty quote)."""
+    before = {"status": f.status, "disposition": f.disposition}
+    f.status = status
+    f.disposition = None if status == "open" else {"by": user.name, "user_id": user.id, "role": user.role, "at": now().isoformat(),
+                                                  "reason": reason or None, "amount": j(amount), "treatment": treatment,
+                                                  **({"legacy_status": asked} if asked and asked != status else {})}
+    audit.record(db, "finding.dispositioned", user=user, claim_id=f.claim_id, entity="finding", entity_id=f.id, before=before,
+                 after={"status": f.status, "amount": j(amount), "treatment": treatment}, reason=reason or None,
+                 stage_key=f.stage_key, finding_id=f.id, rule_version=f.rule_version, correlation_id=group)
 
 
 @router.post("/findings/{finding_id}/disposition")
@@ -355,24 +375,90 @@ def disposition(finding_id: str, body: Disposition, db: Session = Depends(get_db
     status = LEGACY_FINDING_STATUS.get(body.status, body.status)
     if status not in FINDING_STATUSES:
         raise HTTPException(400, "Bad status")
-    if len(body.reason.strip()) < 3:
-        raise HTTPException(400, "A reason is required")
+    if body.expect is not None and f.status != LEGACY_FINDING_STATUS.get(body.expect, body.expect):
+        raise HTTPException(409, "Someone changed this item since, so it stays as they left it")
+    reason = body.reason.strip()
+    _needs_reason(status, reason)
     if body.treatment not in (None, "", "adjust", "none"):
         raise HTTPException(400, "Unknown financial treatment")
     # a v1 "confirmed" meant "accept and deduct" (the migration reads it the same way), so a legacy caller keeps it
     wants = body.treatment if body.treatment is not None else ("adjust" if body.status == "confirmed" else None)
     treatment = "adjust" if status == "accepted" and wants == "adjust" else None
-    before = {"status": f.status, "disposition": f.disposition}
-    f.status = status
-    f.disposition = None if status == "open" else {"by": user.name, "user_id": user.id, "role": user.role, "at": now().isoformat(),
-                                                  "reason": body.reason, "amount": j(body.amount), "treatment": treatment,
-                                                  **({"legacy_status": body.status} if body.status != status else {})}
-    audit.record(db, "finding.dispositioned", user=user, claim_id=f.claim_id, entity="finding", entity_id=f.id, before=before,
-                 after={"status": f.status, "amount": j(body.amount), "treatment": treatment}, reason=body.reason,
-                 stage_key=f.stage_key, finding_id=f.id, rule_version=f.rule_version)
+    if treatment and f.code.startswith("ROOM."):  # rooms-v1: the flag's amount is at stake, not a saving (2 Dec 2026)
+        if body.amount is None:
+            raise HTTPException(400, "Type the amount to deduct: a room flag's amount is what is at stake, not a saving")
+        if len(reason) < 3:
+            raise HTTPException(400, "Say how you worked out the amount to deduct")
+    elif treatment and body.amount is not None and f.amount is not None and body.amount != f.amount and len(reason) < 3:
+        raise HTTPException(400, "Say why the amount differs from the flagged amount")
+    _decide(db, f, user, status, reason, asked=body.status, amount=body.amount, treatment=treatment)
     workflow.refresh(db, f.claim_id)
     db.commit()
     return finding_view(f)
+
+
+class GroupDisposition(BaseModel):
+    """Calm review (1 Dec 2026): one decision for a group of findings that share a reason ("Accept all", "Reject all"),
+    and that group's Undo (the ids back to "open", or to "under_review"). v2.1 names only. An accept here never deducts:
+    "Accept and deduct" stays a decision on one finding, with its amount."""
+    ids: list[str]
+    status: str
+    reason: str = ""
+    # the group's Undo names the status it reverses: a finding someone changed since is skipped ("Changed since")
+    expect: str | None = None
+
+
+GROUP_MAX = 500
+
+
+@router.post("/claims/{claim_id}/findings/disposition")
+def group_disposition(claim_id: str, body: GroupDisposition, db: Session = Depends(get_db),
+                      user: User = Depends(current_user)):
+    """Each finding gets its own decision and audit row; the rows share one group id (GRP-..., the audit correlation id),
+    which the response returns with each finding's status before, for the Undo. A finding that is
+    not on this claim, that the person's role cannot decide, or that someone decided in the meantime is skipped and
+    reported back, never overwritten."""
+    c = get_claim(db, claim_id)
+    if c.locked:
+        raise HTTPException(423, "Claim is closed and locked")
+    if body.status not in FINDING_STATUSES:
+        raise HTTPException(400, "Bad status")
+    reason = body.reason.strip()
+    _needs_reason(body.status, reason)
+    ids = list(dict.fromkeys(body.ids))
+    if not 0 < len(ids) <= GROUP_MAX:
+        raise HTTPException(400, f"List 1 to {GROUP_MAX} items")
+    found = {f.id: f for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.id.in_(ids)))}
+    reopen = body.status in OPEN_FINDING
+    group = new_id("GRP")  # ties the group's audit rows together
+    done: list[Finding] = []
+    before: dict[str, str] = {}
+    skipped: list[dict] = []
+    for fid in ids:
+        f = found.get(fid)
+        if f is None:
+            why = "Not on this claim"
+        elif not can(user, STAGE_PERM.get(f.stage_key, "admin.manage")):
+            why = "Your role cannot decide this item"
+        elif body.expect is not None and f.status != body.expect:
+            why = "Changed since"
+        elif not reopen and f.status not in OPEN_FINDING:
+            why = "Already decided"
+        elif f.status == body.status:
+            why = "Already open" if body.status == "open" else "Already waiting for information"
+        else:
+            before[fid] = f.status
+            _decide(db, f, user, body.status, reason, group=group)
+            done.append(f)
+            continue
+        skipped.append({"id": fid, "why": why})
+    if not done:
+        if all(s["why"] == "Your role cannot decide this item" for s in skipped):
+            raise HTTPException(403, "Your role cannot decide these items")
+        raise HTTPException(409, "None of these items can take this decision now")
+    workflow.refresh(db, claim_id)
+    db.commit()
+    return {"group": group, "done": [finding_view(f) for f in done], "before": before, "skipped": skipped}
 
 
 @router.get("/meta/statuses")

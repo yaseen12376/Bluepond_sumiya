@@ -23,6 +23,7 @@ from app.db import get_db, now
 from app.models import INACTIVE, OPEN_FINDING, PACKET, AIOutput, Document, Finding, Payment, User
 from app.money import fmt
 from app.services import settlement as stl
+from app.services import workflow
 from app.services.auth import current_user
 from app.services.rules import estimate as est_rules
 from app.vision.schemas import DOC_LABELS
@@ -51,11 +52,13 @@ def _settlement(db: Session, claim_id: str) -> dict:
             "value": None, "refs": [], "note": "Net amount in the current calculation", "calculation_id": calc.id}
 
 
-def _open_findings(fs: list[Finding]) -> dict:
+def _open_findings(fs: list[Finding], open_items: int) -> dict:
+    """The Brief's count (the user's choice, 2 Dec 2026): every open item of every stage, the total the stage tracker adds
+    up to (findings, readings to check, inventory items nobody decided), so the Brief, the tracker and the pages agree."""
     open_ = [f for f in fs if f.status in OPEN_FINDING]
     leak = by_status([f for f in fs if f.stage_key == "supporting" and f.category in LEAKAGE])
     var = by_status([f for f in fs if f.stage_key == "estimate" and f.category in est_rules.CATEGORY])
-    return {"key": "open", "label": "Open exceptions", "amount": None, "value": len(open_), "refs": [],
+    return {"key": "open", "label": "Open items", "amount": None, "value": open_items, "refs": [],
             "blocking": sum(f.severity in BLOCKING for f in open_),
             "leakage_under_review": leak["under_review"], "leakage_confirmed": leak["confirmed"],
             "variance_under_review": var["under_review"], "variance_confirmed": var["confirmed"],
@@ -73,7 +76,7 @@ def brief(claim_id: str, db: Session = Depends(get_db), user: User = Depends(cur
         {"key": "exposure", "label": "Current exposure", "amount": ex["amount"], "value": None, "refs": ex["refs"],
          "note": ex["basis"]},
         _settlement(db, c.id),
-        _open_findings(fs),
+        _open_findings(fs, sum(x.open for x in workflow.stage_counts(db, c.id).values())),
     ]
     open_ = [f for f in fs if f.status in OPEN_FINDING]
     docs = [d for d in db.scalars(select(Document).where(Document.claim_id == c.id, Document.status.notin_(INACTIVE)))

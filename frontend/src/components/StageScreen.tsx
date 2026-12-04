@@ -101,7 +101,14 @@ export function StageScreen({
   before,
   after,
   bar,
+  list,
+  progress,
 }: {
+  /** Calm review (1 Dec 2026): the stage's review list (components/reviewlist). With it, the figures come first, under
+   *  the title, and "Needs you" is a heading over the list's own group cards; `needs` (if any) is a card above it. */
+  list?: ReactNode;
+  /** The server's count for this stage (the tracker and the sign-off bar read the same). */
+  progress?: { open: number; decided: number; total: number } | null;
   title: ReactNode;
   status?: string | null;
   /** The stage's answer in one line, with the decision it needs. */
@@ -139,9 +146,30 @@ export function StageScreen({
         {aside && <div className="flex flex-wrap items-center gap-2">{aside}</div>}
       </header>
 
+      {list !== undefined && figures && <Figures cols={figureCols}>{figures}</Figures>}
+
       {before}
 
-      {needsCount > 0 ? (
+      {list !== undefined ? (
+        <section aria-labelledby="needs-you" className="space-y-3">
+          {needsCount > 0 ? (
+            <header className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 px-1 pt-1">
+              <h3 id="needs-you" className="text-[15px] font-semibold tracking-[-0.01em] text-fg">
+                Needs you
+              </h3>
+              <span className="num text-[13px] text-fg-3">
+                {progress && progress.total > 0 ? `${progress.decided} of ${progress.total} decided` : `${needsCount} open`}
+              </span>
+            </header>
+          ) : allClear === null ? null : (
+            <p className="reveal flex items-center gap-2 rounded-xl bg-surface px-4 py-3 text-[13.5px] text-fg-2 shadow-[var(--shadow-card)]">
+              <CircleCheck className="size-4 shrink-0 text-ok" aria-hidden /> <span className="min-w-0">{allClear ?? "Nothing here needs you."}</span>
+            </p>
+          )}
+          {needs && <div className="card reveal divide-y divide-line overflow-hidden [&>ul]:divide-y [&>ul]:divide-line">{needs}</div>}
+          {list}
+        </section>
+      ) : needsCount > 0 ? (
         <section aria-labelledby="needs-you" className="card reveal overflow-hidden">
           <header className="flex items-baseline gap-2 border-b border-line px-5 py-3 sm:px-6">
             <h3 id="needs-you" className="text-[14px] font-semibold text-fg">
@@ -159,7 +187,7 @@ export function StageScreen({
 
       {after}
 
-      {figures && <Figures cols={figureCols}>{figures}</Figures>}
+      {list === undefined && figures && <Figures cols={figureCols}>{figures}</Figures>}
 
       {details && (
         <div id="all-details" className="scroll-mt-4 border-t border-line pt-1">

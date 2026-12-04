@@ -3,14 +3,16 @@ import { Link, useSearchParams } from "react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, CircleDashed, CircleX, FileText, LoaderCircle } from "lucide-react";
 import { api } from "../../api";
-import type { Ref, CompletenessT, FnolCandidateT, InitialReviewT, ValidationT } from "../../types";
+import type { Ref, CompletenessT, FindingT, FnolCandidateT, InitialReviewT, ValidationT } from "../../types";
 import type { IcrCheck, IcrException, IcrFactRow, IcrT } from "../../types/icr";
 import { useIcr, useSetDisposition } from "../../queries/icr";
 import { SourceButton } from "../../components/Evidence";
 import { stageLabel } from "../../stages";
-import { CompareTable, FieldTable, FindingActions, isOpenFinding } from "../../components/review";
+import { CompareTable, FieldTable, isOpenFinding } from "../../components/review";
+import { FindingHow, ReviewList, byPerson, genericRow } from "../../components/reviewlist/ReviewList";
+import { findingRow, firstSentence, quickOn, readingsGroup, stageProgress, type ReviewGroupVM, type ReviewRowVM, type WaitingVM } from "../../components/reviewlist/model";
 import { isDone, StageBar } from "../../components/StageControls";
-import { NeedBlock, NeedRow, StageScreen } from "../../components/StageScreen";
+import { StageScreen } from "../../components/StageScreen";
 import { vars } from "../../components/motion";
 import { btnClass, Button, Card, cx, Empty, ErrorBox, errText, Field, Modal, Pill, ReasonModal, Skeleton, Tabs, toast } from "../../components/ui";
 import { andList as and, plural as count } from "../../format";
@@ -98,125 +100,109 @@ function Summary({ summary }: { summary: InitialReviewT["summary"] }) {
 
 const pagesText = (p: [number, number]) => (p[0] === p[1] ? `p.${p[0]}` : `pp.${p[0]}–${p[1]}`);
 
-/** No document is typed FNOL, or the ones the model typed FNOL do not read like one, and another document reads like a
- *  first notice (rules/initial.fnol_candidate). A person confirms it (a type correction: the machine's type is kept, the
- *  change is audited) or says it is not the FNOL. */
-function LikelyFnol({ cand, claimId, canAct, i }: { cand: FnolCandidateT; claimId: string; canAct: boolean; i: number }) {
+/** The FNOL proposal's two decisions (rules/initial.fnol_candidate): a person confirms the document as the FNOL (a type
+ *  correction: the machine's type is kept, the change is audited) or says it is not the FNOL, with a reason. The list
+ *  row carries the buttons; the reason dialog lives on the page. */
+function useFnolChoice(claimId: string, cand: FnolCandidateT | null) {
   const qc = useQueryClient();
   const [asking, setAsking] = useState(false);
   const done = () => qc.invalidateQueries({ queryKey: ["claim", claimId] });
   const confirm = useMutation({
-    mutationFn: () => api.post(`/api/claims/${claimId}/fnol/confirm`, { document_id: cand.document_id }),
+    mutationFn: () => api.post(`/api/claims/${claimId}/fnol/confirm`, { document_id: cand?.document_id }),
     onSuccess: () => {
-      toast(`${cand.filename} is now the FNOL. Reading its fields`);
+      toast(`${cand?.filename ?? "The document"} is now the FNOL. Reading its fields`);
       done();
     },
     onError: (e) => toast(errText(e), "error"),
   });
   const dismiss = useMutation({
-    mutationFn: (reason: string) => api.post(`/api/claims/${claimId}/fnol/dismiss`, { document_id: cand.document_id, reason }),
+    mutationFn: (reason: string) => api.post(`/api/claims/${claimId}/fnol/dismiss`, { document_id: cand?.document_id, reason }),
     onSuccess: () => {
       setAsking(false);
       toast("Noted. The next likely document is shown if there is one", "info");
       done();
     },
   });
+  return { confirm, dismiss, asking, setAsking };
+}
+
+/** No document is typed FNOL, or the ones the model typed FNOL do not read like one, and another document reads like a
+ *  first notice. The proof under the proposal's row: why this one, and what confirming does. */
+function LikelyFnolProof({ cand, claimId }: { cand: FnolCandidateT; claimId: string }) {
   const cues = [cand.title && `“${cand.title}”`, ...cand.fields.slice(0, 4)].filter(Boolean) as string[];
   const instead = cand.instead_of ?? [];
+  const doc = (
+    <Link to={`/claims/${claimId}/documents/${cand.document_id}?page=${cand.pages[0]}`} className="link break-all">
+      {cand.filename}
+    </Link>
+  );
   return (
-    <>
-      <NeedRow
-        tone="accent"
-        i={i}
-        title={
+    <div className="space-y-2">
+      <p className="max-w-[80ch] text-[13.5px] text-pretty text-fg-2">
+        {instead.length > 0 ? (
           <>
-            This looks like the FNOL:{" "}
-            <Link to={`/claims/${claimId}/documents/${cand.document_id}?page=${cand.pages[0]}`} className="link break-all">
-              {cand.filename}
-            </Link>
+            The AI typed{" "}
+            {instead.map((x, k) => (
+              <span key={x.document_id}>
+                {k > 0 && ", "}
+                <Link to={`/claims/${claimId}/documents/${x.document_id}`} className="link break-all">
+                  {x.filename}
+                </Link>
+              </span>
+            ))}{" "}
+            as the FNOL, but its pages do not read like a first notice of loss. {doc} does, because of {cand.reason}.
           </>
-        }
-        detail={
-          instead.length > 0 ? (
-            <>
-              The AI typed{" "}
-              {instead.map((x, k) => (
-                <span key={x.document_id}>
-                  {k > 0 && ", "}
-                  <Link to={`/claims/${claimId}/documents/${x.document_id}`} className="link break-all">
-                    {x.filename}
-                  </Link>
-                </span>
-              ))}{" "}
-              as the FNOL, but its pages do not read like a first notice of loss. This one does, because of {cand.reason}.
-            </>
-          ) : (
-            <>No document is typed FNOL. This one reads like a first notice of loss because of {cand.reason}.</>
-          )
-        }
-        proof={<SourceButton refs={cand.refs} title={`Likely FNOL: ${cand.filename}`} label={pagesText(cand.pages)} />}
-        meta={
+        ) : (
           <>
-            <span className={cx(cand.level === "strong" && "text-fg-2")}>{cand.level === "strong" ? "Strong match" : "Likely match"}</span>
-            {cues.length > 0 && <span className="min-w-0 truncate">Reads {cues.join(" · ")}</span>}
-            <span>
-              Found by rules in the page wording. Confirming sets its type to FNOL and reads its fields
-              {instead.length > 0 ? ", which replace the ones read from the other document" : ""}; the AI's type stays on record.
-            </span>
+            No document is typed FNOL. {doc} reads like a first notice of loss because of {cand.reason}.
           </>
-        }
-        actions={
-          canAct && (
-            <>
-              <button type="button" className={btnClass("primary", "sm")} disabled={confirm.isPending} onClick={() => confirm.mutate()}>
-                {confirm.isPending ? <LoaderCircle className="size-3.5 animate-spin" /> : <CircleCheck className="size-3.5" />} Confirm as FNOL
-              </button>
-              <button type="button" className={btnClass("secondary", "sm")} onClick={() => setAsking(true)}>
-                Not the FNOL
-              </button>
-            </>
-          )
-        }
-      />
-      <ReasonModal
-        open={asking}
-        title="Not the FNOL"
-        description={`${cand.filename} will no longer be proposed as the first notice of loss.`}
-        confirmLabel="Turn down"
-        busy={dismiss.isPending}
-        error={dismiss.error}
-        onClose={() => setAsking(false)}
-        onSubmit={(reason) => dismiss.mutate(reason)}
-      />
-    </>
+        )}
+      </p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-fg-3">
+        <SourceButton refs={cand.refs} title={`Likely FNOL: ${cand.filename}`} label={pagesText(cand.pages)} />
+        <span className={cx(cand.level === "strong" && "text-fg-2")}>{cand.level === "strong" ? "Strong match" : "Likely match"}</span>
+        {cues.length > 0 && <span className="min-w-0 truncate">Reads {cues.join(" · ")}</span>}
+      </div>
+      <p className="max-w-[80ch] text-[12px] text-pretty text-fg-3">
+        Found by rules in the page wording. Confirming sets its type to FNOL and reads its fields
+        {instead.length > 0 ? ", which replace the ones read from the other document" : ""}; the AI's type stays on record.
+      </p>
+    </div>
   );
 }
 
-/** A v1 check (FNOL received, policy number, loss date, address, duplicates) that failed or warned and still waits on a person. */
-function CheckNeed({ v, blocking, claimId, canAct, i }: { v: ValidationT; blocking: boolean; claimId: string; canAct: boolean; i: number }) {
-  const fail = v.outcome === "fail";
-  const extra = (v.compare ?? []).length > 0 || (v.finding && canAct);
+/** A v1 check's proof (FNOL received, policy number, loss date, address, duplicates): what was found, the values
+ *  compared, the source, and whether it still blocks sign-off. */
+function CheckProof({ v, blocking, claimId }: { v: ValidationT; blocking: boolean; claimId: string }) {
   return (
-    <NeedRow
-      tone={fail || blocking ? "danger" : "warn"}
-      i={i}
-      title={v.title}
-      detail={v.detail}
-      proof={(v.refs ?? []).length > 0 ? <SourceButton refs={v.refs} title={v.title} /> : null}
-      meta={
-        <>
-          <span className={cx(blocking && "font-medium text-danger")}>{blocking ? "Blocks sign-off" : fail ? "Failed" : "Warning"}</span>
-          {v.finding?.status === "evidence_requested" && <span>Evidence requested</span>}
-        </>
-      }
-    >
-      {extra ? (
-        <>
-          {(v.compare ?? []).length > 0 && <CompareTable rows={v.compare} />}
-          {v.finding && canAct && <FindingActions f={v.finding} claimId={claimId} />}
-        </>
-      ) : null}
-    </NeedRow>
+    <div className="space-y-2.5">
+      {v.detail && <p className="max-w-[80ch] text-[13.5px] text-pretty text-fg-2">{v.detail}</p>}
+      {(v.compare ?? []).length > 0 && <CompareTable rows={v.compare} />}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+        {blocking && <span className="font-medium text-danger">Blocks sign-off until it is decided</span>}
+        {(v.refs ?? []).length > 0 && <SourceButton refs={v.refs} title={v.title} />}
+        {v.code === "fnol_received" && (
+          <Link to={`/claims/${claimId}/documents`} className="link">
+            Open documents
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A missing document's proof: who it was requested from, which stage needs it, and the two ways it closes. */
+function DocProof({ s, claimId }: { s: CompletenessT; claimId: string }) {
+  return (
+    <div className="space-y-2">
+      <p className="max-w-[80ch] text-[13.5px] text-pretty text-fg-2">
+        Requested from {s.requested_from} for {stageLabel(s.stage)}. Uploading it closes this item by itself; waive it, with a reason, if this claim
+        does not need it.
+      </p>
+      <Link to={`/claims/${claimId}/documents`} className="link inline-flex text-xs">
+        Open documents
+      </Link>
+    </div>
   );
 }
 
@@ -313,45 +299,39 @@ function FactLines({ facts }: { facts: { label: string; value: string | null }[]
   );
 }
 
-/** One exception: what is wrong, the proof, and (for an endorsement change) before / after with the source clause. */
-function IcrNeed({ e, claimId, canAct, i }: { e: IcrException; claimId: string; canAct: boolean; i: number }) {
+/** One exception's proof: why it is here, for an endorsement change before / after with the source clause, the facts
+ *  compared and the sources. */
+function IcrProof({ e }: { e: IcrException }) {
   const clause = typeof e.clause === "string" ? e.clause : e.clause ? `${e.clause.ref}: ${e.clause.text || e.clause.title}` : null;
-  const hasBody = (e.facts && e.facts.length > 0) || e.before || e.after || (e.finding && canAct);
   return (
-    <NeedRow
-      tone={e.outcome === "flag" ? "danger" : "warn"}
-      i={i}
-      title={e.title}
-      detail={e.reason}
-      proof={e.refs.length > 0 ? <SourceButton refs={e.refs} title={e.title} /> : null}
-      meta={
-        <>
-          <span className={cx("font-medium", e.outcome === "flag" ? "text-danger" : "text-warn")}>{e.outcome === "flag" ? "Flag" : "Review"}</span>
-          {e.ineligible_candidate && <span>Ineligible candidate: a person confirms below</span>}
-          {e.finding && !isOpenFinding(e.finding.status) && <span>{e.finding.status.replace(/_/g, " ")}</span>}
-        </>
-      }
-    >
-      {hasBody && (
-        <div className="space-y-2.5">
-          {(e.before || e.after) && (
-            <div className="grid gap-2 text-[13px] sm:grid-cols-2">
-              <div className="rounded-lg bg-surface-2 px-3.5 py-2.5 ring-1 ring-line ring-inset">
-                <div className="text-[11.5px] font-medium text-fg-3">Before</div>
-                <div className="mt-0.5 text-fg">{e.before ?? "-"}</div>
-              </div>
-              <div className="rounded-lg bg-surface-2 px-3.5 py-2.5 ring-1 ring-line ring-inset">
-                <div className="text-[11.5px] font-medium text-fg-3">After</div>
-                <div className="mt-0.5 text-fg">{e.after ?? "-"}</div>
-              </div>
-            </div>
-          )}
-          {clause && <p className="text-[12.5px] text-fg-2">Source clause: “{clause}”</p>}
-          {e.facts && e.facts.length > 0 && <FactLines facts={e.facts} />}
-          {e.finding && canAct && <FindingActions f={e.finding} claimId={claimId} />}
+    <div className="space-y-2.5">
+      {e.reason && <p className="max-w-[80ch] text-[13.5px] text-pretty text-fg-2">{e.reason}</p>}
+      {(e.before || e.after) && (
+        <div className="grid gap-2 text-[13px] sm:grid-cols-2">
+          <div className="rounded-lg bg-surface-2 px-3.5 py-2.5 ring-1 ring-line ring-inset">
+            <div className="text-[11.5px] font-medium text-fg-3">Before</div>
+            <div className="mt-0.5 text-fg">{e.before ?? "-"}</div>
+          </div>
+          <div className="rounded-lg bg-surface-2 px-3.5 py-2.5 ring-1 ring-line ring-inset">
+            <div className="text-[11.5px] font-medium text-fg-3">After</div>
+            <div className="mt-0.5 text-fg">{e.after ?? "-"}</div>
+          </div>
         </div>
       )}
-    </NeedRow>
+      {clause && <p className="text-[12.5px] text-fg-2">Source clause: “{clause}”</p>}
+      {e.facts && e.facts.length > 0 && <FactLines facts={e.facts} />}
+      {e.ineligible_candidate && (
+        <p className="max-w-[80ch] text-[12.5px] text-pretty text-fg-2">
+          This check makes the claim an ineligible candidate. Accept records that you reviewed it; the claim's eligibility is confirmed under
+          Disposition below.
+        </p>
+      )}
+      {e.refs.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <SourceButton refs={e.refs} title={e.title} />
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -514,6 +494,7 @@ export default function InitialReview() {
     queryFn: () => api.get<InitialReviewT>(`/api/claims/${c.id}/initial-review`),
   });
   const icr = useIcr(c.id);
+  const fnol = useFnolChoice(c.id, q.data?.fnol_candidate ?? null);
 
   if (q.isPending || icr.isPending)
     return (
@@ -538,103 +519,169 @@ export default function InitialReview() {
   const SUPERSEDED = new Set(["insured_policy_match", "loss_in_term"]);
   const applicable = d.validations.filter((v) => v.outcome !== "not_applicable" && !SUPERSEDED.has(v.code));
   const blockingCodes = new Set(d.blocking.map((v) => v.code));
-  const openChecks = applicable
-    .filter((v) => blockingCodes.has(v.code) || (v.outcome !== "pass" && (!v.finding || isOpenFinding(v.finding.status))))
-    .sort((a, b) => Number(blockingCodes.has(b.code)) - Number(blockingCodes.has(a.code)) || Number(b.outcome === "fail") - Number(a.outcome === "fail"));
-  const missingDocs = d.completeness.filter((s) => s.status === "missing");
   const fnolDoc = d.fields.find((f) => f.document_id)?.document_id;
   const fnolReading = d.completeness.some((s) => s.doc_type === "fnol" && s.status === "processing");
   const noFnol = !d.fields.length && !cand;
   const done = isDone(d.stage.status);
-  const openEx = x.exceptions.filter((e) => e.open);
-  const doneEx = x.exceptions.length - openEx.length;
+  const doneEx = x.exceptions.filter((e) => !e.open).length;
+  const st = c.stages.find((s) => s.key === "initial_review");
+
+  // calm review (2 Dec 2026): every finding of the stage is one row, decided in place; the server's count for the stage
+  // (the tracker and the sign-off bar read it too) is these rows plus the documents' readings to check. A finding the
+  // rules closed themselves (its condition went away) is no row; a person's decision folds under "Decided".
+  const live = (f: FindingT | null | undefined): f is FindingT => !!f && (isOpenFinding(f.status) || byPerson(f));
+  const candCheck = cand ? applicable.find((v) => v.candidate) : undefined;
+  const fnolRows: ReviewRowVM[] = cand
+    ? [
+        {
+          key: candCheck?.finding?.id ?? `fnol-${cand.document_id}`,
+          tone: "accent",
+          name: "This looks like the FNOL",
+          full: `This looks like the FNOL: ${cand.filename}`,
+          reason: cand.filename,
+          open: true,
+          own: {
+            accept: () => fnol.confirm.mutateAsync(),
+            acceptLabel: "Confirm as FNOL",
+            acceptedLabel: "Confirmed as FNOL",
+            reject: () => fnol.setAsking(true),
+            rejectLabel: "Not the FNOL…",
+            busy: fnol.confirm.isPending || fnol.dismiss.isPending,
+          },
+          panel: () => <LikelyFnolProof cand={cand} claimId={c.id} />,
+        },
+      ]
+    : [];
+  const icrRows = x.exceptions.flatMap((e) => {
+    const f = e.finding;
+    if (!live(f)) return [];
+    return [
+      findingRow(f, {
+        tone: e.outcome === "flag" ? "danger" : "warn",
+        name: e.label,
+        full: e.title,
+        reason: firstSentence(e.reason),
+        deduct: false,
+        panel: () => <IcrProof e={e} />,
+        how: () => <FindingHow f={f} />,
+      }),
+    ];
+  });
+  // a blocking check holds sign-off while its finding is open (claims.complete_stage)
+  const blocksNow = (v: ValidationT) => blockingCodes.has(v.code) && (!v.finding || isOpenFinding(v.finding.status));
+  const checkRows = applicable.flatMap((v) => {
+    const f = v.finding;
+    if (v === candCheck || !live(f)) return [];
+    const blocks = blocksNow(v);
+    return [
+      findingRow(f, {
+        tone: blocks || v.outcome === "fail" ? "danger" : "warn",
+        name: v.title,
+        full: v.title,
+        reason: blocks ? `Blocks sign-off. ${firstSentence(v.detail) ?? ""}`.trim() : firstSentence(v.detail),
+        deduct: false,
+        panel: () => <CheckProof v={v} blocking={blocks} claimId={c.id} />,
+        how: () => <FindingHow f={f} />,
+      }),
+    ];
+  });
+  // the user's choice (2 Dec 2026): a missing document is a counted row to waive; the upload closes it by itself
+  const docRows = d.completeness.flatMap((s) => {
+    const f = s.finding;
+    if (!live(f)) return [];
+    return [
+      findingRow(f, {
+        name: s.label,
+        full: `Missing document: ${s.label}`,
+        reason: s.status === "missing" ? `Requested from ${s.requested_from}, not on file` : "Received, waiting for the rules to close it",
+        deduct: false,
+        promote: ["waived"],
+        panel: () => <DocProof s={s} claimId={c.id} />,
+        how: () => <FindingHow f={f} />,
+      }),
+    ];
+  });
+  // findings no check above carries: a coverage sub-limit from the coverage rules, a check the rules no longer run
+  const shownIds = new Set([...fnolRows, ...icrRows, ...checkRows, ...docRows].map((r) => r.key));
+  const rest = (d.findings ?? []).filter((f) => live(f) && !shownIds.has(f.id));
+  // the FNOL's fields can be checked here; a document with other readings (lines, types) is checked in the document
+  const fieldsOnly = (docId: string) => Object.keys(st?.readings?.find((r) => r.document_id === docId)?.kinds ?? {}).every((k) => k === "extraction");
+  const reads = readingsGroup(c.id, st, (docId) =>
+    docId === fnolDoc && toCheck.length && fieldsOnly(docId)
+      ? () => (
+          <div className="space-y-2">
+            <FieldTable fields={toCheck} claimId={c.id} canReview={canAct} />
+            <Link to={`/claims/${c.id}/documents/${docId}`} className="link inline-flex text-xs">
+              Open the FNOL
+            </Link>
+          </div>
+        )
+      : undefined,
+  );
+  const groups = (
+    [
+      {
+        key: "icr",
+        label: "Policy and FNOL checks",
+        shared: "Each checked against the policy, the SOV and the endorsements in force on the date of loss.",
+        rows: [...fnolRows, ...icrRows],
+      },
+      {
+        key: "checks",
+        label: "Other checks",
+        shared: "The FNOL's own details: the policy number, the dates, the address and possible duplicates.",
+        rows: [...checkRows, ...rest.filter((f) => f.category !== "coverage").map((f) => genericRow(f, { deduct: false }))],
+      },
+      {
+        key: "coverage",
+        label: "Coverage",
+        shared: "Raised by the coverage rules against the policy. A reviewer decides; nothing is excluded automatically.",
+        rows: rest.filter((f) => f.category === "coverage").map((f) => genericRow(f, { deduct: false })),
+      },
+      {
+        key: "docs",
+        label: "Missing documents",
+        shared: "Requested and not on file. Uploading one closes its item; waive it, with a reason, if this claim does not need it.",
+        rows: docRows,
+      },
+      ...(reads ? [reads] : []),
+    ] as ReviewGroupVM[]
+  ).filter((g) => g.rows.length);
+  const docsLink = (
+    <Link to={`/claims/${c.id}/documents`} className="link shrink-0 text-[12.5px]">
+      Documents
+    </Link>
+  );
+  // what cannot be decided here: a check with no finding to decide (the rules have not written one)
+  const waiting: WaitingVM[] = [
+    ...x.exceptions.filter((e) => !e.finding).map((e) => ({ key: `ex-${e.code}`, text: `${e.label}: ${firstSentence(e.reason) ?? e.title}` })),
+    ...applicable
+      .filter((v) => !v.finding && v.outcome !== "pass" && v !== candCheck)
+      .map((v) => ({
+        key: `v-${v.code}`,
+        text: `${v.title}: ${firstSentence(v.detail) ?? ""}${blocksNow(v) ? " Blocks sign-off." : ""}`,
+        link: v.code === "fnol_received" ? docsLink : undefined,
+      })),
+  ];
+  const progress = stageProgress(c.stages, "initial_review");
+  const openRows = groups.reduce((n, g) => n + g.rows.filter((r) => r.open).length, 0);
+  const readN = (st?.readings ?? []).reduce((n, r) => n + r.n, 0);
+  const decideN = Math.max(0, (progress ? progress.open : openRows) - readN);
+  const blockN = applicable.filter(blocksNow).length;
 
   const lead = (() => {
     if (noFnol) return fnolReading ? "The FNOL is being read. Its fields and checks appear here when the local model is done." : "No FNOL has been read on this claim yet.";
     if (!d.fields.length) return "No document is typed FNOL yet, but one reads like it. Confirm it below and its fields are read.";
     if (cand) return "The document typed FNOL may not be the first notice of loss. Check the likely one below.";
-    if (d.blocking.length) return `${count(d.blocking.length, "check")} block${d.blocking.length === 1 ? "s" : ""} sign-off. Resolve ${d.blocking.length === 1 ? "it" : "them"} below, then sign off.`;
-    const open = [openEx.length > 0 && `${count(openEx.length, "exception")} to look at`, toCheck.length > 0 && `${count(toCheck.length, "field")} to check`, openChecks.length > 0 && `${count(openChecks.length, "check")} to decide`].filter(Boolean) as string[];
+    if (blockN) return `${count(blockN, "check")} block${blockN === 1 ? "s" : ""} sign-off. Decide ${blockN === 1 ? "it" : "them"} below, then sign off.`;
+    const open = [decideN > 0 && `${count(decideN, "item")} to decide`, readN > 0 && `${count(readN, "reading")} to check`].filter(Boolean) as string[];
     if (open.length) return `${and(open)}, then sign off.`;
     if (done) return "The FNOL was checked against the policy, the SOV and the endorsements effective on the date of loss.";
     return "The FNOL checks out against the policy, the SOV and the endorsements effective on the date of loss. Ready to sign off.";
   })();
 
-  let n = 0;
-  const needs = (
-    <>
-      {(cand || noFnol) && (
-        <ul>
-          {cand && <LikelyFnol cand={cand} claimId={c.id} canAct={canAct} i={n++} />}
-          {noFnol && (
-            <NeedRow
-              tone="accent"
-              i={n++}
-              title="No FNOL read yet"
-              detail={
-                fnolReading
-                  ? "The first notice of loss is on the claim and being read."
-                  : "Upload the first notice of loss in Documents. The local model reads it, then its fields and checks appear here."
-              }
-              actions={
-                <Link to={`/claims/${c.id}/documents`} className={btnClass("secondary", "sm")}>
-                  Open documents
-                </Link>
-              }
-            />
-          )}
-        </ul>
-      )}
-      {openEx.length > 0 && (
-        <ul>
-          {openEx.map((e) => (
-            <IcrNeed key={e.code} e={e} claimId={c.id} canAct={canAct} i={n++} />
-          ))}
-        </ul>
-      )}
-      {openChecks.length > 0 && (
-        <ul>
-          {openChecks.map((v) => (
-            <CheckNeed key={v.code} v={v} blocking={blockingCodes.has(v.code)} claimId={c.id} canAct={canAct} i={n++} />
-          ))}
-        </ul>
-      )}
-      {toCheck.length > 0 && (
-        <NeedBlock
-          title={`${count(toCheck.length, "field")} to check`}
-          i={n++}
-          actions={
-            fnolDoc && (
-              <Link to={`/claims/${c.id}/documents/${fnolDoc}`} className="link text-[12.5px]">
-                Open the FNOL
-              </Link>
-            )
-          }
-        >
-          <FieldTable fields={toCheck} claimId={c.id} canReview={canAct} />
-        </NeedBlock>
-      )}
-      {missingDocs.length > 0 && (
-        <ul>
-          <NeedRow
-            tone="neutral"
-            i={n++}
-            title={`${count(missingDocs.length, "requested document")} missing`}
-            detail={missingDocs.map((s) => `${s.label}, from ${s.requested_from}, for ${stageLabel(s.stage)}`).join(" · ")}
-            meta="A missing document blocks the stage that needs it, not this one."
-            actions={
-              <Link to={`/claims/${c.id}/documents`} className={btnClass("secondary", "sm")}>
-                Open documents
-              </Link>
-            }
-          />
-        </ul>
-      )}
-    </>
-  );
-  const needsCount = (cand ? 1 : 0) + (noFnol ? 1 : 0) + openEx.length + openChecks.length + (toCheck.length ? 1 : 0) + (missingDocs.length ? 1 : 0);
-
   return (
+    <>
     <StageScreen
       title="Initial claim review"
       status={d.stage.status}
@@ -647,8 +694,9 @@ export default function InitialReview() {
         )
       }
       before={noFnol && !x.details.policy.length ? null : <ResultHeader d={x} />}
-      needs={needs}
-      needsCount={needsCount}
+      needsCount={openRows}
+      progress={progress}
+      list={<ReviewList claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} waiting={waiting} />}
       allClear={
         done
           ? null
@@ -752,15 +800,33 @@ export default function InitialReview() {
           completedAt={d.stage.completed_at}
           note={d.stage.note}
           locked={c.locked}
+          progress={progress}
           hint={
-            <span className={cx(toCheck.length || d.blocking.length || openEx.length ? "text-warn" : "text-fg-2")}>
-              {toCheck.length || d.blocking.length || openEx.length
-                ? [openEx.length > 0 && `${openEx.length} exception${openEx.length === 1 ? "" : "s"}`, toCheck.length > 0 && `${toCheck.length} to review`, d.blocking.length > 0 && `${d.blocking.length} blocking`].filter(Boolean).join(" · ")
-                : "All set. Reviews save as you go."}
-            </span>
+            progress && progress.total > 0 ? (
+              blockN > 0 && <span className="text-danger">· {count(blockN, "check")} blocking</span>
+            ) : (
+              <span className={cx(openRows || blockN ? "text-warn" : "text-fg-2")}>
+                {openRows || blockN
+                  ? [openRows > 0 && `${openRows} open`, blockN > 0 && `${blockN} blocking`].filter(Boolean).join(" · ")
+                  : "All set. Reviews save as you go."}
+              </span>
+            )
           }
         />
       }
     />
+    {cand && (
+      <ReasonModal
+        open={fnol.asking}
+        title="Not the FNOL"
+        description={`${cand.filename} will no longer be proposed as the first notice of loss.`}
+        confirmLabel="Turn down"
+        busy={fnol.dismiss.isPending}
+        error={fnol.dismiss.error}
+        onClose={() => fnol.setAsking(false)}
+        onSubmit={(reason) => fnol.dismiss.mutate(reason)}
+      />
+    )}
+    </>
   );
 }

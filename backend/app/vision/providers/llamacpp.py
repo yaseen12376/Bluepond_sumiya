@@ -10,7 +10,15 @@ the runtime and nothing else) can:
 - draft tokens from the prompt (--spec-type ngram-mod): extraction answers copy their input.
 
 One server at a time, on 127.0.0.1 only, under the machine-wide GPU lock, and never while Ollama holds a model (two
-runtimes on a 4 GB card would spill into shared memory). chat_json() has the Ollama provider's interface."""
+runtimes on a 4 GB card would spill into shared memory). chat_json() has the Ollama provider's interface.
+
+A1 (2 Dec 2026): a model may also be a folder of GGUFs downloaded directly (LLAMACPP_MODELS, default ~/models/<name>:
+its model file and its mmproj*.gguf projector), as the Unsloth builds of Qwen3.6-35B-A3B and Gemma 4 26B-A4B come.
+Those are mixture-of-experts models (the "-a3b" / "-a4b" in the name: 3 or 4 billion parameters active per token)
+three times the card's size. LLAMACPP_MOE places them: "cpu" (default) keeps every expert in RAM and the rest (attention,
+the shared weights, the projector) on the card (--cpu-moe); a number N keeps only the first N layers' experts in RAM
+(--n-cpu-moe N); "fit" lets llama-server place them to fit the card (--fit on), which depends on the memory free at
+start, so an eval uses "cpu" or a number."""
 from __future__ import annotations
 
 import base64
@@ -18,6 +26,7 @@ import json
 import os
 import subprocess
 import time
+import re
 from pathlib import Path
 
 import httpx
@@ -34,6 +43,11 @@ URL = f"http://127.0.0.1:{PORT}"
 CACHE_RAM_MB = int(os.environ.get("LLAMACPP_CACHE_RAM", "1024"))
 SPEC = os.environ.get("LLAMACPP_SPEC", "ngram-mod")  # "none" turns speculation off
 LOG = settings.data_dir / "llamacpp.log"
+LOCAL = Path(os.environ.get("LLAMACPP_MODELS") or Path.home() / "models")
+MOE = (os.environ.get("LLAMACPP_MOE") or "cpu").strip().lower()
+MOE_NAME = re.compile(r"-a\d+(?:\.\d+)?b(?![a-z0-9])", re.I)  # "qwen3.6-35b-a3b", "gemma-4-26b-a4b-it"
+START_S = float(os.environ.get("LLAMACPP_START_S", "600"))
+EXTRA = (os.environ.get("LLAMACPP_ARGS") or "").split()  # tuning flags for a bake-off run ("-b 1024 -ub 1024"), recorded  # a 13 GB model read from disk into a busy RAM takes minutes
 # the CUDA build Ollama itself loads (its server.log: "loaded CUDA backend from ...\cuda_v13\ggml-cuda.dll")
 CUDA_BACKEND = next((p for p in (EXE.parent / d / "ggml-cuda.dll" for d in ("cuda_v13", "cuda_v12")) if p.exists()), None)
 
@@ -53,6 +67,31 @@ def blobs(name: str) -> dict:
     return out
 
 
+def files(name: str) -> dict:
+    """The GGUF files of a model: the folder LOCAL/<name> when there is one (its largest *.gguf that is not a
+    projector, and its projector, F16 first), else an Ollama model name (blobs). {"model", "projector", "local", "moe"}."""
+    d = LOCAL / name
+    if d.is_dir():
+        ggufs = sorted(d.glob("*.gguf"), key=lambda f: f.stat().st_size, reverse=True)
+        proj = sorted((f for f in ggufs if f.name.lower().startswith("mmproj")),
+                      key=lambda f: ("f16" not in f.name.lower(), f.stat().st_size))
+        main = [f for f in ggufs if not f.name.lower().startswith("mmproj")]
+        if not main:
+            raise FileNotFoundError(f"No model GGUF in {d}")
+        return {"model": main[0], "projector": proj[0] if proj else None, "local": True,
+                "moe": bool(MOE_NAME.search(name))}
+    return {**blobs(name), "local": False, "moe": False}
+
+
+def placement(b: dict) -> list[str]:
+    """Where the weights go. Ollama blobs: every layer on the card (as before). A local MoE model: LLAMACPP_MOE."""
+    if not b["moe"]:
+        return ["-ngl", "999"] + (["--fit", "off"] if b["local"] else [])
+    if MOE == "fit":
+        return ["--fit", "on"]
+    return ["-ngl", "999", "--fit", "off"] + (["--n-cpu-moe", MOE] if MOE.isdigit() else ["--cpu-moe"])
+
+
 class LlamaServer:
     """The one llama-server process: started for a (model, vision) setup, replaced when the setup changes."""
 
@@ -62,15 +101,15 @@ class LlamaServer:
         self.started_s: list[float] = []  # load time of each start, for the A/B table
 
     def args(self, model: str, vision: bool) -> list[str]:
-        b = blobs(model)
-        a = [str(EXE), "-m", str(b["model"]), "--host", "127.0.0.1", "--port", str(PORT), "-ngl", "999",
+        b = files(model)
+        a = [str(EXE), "-m", str(b["model"]), "--host", "127.0.0.1", "--port", str(PORT), *placement(b),
              "-c", str(settings.ctx_for(model)), "-np", "1", "--cache-ram", str(CACHE_RAM_MB), "--jinja",
              "--reasoning-budget", "0", "-fa", "auto"]
         if vision:
             a += ["--mmproj", str(b["projector"] or b["model"])]  # qwen3.5 keeps its encoder in the model file
         if SPEC != "none" and not vision:
             a += ["--spec-type", SPEC]
-        return a
+        return a + EXTRA
 
     def ensure(self, model: str, vision: bool) -> None:
         setup = (model, vision)
@@ -89,7 +128,8 @@ class LlamaServer:
         log = open(LOG, "ab")  # noqa: SIM115 - the server writes to it for as long as it runs
         self.proc = subprocess.Popen(self.args(model, vision), stdout=log, stderr=subprocess.STDOUT, env=env,
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        for _ in range(240):
+        deadline = t0 + START_S
+        while time.time() < deadline:
             if self.proc.poll() is not None:
                 raise RuntimeError(f"llama-server exited with {self.proc.returncode}; see {LOG}")
             try:
@@ -98,7 +138,7 @@ class LlamaServer:
             except httpx.HTTPError:
                 pass
             time.sleep(0.5)
-        else:
+        else:  # the loop ran out without a healthy answer
             self.stop()
             raise RuntimeError(f"llama-server did not start; see {LOG}")
         with open(LOG, "rb") as f:  # a CPU-only start would make the A/B meaningless (19 Nov: 12 tok/s, no GPU)
@@ -152,7 +192,8 @@ def chat_json(*, model: str, system: str, prompt: str, schema: dict, images: lis
             "gen_s": gen_s, "tok_s": round(t["predicted_n"] / gen_s, 1) if gen_s and t.get("predicted_n") else None,
             "done_reason": "length" if ch.get("finish_reason") == "length" else "stop", "images": len(images or []),
             "draft_tokens": t.get("draft_n"), "draft_accepted": t.get("draft_n_accepted"),
-            "num_ctx": settings.ctx_for(model), "num_predict": num_predict, "options": {"spec": SPEC, "ngl": 999}}
+            "num_ctx": settings.ctx_for(model), "num_predict": num_predict,
+            "options": {"spec": SPEC, "placement": placement(files(model)), "extra": EXTRA}}
     try:
         data = json.loads(text)
         if not isinstance(data, dict):

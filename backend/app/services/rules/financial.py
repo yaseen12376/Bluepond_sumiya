@@ -52,14 +52,52 @@ def invoices(db: Session, claim: Claim) -> list[dict]:
     return out
 
 
-def best_match(l: dict, lines: list[dict]) -> tuple[dict | None, float]:
+class Lines:
+    """The estimate lines the charges are matched against, each read once: its normalized code and description, its
+    words and its action (lexical, best_match, closest), and per action of a charge the lines it may match by meaning
+    (meaning). Each charge re-read every line's text before: on CLM-90009 (946 charges, ~600 lines) that was 4.4 s of
+    the 6 s /financials and /supporting took (2 Dec 2026). The same comparisons in the same order, so the same matches.
+    The functions below take a plain list too."""
+
+    def __init__(self, lines: list[dict]):
+        self.lines = lines
+        self.codes = {g.norm(e["code"]): e for e in lines if e["code"]}
+        self.words = [est.words(e["description"]) for e in lines]
+        self.actions = [est.action(e["description"]) for e in lines]
+        self.by_norm: dict[str, list[int]] = {}
+        self.by_word: dict[str, list[int]] = {}
+        for k, (e, ws) in enumerate(zip(lines, self.words)):
+            self.by_norm.setdefault(g.norm(e["description"] or ""), []).append(k)
+            for w in ws:
+                self.by_word.setdefault(w, []).append(k)
+        self._pools: dict[str | None, tuple[semantic.Vectors, list[dict], semantic.Pool]] = {}
+
+    def sharing(self, ws: set[str]) -> list[int]:
+        """The lines that share a word with `ws`, in line order (any other line's word overlap is 0)."""
+        return sorted({k for w in ws for k in self.by_word.get(w, ())})
+
+    def by_meaning(self, vectors: semantic.Vectors, la: str | None) -> tuple[list[dict], semantic.Pool]:
+        """The lines a charge whose action is `la` may match by meaning, and their vectors."""
+        got = self._pools.get(la)
+        if got is None or got[0] is not vectors:
+            ok = [e for e, ea in zip(self.lines, self.actions) if e["description"] and not (la and ea and la != ea)]
+            got = self._pools[la] = (vectors, ok, vectors.pool([e["description"] for e in ok]))
+        return got[1], got[2]
+
+
+def _lines(lines: list[dict] | Lines) -> Lines:
+    return lines if isinstance(lines, Lines) else Lines(lines)
+
+
+def best_match(l: dict, lines: list[dict] | Lines) -> tuple[dict | None, float]:
+    ix = _lines(lines)
     lw, la = est.words(l["description"]), est.action(l["description"])
     best, score = None, 0.0
-    for e in lines:
-        ew = est.words(e["description"])
-        s = est.overlap(lw, ew)
-        if not (lw & ew) or (la and est.action(e["description"]) and la != est.action(e["description"])):
+    for k in ix.sharing(lw):  # a line with no word in common is never a match
+        e, ew, ea = ix.lines[k], ix.words[k], ix.actions[k]
+        if la and ea and la != ea:
             continue
+        s = est.overlap(lw, ew)
         if l["unit"] and e["unit"] and l["unit"] == e["unit"]:
             s += 0.05  # same unit breaks ties
         if s > score:
@@ -72,28 +110,29 @@ def _compatible(l: dict, e: dict) -> bool:
     return not (la and ea and la != ea)
 
 
-def lexical(l: dict, lines: list[dict]) -> tuple[dict | None, float, str | None]:
+def lexical(l: dict, lines: list[dict] | Lines) -> tuple[dict | None, float, str | None]:
     """(estimate line, score, how) for an invoice charge: by the line code it carries (a code cell, or a lettered code
     such as "A1" opening its description), its normalized description, then its words (best_match)."""
-    codes = {g.norm(e["code"]): e for e in lines if e["code"]}
+    ix = _lines(lines)
     m = CODE_AT_START.match(l["description"] or "")
     for c in (l.get("code"), m.group(1) if m else None):
-        if c and re.search(r"[A-Za-z]", c) and g.norm(c) in codes:  # a bare number may be the invoice's own row number
-            return codes[g.norm(c)], 1.0, "code"
+        if c and re.search(r"[A-Za-z]", c) and g.norm(c) in ix.codes:  # a bare number may be the invoice's own row number
+            return ix.codes[g.norm(c)], 1.0, "code"
     nd = g.norm(l["description"] or "")
-    same = [e for e in lines if nd and g.norm(e["description"] or "") == nd and _compatible(l, e)]
+    la = est.action(l["description"]) if nd else None
+    same = [ix.lines[k] for k in ix.by_norm.get(nd, ()) if not (la and ix.actions[k] and la != ix.actions[k])] if nd else []
     if same:
         return next((e for e in same if l["unit"] and e["unit"] == l["unit"]), same[0]), 1.0, "description"
-    e, score = best_match(l, lines)
+    e, score = best_match(l, ix)
     return (e, score, "words") if e is not None else (None, score, None)
 
 
-def meaning(l: dict, lines: list[dict], vectors: semantic.Vectors | None) -> tuple[dict | None, float | None]:
+def meaning(l: dict, lines: list[dict] | Lines, vectors: semantic.Vectors | None) -> tuple[dict | None, float | None]:
     """The estimate line closest in meaning to a charge no line matches otherwise, when it clears THRESHOLD."""
     if not vectors or not vectors.has(l["description"]):
         return None, None
-    ok = [e for e in lines if e["description"] and _compatible(l, e)]
-    best = vectors.best(l["description"], [e["description"] for e in ok])
+    ok, pool = _lines(lines).by_meaning(vectors, est.action(l["description"]))
+    best = pool.best(l["description"])
     if best and best[1] >= semantic.THRESHOLD:
         return ok[best[0]], round(best[1], 3)
     return None, round(best[1], 3) if best else None
@@ -192,13 +231,15 @@ def step(label: str, value: Decimal | str | None, op: str | None = None, printed
     return {"label": label, "value": v, "unit": unit, "qty": qty, "op": op, "printed": printed, "result": result}
 
 
-def closest(l: dict, lines: list[dict], n: int = CLOSEST) -> list[dict]:
+def closest(l: dict, lines: list[dict] | Lines, n: int = CLOSEST) -> list[dict]:
     """The estimate lines nearest a charge that matches none, by the share of words they have in common: what a
     reviewer reads before agreeing the charge is not in the estimate."""
+    ix = _lines(lines)
     lw = est.words(l["description"])
     scored = []
-    for e in lines:
-        s = est.overlap(lw, est.words(e["description"]))
+    for k in ix.sharing(lw):  # in line order, so equal scores keep their order in the sort below
+        e = ix.lines[k]
+        s = est.overlap(lw, ix.words[k])
         if s > 0:
             scored.append((s + (0.05 if l["unit"] and e["unit"] == l["unit"] else 0.0), e))
     scored.sort(key=lambda x: -x[0])
@@ -326,7 +367,8 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
         return (inv["document"].id, l["row"]) not in dup_lines and not (re.search(OVERHEAD, l["description"] or "", re.I)
                                                                         and op_header is not None)
 
-    lex = {(inv["document"].id, l["row"]): lexical(l, elines) for inv in invs for l in inv["lines"] if plain_charge(inv, l)}
+    ix = Lines(elines)  # each estimate line read once for all the charges
+    lex = {(inv["document"].id, l["row"]): lexical(l, ix) for inv in invs for l in inv["lines"] if plain_charge(inv, l)}
     vec = None
     if elines and semantic.mode() != "off":
         need = [l["description"] for inv in invs for l in inv["lines"]
@@ -366,9 +408,9 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
                                             step("Above the estimate", l["total"] - op_header, "=", result=True)]},
                          printed=printed_all(_pr(l, "total"), hp))
                 continue
-            e, score, how = lex.get(key) or lexical(l, elines)
+            e, score, how = lex.get(key) or lexical(l, ix)
             if e is None:
-                e, sim = meaning(l, elines, vec)
+                e, sim = meaning(l, ix, vec)
                 if e is not None:  # clears the flag; the quantity and price checks still need a match by code or words
                     recon.append({"invoice": inv["number"], "document_id": inv["document"].id, "line": est.line_view(l),
                                   "estimate": est.line_view(e), "status": "match", "score": sim, "how": "meaning"})
@@ -382,7 +424,7 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
                      compare={"left": side("Invoice", inv_label(inv), inv["document"].id, [l]),
                               "right": side("Estimate", est_label, est_doc, refs=[],
                                             note=f"No line matches this charge by {how}."),
-                              "closest": closest(l, elines),
+                              "closest": closest(l, ix),
                               "steps": [step("Not in the estimate", l["total"] or D0, printed=_pr(l, "total"), result=True)]},
                      printed=_pr(l, "total"))
                 continue
@@ -474,9 +516,15 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
                                 "vendor": i["vendor"], "lines": len(i["lines"]), "total": est.money(i["total"]),
                                 "refs": (i["fields"].get("total") or {}).get("refs") or []}
                                for i in invs if i["document"].id in separate],
-            "pending_invoices": [i["number"] for i in invs] if not elines else [],
+            "pending_invoices": pending_invoices(invs, elines),
             "meaning": vec.info() if vec else {"version": semantic.VERSION, "mode": semantic.mode(), "texts": 0},
             "rule_version": settings.ruleset}
+
+
+def pending_invoices(invs: list[dict], elines: list[dict]) -> list[str | None]:
+    """PRD v2.1 §12.2: with no line of the current estimate to reconcile against, every invoice waits (its number).
+    The Supporting page reads this without the checks (api/settlement.py supporting_view)."""
+    return [i["number"] for i in invs] if not elines else []
 
 
 def finding_key(f: dict) -> str:
@@ -659,10 +707,11 @@ def expert_invoices(db: Session, claim: Claim, invs: list[dict]) -> list[dict]:
     return out
 
 
-def supporting_build(db: Session, claim: Claim) -> dict:
+def supporting_build(db: Session, claim: Claim, invs: list[dict] | None = None) -> dict:
     """What the Supporting Reports & Invoices page adds to the invoice checks: reports by peril with missing-evidence
-    callouts, invoices still pending reconciliation, expert invoices against the fee the adjuster report states."""
-    invs = invoices(db, claim)
+    callouts, invoices still pending reconciliation, expert invoices against the fee the adjuster report states.
+    `invs`: the claim's invoices() when the caller has read them already."""
+    invs = invoices(db, claim) if invs is None else invs
     reports = supporting_reports(db, claim)
     peril = reported_peril(db, claim)
     exp = expert_invoices(db, claim, invs)

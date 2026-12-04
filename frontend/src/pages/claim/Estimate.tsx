@@ -25,6 +25,7 @@ import type {
   EstFlagT,
   EstimateVersionT,
   EstimateViewT,
+  FindingT,
   PricedLineT,
   PriceRecordT,
   PublicPricesT,
@@ -34,7 +35,9 @@ import type {
 } from "../../types";
 import { date, money, plural, roomName, titleCase } from "../../format";
 import { SourceButton } from "../../components/Evidence";
-import { FindingActions, isOpenFinding } from "../../components/review";
+import { FindingActions, isOpenFinding, quoted } from "../../components/review";
+import { byPerson, FindingHow, FindingProof, genericRow, ReviewList } from "../../components/reviewlist/ReviewList";
+import { findingRow, firstSentence, quickOn, readingsGroup, stageProgress, type ReviewGroupVM, type ReviewRowVM } from "../../components/reviewlist/model";
 import { isDone, StageBar, useCanStage } from "../../components/StageControls";
 import { NeedRow, OutOf, scrollToDetails, StageScreen } from "../../components/StageScreen";
 import { Amt, CategoryBreakdown, FLAG, FlagChip, ReadMethod, Signed } from "../../components/finance";
@@ -42,18 +45,20 @@ import { vars } from "../../components/motion";
 import { Amount, btnClass, cx, Disclosure, Empty, ErrorBox, Figure, Notice, Pill, Skeleton, Tabs } from "../../components/ui";
 import { useClaim } from "./ClaimLayout";
 import { AllLines } from "../../components/estimate/AllLines";
-import { AddFindingModal, EditLineModal, SaveBar } from "../../components/estimate/ActionPanel";
+import { AddFindingModal, EditLineModal, LineActions, SaveBar } from "../../components/estimate/ActionPanel";
 import { ChangesOnly } from "../../components/estimate/ChangesOnly";
 import { useEstDraft } from "../../components/estimate/draft";
 import { EstimateHeader } from "../../components/estimate/EstimateHeader";
-import { Breakdown, isUnsure, NeedGroup, ProofLine, UnsureLines } from "../../components/estimate/Breakdown";
+import { Breakdown, isUnsure, ProofLine, UnsureLines } from "../../components/estimate/Breakdown";
 import { itemName, lineNo, lineTitle } from "../../components/estimate/names";
-import { openExceptions, RuleExceptions, RuleLedger } from "../../components/estimate/RuleResults";
+import { RuleLedger } from "../../components/estimate/RuleResults";
+import { RoomsTab } from "../../components/estimate/RoomsTab";
 import { useEstimateReview, useSaveEstimateChanges } from "../../queries/estimate";
-import type { EstLineT } from "../../types/estimate";
+import { useRooms } from "../../queries/rooms";
+import type { EstLineT, RuleHitT, RuleResultT } from "../../types/estimate";
 
-type Tab = "lines" | "rules" | "discrepancies" | "duplicates" | "scope" | "prices" | "changes" | "totals";
-const TABS: Tab[] = ["lines", "rules", "discrepancies", "duplicates", "scope", "prices", "changes", "totals"];
+type Tab = "lines" | "rooms" | "rules" | "discrepancies" | "duplicates" | "scope" | "prices" | "changes" | "totals";
+const TABS: Tab[] = ["lines", "rooms", "rules", "discrepancies", "duplicates", "scope", "prices", "changes", "totals"];
 const COLORS = Object.fromEntries(Object.entries(FLAG).map(([k, v]) => [k, v.color]));
 const qty = (v: string | null) => (v === null ? "—" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 }));
 /** A flag's anchor and list key, by its line's id: a line is the `line` of at most one flag of each category. Keyed by
@@ -361,7 +366,8 @@ function FlagCard({ f, claimId, canAct, lit, i, anchor = true }: { f: EstFlagT; 
           </div>
           {fd?.disposition && (
             <p className="mt-2 text-xs text-fg-3">
-              {titleCase(fd.status)} by {fd.disposition.by} · “{fd.disposition.reason}”
+              {titleCase(fd.status)} by {fd.disposition.by}
+              {quoted(fd.disposition.reason)}
               {fd.disposition.amount ? ` · ${money(fd.disposition.amount, true)}` : ""}
             </p>
           )}
@@ -377,6 +383,182 @@ function FlagCard({ f, claimId, canAct, lit, i, anchor = true }: { f: EstFlagT; 
       </div>
     </li>
   );
+}
+
+/* ---------------------------------------------------------------- the calm review list (1 Dec 2026)
+ * Every open item of the stage on one line (components/reviewlist): the flags by kind, with what a whole group shares
+ * said once in its header; the printed totals that do not match; the rule checks; the other checks; the readings to
+ * check. The rows add up to the server's count for the stage, which the tracker and the sign-off bar read too. */
+
+const FLAG_GROUP: Record<string, string> = {
+  out_of_scope: "Not in the adjuster's damage inventory",
+  price: "Unit price above the price reference",
+  quantity: "Quantity above the measured scope",
+  duplicate: "Lines that may repeat each other",
+};
+const RULE_CODE = /^EST\.(L\d+|X|manual)/;
+/** A rule's detail reads "Line 12 (the line's description): the facts. A caveat." The row's reason is the description,
+ *  which tells the lines apart (the name already says what the rule found); the opened row shows the whole detail. */
+function ruleReason(detail?: string | null): string | undefined {
+  const t = detail?.trim() ?? "";
+  const m = t.match(/^Line (?:row )?\S+ \(/);
+  if (m) {
+    let depth = 1;
+    for (let i = m[0].length; i < t.length; i++) {
+      if (t[i] === "(") depth++;
+      else if (t[i] === ")" && --depth === 0) {
+        const desc = t.slice(m[0].length, i).trim().replace(/[.\s]+$/, "");
+        if (desc && desc !== "None") return desc;
+        const facts = firstSentence(t.slice(i + 1).replace(/^:\s*/, ""));
+        return facts && facts[0].toUpperCase() + facts.slice(1);
+      }
+    }
+  }
+  return firstSentence(t);
+}
+/** "Line 12" for a numbered line, the code itself otherwise ("B3"). */
+const lineRef = (l: PricedLineT) => {
+  const n = lineNo(l);
+  return /^\d+$/.test(n) ? `Line ${n}` : n;
+};
+
+/** What every flag of a group shares (AC-037), said once in the header; each opened row still shows its own. */
+function sharedOf(flags: EstFlagT[]): string | undefined {
+  const same = (k: (f: EstFlagT) => string | null) => {
+    const s = new Set(flags.map(k));
+    return s.size === 1 ? [...s][0] : null;
+  };
+  const source = same((f) => (f.category === "duplicate" ? null : f.source));
+  const rule = same((f) => f.rule);
+  return [source && `Compared with ${source}`, rule && `Rule: ${rule}`].filter(Boolean).join(" · ") || undefined;
+}
+
+/** The row's one muted line: where the line is and, for a quantity or a price, the two numbers. */
+function flagReason(f: EstFlagT): string {
+  const at = [lineRef(f.line), roomName(f.line.room)].filter(Boolean).join(" · ");
+  if (f.category === "quantity") return `${at} · ${f.submitted} billed, ${f.reference ?? "nothing measured"}`;
+  if (f.category === "price") return `${at} · ${f.submitted}, reference ${f.reference ?? "none"}`;
+  if (f.category === "duplicate") {
+    // as the server words its rule: a "room" with no room name (a measurement read as the heading) is the same section
+    const room = roomName(f.line.room) ?? (f.other ? roomName(f.other.room) : null);
+    const where = f.within === "room" ? (room ? `both in ${room}` : "same section") : f.within ? `same ${f.within}` : null;
+    return [f.other ? `${lineRef(f.other)} and ${lineRef(f.line)}` : lineRef(f.line), where].filter(Boolean).join(" · ");
+  }
+  return f.repeats?.length ? `${at} · and ${plural(f.repeats.length, "more line")}` : at;
+}
+
+/** The opened flag: the five AC-037 fields (submitted, reference, compared with, the rule, the impact), the two lines
+ *  side by side for a possible repeat, and the sources. */
+function EstFlagProof({ f }: { f: EstFlagT }) {
+  const lineRefs = new Set(f.line.refs.map((r) => JSON.stringify(r)));
+  const otherRefs = f.refs.filter((r) => !lineRefs.has(JSON.stringify(r)));
+  return (
+    <div className="space-y-3">
+      {f.category === "duplicate" ? (
+        <div className="flex flex-col items-stretch gap-3 md:flex-row md:items-center">
+          {f.other && <LineMini l={f.other} label="Earlier line" />}
+          {f.why?.length ? <WhyChips why={f.why} /> : <Copy aria-hidden className="size-4 shrink-0 self-center text-fg-3" />}
+          <LineMini l={f.line} label="May repeat it" />
+        </div>
+      ) : (
+        <dl className="grid max-w-[880px] gap-x-6 gap-y-2.5 text-[13px] sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1fr)_minmax(0,1.3fr)]">
+          <div>
+            <dt className="eyebrow">Submitted</dt>
+            <dd className="num mt-0.5 text-fg">{f.submitted}</dd>
+          </div>
+          <div>
+            <dt className="eyebrow">Reference</dt>
+            <dd className="num mt-0.5 text-fg">{f.reference ?? "—"}</dd>
+          </div>
+          <div>
+            <dt className="eyebrow">Compared with</dt>
+            <dd className="mt-0.5 text-pretty text-fg-2">{f.source}</dd>
+          </div>
+        </dl>
+      )}
+      {f.repeats && f.repeats.length > 0 && (
+        <p className="flex flex-wrap items-center gap-1 text-xs text-fg-3">
+          <span>Also on {plural(f.repeats.length, "other line")}, one decision for all:</span>
+          {f.repeats.map((x) => (
+            <span key={x.output_id} className="mono-id rounded-md bg-surface-3 px-1.5 py-0.5 text-[11px] font-medium text-fg-2" title={x.room ?? undefined}>
+              {lineNo(x)}
+            </span>
+          ))}
+        </p>
+      )}
+      <p className="max-w-[90ch] text-[12.5px] text-pretty text-fg-3">
+        {f.rule}. Impact <span className="num font-medium text-fg-2">{money(f.acv_impact, true)}</span> ACV,{" "}
+        <span className="num">{money(f.rcv_impact, true)}</span> RCV.
+      </p>
+      {f.category !== "duplicate" && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <SourceButton refs={f.line.refs} documentId={f.line.document_id} title={`${lineName(f.line)} on the estimate`} value={f.submitted} label="Estimate line" />
+          {otherRefs.length > 0 && <SourceButton refs={otherRefs} title={f.source} value={f.reference} label="Comparison source" />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function estFlagRow(f: EstFlagT): ReviewRowVM {
+  const fd = f.finding;
+  const base = fd ? findingRow(fd) : undefined;
+  const waiting = fd?.status === "under_review" || fd?.status === "evidence_requested";
+  return {
+    key: fd?.id ?? flagId(f),
+    tone: "warn",
+    name: f.category === "duplicate" ? (f.shared ?? itemName(f.line)) : itemName(f.line),
+    full: f.title,
+    reason: waiting ? base?.reason : flagReason(f),
+    amount: f.acv_impact,
+    open: isOpenFinding(fd?.status ?? "open"),
+    finding: base?.finding,
+    deduct: base?.deduct,
+    decision: base?.decision,
+    panel: () => <EstFlagProof f={f} />,
+    how: fd ? () => <FindingHow f={fd} /> : undefined,
+  };
+}
+
+/** The printed totals that do not match the lines, by their finding (one per check), with the two numbers. */
+function totalRows(v: EstimateViewT): ReviewRowVM[] {
+  const used = new Set<string>();
+  const rows = v.findings
+    .filter((f) => f.code.startsWith("EST.reconcile.") && (isOpenFinding(f.status) || byPerson(f)))
+    .map((f) => {
+      const x = v.reconciliation.find((r) => `EST.reconcile.${r.code}` === f.code);
+      if (x) used.add(x.code);
+      const both = x && !(x.printed === null && x.computed === null);
+      return genericRow(f, {
+        tone: "danger",
+        name: x ? (x.code === "lines" ? "Quantity × unit price does not give the total on some lines" : `${x.label} does not match the lines`) : f.title,
+        reason: both ? `Printed ${money(x.printed, true)}, computed from the lines ${money(x.computed, true)}` : undefined,
+        panel: x
+          ? () => (
+              <div className="space-y-2">
+                <p className="max-w-[80ch] text-[13.5px] text-pretty text-fg-2">{x.basis}</p>
+                {x.refs.length > 0 && <SourceButton refs={x.refs} title={x.label} value={money(x.printed, true)} />}
+              </div>
+            )
+          : undefined,
+      });
+    });
+  // a check that fails without a finding (an older reading): shown, with nothing to decide
+  for (const x of v.reconciliation.filter((r) => r.ok === false && !used.has(r.code)))
+    rows.push({
+      key: `recon-${x.code}`,
+      tone: "danger",
+      name: x.code === "lines" ? "Quantity × unit price does not give the total on some lines" : `${x.label} does not match the lines`,
+      reason: x.printed === null && x.computed === null ? x.basis : `Printed ${money(x.printed, true)}, computed from the lines ${money(x.computed, true)}`,
+      open: true,
+      panel: () => (
+        <div className="space-y-2">
+          <p className="max-w-[80ch] text-[13.5px] text-pretty text-fg-2">{x.basis}</p>
+          {x.refs.length > 0 && <SourceButton refs={x.refs} title={x.label} value={money(x.printed, true)} />}
+        </div>
+      ),
+    });
+  return rows;
 }
 
 function Discrepancies({ flags, claimId, canAct, lit }: { flags: EstFlagT[]; claimId: string; canAct: boolean; lit: string | null }) {
@@ -993,6 +1175,9 @@ export default function Estimate() {
   // PRD v2.1 §11: the review view (legacy rules, changes only, action panel) beside the existing checks below
   const rvq = useEstimateReview(c.id, params.get("v"), params.get("cmp"));
   const rv = rvq.data;
+  // rooms-v1 (2 Dec 2026): the estimate against the adjuster report, room by room; no tab while ROOMS is off
+  const roomsQ = useRooms(c.id);
+  const rooms = roomsQ.data?.enabled ? roomsQ.data : null;
   const draft = useEstDraft(rv?.lines ?? []);
   const save = useSaveEstimateChanges(c.id);
   const [editing, setEditing] = useState<EstLineT | null>(null);
@@ -1077,31 +1262,152 @@ export default function Estimate() {
   const t = v.summary.total;
   const done = isDone(v.stage.status);
 
+  const canEdit = canAct && !!rv?.can_edit;
+  const potential = (cat: string) => v.summary.by_category.find((x) => x.category === cat)?.under_review ?? null;
+
+  // calm review (1 Dec 2026): one list, one count (the server's, which the tracker and the sign-off bar read too)
+  const st = c.stages.find((x) => x.key === "estimate");
+  const progress = stageProgress(c.stages, "estimate");
+  const counted = !!progress && progress.total > 0;
+  const listed = (f: EstFlagT) => isOpen(f) || (!!f.finding && byPerson(f.finding));
+  const flagGroups: ReviewGroupVM[] = (["out_of_scope", "price", "quantity", "duplicate"] as const)
+    .map((cat) => {
+      const fs = v.flags.filter((f) => f.category === cat && listed(f));
+      return { key: `flags-${cat}`, label: FLAG_GROUP[cat], shared: sharedOf(fs), total: potential(cat), totalNote: "potential", rows: fs.map(estFlagRow), bulk: true };
+    })
+    .filter((g) => g.rows.length > 0)
+    .sort((a, b) => Number(b.total ?? 0) - Number(a.total ?? 0));
+  const flagIds = new Set(v.flags.map((f) => f.finding?.id).filter(Boolean));
+  const decidable = (f: FindingT) => !flagIds.has(f.id) && (isOpenFinding(f.status) || byPerson(f));
+  // the rule checks: each with its rule and, when it points at a line, that line's actions (correct, set aside)
+  const hitOf = new Map<string, { r: RuleResultT; h: RuleHitT }>();
+  for (const r of rv?.rules ?? []) for (const x of r.hits) if (x.finding) hitOf.set(x.finding.id, { r, h: x });
+  const lineActs = (outputId: string | null, refs: RuleHitT["refs"]) => {
+    const l = outputId ? rv?.lines.find((x) => x.output_id === outputId) : undefined;
+    return l ? <LineActions line={draft.view(l)} refs={refs} canEdit={canEdit} draft={draft} onEdit={setEditing} /> : null;
+  };
+  const ruleRows: ReviewRowVM[] = [
+    ...v.findings
+      .filter((f) => RULE_CODE.test(f.code) && decidable(f))
+      .map((f) => {
+        const hit = hitOf.get(f.id);
+        return genericRow(f, {
+          ...(f.status === "open" ? { reason: ruleReason(f.detail) } : {}),
+          panel: () => (
+            <div className="space-y-2.5">
+              <FindingProof f={f} />
+              {hit && lineActs(hit.h.output_id, hit.h.refs)}
+            </div>
+          ),
+          how: () => (
+            <div className="space-y-1.5">
+              {hit && (
+                <p className="text-xs text-fg-3">
+                  Rule {hit.r.no} · {hit.r.name}
+                </p>
+              )}
+              <FindingHow f={f} />
+            </div>
+          ),
+        });
+      }),
+    // a rule hit without a finding (an older run): shown with its line's actions, nothing to decide
+    ...(rv?.rules ?? []).flatMap((r) =>
+      r.hits
+        .filter((x) => !x.finding)
+        .map(
+          (x): ReviewRowVM => ({
+            key: `hit-${r.id}-${x.output_id ?? x.line ?? ""}-${x.title}`,
+            tone: x.severity === "low" ? "muted" : "warn",
+            name: x.title,
+            reason: ruleReason(x.detail),
+            open: true,
+            panel: () => (
+              <div className="space-y-2.5">
+                {x.detail && <p className="max-w-[80ch] text-[13.5px] text-pretty text-fg-2">{x.detail}</p>}
+                <SourceButton refs={x.refs} title={x.title} value={x.value ? money(x.value, true) : undefined} />
+                {lineActs(x.output_id, x.refs)}
+              </div>
+            ),
+            how: () => (
+              <p className="text-xs text-fg-3">
+                Rule {r.no} · {r.name}
+              </p>
+            ),
+          }),
+        ),
+    ),
+  ];
+  const totals = totalRows(v);
+  // rooms-v1: the room flags as one group, each a click away from its room's two sides
+  const isRoom = (f: FindingT) => f.code.startsWith("ROOM.");
+  const roomRows = v.findings
+    .filter((f) => isRoom(f) && decidable(f))
+    .map((f) =>
+      genericRow(f, {
+        panel: () => (
+          <div className="space-y-2.5">
+            <FindingProof f={f} />
+            {rooms && (
+              <button type="button" className={btnClass("secondary", "sm")} onClick={() => openTab("rooms")}>
+                Open in Rooms <ArrowRight className="size-3.5" aria-hidden />
+              </button>
+            )}
+          </div>
+        ),
+      }),
+    );
+  const otherRows = v.findings.filter((f) => decidable(f) && !isRoom(f) && !f.code.startsWith("EST.reconcile.") && !RULE_CODE.test(f.code)).map((f) => genericRow(f));
+  // the readings to check, by document; the current version's row opens its lines read with doubt, to correct in place
+  // the server counts every reading of the document that waits for a person; the lines below are the ones whose numbers
+  // do not agree, which can be corrected here: the sentence says both, so the row's count and the panel never disagree
+  const docReads = (docId: string) => (st?.readings ?? []).find((d) => d.document_id === docId)?.n ?? 0;
+  const reads = readingsGroup(c.id, st, (docId) =>
+    rv && unsure.length > 0 && docId === version?.document_id
+      ? () => (
+          <div className="space-y-3">
+            <p className="max-w-[80ch] text-[13px] text-pretty text-fg-2">
+              {plural(unsure.length, "line")} below {unsure.length === 1 ? "was" : "were"} read with doubt
+              {rv.proof?.ok ? ", and the lines still add up to the printed total" : ""}. Correct {unsure.length === 1 ? "it" : "them"} here, or open the document
+              to check {docReads(docId) > 1 ? `all ${docReads(docId)} readings` : "the reading"}.
+            </p>
+            <div className="overflow-hidden rounded-xl ring-1 ring-line">
+              <UnsureLines lines={unsure} canEdit={canEdit} draft={draft} onEdit={setEditing} />
+            </div>
+            <Link to={`/claims/${c.id}/documents/${docId}`} className={btnClass("secondary", "sm")}>
+              Open the document <ArrowRight className="size-3.5" aria-hidden />
+            </Link>
+          </div>
+        )
+      : undefined,
+  );
+  const groups: ReviewGroupVM[] = [
+    ...(totals.length
+      ? [{ key: "totals", label: "Printed totals that do not match the lines", shared: "Each printed total against the sum of the lines it covers", rows: totals }]
+      : []),
+    ...flagGroups,
+    ...(roomRows.length
+      ? [{ key: "rooms", label: "Room by room", shared: "The estimate against the adjuster report. An amount is at stake, not a saving", rows: roomRows }]
+      : []),
+    ...(ruleRows.length ? [{ key: "rules", label: "Rule checks", shared: "The estimate rules a person confirms by hand", rows: ruleRows }] : []),
+    ...(otherRows.length ? [{ key: "other", label: "Other checks", rows: otherRows }] : []),
+    ...(reads ? [reads] : []),
+  ];
+  const openKeys = new Set(groups.flatMap((g) => g.rows.filter((r) => r.open).map((r) => r.key)));
+  const openN = progress ? progress.open : openKeys.size;
+  const readN = (st?.readings ?? []).reduce((n, d) => n + d.n, 0);
+  const todo = [openN - readN > 0 && `${plural(openN - readN, "item")} to decide`, readN > 0 && `${plural(readN, "reading")} to check`].filter(Boolean).join(" and ");
   const lead = !version
     ? "No estimate on this claim yet. When a repair estimate is uploaded and read, its line items, totals and version changes appear here."
     : [
         `${version.label}${version.current ? "" : " (an earlier version)"}: ${h?.acv?.value ? `${money(h.acv.value)} ACV` : "no ACV printed"} on ${plural(version.lines.length, "line")}.`,
-        failing.length > 0 && `${plural(failing.length, "printed total")} ${failing.length === 1 ? "does" : "do"} not match the lines.`,
-        openFlags
-          ? `${plural(openFlags, "flag")} to decide, ${money(t.under_review)} of potential variance. It is not savings until a reviewer confirms it.`
-          : `All flags decided, ${money(t.confirmed)} confirmed for the settlement.${done ? "" : " Ready to sign off."}`,
+        openN > 0
+          ? `${todo}${openFlags ? `, including ${money(t.under_review)} of potential variance. It is not savings until a reviewer confirms it` : ""}.`
+          : `All decided, ${money(t.confirmed)} confirmed for the settlement.${done ? "" : " Ready to sign off."}`,
       ]
         .filter(Boolean)
         .join(" ");
 
-  let k = 0;
-  const ruleCount = rv ? openExceptions(rv) : 0;
-  const canEdit = canAct && !!rv?.can_edit;
-  const potential = (cat: string) => v.summary.by_category.find((x) => x.category === cat)?.under_review ?? null;
-  const flagGroups = (["out_of_scope", "price", "quantity"] as const)
-    .map((cat) => ({ cat, flags: openOthers.filter((f) => f.category === cat), amount: potential(cat) }))
-    .filter((g) => g.flags.length > 0)
-    .sort((a, b) => Number(b.amount ?? 0) - Number(a.amount ?? 0));
-  const GROUP: Record<string, string> = {
-    out_of_scope: "Not in the adjuster's damage inventory",
-    price: "Unit price above the price reference",
-    quantity: "Quantity above the measured scope",
-  };
   const needs = !version ? (
     <ul>
       <NeedRow
@@ -1115,83 +1421,8 @@ export default function Estimate() {
         }
       />
     </ul>
-  ) : (
-    <>
-      {failing.length > 0 && (
-        <NeedGroup
-          label="Printed totals that do not match the lines"
-          count={plural(failing.length, "total")}
-          color="var(--color-danger)"
-          initiallyOpen
-          i={k++}
-        >
-          <ul>
-            {failing.map((x) => (
-              <NeedRow
-                key={x.code}
-                tone="danger"
-                title={x.code === "lines" ? "On some lines, quantity × unit price does not give the total" : `${x.label} does not match the lines`}
-                detail={
-                  x.printed === null && x.computed === null
-                    ? `${x.basis}.`
-                    : `Printed ${money(x.printed, true)}, computed from the lines ${money(x.computed, true)}. ${x.basis}`
-                }
-                proof={x.refs.length > 0 ? <SourceButton refs={x.refs} title={x.label} value={money(x.printed, true)} /> : null}
-              />
-            ))}
-          </ul>
-        </NeedGroup>
-      )}
-      {flagGroups.map((g, gi) => (
-        <NeedGroup
-          key={g.cat}
-          label={GROUP[g.cat]}
-          count={plural(g.flags.length, "flag")}
-          amount={g.amount}
-          color={FLAG[g.cat].color}
-          initiallyOpen={gi === 0 || g.flags.length <= 2}
-          i={k++}
-        >
-          <ul className="divide-y divide-line">
-            {g.flags.map((f, j) => (
-              <FlagCard key={flagId(f)} f={f} claimId={c.id} canAct={canAct} lit={false} i={j} anchor={false} />
-            ))}
-          </ul>
-        </NeedGroup>
-      ))}
-      {openDups.length > 0 && (
-        <NeedGroup
-          label="Lines that may repeat each other"
-          count={plural(openDups.length, "pair")}
-          amount={potential("duplicate")}
-          color={FLAG.duplicate.color}
-          initiallyOpen={!flagGroups.length || openDups.length <= 2}
-          i={k++}
-        >
-          {/* bills-v1: the look-alike pairs (different work) fold under the flags, so the reviewer sees what was checked */}
-          <Duplicates flags={openDups} claimId={c.id} canAct={canAct} anchor={false} checked={v.checked} checkedCount={v.checked_count ?? 0} />
-        </NeedGroup>
-      )}
-      {rv && unsure.length > 0 && (
-        <NeedGroup
-          label="Readings to check"
-          count={plural(unsure.length, "line")}
-          note={rv.proof?.ok ? <span className="text-[12px] text-fg-3">· the lines still add up to the printed total</span> : undefined}
-          color="var(--color-accent)"
-          initiallyOpen={unsure.length <= 8 && !flagGroups.length}
-          i={k++}
-        >
-          <UnsureLines lines={unsure} canEdit={canEdit} draft={draft} onEdit={setEditing} />
-        </NeedGroup>
-      )}
-      {rv && ruleCount > 0 && (
-        <NeedGroup label="Rule checks" count={plural(ruleCount, "exception")} color="var(--color-warn)" initiallyOpen={!flagGroups.length && !openDups.length} i={k++}>
-          <RuleExceptions d={rv} claimId={c.id} canEdit={canEdit} draft={draft} onEdit={setEditing} />
-        </NeedGroup>
-      )}
-    </>
-  );
-  const needsCount = !version ? 1 : failing.length + openFlags + ruleCount + unsure.length;
+  ) : undefined;
+  const needsCount = !version ? 1 : openKeys.size;
 
   return (
     <StageScreen
@@ -1207,6 +1438,8 @@ export default function Estimate() {
       }
       needs={needs}
       needsCount={needsCount}
+      progress={progress}
+      list={<ReviewList claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} />}
       allClear={done ? null : `Nothing here needs you. Every flag is decided and the totals match the lines.`}
       before={
         rv && rv.versions.length > 0 ? (
@@ -1246,6 +1479,7 @@ export default function Estimate() {
                   onChange={(key) => set({ tab: key === "lines" ? null : key })}
                   tabs={[
                     { key: "lines", label: "All line items", count: rv?.lines.length ?? version.lines.length },
+                    ...(rooms ? [{ key: "rooms" as Tab, label: "Rooms", count: rooms.stats.open_flags || undefined }] : []),
                     ...(rv ? [{ key: "rules" as Tab, label: "Rule results", count: rv.rules.length }] : []),
                     { key: "discrepancies", label: "Discrepancies", count: others.length || undefined },
                     { key: "duplicates", label: "Duplicates", count: dups.length || undefined },
@@ -1273,6 +1507,7 @@ export default function Estimate() {
                   ) : (
                     <LinesTable version={version} flagsByLine={flagsByLine} delta={delta} onShow={show} />
                   ))}
+                {tab === "rooms" && <RoomsTab claimId={c.id} canAct={canAct} onOpenTab={(k) => set({ tab: k })} />}
                 {tab === "rules" && rv && <RuleLedger rules={rv.rules} />}
                 {tab === "discrepancies" && <Discrepancies flags={others} claimId={c.id} canAct={canAct} lit={lit} />}
                 {tab === "duplicates" && <Duplicates flags={dups} claimId={c.id} canAct={canAct} lit={lit} checked={v.checked} checkedCount={v.checked_count ?? 0} />}
@@ -1317,12 +1552,17 @@ export default function Estimate() {
           completedAt={v.stage.completed_at}
           note={v.stage.note}
           locked={c.locked}
+          progress={progress}
           hint={
-            <span className={cx(openFlags ? "text-warn" : "text-fg-2")}>
-              {openFlags
-                ? `${plural(openFlags, "flag")} to decide · ${money(t.under_review, true)} potential`
-                : `All flags decided · ${money(t.confirmed, true)} confirmed for the settlement`}
-            </span>
+            counted ? (
+              <span className="text-fg-3">· {openFlags ? `${money(t.under_review, true)} potential` : `${money(t.confirmed, true)} confirmed`}</span>
+            ) : (
+              <span className={cx(openFlags ? "text-warn" : "text-fg-2")}>
+                {openFlags
+                  ? `${plural(openFlags, "flag")} to decide · ${money(t.under_review, true)} potential`
+                  : `All flags decided · ${money(t.confirmed, true)} confirmed for the settlement`}
+              </span>
+            )
           }
         />
         </>

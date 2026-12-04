@@ -1,0 +1,16 @@
+{
+  "user": "rachel",
+  "in": [
+    "/claims/{claim}",
+    { "route": "/claims/{claim}", "name": "brief-lens", "widths": [1440], "after": 4000, "steps": [{ "click": "button[title^='Show the source'] >> nth=0" }] },
+    "/claims/{claim}/documents",
+    { "route": "/claims/{claim}/documents", "name": "docs-list-layout", "steps": [{ "click": "[aria-label='Layout'] button >> nth=1" }] },
+    { "route": "/claims/{claim}/documents", "name": "docs-find", "steps": [{ "fill": "input[placeholder='Find a file']", "text": "Forum" }] },
+    { "route": "/claims/{claim}/documents", "name": "doc-view", "after": 2500, "steps": [{ "click": "a[href*='/documents/'] >> nth=0" }] },
+    "/claims/{claim}/photos",
+    "/claims/{claim}/descriptions",
+    "/claims/{claim}/initial-review",
+    "/claims/{claim}/supporting",
+    "/claims/{claim}/sol"
+  ]
+}

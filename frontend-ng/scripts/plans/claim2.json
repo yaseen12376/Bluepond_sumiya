@@ -1,0 +1,21 @@
+{
+  "user": "rachel",
+  "in": [
+    "/claims/CLM-78500",
+    { "route": "/claims/CLM-78500/documents", "name": "c2-docs-scrolled", "after": 800, "steps": [{ "press": "End" }, { "wait": 2500 }, { "press": "Home" }, { "wait": 600 }] },
+    "/claims/CLM-78500/photos",
+    { "route": "/claims/CLM-78500/photos", "name": "c2-photo-second", "after": 1500, "steps": [{ "click": "main button.h-16 >> nth=1" }, { "wait": 800 }] },
+    "/claims/CLM-78500/descriptions",
+    "/claims/CLM-78500/initial-review",
+    "/claims/CLM-78500/adjuster",
+    "/claims/CLM-78500/adjuster?tab=report",
+    "/claims/CLM-78500/adjuster?tab=inventory",
+    "/claims/CLM-78500/adjuster?tab=reserve",
+    "/claims/CLM-78500/adjuster?tab=findings",
+    "/claims/CLM-78500/estimate",
+    "/claims/CLM-78500/estimate?tab=rooms",
+    "/claims/CLM-78500/supporting",
+    "/claims/CLM-78500/sol",
+    "/claims/CLM-78500/settlement"
+  ]
+}

@@ -691,13 +691,17 @@ def _xact_lines(fmt: str, rooms: list | None = None) -> list[dict]:
     return out
 
 
-def xact_estimate(path: Path, fmt: str, rooms: list | None = None) -> dict:
+def xact_estimate(path: Path, fmt: str, rooms: list | None = None, head: dict | None = None) -> dict:
     """fmt "rcv": DESCRIPTION QUANTITY UNIT PRICE TAX O&P RCV AGE/LIFE COND. DEP % DEPREC. ACV (rooms, room totals,
     line item totals). fmt "rr": DESCRIPTION QTY REMOVE REPLACE TAX O&P TOTAL. Quantity and unit print together.
-    `rooms` replaces XACT_ROOMS (tests plant lines in it; the tables set always uses XACT_ROOMS)."""
+    `rooms` replaces XACT_ROOMS (tests plant lines in it; the tables set always uses XACT_ROOMS). `head` replaces the
+    printed heading: {"vendor", "address", "est_id", "dated" (MM/DD/YYYY), "estimate_date" (ISO), "fields": [(label,
+    value)]} (the rooms showcase, seed/generate_rooms.py); left out, the heading is the tables set's."""
     rooms = rooms or XACT_ROOMS
     lines = _xact_lines(fmt, rooms)
-    est_id = "NGS-WTR-0714" if fmt == "rcv" else "NGS-WTR-0714-RR"
+    head = head or {}
+    est_id = head.get("est_id") or ("NGS-WTR-0714" if fmt == "rcv" else "NGS-WTR-0714-RR")
+    vendor, dated = head.get("vendor", "Harborline Restoration Group"), head.get("dated", "07/02/2026")
     if fmt == "rcv":
         cols = [("QUANTITY", 262), ("UNIT PRICE", 300), ("TAX", 330), ("O&P", 364), ("RCV", 406), ("AGE/LIFE", 444),
                 ("COND.", 452), ("DEP %", 500), ("DEPREC.", 540), ("ACV", 576)]
@@ -708,7 +712,7 @@ def xact_estimate(path: Path, fmt: str, rooms: list | None = None) -> dict:
     tx = dict(cols)
 
     def header(s: _Sheet) -> None:
-        s.text(36, "Harborline Restoration Group", "Helvetica-Bold", 8)
+        s.text(36, vendor, "Helvetica-Bold", 8)
         s.text(576, est_id, "Helvetica", 7, right=True)
         s.down(16)
         s.text(50, "DESCRIPTION", "Helvetica-Bold", 7)
@@ -719,14 +723,16 @@ def xact_estimate(path: Path, fmt: str, rooms: list | None = None) -> dict:
         s.c.line(36, s.y, 576, s.y)
         s.down(10)
 
-    s = _Sheet(path, f"Estimate {est_id}", f"{est_id}    07/02/2026", header)
-    s.text(36, "Harborline Restoration Group", "Helvetica-Bold", 13)
+    s = _Sheet(path, f"Estimate {est_id}", f"{est_id}    {dated}", header)
+    s.text(36, vendor, "Helvetica-Bold", 13)
     s.down(14)
-    s.text(36, "2210 Quarry Road, Aurora, IL 60504    (630) 555-0148    License 104-022817", "Helvetica", 7.5)
+    s.text(36, head.get("address", "2210 Quarry Road, Aurora, IL 60504    (630) 555-0148    License 104-022817"),
+           "Helvetica", 7.5)
     s.down(20)
-    for k, v in [("Insured:", "Northgate Storage Partners LLC"), ("Property:", "77 Foundry Lane, Aurora, IL 60505"),
-                 ("Claim Number:", "CLM-61377"), ("Policy Number:", "HP-5508-221"), ("Date of Loss:", "06/14/2026"),
-                 ("Estimate:", est_id), ("Price List:", "ILCH8X_JUN26"), ("Date Est. Completed:", "07/02/2026")]:
+    for k, v in head.get("fields") or [
+            ("Insured:", "Northgate Storage Partners LLC"), ("Property:", "77 Foundry Lane, Aurora, IL 60505"),
+            ("Claim Number:", "CLM-61377"), ("Policy Number:", "HP-5508-221"), ("Date of Loss:", "06/14/2026"),
+            ("Estimate:", est_id), ("Price List:", "ILCH8X_JUN26"), ("Date Est. Completed:", "07/02/2026")]:
         s.text(36, k, "Helvetica-Bold", 8)
         s.text(140, v, "Helvetica", 8)
         s.down(11)
@@ -802,7 +808,7 @@ def xact_estimate(path: Path, fmt: str, rooms: list | None = None) -> dict:
         s.text(400, f"({_m(-v)})" if v < 0 else f"${_m(v)}", "Helvetica", 8, right=True)
         s.down(11)
     s.close()
-    fields = {"estimate_id": est_id, "estimate_date": "2026-07-02", "vendor": "Harborline Restoration Group",
+    fields = {"estimate_id": est_id, "estimate_date": head.get("estimate_date", "2026-07-02"), "vendor": vendor,
               "rcv": str(g_["total"]), "overhead_profit": str(g_["op"])}
     if fmt == "rcv":
         fields.update(depreciation=str(g_["depreciation"]), acv=str(g_["acv"]))

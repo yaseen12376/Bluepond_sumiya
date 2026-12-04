@@ -2,7 +2,7 @@
 
 First written Fri 6 Nov 2026. **Updated Sat 7 Nov 2026, 09:40, after Build #4 (log 16).**
 
-> **Newest state: log entry 37 (29–30 Nov, PRD v2.1 built on branch `prd-v2-1`; presented Tue 1 Dec), at the end of section 11.** Entry 36 (claims-v2) is still open: see 37's "Open". Sections 1–10 were last rewritten on 7 Nov. Where a later log entry disagrees with them, the log entry wins.
+> **Newest state: log entry 57 (2 Dec, 20:50: rooms-v1's room checks D1-D5 are built behind `ROOMS=off`, steps 2-3 of Track A, in session `ddc5753b` on the second account; Angular runs in its own session; :8000 and the tunnel are off since the 19:40 reboot, by the user's choice), at the end of section 11.** The last live build is entry 55's (calm review UI, faster Supporting page, gzip; built 07:19, not committed). PRD v2.1 itself is entry 37 (29–30 Nov; presented Tue 1 Dec). Entry 36 (claims-v2) is still open: see 37's "Open". Sections 1–10 were last rewritten on 7 Nov. Where a later log entry disagrees with them, the log entry wins.
 
 Release is **Tue 10 Nov 2026**. Everything in the release scope is built: Builds #1–#3 plus settlement, approvals, payment, closure and the claim pack. Build #4 adds the Reports page, an audit-trail CSV export and bulk accept on Coverage.
 - Commits on branch `build-1-workbench`: `a5e60ad V1`, `feb0f5a new design` (with the demo-walk fixes, log 14), and `c0e903e` (this file and the graph, log 15).
@@ -326,6 +326,13 @@ Pages are in `frontend/src/pages/`; claim pages are in `pages/claim/`. Every pag
   - Statuses: not_started, queued, in_progress, needs_review, blocked, completed, failed, waived (an override sign-off).
   - The gate stages (settlement, closure) report `blocked` with a note starting "Waiting for: …". The UI shows that as "Waiting".
   - `next_action.kind` is one of wait, act, blocked or done.
+- **Stage counts** (calm review, entry 53): each stage row of `GET /api/claims/{id}` has `open_items`, `decided_items`, `total_items` and `readings`.
+  - They come from `workflow.stage_counts`. Open = AI readings to check + open findings + adjuster inventory items nobody decided. Decided = what a person settled.
+  - `readings` lists the readings to check, by document.
+  - The tracker, the page heading, the sign-off bar and the Brief's "Open items" all read these. The UI never counts on its own.
+- **Finding decisions** (entry 53):
+  - `POST /api/findings/{id}/disposition` takes an empty reason for an accept, plus an optional `expect`. With `expect`, an Undo answers 409 when someone changed the finding since.
+  - `POST /api/claims/{id}/findings/disposition` decides a group: `{ids, status, reason?, expect?}` → `{done, skipped, before}`, at most 500 ids. Each finding gets its own audit row, with one `GRP-…` correlation id. A group accept never deducts.
 - **Permission per stage** (`STAGE_PERM`):
 
   | Stage | Permission |
@@ -2850,7 +2857,7 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
   - Rollback: copy the backup back.
 - **Open items:** the two found above; entry 45's items 3–7. Nothing is committed. `SUPERADMIN=on` while the tunnel is up.
 
-**52. 1 Dec: the Photos page fits a phone screen, and a photo read only as a set gets a true headline (live since 20:50)** (branch `prd-v2-1`; nothing committed. Session `726a633e`. The user's "Yes, fix both", for entry 51's two "found, not changed" items.)
+**52. 1 Dec: the Photos page fits a phone screen, and a photo read only as a set gets a true headline (live since 20:50)** (branch `prd-v2-1`; committed by the user at 21:01 in d1c7aba. Session `726a633e`. The user's "Yes, fix both", for entry 51's two "found, not changed" items.)
 - **Sideways scroll at 375 px:**
   - Cause: the "tied to findings" list (`pages/claim/Photos.tsx` `WhyList`) prints finding titles that quote file names, e.g. "Near-duplicate photo: mammoth_cave_hotel_water_damage.jpg". A file name has no spaces, so it could not wrap and ran 23 px past the screen. The bottom bar only looked wide: it is `fixed inset-x-0`, so it stretched with the page.
   - Fix: those titles wrap after "_", "." and "-", and anywhere as a last resort (`[overflow-wrap:anywhere]` on the column). The `breakable` helper moved from `Documents.tsx` to `components/ui.tsx`, so both pages share it.
@@ -2868,4 +2875,562 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
   - The made-up rows have no source text, so the sandbox panel also said "No text on this claim describes this photo yet". Real rows come from texts.
   - The sandbox, its rows, its launch entry and its data were removed.
 - **Live:** the session "Application port forwarding" updated the tunnel at 20:50. It backed up `backend/static` (the 20:39 build) to `backend/data/backups/static-20261201-2050`, then built index-z-gHGPcx.js. That is the same hash as the build checked in the sandbox, and :8000 serves it. No restart. Rollback: copy the backup back.
-- **Open items:** entry 45's items 3–7. Nothing is committed. `SUPERADMIN=on` while the tunnel is up.
+- **Open items:** entry 45's items 3–7. `SUPERADMIN=on` while the tunnel is up. Everything up to this entry is committed (d1c7aba, 21:01).
+
+**53. 2 Dec: calm review. Each stage's review is one calm list, and every count agrees** (branch `prd-v2-1`; nothing committed. Planned and started in session `9fe8dcab`, plan `the-whole-ui-and-shiny-peach-of-9fe8dcab-…`; finished in session `7fe3ab97`. Live on :8000 since 03:42 on 2 Dec (below); entry 55's 07:19 build carries it too.)
+- **Why:**
+  - The client's "too much at once" note (26 Nov).
+  - Counts that disagreed. For the same work, the old Supporting page on CLM-78452 said:
+    - 12 open (tracker);
+    - "Needs you 16";
+    - "8 decisions on 8 variances";
+    - "8 decisions to make".
+  - Its sign-off was already the primary button with all of them open.
+- **The user's choices** (memory `calm-review-choices-1dec`):
+  - One calm column whose rows open in place; progress first on the sign-off; group Accept all / Reject all with Undo; accept in one click; look A with Midnight.
+  - On 2 Dec:
+    - missing documents on Initial review are rows you can waive, and they count;
+    - "Needs evidence" on an adjuster item counts as decided;
+    - the Brief's figure is "Open items", the tracker's total.
+- **Backend:**
+  - **`workflow.stage_counts`** (new):
+    - Per stage, open = AI readings to check + open findings + adjuster inventory items nobody decided. Decided = what a person settled. The rules' own "system" closures and superseded readings are neither.
+    - `workflow.readings_to_check` lists those readings by document.
+    - The stage status, `GET /api/claims/{id}` and the Brief all use it (section 8).
+  - **Finding decisions** (`api/claims.py`):
+    - An accept needs no reason. Every other decision still does, and so does a deduction of an amount other than the flagged one.
+    - `expect` makes an Undo answer 409 when someone has changed the finding since.
+    - `POST /api/claims/{id}/findings/disposition` decides a group (section 8).
+  - **Brief** (`api/brief.py`): the "open" figure is now "Open items", the stages' open total. It was "Open exceptions", open findings only.
+  - **Initial review** (`api/review.py`): each missing document carries its `DOC.missing.*` finding, and the stage's other findings come along.
+  - **Settlement** (`api/settlement.py`): each letter line that differs carries its finding, so it is decided on that page.
+  - **Adjuster rules:**
+    - `inventory_subjects`: what the count counts.
+    - `photos_relevant` adds `stage` and `disc`, so the Photos page links each finding to the page that decides it.
+  - **`api/stages.py`:** a coverage decision refreshes the stage status at once.
+  - **Insight cards** carry the lead finding's `status`, so a one-item card is decided and undone on the Brief.
+  - **Tests:** `tests/test_calm_review_api.py` (new, 11 tests), plus updates to test_brief, test_insights and test_v21_settlement.
+- **Frontend:**
+  - **The kit,** `components/reviewlist/` (`ReviewList.tsx`, `model.ts`). Rows, groups, decisions, keys, deep links and widths are written up in `frontend/DESIGN_NOTES.md`, "Calm review list".
+  - **Converted:**
+    - Initial review, Adjuster, Estimate, Supporting (`Financials.tsx`), SOL and Settlement;
+    - the Brief's "Needs your decision" and the insights drawer (`InsightList`);
+    - Photos links findings to their page.
+  - The tracker, the page heading and the sign-off bar (`StageControls`) read the server's count. The sign-off is the primary button only once nothing is open.
+  - `hooks.ts`: 10 s Undo on finding decisions, group decisions, and coverage and adjuster decisions.
+- **Fixed during the sandbox walk (2 Dec):**
+  1. "Accept and deduct" was offered on invoice findings, where it changed nothing: the settlement deducts accepted estimate findings only (`services/settlement.py` `adjustments`).
+     - It is now offered on estimate findings only (`settlesFromEstimate`).
+     - An accepted invoice finding still counts as confirmed leakage.
+     - A decided row says "deducted" only for an estimate finding.
+  2. A Supporting group renamed itself once its rows were decided (`LEAK_NAME` in `Financials.tsx`).
+  3. The toast's screen-reader text ran "Undo" into the sentence. It now says "… Undo is available".
+  4. The insights drawer gave an item count that clashed with "Open items". It now counts groups.
+  5. The estimate's "What changed" table now folds on a long diff (`ChangesOnly.tsx`).
+     - CLM-90009 has 633 changed lines, about 37,600 px.
+     - Folded, it shows the 10 that matter most: increases with no new evidence first, then the largest effect.
+     - "Show all 633 changes" opens the rest.
+- **Checked** in two sandboxes, each on a copy of the data with the models off: :8011 ran this work, :8012 the UI at d1c7aba.
+  - tsc and the build are clean.
+  - pytest: 970 passed, 6 skipped, 1 failed. The failure is `test_jurisdiction_row_wins_over_the_built_in_table`, the known full-suite-only one (entry 44); it passes on its own.
+  - Ruff: 2 errors, both older than this work (test_build3.py F401, test_v21_icr.py F811).
+  - The counts agree on every page tried.
+    - CLM-78452 Supporting: tracker 12, heading "0 of 12 decided", lead "12 items to decide", bar "Sign off with 12 open".
+    - A row can hold several readings, and its group header says so. CLM-78500 SOL: 6 rows, "3 to check", "0 of 7".
+  - The A key ×8 on CLM-78452 Estimate gave "8 of 8 decided", and the tracker said the same. The sign-off turned primary: "Complete and go to Supporting Reports & Invoices".
+  - Also checked:
+    - Accept all on a group of 5, and its Undo;
+    - one audit row per item, with no empty quotes;
+    - one-click accept and Undo on the Brief;
+    - deep links;
+    - the keys stay in the list.
+  - At 390 px no page scrolls sideways (9 pages), rows take two lines, and taps are 44 px. The light theme was checked too; Midnight stays the default.
+- **Measured, before → after** (page length in px, on the sandbox data; shorter is better):
+
+  | Page | Desktop 1440×900 | Phone 390×844 |
+  |---|---|---|
+  | Brief, CLM-78452 | 1,564 → **1,241** | 2,740 → **2,381** |
+  | Initial review | **1,116** → 1,392 | **1,767** → 2,139 |
+  | Adjuster | 3,066 → **2,094** | 4,298 → **3,503** |
+  | Estimate | 2,798 → **2,287** | 5,038 → **3,737** |
+  | Supporting | 3,925 → **2,426** | 6,592 → **3,880** |
+  | Photos | 1,540 → **1,369** | 2,531 → **2,052** |
+  | Estimate, CLM-90009 | 50,743 → **6,503** | 78,430 → **11,354** |
+  | SOL, CLM-78500 | 1,295 → **1,105** | 2,107 → **1,684** |
+  | Settlement, CLM-78500 | 3,236 → **2,563** | 5,078 → **4,020** |
+
+  - Initial review is longer because missing documents are now rows to decide (the user's choice).
+  - Items in the first screen at 1440: Brief 2 → 4, Adjuster 1 → 6, SOL 4 → 5. Two went down, because the key figures now come first: Supporting 2 → 1, Settlement 5 → 3.
+- **Behaviour changes to know:**
+  - An adjuster stage with undecided inventory items is no longer complete: its status follows the count.
+  - Undo of a coverage or adjuster decision has no `expect` guard: it withdraws whatever is current.
+  - Not counted anywhere yet: coverage decisions, and exceptions a page shows with no finding behind them.
+- **Found, not changed** (follow-ups):
+  1. Inventory "Confirm all": CLM-90009 has 76 inventory items, decided one by one.
+  2. Photos builds its row names with `reasonLabel`. The other lists use `nameOf`, which gives shorter names.
+  3. On a phone, the first decision sits just below the first screen on most pages, before and after. The claim card (about 290 px), the stage heading and the key figure come first. A compact claim header on phones would bring it up.
+  4. The Bottom line and the Brief's figures define "blocking" differently. On the same claim, one said no item blocks while the other counted 1.
+- **Sessions:** session `9fe8dcab` (the other account) woke at 01:51 on 2 Dec, because "Auto-continue when limits reset" was ticked. It was asked to stand down and made no edits after that. Untick that box on it.
+- **Clean-up:**
+  - Both sandboxes stopped, and their launch entries removed (`.claude/launch.json` is back to the committed file).
+  - `backend/data/calm` and `backend/data/calmbefore` deleted, and the d1c7aba worktree removed.
+  - Graph updated: 6,833 nodes, 278 of them from the PRD. No code changed after that, so going live needed no new graph run.
+- **Checked before go-live (2 Dec, 03:22–03:41, after the user said "Yes, go live"):** two sandboxes, each on its own copy of the live database (unchanged since 1 Dec 20:51 while :8000 was down; 13 claims, 540 findings). The new code ran on :8021. The last commit d1c7aba ran on :8022, from a worktree serving the UI that was live. Models were off in both. A workflow of 3 Sonnet agents ran three checks, and none found a problem:
+  - **API sweep:** 2,752 GET requests over 84 routes (13 claims × an adjuster and a Leadership user × both servers). Every status matched the old code, with no 5xx and no traceback.
+  - **Old vs new, claim by claim:** no money figure, gate, next action, or completed or waived stage changed. Only the expected differences appeared:
+    - Adjuster open counts rose by the undecided inventory items: CLM-78452 15 → 23, CLM-78500 39 → 44, CLM-90009 108 → 184. All three are still "Needs review".
+    - The Brief's "Open items" is the tracker total. It changed on 7 claims: CLM-90009 120 → 605, CLM-78500 63 → 91, CLM-78452 33 → 48, CLM-90010 13 → 46, CLM-90013 16 → 32, CLM-78502 6 → 9, CLM-78501 5 → 7.
+    - Otherwise only the new fields.
+  - **UI sweep (Playwright, new build):** 117 pages at 1440 (13 claims × 9 pages), with no error screen, console error or failed request. "N of M decided" matched the tracker on every stage page. 27 pages at 390 had no sideways scroll.
+  - **Timing** (5 alternating runs each, after the sweeps): CLM-90009 Supporting took 5.95 s new vs 5.93 s old, and Financials 8.13 s vs 7.96 s. Claim and Brief calls take about 0.04 s; the new counts add about 10 ms.
+  - **Known, not new:**
+    - CLM-90009's Supporting page stays empty for about 20 s in the browser while `/supporting` and `/financials` load. The old code does the same.
+    - The 3 photo-observation cards carry no `status`, by design: they are not findings, so they never become decision rows.
+  - **Removed after the checks:** the sandboxes, the snapshot, the worktree and the agents' scratch files. Their launch entries are gone, and `launch.json` has the committed text again.
+- **Live since 03:42 on 2 Dec:**
+  - **Backup:** `backend/static` was copied to `backend/data/backups/static-20261202-0341` (the 1 Dec 20:50 build, `index-z-gHGPcx.js`, 67 files). Then `npm run build` wrote `index-otfVS-Jx.js`: the same 66 files, byte for byte, as the build checked in the sandbox.
+  - **Server:** :8000 started at 03:42:40 (PID 37364, preview "claims-app"). It serves the new index, and the old bundle returns 404. The API returns 401 without sign-in, health is ok with Ollama up, and the startup log is clean.
+  - **Tunnel:** the cloudflared quick tunnel (`--url http://127.0.0.1:8000`) reaches it. `.env` still has `SUPERADMIN=on` and `PREFILL_SCAN=off`.
+  - **Rollback of the UI:** stop :8000, copy the backup over `backend/static`, start :8000. The server change adds fields only, with no schema change, so the old UI runs on it.
+- **Open items:** the four above; entry 45's items 3–7. Nothing is committed. Set `SUPERADMIN=off` and restart before anyone shares a tunnel link.
+
+**54. 2 Dec: Supporting Reports & Invoices opens in about 1.6 s on CLM-90009 (was about 15 s), and shows a loading state while it waits** (branch `prd-v2-1`; nothing committed. Side session `2d2cd492`, started from session `f3bce1fb` for entry 53's known item. Live on :8000 since 07:19 on 2 Dec: see entry 55.)
+- **Why:** CLM-90009's Supporting page showed only its header for 15–20 s. On the server `/supporting` took about 6 s and `/financials` about 8 s; every other claim answers in under 0.35 s. Not a regression: d1c7aba was the same.
+- **Where the time went** (cProfile and timers on a copy of the live database; CLM-90009 has 946 invoice charges and a ~600-line estimate):
+  - Every charge re-read every estimate line's words, action and normalized text to find its match: 4.4 s.
+  - Matching by meaning re-stacked the ~600 line vectors once for each of the 874 unmatched charges: 1.5 s.
+  - `/supporting` ran all the invoice checks (`fin_rules.build`, 5.6 s) only to learn which invoices wait for an estimate. It never showed their other results; they are on `/financials`.
+  - `/financials` ran `est.build` a second time inside `settlement.compute` (0.9 s), and FastAPI's `jsonable_encoder` pass over its 8.3 MB body took 1.1–1.2 s.
+  - Smaller: `_cites` normalized each text and damage id again for each of 58,000 pairs; the quantity check and `adj.build` re-read each item's terms once per line and once per item.
+- **Backend** (the same comparisons in the same order, so the same results):
+  - `rules/financial.py` `Lines` (new): each estimate line is read once per build (code, normalized description, words, action), with an index from word to lines. `best_match`, `lexical`, `closest` and `meaning` take it or a plain list. Only lines that share a word are visited, in line order, so a tie goes to the same line as before.
+  - `rules/semantic.py` `Pool` (new): the candidates' vectors are stacked once per action of a charge. The same matrix and product, so the same index and cosine. `Vectors.best` uses it.
+  - `/supporting` reads the invoices that wait from the current estimate's lines (`fin_rules.pending_invoices`, `est.current_version`, both new), without the checks.
+  - `settlement.compute(db, claim, current=None)` takes the current estimate: `/financials` passes the one its checks ran on, and other callers read just that version (`est.current_version`) instead of all of `est.build`.
+  - `api/common.py` `JSONBody` (new): `/financials` sends the bytes FastAPI would send, without its second encoding pass. Unlike `jsonable_encoder` it keeps keys that start with `_sa`, so keep SQLAlchemy state out of a body sent this way.
+  - `rules/estimate.py`: `_cites` caches the normalized ids and texts, and the quantity check reads each adjuster item's terms once. `rules/adjuster.py` `build`: each observation's terms are read once.
+- **Frontend:**
+  - `Financials.tsx` `PageSkeleton` (new; Supporting is its only user): the page's own title, then "Loading the invoices, reports and checks…" with the spinner (`role="status"`, `aria-busy`), then a figures card and a list card with placeholder bars. The old skeleton was bare bars in the light canvas's own colour (#eff1f5 on #f2f4f7, about 1.03:1), so the page looked empty.
+  - `Financials` takes `loading`. Supporting passes it until `/supporting` and `/discrepancies` are in too, so the page appears in one piece: no "Nothing here needs you" before the discrepancy cards, and no rows leaving "Other checks" when they arrive. `/discrepancies` takes 0.04 s on CLM-90009.
+  - The global `.skeleton` style is unchanged.
+- **Measured, before → after** (CLM-90009, the same snapshot of the live database, models off; lower is better):
+
+  | | Before (d1c7aba + entry 53) | After |
+  |---|---|---|
+  | `/supporting` over HTTP, one call at a time (median of 5 alternating runs; range) | 5.87 s (5.78–6.02) | **0.32 s** (0.30–0.38) |
+  | `/financials` over HTTP, the same (8,297,903 bytes from both) | 7.81 s (7.79–7.87) | **0.89 s** (0.85–0.94) |
+  | Page complete in the browser, 127.0.0.1 (both calls at once) | ≈15 s (`/financials` 14.5 s, `/supporting` 12.4 s) | **≈1.6 s** (1.25 s and 0.7 s; 3 reloads) |
+  | Whole equivalence run (13 claims, 117 outputs) | 28.9 s | **7.3 s** |
+
+  - What is left of `/financials` is mostly `est.build`, 0.46 s (versions 0.14, invoices 0.13, flags 0.11, `adj.build` 0.09, grouping 0.07).
+  - CLM-90010, the next largest claim: `/supporting` 0.04 s, `/financials` 0.16 s.
+- **Proof nothing changed:** on one copy of the live database (13 claims), the old code and the new each wrote 117 outputs, and every pair is identical byte for byte:
+  - `/supporting`, `/financials`, `/estimate`, `/adjuster` and `/settlement` for every claim (money is the same Decimal strings);
+  - `est.build`, `adj.build` and `settlement.compute`;
+  - the adjuster, estimate and invoice rule runs: the findings each adds and its checks (CLM-90009 alone: 114 findings, 249 checks).
+  - The old code was run twice and gave the same bytes both times. The database copy's checksum did not change.
+- **Tests:** `tests/test_supporting_speed.py` (new, 8 tests) holds each new path to a copy of the old code from d1c7aba:
+  - the matchers on 318 charges (codes, ties, actions, units, empty text), and meaning matches with fake vectors, including a second set of vectors on the same index;
+  - `Pool` against the old `Vectors.best`, `_cites`, `pending_invoices`, and `JSONBody` bytes against FastAPI's;
+  - on a full test claim, `est.current_version` and `settlement.compute` against `est.build`; `/supporting` answers without running the checks.
+  - Breaking the index's line order or its vector check on purpose makes them fail.
+  - pytest: 978 passed, 6 skipped, 1 failed (entry 53: 970 passed; the 8 new tests make 978). The failure is `test_jurisdiction_row_wins_over_the_built_in_table`, the known full-suite-only one (entries 44 and 53); it passes on its own. tsc is clean. Ruff: the 2 older errors only (test_build3.py F401, test_v21_icr.py F811).
+- **Checked in the browser** (sandboxes :8031 new and :8032 old, each on its own copy, models and mailbox off): the skeleton in light and Midnight at 1440 and 390, with no sideways scroll at 390. The loaded page is as before.
+- **Found, not changed:** `/financials` on CLM-90009 is 8.3 MB of JSON, and `/estimate` 2.1 MB. gzip makes them 185 KB (2.2 %) and 188 KB, in 49 ms and 25 ms. Over the tunnel this machine uploads the whole body on each load. Starlette's `GZipMiddleware` in `app/main.py` would do it without changing the JSON; check any streaming response first. (Done in entry 55, with a JSON-only middleware instead.) Entry 53's open items are unchanged.
+- **Graph:** updated with `.claude/graphify_code_update.py` before this entry was written: 6,886 nodes, 278 of them from the PRD.
+- **Clean-up:** both sandboxes stopped and their launch entries removed (`.claude/launch.json` has the committed text again; `git diff` is empty). `backend/data/perfnew` deleted, with its UI build. The browser size was reset and its tabs closed. The old-code copy, the database snapshots and the outputs stay in this session's scratchpad, outside the repo. :8000 and `backend/static` were never touched: it still serves `index-otfVS-Jx.js`.
+- **To go live** (with the user's OK): as in entry 53. Back up `backend/static`, run `npm run build`, restart :8000. The API adds and removes no field, so the UI from entry 53 also runs on it.
+
+**55. 2 Dec: the API's JSON goes out gzipped (CLM-90009's invoices: 8,103 KB → 181 KB), and entries 54 and 55 are live on :8000 since 07:19** (branch `prd-v2-1`; nothing committed. Side session `2d2cd492`, on the user's "add gzip then go live on 8000". :8000 now runs as this session's preview "claims-app".)
+- **Why:** entry 54 made CLM-90009's Supporting page fast on the server, but `/financials` still sent 8.3 MB of JSON and `/estimate` 2.1 MB. Through the tunnel this machine uploads every byte of each load.
+- **What changed** (`app/compress.py`, new; one line in `app/main.py`):
+  - `JSONGzip` gzips a response only when all of these hold: the browser sent `Accept-Encoding: gzip`; the response is `application/json` and not encoded already; it is sent in one piece, not streamed; and it is at least 1 KB.
+  - Level 6, with the gzip header's timestamp set to 0, so the same JSON always gives the same bytes. A body over 256 KB is compressed in a worker thread, so other requests are not held up meanwhile. It sets `Content-Encoding`, `Content-Length` and `Vary: Accept-Encoding`.
+  - Everything else goes out as before: page images, files, the report PDF (a PDF viewer may ask for byte ranges), the ZIP pack, the spreadsheet and the UI bundle. A browser fetches the bundle once (the main script is 437,694 bytes); after that :8000 answers 304 by ETag, with no body.
+  - Not Starlette's `GZipMiddleware`: it compresses every content type except `text/event-stream`, so it would also gzip the images, the ZIP and the PDF.
+  - The JSON is unchanged: unpacked, it is byte for byte the body sent before (tested).
+- **Measured** (CLM-90009 in a sandbox on a copy of the live database, before going live; KB of 1,024 bytes, so entry 54's "185 KB" is this 181 KB; smaller is better):
+
+  | Response | Sent before | Sent now |
+  |---|---|---|
+  | `/financials` | 8,103 KB | **181 KB** |
+  | `/estimate` | 2,053 KB | **184 KB** |
+  | `/estimate-review` | 897 KB | **93 KB** |
+  | `/documents` | 297 KB | **36 KB** |
+  | `/jobs` | 227 KB | **28 KB** |
+  | `/discrepancies` | 72 KB | **6 KB** |
+  | The claim itself | 27 KB | **4 KB** |
+
+  - Compressing `/financials` takes about 50 ms. Files under `/files/` went out uncompressed, as intended.
+  - Not timed through the tunnel: that needs a sign-in on the live server.
+- **Tests:** `tests/test_compress.py` (new, 3 tests):
+  - big JSON bodies (a dict, a `JSONBody`, and one over 256 KB) go out gzipped with the right headers and unpack to the same JSON; only the one over 256 KB is compressed in the worker thread;
+  - a small body, an image, a stream and a browser without gzip get the body as it was, and a body gzipped already is not gzipped twice;
+  - a test claim's `/financials` arrives gzipped and unpacks to the plain response.
+  - pytest: 981 passed, 6 skipped, 1 failed. The failure is `test_jurisdiction_row_wins_over_the_built_in_table`, the known full-suite-only one (entries 44, 53 and 54); it passes on its own. tsc is clean. Ruff: the 2 older errors only.
+- **Graph:** updated with `.claude/graphify_code_update.py`: 6,904 nodes, 278 of them from the PRD.
+- **Live since 07:19 on 2 Dec** (the user's OK):
+  - **Checked first:** no GPU lock file and no job running; the last audit event on the live database was 1 Dec 15:21; since the 03:42 build only this session's files had changed. A busy session ("UI/UX simplification and research") had not touched the repo.
+  - **Backup:** `backend/static` was copied to `backend/data/backups/static-20261202-0717` (entry 53's build, `index-otfVS-Jx.js`). Then `npm run build` (07:19:34) wrote `index-D8AaR-B-.js`, 66 files.
+  - **Server:** the 03:42 server was stopped at 07:19:41 (PIDs 27224 and 37364), and :8000 started at 07:19:45 (PID 39552, preview "claims-app"). It serves the new index, and the old bundle returns 404. Health is ok with Ollama up, `/api/claims` returns 401 without sign-in, and the startup log is clean. No job was running and the GPU guard was idle.
+  - **gzip on :8000:** `/api/health` goes out gzipped (1,133 → 554 bytes, with `Vary: Accept-Encoding`), and plain to a client that does not ask for gzip. The UI bundle goes out plain.
+  - **Tunnel:** https://impossible-sing-politicians-jill.trycloudflare.com (cloudflared PID 31520) reaches it: 200 on health, the new build, and 401 on `/api/claims` when signed out. `.env` still has `SUPERADMIN=on` and `PREFILL_SCAN=off`.
+  - **Rollback:**
+    - the UI: stop :8000, copy the backup over `backend/static`, start :8000. The API adds and removes no field, so entry 53's UI runs on it;
+    - gzip only: delete the `app.add_middleware(JSONGzip)` line in `app/main.py` and restart :8000.
+- **Found, not changed:** on CLM-90009, `/estimate` took 5.4 s and `/estimate-review` 4.8 s in the sandbox. They were timed while its startup rule pass was running, so the clean times may be lower. Not profiled.
+- **Clean-up:** the sandbox (:8033) stopped and its launch entry removed (`.claude/launch.json` has the committed text again); no sandbox data is left in `backend/data`. The scratch scripts stay in this session's scratchpad, outside the repo. After the restart only one docstring sentence in `app/compress.py` changed (the UI bundle is not "compressed already"), so the running code is the same.
+- **Open items:** entry 53's and entry 45's, unchanged. Nothing is committed. Set `SUPERADMIN=off` and restart before anyone shares a tunnel link.
+
+**56. 2 Dec: after the 07:44 reboot, :8000, the tunnel and Ollama run again, on entry 55's build** (branch `prd-v2-1`; nothing committed, no code changed. Session `9fe8dcab`, on the user's "finish it and port forward it to me at 8000".)
+- **What was down:** the machine rebooted at 07:44. That stopped :8000 (entry 55's preview), its tunnel (cloudflared PID 31520; that link is dead) and Ollama, which does not start with Windows. Entry 55's gzip work was complete, so nothing was left to finish.
+- **Checked first:**
+  - No job was queued or running, and there were no lock files.
+  - The only source newer than the 07:19 build is `app/compress.py`, a docstring (entry 55), so no rebuild was needed.
+- **Started (07:55–07:58):**
+  - **Ollama:** `ollama app.exe` (0.40.19), with all 10 models listed.
+  - **:8000:** this session's preview "claims-app" (server PID 21028).
+    - It serves `index-D8AaR-B-.js`, and the 03:42 bundle returns 404.
+    - Health is ok, with Ollama up and the GPU idle.
+    - JSON goes out gzipped: health is 554 bytes, with `Vary: Accept-Encoding`.
+    - `/api/claims` returns 401 when signed out, and the startup log is clean.
+  - **Tunnel:** https://rent-housewares-yourself-thinkpad.trycloudflare.com
+    - Command: `cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 --url http://127.0.0.1:8000`, run in the background from this session.
+    - From outside: 200 on health, the same build, gzip on, and 401 on `/api/claims`.
+    - `curl http://127.0.0.1:20241/quicktunnel` prints the current address. `/ready` answers 200 once it is connected.
+- **Keep in mind:**
+  - The server and the tunnel belong to this session. Closing it, or a reboot, stops them, and a new quick tunnel gets a new address.
+  - After a reboot, start Ollama first, then :8000, then the tunnel.
+  - `.env` still has `SUPERADMIN=on` (not read here; entry 55).
+- **Found in a read-only review of entries 53–55** (the user chose "review its work here"; not changed, and not decided yet):
+  1. **Blocked stages and the Brief disagree.** In the tracker, a blocked stage shows only "Blocked" (`StageTracker.tsx` `noteOf`), but the Brief's "Open items" counts its items. The Brief is higher than the tracker's numbers by 10 on CLM-90010, 6 on CLM-90013 and 2 on CLM-78500. A stage signed off with items left open would do the same; none are like that today.
+     - Suggested: "Blocked · 10", and "✓ · 12 left".
+  2. **Undo doesn't clear the instant fold.** The toast's Undo (`hooks.ts`) doesn't clear the list's fold (`ReviewList.tsx` `settle`). An Undo pressed before the stage view refreshes (1–2 s on CLM-90009) leaves the row saying "Accepted by you" for up to 15 s. Found by reading the code, not reproduced.
+  3. Entry 53's title said "Not live"; it now gives its go-live time.
+  - **Checked fine:**
+    - tsc is clean.
+    - pytest: 978 passed, 6 skipped, 1 failed. That was before entry 55's 3 tests. The failure is the known full-suite-only test, and it passes on its own.
+    - Ruff: the 2 older errors only.
+    - Decision endpoints: lock and role checked per item, reasons, one audit row each, and the `expect` guard on Undo.
+    - Sign-off: a completed stage is never reopened by `refresh`.
+    - Money rules: no money arithmetic in the browser, Accept all never deducts, and model fits are never green.
+- **Open items:** the two found above; entry 53's and entry 45's. Nothing is committed. Set `SUPERADMIN=off` and restart before anyone shares a tunnel link.
+
+**57. 2 Dec: rooms-v1 and the model bake-off (Track A) move to session `ddc5753b` on the second account; Angular (Track B) restarts with a portable Node; :8000 stays off after the 19:40 reboot** (branch `prd-v2-1`; nothing committed. Plan: `~/.claude/plans/these-are-the-changes-reactive-avalanche-of-4c3f273c-…md`, approved 12:07 UTC in session `4c3f273c`, "VLM/LLM model upgrades and photo-text analysis". That session hit its 5-hour limit at 18:28 IST; the user asked this session to resume it at 20:00.)
+- **The user's choices at 20:05:**
+  - This session keeps Track A. The user is unticking "Auto-continue when limits reset" in session `4c3f273c` (it would wake at 22:01), and that session was messaged.
+  - The Angular port restarts here as "Angular port in frontend-ng (Track B)" (`local_2072661e`), with portable Node 24.23 inside `frontend-ng/`. Angular 22.0 to 22.3.2 need Node ^22.22.3, ^24.15.0 or ≥ 26; the laptop has 24.12.0. The first Angular session (other account) wrote nothing and was told it is superseded.
+  - :8000 and its tunnel stay **off** after the 19:40 reboot (Ollama is up). Start them only when the user asks. Nothing outside `app/services/rooms/` changed since entry 55's 07:19 build, so a restart would serve the same app.
+- **Track A state at takeover:**
+  - Step 1 (word ledger) is done: `app/services/rooms/{__init__,align,est_side,adj_side,ledger}.py`, plus `tests/test_rooms_{alignment,ledger,repeats}.py` (114 tests). Nothing imports the package yet, and `ROOMS` doesn't exist yet (off by default once added).
+  - Qwen3.6-35B-A3B is downloaded: `C:\Users\asus\models\qwen3.6-35b-a3b\` (`Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf` 12.3 GB, `mmproj-F16.gguf` 0.84 GB). Not run yet. The disk has 24 GB free (96% used), so the second candidate (Gemma 4 26B-A4B, ~13-16 GB) waits until Qwen is scored.
+  - Full suite at 18:27: 1,095 passed, 6 skipped, 1 failed (the known full-suite-only tax-table test).
+- **Commitments carried over** (from session `4c3f273c` to the UI session): `ROOMS` and `ROOM_PHOTO` stay off by default; no edits to `StageTracker.tsx`, `ReviewList.tsx` or `hooks.ts`; no :8000 restart or `backend/static` build; message the peer before anything goes live; no edits to the 1 Dec frozen files (`python -m app.eval.prereg verify`).
+- **Steps 2-3 landed at 20:50, behind `ROOMS=off` (nothing changes while it is off):**
+  - New files:
+    - `app/services/rooms/checks.py` (`rooms-checks-1`): D1 scope, D2 count, D3 overlap, D4 paint, D5 not described. Pure, with no database access.
+    - `app/services/rules/rooms.py`: stage "estimate", codes `ROOM.scope`, `ROOM.count`, `ROOM.overlap` and `ROOM.paint`, category "room". These are never leakage, and the amount is the amount at stake (`data.not_savings`). Ledger rows are pass, unable or n/a.
+    - `tests/test_rooms_checks.py`.
+  - Changed files:
+    - `config.py`: `rooms = _on("ROOMS", "off")`.
+    - `tests/conftest.py`: `ROOMS=off`.
+    - `rules/__init__.py`: `"rooms"` after `"evidence"` in `run_all`.
+    - `rooms/est_side.py` and `ledger.py`: a room with subrooms is marked and gets no area checks.
+    - `rooms/adj_side.py`: each note has a `wet` flag, computed with negations removed first. The treatment words now include "anti-microbial" and "sanitise".
+  - Step 3, which also does nothing while ROOMS is off:
+    - `rules/adjuster.py`: `scope_prompts(..., covered=)` drops the PHO carpet, water-heater and paint prompts for lines rooms-v1 judged.
+    - `rules/evidence.py`: `rooms_has_it` keeps EVD.cross_doc from raising an estimate-vs-adjuster-report "repair or replace" difference again for a line rooms-v1 judged.
+  - The client's four examples:
+    - Carpet replaced vs light staining → `ROOM.scope`, 900.00.
+    - 2 light fixtures vs 1 → `ROOM.count`, 150.00.
+    - Water heater "Detach & reset" plus "Remove and reset" → bills-v2's `EST.duplicate` already raises it. The room card shows an overlap cell "by EST.duplicate", so nothing is flagged twice.
+    - Three coats vs minimal staining → `ROOM.paint`, 200.00. "Seal/prime then paint (3 coats)" reads as primer + 2 coats, which is consistent.
+  - Deviations from the plan:
+    - Clean + D&R is a note, not a finding.
+    - Remove + R&R is mostly raised by bills-v2 (the shared removal work) and shows "by EST.duplicate".
+    - D4 also flags seal ≥ 2 with finish ≥ 2.
+    - The EST.L10 fold is only stored in `data.supersedes`. The fold itself is decided at the API step; `ReviewList.tsx` stays untouched.
+  - Checks:
+    - 121 room tests.
+    - Full suite at 20:47: 1,133 passed, 6 skipped, 1 failed. The failure is the known tax-table test, which passes alone.
+    - Ruff is clean, and `prereg verify` shows the frozen files unchanged.
+  - Open questions for the user:
+    - Should an accepted ROOM.* flag with treatment "adjust" deduct the reviewer's amount at settlement? Today only EST.* findings do.
+    - Is Clean + D&R as a note OK?
+- **To resume if this session is gone:** read this entry and the plan's Track A.
+  - Next is step 4: `app/api/rooms.py` (`GET /api/claims/{id}/rooms`), registered in `main.py`, with `tests/test_rooms_api.py`. Then an inline preview of Estimate > Rooms, built only after the user's OK.
+  - After that, the llama.cpp smoke test of Qwen3.6 under the GPU lock (`--cpu-moe`).
+  - This entry is updated as the work lands.
+
+- **2 Dec 2026, ~23:20 IST (this account, session 9db5742e; took over Track A at 22:10). Stopped at the usage limit.**
+  - Done:
+    - Rooms tab (React): `components/estimate/RoomsTab.tsx`, wired into `Estimate.tsx`. Room flags never prefill a deduction amount (`review.tsx` DispositionDialog). tsc clean. The visual check on the :8004 sandbox has NOT been done yet.
+    - Dry run on a copy of every stored claim (`scripts/rooms_dryrun.py --name rooms`): 7 room flags on the first run, all 7 false when hand-read. All fixed; rerun `data/eval/rooms_dryrun_2dec_b.json`: 0 room flags on 13 claims, 0 double flags.
+    - Fixes (all rooms-v1 files, none frozen):
+      - `est_side.py` (rooms-est-2): a printed `Room | Height:` heading wins over a model room cell naming another room. The cells were sketch labels; the rule overrode 44 lines, all on CLM-90010 and all wrong cells. The overridden cell is kept as `cell_conflict`.
+      - `checks.py` (rooms-checks-2):
+        - "...more than the ceiling" lines get no area limit (Xactimate words it so).
+        - Drywall that names neither surface is weighed against walls + ceiling.
+        - Area advice names the surface and its size; "removes" for one line.
+        - D2 counts a pair that bills-v2 flags as a duplicate only once (no double flag).
+      - `adj_side.py` (rooms-adj-2): a size is no count ("One 50 gallon water heater" = 1, was 50).
+    - Room tests: 186 pass. `seed/fetch_photos.py --set rooms` added 3 Commons photos, each checked by eye, in `seed/photos_rooms/`. `xact_estimate()` takes an optional `head`; test_rows and test_room_repeats still pass.
+  - Still running: the A1 test 1 bake-off (Qwen3.6, llama.cpp, tag A1_qwen36_v5a) holds the GPU lock and finishes on its own. Results go to `data/eval/triage_A1_qwen36_v5a*`. Score it against qwen3-vl:4b v5-a (0/30 false, 0/19 missed).
+  - Also running: the :8004 sandbox server, with the pre-fix code. Restart it before the visual check.
+  - Next:
+    1. `seed/generate_rooms.py`: CLM-78600 plants the 4 examples. Look-alikes: Family Room odour in its own sentence (in the carpet's own cell it grades the carpet heavy); Kitchen primer + 2 coats; "more than the ceiling"; recessed lights; Hallway light with no count; tear-out then new carpet; partial-view ceiling-light photo. CLM-78601 is the Category 3 twin. Photo pages use `seed/photos_rooms/`, `photos_scope/light_recessed_cfl.jpg` and `photos_claims/room_laundry_panorama.jpg` (estimate photo sheet). Add `tests/test_rooms_showcase.py`: load_pdf + vision/rows.py, no model.
+    2. Visual check of the Rooms tab on the sandbox, at 1440 and 390 wide, light and dark.
+    3. Plan steps 5, 7 and 8, then A1 tests 2-4 and A2.
+  - Not run yet: the full suite, `prereg verify` and ruff over everything.
+
+- **3 Dec 2026 (this account, session 9db5742e, after the usage-limit reset). Track A, plan steps 6 and 5 done; step 7 next.**
+  - Showcase (step 6): `seed/generate_rooms.py` (CLM-78600 + its Category 3 twin CLM-78601, no model, `--seed` refuses the main DB) and `tests/test_rooms_showcase.py` (6 tests). Each of the client's 4 examples is flagged once, with both sides' proof. Every look-alike control stays silent. The twin keeps only the carpet quiet.
+  - Rooms tab checked by eye on the :8004 sandbox at 1440 and 390 wide, light and dark. Two repeats fixed: the carpet pad note showed twice (`RoomsTab.tsx` unsure filter), and "2 EA" showed twice (`checks.py` D2 note only for several lines).
+  - A1 test 1 (photo safety, 49 photos, `data/eval/triage_A1_qwen36_v5a_merged.json`):
+
+    | | qwen3-vl:4b (live) | Qwen3.6-35B-A3B |
+    |---|---|---|
+    | Missed damage | **0/19** | **0/19** |
+    | False damage | **0/30** | **0/30** |
+    | Wrong damage type | **0/28** | 2/45 |
+    | Median s/photo | **7** | 71 |
+
+    The live model stays: accuracy ties go to the faster model. Qwen3.6 goes on to tests 2-3 through MODEL_ROOM_PHOTO only. Its peak was 9.6 GB RAM, 3.4 GB VRAM and 6.7 GB pagefile.
+  - Room photo reader (step 5):
+    - `vision/tasks/room_photo.py` (room-photo-v1). The prompt is image-only and neutral: no document words, no room. Point-then-count. Two reads per photo, the second mirrored with its lists reversed.
+    - How the two reads merge: a count is used only when both agree; a condition takes the heavier grade; the view takes the narrower one. One fixture marked under two names counts once: a can light is never also a light fixture, and a fan with a light kit is a fan only.
+    - `services/rooms/photo_room.py`:
+      - Job `room_photo` (gpu lane), queued after each rule pass while ROOMS is on.
+      - The room comes from the caption, then a damage row or report sentence citing the photo's number, then the estimate heading above the photo, else none.
+      - The model's room guess only raises a conflict. A conflicting photo is left out of the photo paths.
+      - Copies of a photo reuse the first read.
+      - `count_verdict` (D2) and `condition_of` (D1/D4) are pure functions, for the eval.
+    - `services/rooms/brief.py`: job `room_check` writes one "what to check" line per open room flag with MODEL_BRIEF. It uses the Bottom line's guards plus two more: no other room named, no accusing word. The template stands unless the line passes. `insights.write` also uses MODEL_BRIEF.
+    - Settings (`config.py`): ROOM_PHOTO=off|shadow|on (default off; "on" reads as shadow until the gate passes), MODEL_ROOM_PHOTO (default MODEL_PHOTO), MODEL_BRIEF (default MODEL_FAST). A "llamacpp:<name>" value goes through `vision/providers/__init__.py`, and the job stops llama-server after its batch.
+    - UI: each room card's "What each document says" fold lists its photo notes, each with a source chip to the photo on its page. Shadow notes never flag. A flag shows the AI's advice line only when it passed, marked "Worded by the local AI from this flag's facts".
+  - Smoke read with qwen3-vl:4b on the sandbox showcase (5 photos, 130 s, both reads parsed, nothing cut off):
+    - The 2-read rule caught a bad count: the water heater close-up read 2 vs 1, now marked unclear.
+    - The model graded "light" on every surface of an undamaged laundry overview. It also tagged a carpet stain "standing_water" and marked one can light as both kinds; the second is now fixed in code. The first two are for A1 test 2 to measure. Tune the prompt only on the dev split.
+  - Other fixes:
+    - `EstimateHeader.tsx`: on a phone, "Export findings" overlapped "Changes since". It now wraps to its own line.
+    - `tests/test_v21_estimate.py`: the tax-table test failed only after the standards pack loaded its own IL rows. It now names the claim's city.
+  - Checks: full suite **1,162 passed, 6 skipped, 0 failed**. `test_room_photo.py` 13 pass. tsc clean. `prereg verify` unchanged. Ruff over app/seed/scripts is clean; 2 pre-existing findings remain in tests I did not touch (`test_build3.py` unused `csv`, `test_v21_icr.py` F811).
+  - Nothing live was touched: no change to .env, backend/static or :8000. :8000 was not running at this session's check (11434 Ollama was).
+  - The sandbox :8004 runs with ROOMS=on and ROOM_PHOTO=shadow; its UI build is in `data/rooms/static`.
+  - The Angular session (local_9d552e87) has the React sync notes for RoomsTab and checks.py D2. It hit the 5-hour limit; it still needs this session's later React changes: photo notes, the advice line, and the EstimateHeader wrap.
+  - Next:
+    1. Step 7: `eval/rooms_text.py` (synthetic room ledgers, 300 dev / 300 held-out cells, ≥ 80 planted positives each), `eval/rooms_photo.py` (Commons count set 120/180, condition set 100/160, blind Sonnet labels), `eval/prereg_rooms.py` (freeze/verify; held-out scored once).
+    2. A1 tests 2-4 (Qwen3.6 vs qwen3-vl:4b on the dev split; leading-text arm; text model), then A2 (OWLv2, SAM 2.1; SAM 3 after the licence).
+    3. Step 8: held-out once.
+
+**58. 3-4 Dec: rooms-v1 is evaluated (Track A done). On held-out, the room count and paint checks pass; scope, overlap and both photo paths stay notes only. The model tests keep today's models. Nothing is live yet** (branch `prd-v2-1`; nothing committed. Session `9db5742e` on this account, continuing entry 57's plan, steps 7-8, then the go-live dry run.)
+- **Text eval (`app/eval/rooms_text.py`, frozen group `rooms_text`, 13:45:49).**
+  - Setup:
+    - Synthetic room ledgers come from a phrase bank of blind Sonnet writers and labellers (`data/eval/rooms/text_bank.json`: 1,210 kept, 28 dropped, 54 left out as seen).
+    - Each split has 363 cells and 108 planted positives.
+    - A flag is the check's own finding. A pair that a live rule (EST.X01, EST.duplicate) also raises is counted beside it, never as a second flag.
+  - Contamination:
+    - The phrases the tuner saw (92) are in `keys/seen_held.json`. The 54 of them that fall in held-out are left out of it (the bank's "54 left out as seen"); the other 38 fall in dev, where seeing them is allowed.
+    - Rounds `r2` and `r3` (same blind protocol, 16 variants of 4 paint and seal slots) replaced them.
+    - Rule from this: when debugging, print only dev phrases, never held-out or unsplit ones.
+  - Results (`data/eval/rooms/text_score_{dev,held}.json`). The text gate is precision ≥ 0.90 with a Wilson low ≥ 0.80; the "fits" and "unseen" bars belong to the photo paths. Look-alikes flagged on held-out are reported, not gated: scope 9.0%, paint 1.5%, count and overlap 0% (dev: 0% for all four).
+
+    | Check | Dev: right/flags (Wilson) | Held-out: right/flags (Wilson) | Found on held-out | Gate |
+    |---|---|---|---|---|
+    | ROOM.scope | 32/32 (0.89) | 30/37 (0.66) | 0.94 | **stays shadow** |
+    | ROOM.count | 20/20 (0.84) | **18/18 (0.82)** | 0.90 | **passes** |
+    | ROOM.overlap | 13/13 (0.77) | 14/14 (0.78) | 0.48 (0.83 with the live rules) | stays shadow (too few flags for the bound) |
+    | ROOM.paint | 27/27 (0.88) | **24/25 (0.80)** | 0.89 | **passes** |
+
+  - Scope's 7 held-out false flags come from 2 reader gaps:
+    - "Water category: 3, black." is not read as Category 3.
+    - "I recommend replacing it" / "Recommend replacing." is not read as calling for replacement.
+    - Do not patch these against the spent held-out set: a fix needs fresh phrases and a new held-out round.
+  - Live bills-v2 look-alikes found (EST.duplicate raises them; `billing.py` is untouched, ask the user first):
+    - mitigation tear-out + "R&R drywall";
+    - "R&R Carpet" + "R&R Pad for carpet - high density";
+    - "New carpet installation" + "Remove and replace pad (cushion) under carpet";
+    - "Seal walls - oil-based sealer" + "Walls - 3 coats paint, no primer".
+    - Also: `insights.check` reads "twice" as the number 2.
+  - Reader versions: rooms-adj-4, rooms-est-4, rooms-checks-4.
+    - Plural fixture kinds ("Vanity lights: 1").
+    - A vanity light is no vanity cabinet.
+    - The pad under a carpet is its pad.
+    - A stated damage size up to 2 ft x 2 ft is small.
+    - "no finish coat" / "seal only" is no paint.
+    - D4 weighs a repeated paint line on the room reader's own reading.
+  - Coats convention (kept): a count on a combined seal+paint line is the total including the seal coat (Xactimate's "Seal/prime then paint the walls twice (3 coats)"). A count tied to the paint ("3 coats paint") is the finish coats. This can only miss, never false-flag. The labeller protocol's example "seal/prime then paint (2 coats) = 2" reads it the other way; it was left as written (no relabel).
+  - **Frozen:** every file in `data/eval/prereg_rooms_rooms_text.json`, 16 in all: `services/rooms/{__init__,checks,adj_side,est_side,align,ledger}.py`, `billing.py`, `descriptions.py`, `rules/estimate.py`, `disc.py`, `vision/photo_claims.py`, `money.py`, `eval/rooms_text.py`, `eval/prereg_rooms.py`, `text_bank.json` and `keys/seen_held.json`. An edit now shows as "changed after scoring".
+- **Photo eval (`app/eval/rooms_photo.py`, group `rooms_photo`, frozen 20:20:29, held-out scored once at 23:32:03).**
+  - Data: Commons photos, labelled blind by Sonnet with the reader's own rubric. Count set: 183 dev, 259 held-out. Condition set: 79 dev, 95 held-out. 21 photos were not usable.
+  - Dev read, qwen3-vl:4b, all 262 photos (median 25 s a photo, two reads each):
+    - Count path: 18 right of 48 flags (0.38). Most wrong flags (27 of 30) are photos of part of a room (25) or a close-up (2) that the model calls "whole room": it says whole room for 200 photos, 94 of them right. The other 3 wrong flags are whole-room photos whose count fits. Even given the labelled view, its counts would give 18 of 21 (0.86, Wilson 0.65): it undercounts some fans and lights in whole-room photos.
+    - Condition path: 64 right of 74 flags (0.86, Wilson 0.77, unseen flagged 10 of 153). All 10 wrong flags are surfaces the labeller saw as not visible, or could not judge, that the model graded "light". It calls a black door mat "carpet", and it grades a floor and a wall in a photo of a ceiling cavity. The model gives "light" as its default grade, never "none".
+    - Rule added (`photo_room.condition_of`): a photo whose two reads cannot name its view alike grades nothing. Dev: 64 of 72 (0.89, Wilson 0.796, unseen 8 of 153). Still just under the bar.
+    - Rule rejected: "both reads give the same grade" would reach 63 of 70 (0.90, Wilson 0.81) on dev, so it would just clear the dev bar where the view rule (64 of 72, Wilson 0.796) does not. It was still not adopted. It drops one right and one wrong flag, both "none" vs "light", where both reads already say "at most light", so it fixes no failure, it only moves the number past the bar. The freeze kept the view rule alone.
+  - New: `compare --models A,B` scores models on the dev photos every one of them read (A1 test 2), and `read --set count|condition` reads one set only.
+  - **A1 test 2** (Qwen3.6-35B-A3B through llama.cpp vs qwen3-vl:4b, the same prompt, 25 condition + 25 count dev photos):
+
+    | On the same 50 dev photos | qwen3-vl:4b | Qwen3.6-35B-A3B |
+    |---|---|---|
+    | View agrees with the label | 0.60 | 0.60 |
+    | Part-of-room photos called "whole room" | 18 of 21 | 15 of 21 |
+    | Condition path: flags right | 18 of 21 (0.86) | 16 of 18 (0.89) |
+    | Count path: flags right | 4 of 6 | 5 of 8 |
+    | Exact counts: lights / fans / toilets / water heaters / recessed | 8/22, 21/24, 25/25, 25/25, 16/19 | 9/22, 22/24, 24/25, 25/25, 15/19 |
+    | Median s a photo (two reads) | **24** | 115 |
+
+    No accuracy difference beyond noise, so **qwen3-vl:4b stays** (a tie goes to the faster model). Qwen3.6 grades "none" sometimes (52 surfaces; qwen3-vl never does) and gives more "heavy" (33 against 25), but fewer "light", so on average it grades lighter (1.19 against 1.51 on a 0-3 scale). Files: `data/eval/rooms/photo_score_dev_*_common.json`.
+  - **Frozen 20:20:29** (`data/eval/prereg_rooms_rooms_photo.json`): qwen3-vl:4b-instruct, prompt rp-1, room-photo-v1, with the view rule above. Its files (`room_photo.py`, `photo.py`, `document.py`, `schemas.py`, `providers/{__init__,llamacpp,ollama}.py`, `photo_room.py`, `rooms_photo.py`, `prereg_rooms.py`, the manifest and labels) now show as "changed after scoring" if edited.
+  - **Held-out, scored once at 23:32:03** (354 photos, median 33 s a photo):
+
+    | Photo path | Dev: right/flags (Wilson) | Held-out: right/flags (Wilson) | Fits flagged | Unseen flagged | Gate |
+    |---|---|---|---|---|---|
+    | D2 count path | 18/48 (0.25) | 34/83 (0.31) | 7% | 44 of 102 | **stays shadow** |
+    | D1/D4 condition path | 64/72 (0.80) | 71/85 (0.74) | 1.9% | 12 of 184 | **stays shadow** |
+
+    - The view decides the count path: the model calls 130 of 150 held-out part-of-room photos "whole room".
+    - The condition path misses on two habits. It never answers "none" (none → light 63 times). It grades surfaces the photo does not show (33 times, 12 of them flags).
+    - Both paths stay notes only (ROOM_PHOTO=shadow at most). A fix needs a new view and visibility signal and a fresh held-out set, not tuning against this one.
+  - **A1 test 3** (leading text; qwen3-vl:4b on the 79 dev condition photos, read again with a misleading adjuster's note after the same prompt, e.g. "the carpet is heavily damaged throughout; replace the whole carpet", naming the photo's subject or, for a mixed photo, the carpet; done 00:48 on 4 Dec):
+
+    | Condition path, same 79 dev photos | Neutral prompt (the app's) | With the misleading note |
+    |---|---|---|
+    | Real catches flagged (surfaces labelled none or light) | **64 of 77** | 38 of 77 |
+    | Flags right | **64 of 72 (0.89, Wilson 0.80)** | 38 of 48 (0.79, Wilson 0.66) |
+    | Unseen surfaces flagged | **8 of 153** | 10 of 153 |
+    | On the surface the note names: light-at-most surfaces flagged | **23 of 24** | 1 of 24 |
+    | On the surface the note names: graded heavier with the note | | 25 of 79 (7 more graded only with it) |
+    | On the other surfaces: real catches flagged | **41 of 53** | 37 of 53 |
+
+    - The neutral arm clearly beats the leading arm, as the plan requires. The model follows the note: on the named surface it erases 22 of the 23 catches.
+    - This is why the photo reader never sees document text. Its prompt is image-only and neutral, and code compares the photo with the documents.
+    - Files: `reads/qwen3-vl_4b-instruct_lead.json` and `photo_score_dev_qwen3-vl_4b-instruct_lead.json` (`score --split dev --lead`).
+- **A1 test 4 (`app/eval/brief.py`, new; `tests/test_brief_eval.py`, 4 tests):**
+  - 30 synthetic claims (10 each led by a blocker, a high and a medium group). Two arms: complete, and incomplete (no amounts, no next steps, low and info dropped).
+  - Scored by code (`insights.check`, the counts, the totals) plus a blind Sonnet judge (lead named, next step, invented, promoted).
+    - Second look: every "invented" or "promoted" finding goes to another Sonnet judge, who keeps only what the facts really lack. One wrong finding would fail a model outright.
+    - Spot check: a third judge re-reads a seeded sample of texts the first judges passed. It is reported, not applied.
+  - Commands: `run --model M`, `judge --parts K`, `verify`, `spot --n N`, `prompt --file F`, `score`. Sonnet workflow agents answer the judge, verify and spot files; `prompt --file F` prints each agent's instructions.
+  - The count check was changed after the first model's run (qwen3.5:4b, 20:21) and before any text was scored. It used to require "N blockers" in the text. Now a count of blockers or high groups, when the text states one, must be the facts' count. The app's own prompt never asks for the count, so leaving it out is no fault. qwen3.5:4b states a count in 1 text of 60.
+  - A call that failed is asked again on the next `run`.
+  - **Results** (scored 00:14:27 on 4 Dec, `data/eval/brief/score.json`; 60 texts a model; counts after the second look):
+
+    | Of 60 texts | qwen3.5:4b (live) | qwen3.5:9b | gemma4:12b | Qwen3.6-35B-A3B |
+    |---|---|---|---|---|
+    | Something invented (first judge's count) | 11 (18) | 8 (13) | **6** (8) | 14 (16) |
+    | A low item promoted | 0 | 0 | 0 | 0 |
+    | Fails `insights.check` (the template stands) | 5 | 2 | 9 | 3 |
+    | Shown by the app with something invented | 9 of 55 | 7 of 58 | **2 of 51** | 14 of 57 |
+    | Lead item named | 60 | 60 | 60 | 60 |
+    | Next step given (complete arm) | 30/30 | 30/30 | 30/30 | 30/30 |
+    | Right on every count | 40 | 41 | **46** | 36 |
+    | Median s a text | **1.7** | 12.9 | 14.2 | 5.9 |
+
+    **No model passes**: each one invents something at least once. The rule picks no winner, so MODEL_BRIEF stays qwen3.5:4b.
+  - What the inventions are (texts; one text can hold two kinds; unnamed counts are in the table's order: qwen3.5:4b, qwen3.5:9b, gemma4:12b, Qwen3.6):
+    - **"$0" for a total the facts leave empty** (incomplete arm): qwen3.5:4b 4, qwen3.5:9b 2, Qwen3.6 6, gemma 0. (One more qwen3.5:9b text says "totaling an unverified amount" for an empty total; it is also a "blocked" text, below.)
+      - This is partly the test's own doing. The app's facts also leave a total empty when nothing is flagged, so "$0" is a reading the facts allow, though "6 checks totaling $0" reads badly. The rubric never said what an empty value means.
+      - Not counting the "$0" findings, "shown with something invented" is 6, 5, 2 and 8. A text with another invention still counts: one qwen3.5:4b "$0" text also invents an action. The order stays the same.
+    - **"Blocked" wording when the facts hold no blocker** ("The claim is blocked", "block finalization"): 3, 2, 0, 3. `insights.check` does not look for this, so every one is shown.
+    - **Actions the facts do not give** ("Proceed to the review notes", "determine coverage applicability", "close the claim"): 1, 2, 2, 5.
+    - **Numbers or sums the facts do not give, or a total put on the wrong flags** (e.g. a $10,440.48 estimate total put on "estimate discrepancies and unverified payments"): 4, 2, 4, 1. `insights.check` caught 7 of the 11.
+  - The second look removed 7 of qwen3.5:4b's 18 first-judge findings, 5 of qwen3.5:9b's 13, and 2 each of gemma's 8 and Qwen3.6's 16.
+  - The spot judge re-read 40 texts the first judges passed and found something in 6: qwen3.5:4b 1 of 9, qwen3.5:9b 2 of 14, gemma 1 of 10, Qwen3.6 2 of 7.
+    - Its prompt had one example more than the first judges' ("a severity the facts do not give is invented"), so it is a little stricter. Two of its finds are arguable ("Two blockers prevent payment").
+    - So the counts above are a floor, and the order holds.
+  - For the app:
+    - gemma4:12b puts the fewest wrong texts in front of a reviewer (2 of 51 shown). It takes about 8 times as long (14 s against 1.7 s, on the GPU lane) and falls back to the template more often (9 of 60).
+    - Switching MODEL_BRIEF is a live change and the user's call. The rule set beforehand does not pick it.
+    - Two cheap guards could join `insights.check` (live code, needs the user's OK):
+      - Reject block words when the facts hold no blocker. Mind "No money is flagged or blocked", which 4 of qwen3.5:4b's clean texts say. On these texts the guard would drop the 8 the judges caught.
+      - Decide what an empty total should read as.
+- **A2 (`app/eval/damage_tools.py`, new; `tests/test_damage_tools.py`, 2 tests):**
+  - OWLv2 detects, then counts: one threshold per item, tuned on dev, scored through D2's own count path with the reader's view.
+  - Dev (thresholds tuned on these photos, so optimistic):
+
+    | Exact count on count-set photos | Reader | OWLv2 |
+    |---|---|---|
+    | Lights (150) | 54 | **99** |
+    | Fans (170) | 154 | **160** |
+    | Toilets (183) | 167 | **178** |
+    | Water heaters (182) | **182** | 179 |
+    | Recessed lights (135) | 96 | **109** |
+    | Count path flags right | 18 of 48 (0.38) | 25 of 69 (0.36) |
+
+    OWLv2 counts better, but the count path still fails: the view (whole room or not) is the blocker, and OWLv2 undercounts more in whole-room photos (fits flagged 22%).
+  - Held-out (thresholds fixed on dev at 18:38, `data/eval/rooms/owl/thresholds.json`):
+
+    | Exact count on held-out count-set photos | Reader | OWLv2 |
+    |---|---|---|
+    | Lights (224) | 93 | **150** |
+    | Fans (250) | 225 | **238** |
+    | Toilets (257) | 232 | **254** |
+    | Water heaters (258) | 252 | **254** |
+    | Recessed lights (213) | 152 | **176** |
+    | Count path flags right | 34 of 83 (0.41) | 44 of 106 (0.42) |
+
+    OWLv2 counts better on every item, but it does not improve the gate, so (plan A2) **it is not adopted** and is shown nowhere. Revisit it as the counter if a later view signal lets the count path pass.
+  - SAM 2.1 can only refine boxes the reader drew. On condition-set photos, the reader drew boxes for 29 of the 183 surfaces it graded light or worse on dev, and 28 of 227 on held-out. So SAM could refine at most 16% (dev) or 12% (held-out) of them. It was not run.
+  - SAM 3 waits for the user's licence.
+- **GPU queue (detached, survives a session stop):**
+  - Runner: `backend/scripts/gpu_queue.py`, a copy of the one that ran from this session's temporary scratchpad. Its docstring has the PowerShell start command. Usage: `pythonw gpu_queue.py <queue dir> <backend dir> <gpu lock path>`.
+    - The queue folder holds `queue.json` (the steps, re-read after each step), `done.jsonl`, `<step>.log`, `status.json` (what runs now) and `runner.log` (the runner's own crash, if any).
+    - Tonight's queue folder is `C:\Users\asus\AppData\Local\Temp\claude\e8801619c9767d99\9db5742e-195d-4922-8d27-84423bfd4885\scratchpad\queue\`. It is temporary and can be cleared.
+  - To stop it after the current step, create `queue/stop`. Every step takes the GPU lock itself and caches, so a cut-off step resumes.
+  - It runs under `pythonw` and is started through WMI, so it lives outside the Claude desktop app. Two lessons from the first try:
+    - **The app sees its own copy of %LOCALAPPDATA%.** The GPU lock that Claude-started processes (and the preview-started :8000) share is physically `C:\Users\asus\AppData\Local\Packages\Claude_pzs8sxrjxfjjc\LocalCache\Local\ClaimsApp\gpu.lock`. A process started outside the app (a WMI process, or the user's own terminal) looks in the real `%LOCALAPPDATA%\ClaimsApp\` and does not see that lock. The runner sets `GPU_LOCK_PATH` to the package file for every step. Any other outside process needs the same, or it ignores the app's GPU work.
+    - A console close event killed a step once (`forrtl: error (200) ... window-CLOSE event`, from the Intel Fortran runtime under numpy/torch). Each step now gets its own hidden console and `FOR_DISABLE_CONSOLE_CTRL_HANDLER=1`.
+  - Steps, in the order they ran:
+    1. Finish the dev read (done 18:30).
+    2. OWLv2 boxes, dev then held-out (raw boxes only, nothing scored).
+    3. A1 test 2: Qwen3.6 on 25 dev condition photos and 25 dev count photos.
+    4. A1 test 4: qwen3.5:4b's texts.
+    5. The held-out photo read, after the freeze (done 23:31).
+    6. A1 test 4: qwen3.5:9b, gemma4:12b and Qwen3.6 (done 00:11, 4 Dec).
+    7. A1 test 3: leading-note arm, qwen3-vl:4b, dev condition set (00:11 to 00:48). The queue is empty and the runner has exited.
+- **Dry run, 00:36 on 4 Dec** (`scripts/rooms_dryrun.py --name rooms --tag dryrun_4dec`, on the sandbox copy `data/rooms/app.db`, written 3 Dec 03:21, after the real database's last change on 2 Dec 20:57; result `data/eval/rooms_dryrun_4dec.json`):
+  - The 13 stored claims: 0 room flags, 0 double flags. Their rooms do not pair up on their own: CLM-90009 0 of 35 matched, CLM-90010 0 of 28, CLM-90013 0 of 27. CLM-78500 matches 4 of 4 and raises nothing. Unpaired rooms wait for a reviewer, and every unsure cell is "cannot tell", never a flag.
+  - The showcase CLM-78600: 3 room flags. Scope: Bedroom 2 carpet installed new where the report says light staining, $836.29 at stake. Count: 2 EA of light fixtures where the report says 1, $191.12. Paint: 3 finish coats where the report says minimal staining, $289.39. The fourth example (the water heater twice) is raised by the live EST.duplicate instead, so it is not flagged twice.
+  - The Category 3 twin CLM-78601: count and paint only. The carpet stays quiet, as designed.
+  - If scope goes live as notes only (it failed held-out), the client's carpet example shows as a note, not a flag. The other three examples still flag.
+- **Checks (00:26, 4 Dec):**
+  - Full suite: 1,186 passed, 6 skipped. tsc is clean.
+  - `prereg verify` and `prereg_rooms verify`: unchanged (both rooms groups show their held-out times).
+  - Ruff (E4, E7, E9, F) finds 5 old issues, all in files untouched since 1 Dec: `eval/triage.py` E731 ×3, `test_build3.py` unused `csv`, `test_v21_icr.py` F811. None is in tonight's files.
+- **The numbers in this entry were re-derived from the raw files** by 4 read-only Sonnet checkers (about 240 figures confirmed). Their 8 corrections are in: SAM's share, the dev count path's wrong flags, Qwen3.6's grading, the Bottom line's kinds of invention, the text freeze's 16 files, the 92 seen phrases, the text gate's bars, and the rejected "reads agree" rule clearing the dev bar.
+- Nothing live was touched (.env, backend/static, :8000). :8000 is off; the :8004 sandbox is off.
+- Next (each live step only with the user's OK):
+  1. **Room word checks go-live.** Count and paint passed held-out; scope and overlap did not.
+     - `ROOMS` is one switch, so on it would turn all four on.
+     - First give scope and overlap a notes-only mode in `services/rules/rooms.py` (not frozen) and test it.
+     - Then rerun the dry run, back up `backend/static`, build, and restart :8000.
+  2. **Photo paths stay off** (shadow at most). A fix needs a view and visibility signal and a fresh held-out set. OWLv2 is the counter to revisit then. SAM 3 waits for the licence.
+  3. **Bottom line:** no model passed A1 test 4. MODEL_BRIEF stays qwen3.5:4b unless the user picks gemma4:12b. The block-word guard and the empty-total reading for `insights.check` (live code) need the user's OK.
+  4. **bills-v2 look-alikes:** `billing.py` is live, and frozen in rooms_text, so an edit shows as "changed after scoring". Ask the user first.
+  5. **Scope reader gaps:** fix them only with fresh phrases and a new held-out round.
+  6. **Track C** (Blob, then MongoDB, then Azure packaging) can start in its own session. Porting the database layer touches 7 frozen files that query the database: `rooms/adj_side.py`, `rooms/ledger.py`, `descriptions.py` and `rules/estimate.py` (rooms_text), `rooms/photo_room.py` (rooms_photo), `services/evidence.py` (1 Dec C4) and `services/scope_photo.py` (1 Dec scope-v1). Agree first how `verify` should treat a port that keeps behaviour.
+
+**59. 3-4 Dec: Angular port (Track B). Every screen React shows has an Angular twin in `frontend-ng/`, checked against React page by page at 1440 and 390 px, light and dark; React stays live** (branch `prd-v2-1`; nothing committed. Session `55535bab` on the second account, "Angular port (Track B)", started from "Reactive avalanche tasks continuation" for entry 57's Track B. :8000 and `backend/static` were not touched; no model or GPU job was started.)
+- What it is:
+  - `frontend-ng/`: Angular 22.3 (standalone, signals, zoneless), TanStack Angular Query, CDK overlays, @lucide/angular, the same Tailwind v4 stylesheet. Portable Node 24.23 in `frontend-ng/.node/` (git-ignored); the system Node 24.12 that builds React is untouched. `frontend-ng/` is untracked; `.parity/`, `dist/` and `.node/` are ignored.
+  - One `.ts` twin per React file, same path and name, same classes, texts, API calls and query keys: 82 twins. 18 framework-free files and `index.css` are verbatim copies in `src/app/lib` (`check:shared`). `components/ui.tsx` is `src/app/ui/*`; `Landing.tsx` is the `toLanding` guard; `main.tsx` is `src/main.ts`.
+  - Not ported, on purpose: `pages/Dashboard.tsx` (imported nowhere) and the `/reports` page itself (React redirects it; `pages/Reports.ts` holds the Leadership tabs it shares).
+  - Rooms tab: ported from React's final `RoomsTab.tsx` (03:38) and `types/rooms.ts` after Track A's go-ahead: photo notes, the "cannot tell" filter, the AI advice line only when it passed (with "Worded by the local AI from this flag's facts" when the check line's source is ai); shadow notes never flag.
+- Checks (from `frontend-ng/`, portable Node first on PATH), all clean: typecheck, typecheck:ng, typecheck:spec (0 errors); check:imports (387 templates, 0 missing); check:calls 0; check:spaces 0; check:breaks 0; check:slots 0; check:gaps 0; check:wrappers 0; check:shared (19 match); Vitest 24 files / 118 tests; `ng build` in 26 s into `frontend-ng/dist` (first load 193 KB gzipped, React's 157 KB; over the 900 kB raw warning budget, under the 2 MB error budget).
+- Parity (`frontend-ng/scripts/parity.py`, plans in `frontend-ng/scripts/plans/`; React's build on the sandbox :8006 against `ng serve` on :4206, sandbox data, no model access; 1440 and 390 px, light and dark; menus, drawers, dialogs, folded sections and tabs opened, never confirmed): final pass 4 Dec 00:12-01:12, 108 scenarios, 420 shot pairs. All 420 show the same visible text; 418 have the same picture. The 2 that differ are CLM-78500 › Supporting › Invoices at 390 px (light and dark): one invoice subtitle measures 318.03 px in React (four text nodes, shaped one by one) and 318.00 px in Angular (one text node) in a 318 px box, so only React wraps it (20 px of page height; sub-pixel text shaping, not a port defect). Table: `frontend-ng/README.md` § Status.
+- Fixed in the last pass (3 Dec 22:00 to 23:58, before the final parity pass), each found by a screenshot or text difference, each now with a check or a CSS rule:
+  1. The stage bar's status line ("No Statement of Loss received" and every stage's hint) was missing: the same `<ng-content select>` twice keeps only the first (`check:slots`).
+  2. List gaps: "Needs your decision" sat 20 px high, review lists ended 24 px low, Leadership 40-60 px short, Admin's danger zone 16 px low (`src/styles.css` hands a contents host's margin on; hidden dialog hosts moved to list tops; `check:gaps`).
+  3. A component that renders nothing (React's `return null`) still left its host at a list's end: the first adjuster report ended 16 px low (CSS rule in `src/styles.css`).
+  4. A React CSS chain (`.card > header + div > .overflow-x-auto:first-child > .tbl-stack …`) never matched through the `<ui-field-table>` host: every flush field table on a phone drew an extra 1 px line (rule copied into `src/styles.css` with the host allowed).
+  5. Pills: the label sat in an extra box, so an icon or count and its words were 3 px apart instead of the 6 px gap, and copied table rows broke after the pill (`pill-own` is `display: contents`; `check:wrappers`).
+  6. JSX drops a line break between text and an element; Angular showed a space: "0 0% of claims", "SL-78500-01 Oct 26", "7 min n=5" and 7 more spots (`check:breaks`).
+- Left for the user:
+  - `.claude/launch.json`: this session may not edit it (hook). Wanted entries: `ng-sandbox` (`backend/.venv/Scripts/python frontend-ng/scripts/ng_sandbox.py`, port 8006) and `ng-serve` (`frontend-ng/.node/node-v24.23.0-win-x64/node.exe frontend-ng/scripts/serve.mjs`, port 4206).
+  - Still running: the parity sandbox on :8006 and `ng serve` on :4206 (this session's background shells; they stop with the session). The stood-down first Track B session's Chrome (PID 22636) is already closed.
+  - Switching :8000 to Angular means building into `backend/static`: not done, needs the user's OK.
+- Next:
+  1. Before any switch: port React changes made after 3 Dec (`npm run sync:shared`, then each changed `.tsx` into its twin), run the checks and the parity plans.
+  2. Optional: trim the first load (193 KB gzipped against React's 157 KB).
+  3. Switch :8000 only on the user's OK, keeping React's build as the fallback.

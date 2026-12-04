@@ -1,0 +1,9 @@
+{
+  "user": "rachel",
+  "in": [
+    "/claims/{claim}/documents",
+    { "route": "/claims/{claim}/documents", "name": "claim-menu", "steps": [{ "click": "button[aria-label='Claim actions']" }] },
+    { "route": "/claims/{claim}/documents", "name": "remove-dialog", "widths": [1440], "steps": [{ "click": "button[aria-label='Claim actions']" }, { "wait": 200 }, { "click": "[role=menuitem]:has-text('Remove claim')" }] },
+    "/claims/CLM-NOPE-0"
+  ]
+}

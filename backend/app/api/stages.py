@@ -13,7 +13,7 @@ from app.api.common import get_claim, j
 from app.api.documents import doc_view
 from app.db import get_db
 from app.models import Decision, Finding, User, stage_key
-from app.services import audit, facts
+from app.services import audit, facts, workflow
 from app.services.auth import STAGE_PERM, can, current_user, role_label
 from app.services.jobs import enqueue, runner
 from app.services.rules import adjuster as adj_rules
@@ -32,7 +32,9 @@ def _fields(fs: dict) -> list[dict]:
 
 
 def _recheck(db: Session, claim_id: str) -> None:
-    """Estimate scope checks read coverage decisions: queue a rule pass so their findings follow the decision."""
+    """Estimate scope checks read coverage decisions: queue a rule pass so their findings follow the decision. The stage
+    status follows at once, since an undecided inventory item counts as open (calm review, 2 Dec 2026)."""
+    workflow.refresh(db, claim_id)
     enqueue(db, "crosscheck", claim_id, message="Re-running rules after a decision")
 
 

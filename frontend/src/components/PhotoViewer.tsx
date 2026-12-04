@@ -275,6 +275,8 @@ export function PhotoViewer({
   const [lit, setLit] = useState<number[] | null>(null);
   const [showBoxes, setShowBoxes] = useState(true);
   const [editing, setEditing] = useState(false);
+  // the folded Details (provenance, marked areas, the model, photo details): kept as set from photo to photo
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [ask, setAsk] = useState<null | "reject" | { n: number }>(null);
   const [ratio, setRatio] = useState(4 / 3);
   const [loaded, setLoaded] = useState("");
@@ -381,13 +383,22 @@ export function PhotoViewer({
   const setFlags = v5 && evp ? (ev.data?.sets ?? []).filter((s) => s.verdict === "set_not_supported" && s.scope !== "each" && s.members.includes(evp.document_id)).length : 0;
   const differs = v5 ? (evp?.claims.filter((c) => c.flag).length ?? 0) + setFlags : notSeen;
   const checkedN = v5 ? (evp?.claims.filter((c) => c.verdict !== "not_checked").length ?? 0) : (evp?.claims.length ?? 0);
+  // "9 statements checked, none differs" once a full check is current (calm review, 2 Dec 2026): the panel's one line
+  const settled = v5 && evp?.check === "full" && !evp.job && !evp.stale;
   const textsSummary = !evp
     ? undefined
     : checkedN
-      ? `${checkedN} statement${checkedN === 1 ? "" : "s"} checked${differs ? ` · ${differs} ${v5 ? (differs === 1 ? "differs" : "differ") : "not seen"}` : ""}`
+      ? `${checkedN} statement${checkedN === 1 ? "" : "s"} checked${differs ? ` · ${differs} ${v5 ? (differs === 1 ? "differs" : "differ") : "not seen"}` : settled ? ", none differs" : ""}`
       : evp.texts.length
         ? `${evp.texts.length === 1 ? "One text" : `${evp.texts.length} texts`} describe it`
         : "No text describes it";
+  const detailsText = [
+    drawn.length ? `${drawn.length} marked area${drawn.length === 1 ? "" : "s"}` : null,
+    exif?.captured_at ? `taken ${exifTime(exif.captured_at)}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const detailsSummary = detailsText.charAt(0).toUpperCase() + detailsText.slice(1);
 
   const busy = review.isPending;
   const doing = (x: string) => busy && review.variables?.action === x;
@@ -664,8 +675,9 @@ export function PhotoViewer({
         </div>
       </div>
 
-      {/* the answer, the decision, then how it was found */}
-      <aside className="v-panel card flex min-w-0 flex-col overflow-hidden" aria-label="This photo">
+      {/* the answer, the decision, what else to know with the source, then how it was found, folded (calm review,
+          2 Dec 2026: one look gives the verdict and its buttons; provenance, marked areas and the model sit in Details) */}
+      <aside className="v-panel card flex min-w-0 flex-col divide-y divide-line overflow-hidden" aria-label="This photo">
         <div className="px-5 pt-4 pb-4">
           <div className="flex min-h-[24px] items-center gap-2">
             {analyzing ? <Verdict tone="neutral">Being read</Verdict> : <GroupVerdict p={photo} className="shrink-0" />}
@@ -706,73 +718,10 @@ export function PhotoViewer({
               )}
             </>
           )}
-
-          {src && (
-            <div className="mt-3 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              <ProofChip
-                refs={[{ document_id: src.parent_id, page: src.page, bbox: src.bbox, lines: src.caption_lines }]}
-                title="Where this photo is printed"
-                value={src.caption || null}
-                label={`${shortName(src.parent_filename ?? "File")} · p.${src.page}`}
-                className="max-w-full [&>span]:truncate"
-              />
-              <span className="text-[12px] text-fg-3">
-                photo {src.k} of {src.of} on the page
-              </span>
-            </div>
-          )}
-
-          {photo.caption_mismatch && src?.caption && (
-            <figure className="mt-3 rounded-lg bg-warn-soft px-3 py-2.5">
-              <figcaption className="text-[12px] font-medium text-warn">The file's caption does not fit what the photo shows</figcaption>
-              <blockquote className="mt-1 text-[13px] text-fg">“{src.caption}”</blockquote>
-              {a?.caption_note && <p className="mt-1 text-[12px] text-fg-2">{a.caption_note}</p>}
-            </figure>
-          )}
-
-          {flagged.map((sg) => (
-            <p key={sg.code} className="mt-2.5 flex items-start gap-1.5 text-[12.5px] leading-snug text-warn">
-              <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
-              <span>
-                <b className="font-medium">{SIGNAL_TITLE[sg.code] ?? titleCase(sg.code)}.</b> <span className="text-fg-2">{sg.message}</span>
-              </span>
-            </p>
-          ))}
         </div>
 
-        {a && obs.length > 0 && (
-          <section className="border-t border-line px-5 pt-3.5 pb-3" aria-label="Marked areas">
-            <div className="flex items-baseline justify-between gap-2">
-              <h4 className={sub}>
-                Marked areas <span className="font-normal text-fg-3 tabular-nums">{drawn.length}</span>
-              </h4>
-              {editing && <span className="text-[11.5px] text-fg-3">Set aside an area that is not damage</span>}
-            </div>
-            <ul className="-mx-2 mt-1.5 space-y-0.5">
-              {(multi
-                ? [
-                    ...panels.map((p) => ({ p, rows: obs.map((o, i) => [i, o] as [number, Observation]).filter(([, o]) => o.panel === p.k) })),
-                    // a box with no photo of the list (not expected): listed last, without a heading
-                    { p: null, rows: obs.map((o, i) => [i, o] as [number, Observation]).filter(([, o]) => !panels.some((p) => p.k === o.panel)) },
-                  ]
-                : [{ p: null, rows: obs.map((o, i) => [i, o] as [number, Observation]) }]
-              ).flatMap(({ p, rows }) => [
-                ...(p
-                  ? [
-                      <li key={`p${p.k}`} className={cx("flex items-baseline justify-between gap-2 px-2 pb-0.5 text-[12px]", p.k > 1 ? "pt-2.5" : "pt-1")}>
-                        <span className="font-medium text-fg-2">{p.name}</span>
-                        {!rows.length && <span className="text-fg-3">{panelWords(0, p.group)}</span>}
-                      </li>,
-                    ]
-                  : []),
-                ...rows.map(([i, o]) => areaRow(i, o)),
-              ])}
-            </ul>
-          </section>
-        )}
-
         {canReview && photo.output_id && a && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-line bg-surface-2 px-5 py-3">
+          <div className="flex flex-wrap items-center gap-2 bg-surface-2 px-5 py-3">
             {status !== "accepted" && (
               <Button size="sm" loading={doing("accept")} disabled={busy} onClick={() => act("accept")}>
                 <Check className="size-3.5" /> Looks right
@@ -784,7 +733,16 @@ export function PhotoViewer({
               </Button>
             )}
             {drawn.length > 0 && !rejected && (
-              <Button size="sm" variant="ghost" disabled={busy} aria-pressed={editing} onClick={() => setEditing((v) => !v)}>
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                aria-pressed={editing}
+                onClick={() => {
+                  if (!editing) setDetailsOpen(true);
+                  setEditing(!editing);
+                }}
+              >
                 <Pencil className="size-3.5" /> {editing ? "Done" : "Edit"}
               </Button>
             )}
@@ -796,94 +754,166 @@ export function PhotoViewer({
           </div>
         )}
 
+        {(src || flagged.length > 0) && (
+          <div className="space-y-2.5 px-5 py-3.5">
+            {photo.caption_mismatch && src?.caption && (
+              <figure className="rounded-lg bg-warn-soft px-3 py-2.5">
+                <figcaption className="text-[12px] font-medium text-warn">The file's caption does not fit what the photo shows</figcaption>
+                <blockquote className="mt-1 text-[13px] text-fg">“{src.caption}”</blockquote>
+                {a?.caption_note && <p className="mt-1 text-[12px] text-fg-2">{a.caption_note}</p>}
+              </figure>
+            )}
+            {flagged.map((sg) => (
+              <p key={sg.code} className="flex items-start gap-1.5 text-[12.5px] leading-snug text-warn">
+                <TriangleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+                <span>
+                  <b className="font-medium">{SIGNAL_TITLE[sg.code] ?? titleCase(sg.code)}.</b> <span className="text-fg-2">{sg.message}</span>
+                </span>
+              </p>
+            ))}
+            {src && (
+              <div className="flex min-w-0">
+                <ProofChip
+                  refs={[{ document_id: src.parent_id, page: src.page, bbox: src.bbox, lines: src.caption_lines }]}
+                  title="Where this photo is printed"
+                  value={src.caption || null}
+                  label={`${shortName(src.parent_filename ?? "File")} · p.${src.page}`}
+                  className="max-w-full [&>span]:truncate"
+                />
+              </div>
+            )}
+          </div>
+        )}
+
         {a && (
-          <div className="divide-y divide-line border-t border-line px-4">
+          <div className="divide-y divide-line px-4">
             <Disclosure key={v5 && differs > 0 ? "differs" : "quiet"} plain defaultOpen={v5 && differs > 0} title="Texts vs this photo" summary={textsSummary}>
               <div className="px-1 pb-2">
                 <PhotoClaims claimId={claimId} documentId={photo.document_id} lit={lit} onLight={setLit} />
               </div>
             </Disclosure>
 
-            <Disclosure plain title="How the AI read this" summary={photo.checks.length ? `${photo.checks.length} step${photo.checks.length === 1 ? "" : "s"}` : undefined}>
-              <div className="space-y-4 px-1 pb-2">
-                <Steps checks={photo.checks} />
-                {a.copy_of && <p className="text-[12.5px] text-fg-2">The same picture as a photo already read, so its result is reused and not sent to review.</p>}
-                {withheld.length > 0 && (
+            {/* held open while editing: the marked areas are where an area is set aside */}
+            <Disclosure plain title="Details" summary={detailsSummary || undefined} open={editing || detailsOpen} onOpenChange={setDetailsOpen}>
+              <div className="space-y-5 px-1 pb-2">
+                {src && (
                   <p className="text-[12.5px] text-fg-2">
-                    The close-up check found no damage in {withheld.length === 1 ? "one more area" : `${withheld.length} more areas`} the full read marked. {withheld.length === 1 ? "It is" : "They are"} kept in the audit trail and not shown.
+                    Photo {src.k} of {src.of} on page {src.page} of {src.parent_filename ?? "its file"}.
                   </p>
                 )}
-                <dl className="divide-y divide-line">
-                  <KV label="Reading">{a.pipeline === "v5" ? "photo-v5" : "photo-v3"}</KV>
-                  {photo.model && (
-                    <KV label="Model">
-                      <span className="font-mono text-[12px]">{photo.model}</span>
-                    </KV>
-                  )}
-                  {a.image_quality && <KV label="Image quality">{titleCase(a.image_quality)}</KV>}
-                  {a.subject && <KV label="Subject">{a.subject}</KV>}
-                </dl>
-                {a.limitations?.length > 0 && (
-                  <div>
-                    <div className={sub}>Limitations</div>
-                    <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[12.5px] text-fg-2">
-                      {a.limitations.map((l, i) => (
-                        <li key={i}>{l}</li>
-                      ))}
-                    </ul>
-                  </div>
+                {obs.length > 0 && (
+                  <section aria-label="Marked areas">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h4 className={sub}>
+                        Marked areas <span className="font-normal text-fg-3 tabular-nums">{drawn.length}</span>
+                      </h4>
+                      {editing && <span className="text-[11.5px] text-fg-3">Set aside an area that is not damage</span>}
+                    </div>
+                  <ul className="-mx-2 mt-1.5 space-y-0.5">
+                    {(multi
+                      ? [
+                          ...panels.map((p) => ({ p, rows: obs.map((o, i) => [i, o] as [number, Observation]).filter(([, o]) => o.panel === p.k) })),
+                          // a box with no photo of the list (not expected): listed last, without a heading
+                          { p: null, rows: obs.map((o, i) => [i, o] as [number, Observation]).filter(([, o]) => !panels.some((p) => p.k === o.panel)) },
+                        ]
+                      : [{ p: null, rows: obs.map((o, i) => [i, o] as [number, Observation]) }]
+                    ).flatMap(({ p, rows }) => [
+                      ...(p
+                        ? [
+                            <li key={`p${p.k}`} className={cx("flex items-baseline justify-between gap-2 px-2 pb-0.5 text-[12px]", p.k > 1 ? "pt-2.5" : "pt-1")}>
+                              <span className="font-medium text-fg-2">{p.name}</span>
+                              {!rows.length && <span className="text-fg-3">{panelWords(0, p.group)}</span>}
+                            </li>,
+                          ]
+                        : []),
+                      ...rows.map(([i, o]) => areaRow(i, o)),
+                    ])}
+                  </ul>
+                  </section>
                 )}
-                <p className="text-[12px] text-fg-3">
-                  Photo readings describe visible damage only: never cause, coverage or safety.
-                  {a.guardrail_flags?.length > 0 &&
-                    ` ${a.guardrail_flags.length} statement${a.guardrail_flags.length === 1 ? " that went" : "s that went"} beyond that ${a.guardrail_flags.length === 1 ? "was" : "were"} removed.`}
-                  {(a.merged_duplicates ?? 0) > 0 && ` ${a.merged_duplicates} overlapping area${a.merged_duplicates === 1 ? " was" : "s were"} merged into the ones shown.`}
-                  {src?.heading_removed && " The file's page heading was not used as this photo's caption."}
-                </p>
-                {a.context?.text && (
-                  <div>
-                    <div className={sub}>Context given to the model</div>
-                    <p className="mt-1 text-[12px] whitespace-pre-line text-fg-2">{a.context.text}</p>
-                  </div>
-                )}
-              </div>
-            </Disclosure>
-
-            <Disclosure plain title="Photo details" summary={exif?.captured_at ? `Taken ${exifTime(exif.captured_at)}` : signals.length ? `${signals.length} signal${signals.length === 1 ? "" : "s"}` : undefined}>
-              <div className="space-y-3 px-1 pb-2">
-                <dl className="divide-y divide-line">
-                  <KV label="Captured">{exif?.captured_at ? exifTime(exif.captured_at) : "Not recorded"}</KV>
-                  <KV label="Camera">{[exif?.make, exif?.model].filter(Boolean).join(" ") || "Unknown"}</KV>
-                  <KV label="Software">{exif?.software || "None recorded"}</KV>
-                  <KV label="Location">
-                    {exif?.gps?.length ? (
-                      <span className="inline-flex items-center gap-1">
-                        <MapPin className="size-3.5 text-fg-3" />
-                        {exif.gps.map((n) => n.toFixed(4)).join(", ")}
-                      </span>
-                    ) : (
-                      "Not recorded"
+                <section aria-label="How the AI read this">
+                  <h4 className={sub}>How the AI read this</h4>
+                  <div className="mt-2 space-y-4">
+                    <Steps checks={photo.checks} />
+                    {a.copy_of && <p className="text-[12.5px] text-fg-2">The same picture as a photo already read, so its result is reused and not sent to review.</p>}
+                    {withheld.length > 0 && (
+                      <p className="text-[12.5px] text-fg-2">
+                        The close-up check found no damage in {withheld.length === 1 ? "one more area" : `${withheld.length} more areas`} the full read marked. {withheld.length === 1 ? "It is" : "They are"} kept in the audit trail and not shown.
+                      </p>
                     )}
-                  </KV>
-                  <KV label="Pixels">{exif?.width && exif?.height ? `${exif.width} × ${exif.height}` : "—"}</KV>
-                  <KV label="Sharpness">{q ? `${q.blurry ? "Blurry" : "Sharp"} (${Math.round(q.blur_var)})` : "—"}</KV>
-                  <KV label="Exposure">{q ? (q.too_dark ? "Too dark" : q.overexposed ? "Overexposed" : "OK") : "—"}</KV>
-                  <KV label="Image hash">{photo.meta?.phash ? <span className="font-mono text-[11.5px]">{photo.meta.phash}</span> : "—"}</KV>
-                </dl>
-                {signals.length > 0 && (
-                  <div>
-                    <div className={sub}>Review signals</div>
-                    <ul className="mt-1.5 space-y-1.5">
-                      {signals.map((sg) => (
-                        <li key={sg.code} className="text-[12.5px]">
-                          <span className={cx("font-medium", sg.severity === "review" ? "text-warn" : "text-fg")}>{SIGNAL_TITLE[sg.code] ?? titleCase(sg.code)}</span>
-                          <span className="text-fg-2"> · {sg.message}</span>
-                        </li>
-                      ))}
-                    </ul>
-                    <p className="mt-1.5 text-[12px] text-fg-3">Signals are prompts for review, not findings of misconduct.</p>
+                    <dl className="divide-y divide-line">
+                      <KV label="Reading">{a.pipeline === "v5" ? "photo-v5" : "photo-v3"}</KV>
+                      {photo.model && (
+                        <KV label="Model">
+                          <span className="font-mono text-[12px]">{photo.model}</span>
+                        </KV>
+                      )}
+                      {a.image_quality && <KV label="Image quality">{titleCase(a.image_quality)}</KV>}
+                      {a.subject && <KV label="Subject">{a.subject}</KV>}
+                    </dl>
+                    {a.limitations?.length > 0 && (
+                      <div>
+                        <div className={sub}>Limitations</div>
+                        <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[12.5px] text-fg-2">
+                          {a.limitations.map((l, i) => (
+                            <li key={i}>{l}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    <p className="text-[12px] text-fg-3">
+                      Photo readings describe visible damage only: never cause, coverage or safety.
+                      {a.guardrail_flags?.length > 0 &&
+                        ` ${a.guardrail_flags.length} statement${a.guardrail_flags.length === 1 ? " that went" : "s that went"} beyond that ${a.guardrail_flags.length === 1 ? "was" : "were"} removed.`}
+                      {(a.merged_duplicates ?? 0) > 0 && ` ${a.merged_duplicates} overlapping area${a.merged_duplicates === 1 ? " was" : "s were"} merged into the ones shown.`}
+                      {src?.heading_removed && " The file's page heading was not used as this photo's caption."}
+                    </p>
+                    {a.context?.text && (
+                      <div>
+                        <div className={sub}>Context given to the model</div>
+                        <p className="mt-1 text-[12px] whitespace-pre-line text-fg-2">{a.context.text}</p>
+                      </div>
+                    )}
                   </div>
-                )}
+                </section>
+                <section aria-label="Photo details">
+                  <h4 className={sub}>Photo details</h4>
+                  <div className="mt-1 space-y-3">
+                    <dl className="divide-y divide-line">
+                      <KV label="Captured">{exif?.captured_at ? exifTime(exif.captured_at) : "Not recorded"}</KV>
+                      <KV label="Camera">{[exif?.make, exif?.model].filter(Boolean).join(" ") || "Unknown"}</KV>
+                      <KV label="Software">{exif?.software || "None recorded"}</KV>
+                      <KV label="Location">
+                        {exif?.gps?.length ? (
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="size-3.5 text-fg-3" />
+                            {exif.gps.map((n) => n.toFixed(4)).join(", ")}
+                          </span>
+                        ) : (
+                          "Not recorded"
+                        )}
+                      </KV>
+                      <KV label="Pixels">{exif?.width && exif?.height ? `${exif.width} × ${exif.height}` : "—"}</KV>
+                      <KV label="Sharpness">{q ? `${q.blurry ? "Blurry" : "Sharp"} (${Math.round(q.blur_var)})` : "—"}</KV>
+                      <KV label="Exposure">{q ? (q.too_dark ? "Too dark" : q.overexposed ? "Overexposed" : "OK") : "—"}</KV>
+                      <KV label="Image hash">{photo.meta?.phash ? <span className="font-mono text-[11.5px]">{photo.meta.phash}</span> : "—"}</KV>
+                    </dl>
+                    {signals.length > 0 && (
+                      <div>
+                        <div className={sub}>Review signals</div>
+                        <ul className="mt-1.5 space-y-1.5">
+                          {signals.map((sg) => (
+                            <li key={sg.code} className="text-[12.5px]">
+                              <span className={cx("font-medium", sg.severity === "review" ? "text-warn" : "text-fg")}>{SIGNAL_TITLE[sg.code] ?? titleCase(sg.code)}</span>
+                              <span className="text-fg-2"> · {sg.message}</span>
+                            </li>
+                          ))}
+                        </ul>
+                        <p className="mt-1.5 text-[12px] text-fg-3">Signals are prompts for review, not findings of misconduct.</p>
+                      </div>
+                    )}
+                  </div>
+                </section>
               </div>
             </Disclosure>
           </div>

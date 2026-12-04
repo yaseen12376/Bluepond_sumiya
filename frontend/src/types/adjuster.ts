@@ -114,6 +114,9 @@ export interface PhotoReason {
   title: string;
   severity: string;
   status: string;
+  /** Where it is decided (2 Dec 2026; absent from an older server): the finding's stage, or Supporting when `disc`. */
+  stage?: string;
+  disc?: boolean;
 }
 
 export interface PhotosRelevantT {

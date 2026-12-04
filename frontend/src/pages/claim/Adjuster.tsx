@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Camera, FileText, Images } from "lucide-react";
@@ -9,12 +9,15 @@ import { useAdjusterReports } from "../../queries/adjuster";
 import { andList, date, money, plural, titleCase } from "../../format";
 import { SourceButton } from "../../components/Evidence";
 import { FieldTable, FindingList, isOpenFinding } from "../../components/review";
+import { ReviewList, byPerson, genericRow } from "../../components/reviewlist/ReviewList";
+import { quickOn, readingsGroup, stageProgress, type ReviewGroupVM, type ReviewRowVM } from "../../components/reviewlist/model";
 import { isDone, StageBar, useCanStage } from "../../components/StageControls";
 import { sevColor } from "../../components/PhotoViewer";
 import { DecisionControl, type DecisionOption, OutcomeIcon, outcomeTone, VarianceGauge } from "../../components/decisions";
-import { NeedBlock, NeedRow, OutOf, scrollToDetails, StageScreen } from "../../components/StageScreen";
+import { NeedRow, OutOf, scrollToDetails, StageScreen } from "../../components/StageScreen";
 import { vars } from "../../components/motion";
-import { Amount, btnClass, Card, cx, Disclosure, Empty, ErrorBox, Figure, Notice, Pill, Skeleton, Tabs } from "../../components/ui";
+import { Amount, btnClass, Card, cx, Disclosure, Empty, ErrorBox, Figure, Notice, Pill, ReasonModal, Skeleton, Tabs } from "../../components/ui";
+import { useDecision } from "../../hooks";
 import { useClaim } from "./ClaimLayout";
 
 const OPTIONS: DecisionOption[] = [
@@ -651,6 +654,57 @@ function InventoryTable({ items, claimId, canAct }: { items: InventoryItemT[]; c
   );
 }
 
+const itemLabel = (it: InventoryItemT) => [it.item_id, it.values.component].filter(Boolean).join(" ") || `Row ${it.row}`;
+const DECIDED: Record<string, string> = { confirmed: "Confirmed", rejected: "Rejected", needs_evidence: "Needs evidence" };
+
+/** An inventory item's proof in its review row (calm review, 2 Dec 2026): where, what damage and how much, what the
+ *  report notes, the photos it cites or the AI matched, and the source line in the report. */
+function ItemProof({ it, claimId }: { it: InventoryItemT; claimId: string }) {
+  const val = it.values;
+  const facts: [string, ReactNode][] = [
+    ["Location", val.location],
+    ["Damage", val.damage_type && (
+      <>
+        {val.damage_type}
+        {val.severity && (
+          <>
+            {" "}
+            <Severity s={val.severity} />
+          </>
+        )}
+      </>
+    )],
+    ["Measured", val.measured && <span className="num">{val.measured}</span>],
+  ];
+  return (
+    <div className="space-y-2.5">
+      <dl className="grid max-w-2xl grid-cols-1 gap-2 sm:grid-cols-3">
+        {facts.map(([label, value]) => (
+          <div key={label} className="rounded-lg bg-surface-2 px-3 py-2">
+            <dt className="text-[11.5px] text-fg-3">{label}</dt>
+            <dd className="mt-0.5 text-[13.5px] text-pretty text-fg">{value || <span className="text-fg-3">Not read</span>}</dd>
+          </div>
+        ))}
+      </dl>
+      {it.pre_existing && <p className="text-[12.5px] text-pretty text-warn">The report notes pre-existing damage for this item.</p>}
+      {it.continuation.length > 0 && (
+        <p className="text-[12px] text-pretty text-fg-3" title="A wrapped line of the report table that the model read as its own row.">
+          Next line of the report table: “{it.continuation.map((c) => c.text).join(" ")}”
+        </p>
+      )}
+      <PhotoEvidence it={it} claimId={claimId} />
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
+        <SourceButton refs={it.refs} documentId={it.document_id} title={itemLabel(it)} value={val.component} />
+        {it.needs_review && it.review_status === "unreviewed" && (
+          <Link to={`/claims/${claimId}/documents/${it.document_id}`} className="link">
+            Check the reading
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function ReserveCard({ r }: { r: ReserveT }) {
   return (
     <Card title="Reserve check" subtitle={`${r.basis} · band ±${r.band_pct}%`} actions={r.refs.length > 0 && <SourceButton refs={r.refs} title="Recommended reserve" value={money(r.amount)} />}>
@@ -740,6 +794,9 @@ export default function Adjuster() {
     queryFn: () => api.get<AdjusterViewT>(`/api/claims/${c.id}/adjuster`),
   });
   const reportsQ = useAdjusterReports(c.id);
+  const decide = useDecision(c.id);
+  // an inventory item's Reject or Needs evidence: both take a reason (stages.NEEDS_REASON)
+  const [ask, setAsk] = useState<{ it: InventoryItemT; label: string; decision: "rejected" | "needs_evidence" } | null>(null);
   if (q.isPending)
     return (
       <div className="space-y-5">
@@ -755,11 +812,8 @@ export default function Adjuster() {
   const v = q.data;
   const canAct = canStage && v.can_review && !c.locked;
   const undecided = v.inventory.filter((i) => !i.decision);
-  // pre-existing damage and readings to check first: those are the ones a person must look at
-  const toDecide = [...undecided].sort((a, b) => Number(b.pre_existing) - Number(a.pre_existing));
   const confirmed = v.inventory.filter((i) => i.decision?.decision === "confirmed").length;
   const openFindings = v.findings.filter((f) => isOpenFinding(f.status));
-  const openGroups = grouped(openFindings);
   const toCheck = v.fields.filter((f) => f.needs_review && f.review_status === "unreviewed");
   const matches = v.comparison.filter((x) => x.outcome === "match").length;
   const differ = v.comparison.filter((x) => x.outcome !== "match" && x.outcome !== "unavailable").length;
@@ -768,10 +822,79 @@ export default function Adjuster() {
   const missingPhotos = new Set(v.inventory.flatMap((i) => i.photo_ids.filter((p) => !i.photo_ids_in_file.includes(p)))).size;
   const done = isDone(v.stage.status);
 
+  // calm review (2 Dec 2026): each inventory item, each finding and each document's readings is one row, decided in
+  // place; the server's count for the stage (the tracker and the sign-off bar read it too) is these rows. An item is
+  // decided once someone confirms it, rejects it or asks for evidence (the user's choice: needs evidence is decided).
+  const st = c.stages.find((s) => s.key === "adjuster");
+  const invRows: ReviewRowVM[] = [...v.inventory]
+    // pre-existing damage first: the ones a person must look at
+    .sort((a, b) => Number(b.pre_existing) - Number(a.pre_existing))
+    .map((it) => {
+      const val = it.values;
+      const label = itemLabel(it);
+      return {
+        key: it.subject,
+        tone: it.pre_existing ? "warn" : "muted",
+        name: label,
+        full: label,
+        reason: [val.location, val.damage_type, it.pre_existing && "Pre-existing noted"].filter(Boolean).join(" · ") || undefined,
+        open: !it.decision,
+        decision: it.decision
+          ? { label: DECIDED[it.decision.decision] ?? titleCase(it.decision.decision), by: it.decision.by, at: it.decision.at, reason: it.decision.rationale }
+          : undefined,
+        own: {
+          accept: () => decide.mutateAsync({ stage: "adjuster", subject: it.subject, decision: "confirmed", label }),
+          acceptLabel: "Confirm",
+          acceptedLabel: "Confirmed",
+          reject: () => setAsk({ it, label, decision: "rejected" }),
+          rejectLabel: "Reject…",
+          more: [{ id: "evidence", label: "Needs evidence…", onSelect: () => setAsk({ it, label, decision: "needs_evidence" }) }],
+          reopen: () => decide.mutate({ stage: "adjuster", subject: it.subject, decision: "clear" }),
+          busy: decide.isPending && decide.variables?.subject === it.subject,
+        },
+        panel: () => <ItemProof it={it} claimId={c.id} />,
+      };
+    });
+  const findingGroups: ReviewGroupVM[] = grouped(v.findings.filter((f) => isOpenFinding(f.status) || byPerson(f))).map((g) => {
+    // one family of photo signals (every row the same check) can be decided at once; the rest differ row by row
+    const fam = new Set(g.items.map((f) => (f.code ?? "").split(".").slice(0, 2).join(".")));
+    return { key: `fg-${g.key}`, label: g.label, shared: g.note, rows: g.items.map((f) => genericRow(f)), bulk: (g.key === "authenticity" || g.key === "photos") && fam.size === 1 };
+  });
+  const reads = readingsGroup(c.id, st, (docId) => {
+    // the report's fields can be checked here; a document with line or photo readings is checked in the document
+    const kinds = Object.keys(st?.readings?.find((r) => r.document_id === docId)?.kinds ?? {});
+    return docId === v.report?.id && toCheck.length && kinds.every((k) => k === "extraction")
+      ? () => (
+          <div className="space-y-2">
+            <FieldTable fields={toCheck} claimId={c.id} canReview={canAct} />
+            <Link to={`/claims/${c.id}/documents/${docId}`} className="link inline-flex text-xs">
+              Open the report
+            </Link>
+          </div>
+        )
+      : undefined;
+  });
+  const groups = (
+    [
+      {
+        key: "inventory",
+        label: "Damage items to confirm",
+        shared: "Each item from the adjuster's report. Confirm it, reject it, or ask for evidence.",
+        rows: invRows,
+      },
+      ...findingGroups,
+      ...(reads ? [reads] : []),
+    ] as ReviewGroupVM[]
+  ).filter((g) => g.rows.length);
+  const progress = stageProgress(c.stages, "adjuster");
+  const openRows = groups.reduce((n, g) => n + g.rows.filter((r) => r.open).length, 0);
+  const readN = (st?.readings ?? []).reduce((n, r) => n + r.n, 0);
+  const findN = Math.max(0, (progress ? progress.open : openRows) - readN - undecided.length);
+
   const open = [
     undecided.length > 0 && `${plural(undecided.length, "item")} to decide`,
-    openFindings.length > 0 && `${plural(openFindings.length, "finding")} open`,
-    toCheck.length > 0 && `${plural(toCheck.length, "field")} to check`,
+    findN > 0 && `${plural(findN, "finding")} to decide`,
+    readN > 0 && `${plural(readN, "reading")} to check`,
   ].filter(Boolean) as string[];
   const lead = !v.report
     ? "No adjuster report on this claim yet. When one is uploaded and read, its summary, inventory and the FNOL comparison appear here."
@@ -780,7 +903,6 @@ export default function Adjuster() {
         open.length ? `${andList(open)}.` : done ? "Every item is decided." : "Every item is decided. Ready to sign off.",
       ].join(" ");
 
-  let k = 0;
   const needs = !v.report ? (
     <ul>
       <NeedRow
@@ -794,32 +916,12 @@ export default function Adjuster() {
         }
       />
     </ul>
-  ) : (
-    <>
-      {toDecide.length > 0 && (
-        <NeedBlock title={`${plural(toDecide.length, "item")} to decide`} i={k++}>
-          <InventoryTable items={toDecide} claimId={c.id} canAct={canAct} />
-        </NeedBlock>
-      )}
-      {openGroups.map((g) => (
-        <div key={g.key}>
-          <div className="reveal px-5 pt-3.5 text-[12.5px] sm:px-6" style={vars({ "--i": k++ })}>
-            <span className="font-medium text-fg-2">{g.label}</span>
-            {g.note && <span className="text-fg-3"> · {g.note}</span>}
-          </div>
-          <FindingList inset limit={3} findings={g.items} claimId={c.id} canAct={canAct} />
-        </div>
-      ))}
-      {toCheck.length > 0 && (
-        <NeedBlock title={`${plural(toCheck.length, "report field")} to check`} i={k++}>
-          <FieldTable fields={toCheck} claimId={c.id} canReview={canAct} />
-        </NeedBlock>
-      )}
-    </>
-  );
-  const needsCount = !v.report ? 1 : toDecide.length + openFindings.length + toCheck.length;
+  ) : undefined;
+  // with no report, the workflow card is the one thing to do (it is not a decision, so the server does not count it)
+  const needsCount = !v.report ? 1 : openRows;
 
   return (
+    <>
     <StageScreen
       title="Adjuster report"
       status={v.stage.status}
@@ -833,6 +935,8 @@ export default function Adjuster() {
       }
       needs={needs}
       needsCount={needsCount}
+      progress={v.report ? progress : null}
+      list={v.report ? <ReviewList claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} /> : undefined}
       allClear={done ? null : `Nothing here needs you. All ${plural(v.inventory.length, "item")} decided.`}
       figures={
         v.report && (
@@ -937,7 +1041,9 @@ export default function Adjuster() {
           completedAt={v.stage.completed_at}
           note={v.stage.note}
           locked={c.locked}
+          progress={progress}
           hint={
+            progress && progress.total > 0 ? undefined : (
             <span className={cx(undecided.length || openFindings.length ? "text-warn" : "text-fg-2")}>
               {undecided.length || openFindings.length
                 ? [undecided.length && `${plural(undecided.length, "item")} to decide`, openFindings.length && `${plural(openFindings.length, "finding")} open`]
@@ -945,9 +1051,29 @@ export default function Adjuster() {
                     .join(" · ")
                 : "All items decided. Decisions save as you go."}
             </span>
+            )
           }
         />
       }
     />
+    <ReasonModal
+      open={!!ask}
+      title={ask?.decision === "rejected" ? "Reject this item" : "Needs evidence"}
+      description={
+        ask &&
+        (ask.decision === "rejected"
+          ? `${ask.label} will be recorded as rejected, with your reason, in the audit trail.`
+          : `${ask.label} stays on record as waiting for evidence. Say what is needed.`)
+      }
+      confirmLabel={ask?.decision === "rejected" ? "Reject" : "Ask for evidence"}
+      confirmVariant={ask?.decision === "rejected" ? "danger" : "primary"}
+      busy={decide.isPending}
+      error={decide.error}
+      onClose={() => setAsk(null)}
+      onSubmit={(reason) =>
+        ask && decide.mutate({ stage: "adjuster", subject: ask.it.subject, decision: ask.decision, rationale: reason }, { onSuccess: () => setAsk(null) })
+      }
+    />
+    </>
   );
 }

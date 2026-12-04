@@ -179,7 +179,8 @@ function PhotoSide({ s, p, eyebrow }: { s: DiscSideT; p: DiscPhotoT; eyebrow: st
   );
 }
 
-function Side({ s, kind, item }: { s: DiscSideT; kind: DiscCardT["kind"]; item?: DiscPhotoT | null }) {
+/** One side of a two-sided card: a photo with its boxes, or what a document says. Also used by Estimate > Rooms. */
+export function Side({ s, kind, item }: { s: DiscSideT; kind: DiscCardT["kind"]; item?: DiscPhotoT | null }) {
   if (s.photo) {
     // the whole-item reading of the same photo (a merged card) lends its item outline and share
     const p = item && !s.photo.item_box ? { ...s.photo, item_box: item.item_box, share: item.share, whole: item.whole, item: item.item } : s.photo;
@@ -227,7 +228,8 @@ function Also({ a, claimId, onDecided }: { a: DiscCardT; claimId: string; onDeci
       </p>
       {!a.open && a.finding.disposition && (
         <p className="mt-0.5 text-[12.5px] text-pretty text-fg-3">
-          {a.finding.disposition.by}: {a.finding.disposition.reason}
+          {a.finding.disposition.by}
+          {a.finding.disposition.reason ? `: ${a.finding.disposition.reason}` : ""}
         </p>
       )}
       {a.can_act && <FindingActions f={a.finding} claimId={claimId} onDecided={onDecided} />}
@@ -310,7 +312,8 @@ function DecidedRow({ c, claimId }: { c: DiscCardT; claimId: string }) {
       </div>
       {f.disposition && (
         <p className="mt-1 text-[12.5px] text-pretty text-fg-3">
-          {f.disposition.by}: {f.disposition.reason}
+          {f.disposition.by}
+          {f.disposition.reason ? `: ${f.disposition.reason}` : ""}
         </p>
       )}
       {c.can_act && <FindingActions f={f} claimId={claimId} />}
@@ -323,7 +326,8 @@ function DecidedRow({ c, claimId }: { c: DiscCardT; claimId: string }) {
           </div>
           {a.finding.disposition && (
             <p className="mt-0.5 text-[12.5px] text-pretty text-fg-3">
-              {a.finding.disposition.by}: {a.finding.disposition.reason}
+              {a.finding.disposition.by}
+          {a.finding.disposition.reason ? `: ${a.finding.disposition.reason}` : ""}
             </p>
           )}
           {a.can_act && <FindingActions f={a.finding} claimId={claimId} />}

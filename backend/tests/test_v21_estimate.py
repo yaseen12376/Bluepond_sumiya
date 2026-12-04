@@ -100,7 +100,10 @@ def test_jurisdiction_row_wins_over_the_built_in_table(client):  # noqa: F811
     with SessionLocal() as db:
         db.add(Jurisdiction(id="US-ZZ-TEST", name="Test", state="IL", city="Springfield", labor_taxable="yes", tax_note="note"))
         db.commit()
-        t = est.labour_taxability(db, None, "IL")
+        # the claim's city picks its row: the standards pack's own IL rows (loaded by an earlier test) never stand in
+        from types import SimpleNamespace
+
+        t = est.labour_taxability(db, SimpleNamespace(property_address="1 Main St, Springfield, IL 62701"), "IL")
         assert t["labor_taxable"] == "yes" and "US-ZZ-TEST" in t["source"]
         db.delete(db.get(Jurisdiction, "US-ZZ-TEST"))
         db.commit()

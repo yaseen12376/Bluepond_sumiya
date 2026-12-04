@@ -293,6 +293,12 @@ def item_label(i: dict) -> str:
     return str(v.get("id") or v.get("component") or f"Row {i.get('row')}")
 
 
+def inventory_subjects(db: Session, claim_id: str) -> list[str]:
+    """The decision subject of each inventory item, as `build` lists them, without the photo matching: what
+    workflow.stage_counts counts for the adjuster stage (calm review, 2 Dec 2026)."""
+    return [it["subject"] for it in item_rows([_row(r) for r in facts.rows(db, claim_id, "adjuster_report", "damage_items")])]
+
+
 def build(db: Session, claim: Claim) -> dict:
     fn, adj = facts.fields(db, claim.id, "fnol"), facts.fields(db, claim.id, "adjuster_report")
     items = item_rows([_row(r) for r in facts.rows(db, claim.id, "adjuster_report", "damage_items")])
@@ -301,11 +307,12 @@ def build(db: Session, claim: Claim) -> dict:
     filenames = [d.filename.upper() for d in db.scalars(select(Document).where(Document.claim_id == claim.id, Document.kind == "image"))]
     held = held_photo_keys(db, claim.id)
     inventory = []
+    # each observation's terms, read once rather than once per item (76 items x 30 observations on CLM-90009)
+    obs_terms = [terms(o["component"]) | {t for lab in o["labels"] for t in terms(lab)} for o in obs]
     for it in items:
         v = it["values"]
         it_terms = terms(v.get("component"))
-        sugg = sorted((o for o in obs if it_terms & (terms(o["component"]) | {t for lab in o["labels"] for t in terms(lab)})),
-                      key=lambda o: -(o["confidence"] or 0))
+        sugg = sorted((o for o, ot in zip(obs, obs_terms) if it_terms & ot), key=lambda o: -(o["confidence"] or 0))
         seen, picks = set(), []
         for o in sugg:  # at most one observation per photo, three photos per item
             if o["document_id"] not in seen and len(picks) < 3:
@@ -941,12 +948,20 @@ def roof_year(db: Session, claim_id: str) -> dict | None:
 WEATHERED = r"weather|deteriorat|worn|moss|curl|granule|missing shingle|cracked shingle|blister|ponding|corrosion|rust|fading|aged"
 
 
-def scope_prompts(lines: list[dict], photos: list[dict], roof: dict | None, loss_year: int | None) -> list[dict]:
+def scope_prompts(lines: list[dict], photos: list[dict], roof: dict | None, loss_year: int | None,
+                  covered: dict | None = None) -> list[dict]:
     """Review prompts where what the images show and what the estimate scopes differ (PRD §10.3). `lines` = estimate rows
     ({values, refs, ...}); `photos` = photo_texts(). Each prompt: {code, key, severity, title, detail, refs, outcome}. The wording
-    says "not evidenced in the supplied images", never that something does not exist, and never states cause, age or safety."""
+    says "not evidenced in the supplied images", never that something does not exist, and never states cause, age or safety.
+    `covered`: the lines rooms-v1 judged room by room ({"scope" | "count" | "paint": output ids}, rooms.checks.covered):
+    the carpet, water-heater count and paint prompts, which ask the same question of any photo in any room, step back
+    for those lines (ROOMS=on only), so one line never carries both."""
     out: list[dict] = []
     analysed = bool(photos)
+    covered = covered or {}
+
+    def judged(kind: str, ln: dict) -> bool:
+        return ln.get("output_id") in covered.get(kind, ())
     desc = lambda ln: str(ln["values"].get("description") or "")  # noqa: E731
     qty = lambda ln: g.to_decimal(ln["values"].get("qty"))  # noqa: E731
 
@@ -970,7 +985,7 @@ def scope_prompts(lines: list[dict], photos: list[dict], roof: dict | None, loss
 
     # count evidence: a repeated item the estimate lists more of than the images evidence
     for ln in lines:
-        if re.search(r"water\s*heater", desc(ln), re.I) and (qty(ln) or 0) >= 2 and analysed:
+        if re.search(r"water\s*heater", desc(ln), re.I) and (qty(ln) or 0) >= 2 and analysed and not judged("count", ln):
             n = int(qty(ln))
             per = {}
             for p in photos:
@@ -999,7 +1014,8 @@ def scope_prompts(lines: list[dict], photos: list[dict], roof: dict | None, loss
     # carpet: replacement line against the visible staining
     for ln in lines:
         d = desc(ln)
-        if re.search(r"carpet", d, re.I) and re.search(r"replace|r&r|remove (?:and|&) replace|new", d, re.I) and not re.search(r"clean", d, re.I) and analysed:
+        if re.search(r"carpet", d, re.I) and re.search(r"replace|r&r|remove (?:and|&) replace|new", d, re.I) and not re.search(r"clean", d, re.I) and analysed \
+                and not judged("scope", ln):
             hits = boxes(r"carpet|(?=.*floor)(?=.*stain)")
             areas = [a for _, b in hits if (a := _box_area(b["bbox"])) is not None]
             refs = lref(ln) + [_pref(p, b) for p, b in hits][:3]
@@ -1026,7 +1042,7 @@ def scope_prompts(lines: list[dict], photos: list[dict], roof: dict | None, loss
         d = desc(ln)
         m = re.search(r"(\d+|two|three|four)\s*[- ]?coats?", d, re.I)
         n = {"two": 2, "three": 3, "four": 4}.get((m.group(1) if m else "").lower()) or (int(m.group(1)) if m and m.group(1).isdigit() else 0)
-        if re.search(r"paint", d, re.I) and n >= 3:
+        if re.search(r"paint", d, re.I) and n >= 3 and not judged("paint", ln):
             q, unit = qty(ln), str(ln["values"].get("unit") or "").upper()
             small = q is not None and unit in ("SF", "SQ FT", "SQFT") and q <= 150
             refs = lref(ln) + [_pref(p, b) for p, b in boxes(r"wall|drywall|paint|ceiling")][:2]
@@ -1080,31 +1096,38 @@ def scope_prompts(lines: list[dict], photos: list[dict], roof: dict | None, loss
     return out
 
 
-def photo_scope(db: Session, claim: Claim) -> list[dict]:
+def photo_scope(db: Session, claim: Claim, sink=None) -> list[dict]:
+    from app.services.rooms import checks as room_checks  # rooms-v1 imports the estimate rules, which import these
+
     est = latest_estimate(db, claim.id)
     lines = []
     if est:
         lines = [_row(r) for r in facts.rows(db, claim.id, "estimate") if r["document_id"] == est[0].id]
     d = g.parse_date((facts.fields(db, claim.id, "fnol").get("date_of_loss") or {}).get("value"))
-    return scope_prompts(lines, photo_texts(db, claim.id), roof_year(db, claim.id), d.year if d else None)
+    return scope_prompts(lines, photo_texts(db, claim.id), roof_year(db, claim.id), d.year if d else None,
+                         covered=room_checks.covered(db, claim, sink))
 
 
 def photos_relevant(db: Session, claim_id: str) -> dict:
-    """Photos tied to a finding (PRD §10.1): {document_id: [{finding_id, code, title, severity, status}]}. Every other photo
-    stays behind "All photos". Reads the open findings of every stage, so other modules' findings that cite a photo count."""
+    """Photos tied to a finding (PRD §10.1): {document_id: [{finding_id, code, title, severity, status, stage, disc}]}. Every
+    other photo stays behind "All photos". Reads the open findings of every stage, so other modules' findings that cite a
+    photo count. `stage` and `disc` say where each is decided (calm review, 2 Dec 2026): its stage's page, or Supporting
+    for a discrepancy (disc.kind_of, the rule the Brief's cards use)."""
     from app.models import OPEN_FINDING, Finding
+    from app.services import disc
 
     imgs = {d.id for d in db.scalars(select(Document).where(Document.claim_id == claim_id, Document.kind == "image"))}
     out: dict[str, list[dict]] = {}
     for f in db.scalars(select(Finding).where(Finding.claim_id == claim_id, Finding.status.in_(OPEN_FINDING))):
         for did in dict.fromkeys(r.get("document_id") for r in (f.source_refs or []) if isinstance(r, dict)):
             if did in imgs:
-                out.setdefault(did, []).append({"finding_id": f.id, "code": f.code, "title": f.title, "severity": f.severity, "status": f.status})
+                out.setdefault(did, []).append({"finding_id": f.id, "code": f.code, "title": f.title, "severity": f.severity, "status": f.status,
+                                                "stage": f.stage_key, "disc": disc.kind_of(f.code, f.data) is not None})
     return out
 
 
 def _emit_photos(db: Session, claim: Claim, sink) -> None:
-    for p in photo_scope(db, claim):
+    for p in photo_scope(db, claim, sink):
         if p["outcome"] == "pass":
             sink.check("adjuster", p["code"] + (f"[{p['key']}]" if p["key"] else ""), p["title"], "pass", refs=p["refs"])
         else:

@@ -1,0 +1,14 @@
+{
+  "user": "rachel",
+  "in": [
+    "/claims/{claim}/estimate?tab=lines",
+    "/claims/{claim}/estimate?tab=rooms",
+    "/claims/{claim}/estimate?tab=rules",
+    "/claims/{claim}/estimate?tab=discrepancies",
+    "/claims/{claim}/estimate?tab=duplicates",
+    "/claims/{claim}/estimate?tab=scope",
+    "/claims/{claim}/estimate?tab=prices",
+    "/claims/{claim}/estimate?tab=changes",
+    "/claims/{claim}/estimate?tab=totals"
+  ]
+}
