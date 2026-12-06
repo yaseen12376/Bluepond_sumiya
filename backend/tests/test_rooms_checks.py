@@ -13,7 +13,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.db import SessionLocal
 from app.models import Finding, RuleCheck, stage_key
-from app.services.rooms import adj_side, align, checks, est_side, ledger
+from app.modules.rooms import adj_side, align, checks, est_side, ledger
 from app.services.rules import finding_id, run_all
 from app.services.rules import rooms as room_rules
 from tests.test_api_contract import client, login  # noqa: F401  (module-scoped app fixture)

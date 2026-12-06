@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../api";
-import { errText, toast } from "../components/ui";
-import type { RoomsViewT } from "../types/rooms";
+import { api } from "../../api";
+import { errText, toast } from "../../components/ui";
+import type { RoomsViewT } from "./types";
 
 export const roomsKey = (claimId: string) => ["claim", claimId, "rooms"];
 

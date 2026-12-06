@@ -107,7 +107,7 @@ class FindingSink:
 def run_all(db: Session, claim_id: str) -> int:
     from app.services.rules import initial
 
-    from app.services import pagecopy
+    from app.modules.reading import pagecopy
 
     if pagecopy.on():  # pictures of pages already in the file count as copies, not documents (context-v1)
         pagecopy.scan(db, claim_id)

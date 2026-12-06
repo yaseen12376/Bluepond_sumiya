@@ -12,8 +12,8 @@ import cv2
 import numpy as np
 import pytest
 
-from app.services import backup as bk
-from app.services import pagecopy as pcm
+from app.modules.payments import backup as bk
+from app.modules.reading import pagecopy as pcm
 
 DOC = SimpleNamespace(id="DOC-T")
 
@@ -191,7 +191,7 @@ def test_copies_a_page_needs_the_switch_and_no_dismissal(monkeypatch):
 # ---------------------------------------------------------------- photo-log pairing (suggestions only)
 
 def test_log_rows_are_cut_at_their_own_number():
-    from app.services import photolog as pl
+    from app.modules.photos import photolog as pl
 
     merged = "Office ceiling tile - old dry ring stain (pre-existing) P-09 | Utility room - failed copper supply fitting"
     assert pl.entry_text(pl.own_part(merged, "P9")) == "Utility room - failed copper supply fitting"
@@ -203,7 +203,7 @@ def test_the_assignment_solver_finds_the_cheapest_one_to_one():
     import itertools
     import random
 
-    from app.services import photolog as pl
+    from app.modules.photos import photolog as pl
 
     rng = random.Random(6)
     for _ in range(200):
@@ -215,7 +215,7 @@ def test_the_assignment_solver_finds_the_cheapest_one_to_one():
 
 
 def test_an_entry_goes_to_the_photo_that_fits_it_and_both_bars_must_hold():
-    from app.services import photolog as pl
+    from app.modules.photos import photolog as pl
 
     picks = lambda answers, **kw: [s for s, _ in pl.assign(answers, **kw)]
     assert picks([{"A": 0.99, "B": 0.005, "none": 0.005}]) == ["A"]
@@ -235,7 +235,7 @@ def test_the_app_decides_as_the_scored_eval_did_on_dev():
     import json
 
     from app.eval import photo_pairing as v1, photo_pairing_v2 as v2
-    from app.services import photolog as pl
+    from app.modules.photos import photolog as pl
 
     path = v1.OUT / "pairing_dev_qwen3-vl_4b-instruct.json"
     if not path.exists():
@@ -262,7 +262,7 @@ def test_the_job_assigns_across_the_claim_and_keeps_reviewer_rejections(tmp_path
 
     import app.db as appdb
     from app.models import AIOutput
-    from app.services import photolog as pl
+    from app.modules.photos import photolog as pl
 
     eng = create_engine(f"sqlite:///{(tmp_path / 'pairing.db').as_posix()}")
     appdb.Base.metadata.create_all(eng)
@@ -314,7 +314,7 @@ def test_the_job_assigns_across_the_claim_and_keeps_reviewer_rejections(tmp_path
 
 
 def test_the_question_lists_entries_by_letter_and_offers_none():
-    from app.services import photolog as pl
+    from app.modules.photos import photolog as pl
 
     prompt, options = pl.pairing_question(["Stockroom ceiling - stained tiles", "Sales floor - cupped planks"])
     assert options == ["A", "B", "none"]
@@ -322,7 +322,7 @@ def test_the_question_lists_entries_by_letter_and_offers_none():
 
 
 def test_pairing_is_off_by_default(monkeypatch):
-    from app.services import photolog as pl
+    from app.modules.photos import photolog as pl
 
     monkeypatch.delenv("PHOTO_PAIRING", raising=False)
     assert not pl.on()

@@ -45,7 +45,7 @@ def main(argv=None) -> None:
 
     from app.db import SessionLocal
     from app.models import OPEN_FINDING, Claim, Finding
-    from app.services.rooms import checks
+    from app.modules.rooms import checks
     from app.services.rules import run_all
 
     out, table = {"db": str(db_path), "claims": []}, []

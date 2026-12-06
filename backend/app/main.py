@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -11,6 +12,7 @@ from app.api import auth, brief, claims, documents, evidence, reports, review, s
 from app.api import adjuster, audit, estimate, intake, leadership, sol, standards, workbench  # PRD v2.1 modules
 from app.api import discrepancies  # disc-v1: the Supporting page's discrepancies to decide (1 Dec 2026)
 from app.api import rooms  # rooms-v1: the Estimate > Rooms tab (2 Dec 2026; ROOMS, off by default)
+from app.api import modules as modules_api  # modules-v1: Admin > Modules (6 Dec 2026)
 from app.compress import JSONGzip
 from app.config import settings
 from app.db import init_db
@@ -71,6 +73,13 @@ def ensure_super_admin() -> str:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    from app.db import SessionLocal
+    from app.modules import registry
+
+    with SessionLocal() as db:  # modules-v1: Admin > Modules choices, before any job or the mailbox reads a switch
+        moved = registry.apply(db)
+    if moved:
+        logging.getLogger("app.modules").info("Admin > Modules: %s", ", ".join(f"{k}={os.environ[k]}" for k in moved))
     if settings.db_mirror == "mongo":  # Track C step 2: a copy of every table in Mongo; SQLite stays the database
         from app.services import mirror
 
@@ -81,12 +90,12 @@ async def lifespan(app: FastAPI):
     if settings.run_jobs:
         runner.start()
         recheck_open_claims()
-        from app.services import mailbox  # PRD v2.1 §7.1 email intake (MAILBOX_POLL=off disables the thread)
+        from app.modules.intake import mailbox  # PRD v2.1 §7.1 email intake (MAILBOX_POLL=off disables the thread)
 
         mailbox.start()
     yield
     if settings.run_jobs:
-        from app.services import mailbox
+        from app.modules.intake import mailbox
 
         mailbox.stop()
     runner.stop()
@@ -100,7 +109,8 @@ app = FastAPI(title=settings.app_name, lifespan=lifespan)
 app.add_middleware(JSONGzip)  # JSON only, when the browser accepts gzip (app/compress.py)
 for r in (auth.router, claims.router, documents.router, review.router, stages.router, settlement.router, reports.router,
           system.router, evidence.router, brief.router, intake.router, workbench.router, leadership.router,
-          audit.router, adjuster.router, estimate.router, sol.router, standards.router, discrepancies.router, rooms.router):
+          audit.router, adjuster.router, estimate.router, sol.router, standards.router, discrepancies.router, rooms.router,
+          modules_api.router):
     app.include_router(r)
 
 

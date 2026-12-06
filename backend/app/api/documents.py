@@ -118,7 +118,7 @@ def get_doc(doc_id: str, db: Session = Depends(get_db), user: User = Depends(cur
         v["children"] = [{"id": k.id, "filename": k.filename, "kind": k.kind, "doc_type": k.effective_type, "status": k.status,
                           "page_from": k.page_from, "page_to": k.page_to} for k in kids]
     if d.kind == "image":  # context-v1: the photo-log entry suggested for this photo (a reviewer accepts or rejects it)
-        from app.services import photolog
+        from app.modules.photos import photolog
 
         o = photolog.asked(db, d.claim_id).get(d.id)
         if o is not None and (o.content or {}).get("key"):

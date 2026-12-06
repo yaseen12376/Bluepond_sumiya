@@ -13,12 +13,12 @@ import { useMemo, useState } from "react";
 import { ArrowRight, Ban, Check, CircleHelp, Flag, House, Info, Link2, RotateCcw, Scale, Unlink } from "lucide-react";
 import { useDisposition } from "../../hooks";
 import { money, plural, titleCase } from "../../format";
-import { usePairRooms, useRooms } from "../../queries/rooms";
-import type { RoomCardT, RoomCellT, RoomFlagT, RoomLineT, RoomPairT, RoomPhotoNoteT, RoomStatementT, RoomsViewT, RoomVerdict } from "../../types/rooms";
-import { Side } from "../Discrepancy";
-import { ProofChip } from "../Evidence";
-import { DispositionDialog, quoted, type DispStatus } from "../review";
-import { btnClass, Button, cx, Disclosure, Empty, ErrorBox, Menu, Pill, ReasonModal, Skeleton, Stat, type Tone } from "../ui";
+import { usePairRooms, useRooms } from "./queries";
+import type { RoomCardT, RoomCellT, RoomFlagT, RoomLineT, RoomPairT, RoomPhotoNoteT, RoomStatementT, RoomsViewT, RoomVerdict } from "./types";
+import { Side } from "../../components/Discrepancy";
+import { ProofChip } from "../../components/Evidence";
+import { DispositionDialog, quoted, type DispStatus } from "../../components/review";
+import { btnClass, Button, cx, Disclosure, Empty, ErrorBox, Menu, Pill, ReasonModal, Skeleton, Stat, type Tone } from "../../components/ui";
 
 type OpenTab = (tab: "duplicates" | "rules") => void;
 

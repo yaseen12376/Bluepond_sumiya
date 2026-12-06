@@ -15,7 +15,7 @@ from app.models import PACKET, AIOutput, Claim, Document, Job, Page
 from app.services import audit, intake, segments, storage
 from app.services.docs import children, pages_of, pdf_path
 from app.services.jobs import CLASSIFY_PRIORITY, HANDLERS, enqueue, handler, priority_for
-from app.services import photolog  # noqa: F401  (registers the photo_log job, context-v1; PHOTO_PAIRING off by default)
+from app.modules.photos import photolog  # noqa: F401  (registers the photo_log job, context-v1; PHOTO_PAIRING off by default)
 from app.vision import document as vdoc
 from app.vision import figures as vfig
 from app.vision import imagecheck, ocr_reread
@@ -588,11 +588,11 @@ def crosscheck_job(db: Session, job: Job) -> None:
     if photolog.on():  # which photo-log entry each unnumbered photo is: suggested for a reviewer (off by default)
         photolog.queue(db, job.claim_id)
     if settings.photo_scope:  # scope-v1: the item reads the whole-item check still needs (off by default)
-        from app.services import scope_photo
+        from app.modules.photos import scope_photo
 
         scope_photo.queue_reads(db, job.claim_id)
     if settings.rooms:  # rooms-v1: the photos still to read room by room (ROOM_PHOTO), the flags' "what to check" lines
-        from app.services.rooms import brief, photo_room
+        from app.modules.rooms import brief, photo_room
 
         photo_room.queue_reads(db, job.claim_id)
         brief.queue(db, job.claim_id)
@@ -601,7 +601,7 @@ def crosscheck_job(db: Session, job: Job) -> None:
 @handler("item_box")
 def item_box_job(db: Session, job: Job) -> None:
     """scope-v1: a blind read of each photo for the item a text sizes up (services/scope_photo.py), then a rule pass."""
-    from app.services import scope_photo
+    from app.modules.photos import scope_photo
 
     reads, stored = scope_photo.read_missing(db, job.claim_id, job.model)
     job.message = f"Looked for the item in {stored} photo(s), {reads} new read(s)"

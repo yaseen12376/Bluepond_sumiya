@@ -11,7 +11,7 @@ import fitz
 import pytest
 
 from app.config import settings
-from app.services import prefill
+from app.modules.intake import prefill
 from app.vision.document import load_pdf
 
 LAB, VAL = ("hebo", 6), ("helv", 9)

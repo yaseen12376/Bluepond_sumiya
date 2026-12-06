@@ -43,6 +43,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import Claim
 from app.money import fmt, q, usd
+from app.modules.payments import estsummary
 from app.services import billing, disc, facts, pricing
 from app.services.docs import pages_of
 from app.services.rules import adjuster as adj
@@ -1170,30 +1171,76 @@ def _hit(no: int, l: dict | None, title: str, detail: str, *, value=None, refere
             "output_id": l["output_id"] if l else None, "data": extra or {}}
 
 
+def _op_step(label: str, value: Decimal | str | None, op: str | None = None, printed: bool | None = None,
+             result: bool = False, pct: bool = False) -> dict:
+    """One step of the O&P percent, in rules/financial.step's shape (a percent carries unit "%")."""
+    v = money(value) if isinstance(value, Decimal) and not pct else (str(value) if value is not None else None)
+    return {"label": label, "value": v, "unit": "%" if pct else None, "qty": pct, "op": op, "printed": printed,
+            "result": result}
+
+
 def op_percent(header: dict, lines: list[dict]) -> dict:
-    """Combined O&P as a percentage of the line items before O&P and tax: from the printed overhead, profit and line item
-    total, else from the lines' own O&P column. Inputs are returned so the calculation can be shown (PRD v2.1 §11.5)."""
+    """Combined O&P as a percentage of the amount the estimate prints it on (PRD v2.1 §11.5): the printed overhead and
+    profit (or O&P) over the printed line item total, else from the lines' own O&P column over the lines before O&P and
+    tax. Inputs and ordered steps are returned so the calculation can be shown.
+
+    op-base-v1 (7 Dec 2026): when the estimate's summary block prints its O&P after a Subtotal that is the line item
+    total plus the tax (`header["op_base"]`, modules/payments/estsummary.op_base), that subtotal is the base. CLM-90013
+    prints 10 % + 10 % on Line Item Total + Material Sales Tax: 20.0 % of its base, 20.4 % of the line items alone, and
+    the 20.4 % raised EST.L08 when SUMMARY_BLOCK went live. Without a printed base (no summary block, SUMMARY_BLOCK off,
+    O&P printed straight after the line item total, a subtotal that does not tie out, or a line item total a person
+    corrected) the base is the line item total, as before."""
     ov, pr, base = header.get("overhead"), header.get("profit"), header.get("line_item_total")
     op = header.get("op")
+    ob = header.get("op_base") or None
     src = "the printed summary"
     if op is None and ov is not None and pr is not None:
         op = ov + pr
+    lit, label, note = base, None, None
     if op is None or base is None:
         live = [l for l in lines if not l.get("excluded")]
         ops = [l["op"] for l in live if l.get("op") is not None]
         if not ops:
             return {"pct": None, "inputs": {}, "source": None}
         op = sum(ops, D0)
-        base = sum((l["total"] or D0) - (l.get("op") or D0) - (l.get("tax") or D0) for l in live)
+        base = lit = sum((l["total"] or D0) - (l.get("op") or D0) - (l.get("tax") or D0) for l in live)
         src = "the lines' O&P column"
+    elif ob:
+        if not ob["ok"]:
+            note = f"{ob['note']}: the line item total is the base"
+        elif ob["key"] == "subtotal" and abs(ob["line_item_total"] - base) > Decimal("0.01"):
+            note = (f"the line item total used here ({money(base)}) is not the {money(ob['line_item_total'])} the summary "
+                    f"prints before “{ob['label']}”: the line item total is the base")
+        elif ob["key"] == "subtotal":
+            base, label = ob["value"], ob["label"]
     if not base:
         return {"pct": None, "inputs": {}, "source": src}
     pct = (op / base * 100).quantize(Decimal("0.1"))
     inputs = {"op": money(op), "base": money(base)}
+    steps = []
     if ov is not None and pr is not None and src == "the printed summary":
         inputs.update(overhead=money(ov), profit=money(pr), overhead_pct=str((ov / base * 100).quantize(Decimal("0.1"))),
                       profit_pct=str((pr / base * 100).quantize(Decimal("0.1"))))
-    return {"pct": pct, "inputs": inputs, "source": src}
+        steps += [_op_step("Overhead", ov, printed=True), _op_step("Profit", pr, "+", printed=True), _op_step("O&P", op, "=")]
+    else:
+        steps.append(_op_step("O&P" if src == "the printed summary" else "O&P on the lines", op, printed=src == "the printed summary"))
+    if label:  # the printed subtotal the O&P is applied on
+        added = [{"label": a["label"], "value": money(a["value"])} for a in ob["added"]]
+        inputs.update(base_label=label, line_item_total=money(lit), added_to_base=added,
+                      pct_of_line_items=str((op / lit * 100).quantize(Decimal("0.1"))) if lit else None)
+        steps += [_op_step("Line item total", lit, printed=True),
+                  *[_op_step(a["label"], a["value"], "+", printed=True) for a in ob["added"]],
+                  _op_step(label, base, "=", printed=True)]
+    else:
+        steps.append(_op_step("Line item total" if src == "the printed summary" else "Lines before O&P and tax", base,
+                              printed=src == "the printed summary"))
+    steps.append(_op_step(f"O&P ÷ {label or 'line item total'} × 100", pct, "=", result=True, pct=True))
+    inputs["steps"] = steps
+    if ob is not None or label:
+        inputs["op_base_version"] = estsummary.OP_BASE_VERSION
+    if note:
+        inputs["base_note"] = note
+    return {"pct": pct, "inputs": inputs, "source": src, "base_label": label}
 
 
 def labour_taxability(db: Session | None, claim: Claim | None, state: str | None) -> dict | None:
@@ -1222,13 +1269,14 @@ def legacy_rules(lines: list[dict], *, header: dict | None = None, state: str | 
     res: dict[int, dict] = {}
 
     def done(no: int, hits: list[dict], ok_reason: str, *, value=None, reference=None, outcome: str | None = None,
-             reason: str | None = None) -> None:
+             reason: str | None = None, data: dict | None = None) -> None:
         n, rid, name, trig = RULES[no - 1]
         if outcome is None:
             outcome = "pass" if not hits else ("flag" if any(h["severity"] != "low" for h in hits) else "review")
         res[no] = {"no": no, "id": rid, "name": name, "trigger": trig, "outcome": outcome,
                    "reason": reason or (ok_reason if not hits else f"{len(hits)} {'line' if len(hits) == 1 else 'lines'} to review"),
-                   "value": value, "reference": reference, "hits": hits, "config_version": CONFIG_VERSION}
+                   "value": value, "reference": reference, "hits": hits, "config_version": CONFIG_VERSION,
+                   **({"data": data} if data else {})}
 
     # 1 large exposure
     hits, top = [], D0
@@ -1316,15 +1364,22 @@ def legacy_rules(lines: list[dict], *, header: dict | None = None, state: str | 
         done(8, [], "", outcome="unable", reason="Overhead and profit could not be read from the estimate", reference=plain(OP_LEGACY_PCT))
     else:
         hits = []
+        i = opp["inputs"]
+        bl = opp.get("base_label")  # op-base-v1: the printed subtotal the O&P is applied on (line items + tax)
+        on_what = (f"the {usd(Decimal(i['base']))} “{bl}” it is printed on (line items {usd(Decimal(i['line_item_total']))}"
+                   + "".join(f" + {a['label']} {usd(Decimal(a['value']))}" for a in i["added_to_base"]) + ")") if bl else None
         if opp["pct"] > OP_LEGACY_PCT:
-            i = opp["inputs"]
             split = f" (overhead {i['overhead_pct']}% + profit {i['profit_pct']}%)" if "overhead_pct" in i else ""
-            hits.append(_hit(8, None, f"O&P is {opp['pct']}% of the line items",
-                             f"O&P {usd(Decimal(i['op']))} on {usd(Decimal(i['base']))} of line items is {opp['pct']}%{split}, from {opp['source']}. "
+            hits.append(_hit(8, None, f"O&P is {opp['pct']}% of the {bl.lower() if bl else 'line items'}",
+                             f"O&P {usd(Decimal(i['op']))} on {on_what or usd(Decimal(i['base'])) + ' of line items'} is {opp['pct']}%{split}, from {opp['source']}. "
                              f"The legacy baseline is {plain(OP_LEGACY_PCT)}%; it is a configured baseline, not a universal legal maximum: apply the "
                              "carrier's and the contract's O&P rule.", value=str(opp["pct"]), reference=plain(OP_LEGACY_PCT),
-                             refs=header.get("refs") or doc_ref or [], extra=i))
-        done(8, hits, f"O&P is {opp['pct']}%, within the legacy {plain(OP_LEGACY_PCT)}% baseline", value=str(opp["pct"]), reference=plain(OP_LEGACY_PCT))
+                             refs=(header.get("refs") or doc_ref or []) + ((header.get("op_base") or {}).get("refs") or [] if bl else []),
+                             extra=i))
+        ok = (f"O&P is {opp['pct']}% of {on_what}, within the legacy {plain(OP_LEGACY_PCT)}% baseline"
+              + (f"; it is {i['pct_of_line_items']}% of the line items alone" if i.get("pct_of_line_items") else "") if bl else
+              f"O&P is {opp['pct']}%, within the legacy {plain(OP_LEGACY_PCT)}% baseline")
+        done(8, hits, ok, value=str(opp["pct"]), reference=plain(OP_LEGACY_PCT), data=i)
 
     # 9 tax on labour
     taxed = [l for l in live if is_labour(l) and (l.get("tax") or D0) > 0]
@@ -1514,10 +1569,14 @@ def version_diff(db: Session, claim_id: str, a: dict, b: dict) -> dict:
 
 
 # ---------------------------------------------------------------- the rule run (called from run())
-def header_values(v: dict) -> dict:
+def header_values(v: dict, db: Session | None = None) -> dict:
+    """The summary values rule 8 reads; with a database and SUMMARY_BLOCK on, also what the summary block prints its
+    O&P on (`op_base`, op-base-v1)."""
     h = {k: hval(v, k) for k in ("overhead", "profit", "line_item_total", "rcv")}
     h["op"] = hval(v, "overhead_profit")
     h["refs"] = hrefs(v, "overhead", "profit", "overhead_profit")
+    summary = estsummary.summary_of(db, v.get("document")) if db is not None else None
+    h["op_base"] = estsummary.op_base(summary, v["document"].id) if summary is not None else None
     return h
 
 
@@ -1527,7 +1586,7 @@ def review(db: Session, claim: Claim, v: dict) -> dict:
     ev = effective(db, claim.id, v)
     st = loss_state(db, claim)["state"]
     tax = labour_taxability(db, claim, st)
-    rules = legacy_rules(ev["lines"], header=header_values(v), state=st, tax_rule=tax,
+    rules = legacy_rules(ev["lines"], header=header_values(v, db), state=st, tax_rule=tax,
                          doc_ref=[{"document_id": v["document"].id, "page": v["document"].page_from or 1}])
     t = totals(v, ev["lines"])
     pairs = rr_dr_pairs(ev["lines"])
@@ -1539,7 +1598,7 @@ def review(db: Session, claim: Claim, v: dict) -> dict:
 
 def legacy_run(db: Session, claim: Claim, cur: dict, sink) -> None:
     """The legacy ten rules and the extra controls into the check ledger and the findings (PRD v2.1 §11.4, §11.5)."""
-    from app.services.rooms import checks as room_checks
+    from app.modules.rooms import checks as room_checks
 
     r = review(db, claim, cur)
     folded = room_checks.folded(db, claim, sink)  # rooms-v1: the carpet lines a room flag raises (ROOMS=on only)
@@ -1559,7 +1618,8 @@ def legacy_run(db: Session, claim: Claim, cur: dict, sink) -> None:
                        data={"config_version": CONFIG_VERSION, "version": cur["label"]})
         elif not hits:
             sink.check("estimate", rule["id"], rule["name"], rule["outcome"], value=rule["value"], reference=rule["reference"],
-                       reason=rule["reason"], data={"config_version": CONFIG_VERSION, "version": cur["label"]})
+                       reason=rule["reason"], data={"config_version": CONFIG_VERSION, "version": cur["label"],
+                                                    **(rule.get("data") or {})})
         for h in hits:
             sink.add("estimate", rule["id"], h["title"], severity=h["severity"], category="legacy", detail=h["detail"],
                      refs=h["refs"], key=h["key"],

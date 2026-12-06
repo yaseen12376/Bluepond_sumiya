@@ -16,7 +16,7 @@ from sqlalchemy import func, select
 
 from app.db import SessionLocal, init_db
 from app.models import AIOutput, AuditEvent, Claim, Correction, Document, Job
-from app.services import prefill
+from app.modules.intake import prefill
 from app.vision import grounding as g
 from app.vision.providers import ollama
 from seed import seed as seedmod

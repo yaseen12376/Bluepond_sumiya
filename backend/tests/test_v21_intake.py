@@ -13,7 +13,8 @@ from sqlalchemy import select
 from app.db import SessionLocal, init_db
 from app.intake import claimno
 from app.models import AuditEvent, Claim, Document, IntakeItem
-from app.services import intake, mailbox
+from app.services import intake
+from app.modules.intake import mailbox
 from app.vision.document import DocContent, Line, Page
 from app.vision.providers import ollama
 from app.vision.tasks import classify as C

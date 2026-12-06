@@ -17,7 +17,7 @@ import {
   Sigma,
 } from "lucide-react";
 import { api } from "../../api";
-import type { FindingT, FinFlagT, FinancialsViewT, InvoiceT, LeakGroupT, MeasureT, PaymentEvidenceT, ReconRowT, VerdictT } from "../../types";
+import type { FindingT, FinFlagT, FinancialsViewT, InvoiceT, LeakGroupT, MeasureT, PaymentEvidenceT, ReconRowT, Ref, VerdictT } from "../../types";
 import { CompareDrawer, PrintedMark } from "../../components/Compare";
 import { date, money, plural, todayIso } from "../../format";
 import { useRefreshClaim } from "../../hooks";
@@ -37,6 +37,7 @@ import {
   type WaitingVM,
 } from "../../components/reviewlist/model";
 import { Amt, FLAG, FlagChip, ReadMethod } from "../../components/finance";
+import { PayAppNote, type InvoicePayT } from "../../modules/payments/PayApp";
 import { Donut, vars } from "../../components/motion";
 import {
   Amount,
@@ -84,8 +85,9 @@ const INVOICE_STATUS: Record<InvoiceT["status"] | "pending", { label: string; to
   unread: { label: "Not read yet", tone: "slate" },
 };
 
-const RECON: Record<ReconRowT["status"] | "pending", { label: string; tone: Tone }> = {
+const RECON: Record<ReconRowT["status"] | "pending" | "correction", { label: string; tone: Tone }> = {
   pending: { label: "Pending estimate", tone: "slate" },
+  correction: { label: "Billing correction", tone: "slate" },
   match: { label: "Matches", tone: "green" },
   variance: { label: "Variance", tone: "amber" },
   not_in_estimate: { label: "Not in estimate", tone: "red" },
@@ -369,6 +371,8 @@ function Invoices({ v, flags, onShow }: { v: FinancialsViewT; flags: FinFlagT[];
           </div>
         )}
 
+        <PayAppNote inv={inv as InvoicePayT} />
+
         {inv.duplicate && (
           <div className="mx-5 mt-3 flex items-start gap-2.5 rounded-xl bg-sky-50 px-4 py-3 text-[13px] text-sky-900 ring-1 ring-sky-200">
             <Copy className="mt-0.5 size-4 shrink-0" />
@@ -423,6 +427,8 @@ function Invoices({ v, flags, onShow }: { v: FinancialsViewT; flags: FinFlagT[];
                             ),
                           )}
                         </div>
+                      ) : ((inv as InvoicePayT).corrections ?? []).some((c) => c.rows.includes(l.row)) ? (
+                        <Pill tone="slate">Correction</Pill>
                       ) : (
                         <span className="text-slate-300">—</span>
                       )}

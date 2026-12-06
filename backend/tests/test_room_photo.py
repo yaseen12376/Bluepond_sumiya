@@ -19,7 +19,7 @@ from app.config import settings
 from app.db import SessionLocal
 from app.models import AIOutput, Claim, Finding, Job
 from app.services import jobs
-from app.services.rooms import brief, photo_room
+from app.modules.rooms import brief, photo_room
 from app.services.rules import run_all
 from app.vision import providers
 from app.vision.tasks import room_photo as rp
@@ -273,7 +273,7 @@ def test_condition_path_takes_the_heaviest_grade():
 
 
 def test_room_kinds_and_conflicts():
-    from app.services.rooms import align
+    from app.modules.rooms import align
 
     assert photo_room.room_type(align.name_of("Bedroom 2")) == "bedroom"
     assert photo_room.room_type(align.name_of("Utility Room")) == "laundry_utility"

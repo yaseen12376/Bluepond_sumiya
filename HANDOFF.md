@@ -4167,3 +4167,135 @@ session was told at 13:53 to leave loss type alone until this entry says done.
   Address "3710 Rt 9, Freehold, NJ 07728". Note: CLM-90014 is gone from the start-up re-checks because Super Admin
   deleted it at 15:29 IST (audit 1719), before dropping these files. Re-drop the files on Create New Claim: a staging
   session keeps the readings it made when the files were dropped.
+
+### scope-pages-v1: every page of a quantity-only repair scope is read and listed — LIVE 21:55 6 Dec (side session of 96717516; user: "make it live the changes and if any UI needs rebuilding do it")
+- **Root cause** (CLM-90010's invoice 134281, now CLM-90016 DOC-66E9F1D348): `route.is_table_page` needed >= 3 lines
+  with >= 2 ` | ` gaps; a scope row `21. 5/8" drywall ... | 13.89 LF` has one, so p6-p17 (290 rows) were never asked
+  for rows and the [18..22] call was budgeted for p22's grid and cut off. Then lines-v1 set aside as "blank" the rows
+  whose model left out "21.". Full write-up: scope-pages-v1-findings.md in 96717516's notes folder.
+- **Fix, behind SCOPE_PAGES** (read at call time, default off, conftest pins off): `vision/route.py` `_item_row`
+  (two-column row with a quantity+unit, or numbered with an amount; not a summary or measurement line);
+  `services/linekinds.py` `cited_number` (a quantity-only row citing a printed "N. " line is a line, never "extra");
+  `services/facts.py` `kinds_of` joins cited lines with newlines (read the same by every older rule). Tests:
+  tests/test_scope_pages.py (7). Full suite 1324 passed, 6 skipped. Corpus with the switch off: 0 plans and 0 kinds
+  change; on: only this invoice changes. Must stay with INVOICE_CONTEXT=on (off, the 384 unpriced rows give false
+  FIN.out_of_scope, $87,014.77 on the scratch copy).
+- **Go-live**: queue empty, GPU free; .env backup `backend/data/backups/env-before-scope-pages-20261206-2155`, then
+  SCOPE_PAGES=on appended with its comment. Old :8000 (PID 16032, 15:45, session 68fd9ad7's preview) stopped; re-process
+  of DOC-66E9F1D348 queued while it was down (the Re-process button's code; audit `document.reprocess`, actor "Claude
+  (scope-pages-v1 go-live)", reason = the user's OK); preview "claims-app" started **from session 235ec51f**
+  (serverId 164e641e, PID 32924). "DB copy to Mongo on"; health 200; tunnel 200 on `/` and health.
+- **Re-read** (jobs 1634-1635, 16:26-16:43 UTC): invoice 95 %, not split; 20 model calls (old plan 6, +2 cut-off
+  continuations); **405 rows from p1 and p5-p22** (before: 97 from p5, p18-21). Financials API (signed in as a demo
+  adjuster): invoice 134281 **384 lines** (before 63), 0 flags, matched, total check = backup's grand total p21
+  $47,653.74. Set aside: 10 blank + 5 measure (headings, room lines, notes) + 6 recap (p22 coverage grid).
+  CLM-90016 open findings **13 -> 13, identical**. `mirror check` exit 0.
+- **UI**: no rebuild needed: no frontend change here, and the served build (15:06, index-Ce8zRrx8.js) is newer than
+  every frontend source file. Undo: SCOPE_PAGES=off (or restore the backup), restart :8000, re-process the document.
+- Not fixed (follow-ups): rows lost at a cut-off continuation (`extract._continue_table`, owner 7028d644); the model
+  writes a made-up `total` on quantity-only rows (inert with INVOICE_CONTEXT on). SUPERADMIN is still on in .env: set
+  it off before the tunnel link is shared. Nothing committed.
+
+### terms-v1 + payapp-v1 go-live 23:08 6 Dec, photo-context status, and modules-v1/v2 (session 0cafc3a4, the user's other account; continues fe3c3d05 "Document know-how" and f76ec6ad "Photo section")
+- **Go-live 23:08 (user: "Go live with it now")**: queue empty, GPU free. Backups `backend/data/backups/env-before-terms-v1-20261206-2308`
+  and `static-20261206-2308`. Appended SUMMARY_BLOCK=on and PAY_APPS=on, `npm run build`, restarted :8000 as this
+  session's preview "claims-app" (PID 12728; build index-DLc9_SU8.js). Checked: CLM-90017 FIN.out_of_scope resolved (12
+  charges, the $127,920.20 flag gone); CLM-90013 EST.reconcile.acv resolved, **EST.L08 opened** (expected noise: O&P
+  compared with the subtotal including tax; the fix belongs in `rules/estimate.py` op_percent, NOT done);
+  CLM-90013/90017 settlement waits for a person-entered depreciation. `mirror check` 0 differences.
+- **photo-context-v1 (PHOTO_CONTEXT): built, NOT live.** Its UI ships in the build but shows nothing while the server sends
+  `{"enabled": false}`. Accuracy is unproven: first fresh score 11 %; later numbers were tuned on the held-out set, so
+  they don't count. CLM-90017 gets no quotes. Needs a fresh never-seen set before any go-live. Full notes:
+  `side-session-notes/local_f32846ff-445f-4691-a490-fe614fe2da11/photo-context-v1-findings.md`.
+- **modules-v1: Admin > Modules (built, NOT live).** User: "make every thing modular so i can use things according to
+  modules"; answers: both (page first, then folders), whole app. Five modules (Reading documents, Intake, Payments,
+  Photos, Rooms) group 24 existing switches; each module has a master switch `MODULE_<KEY>`.
+  - Precedence: process env (set before .env loads: `config.PROCESS_KEYS`, shown locked "Set by the server") > module
+    off > Admin choice (table `module_settings`) > backend/.env (`config.ENV_FILE`) > code default.
+  - `app/modules/registry.py` `apply()` writes the values into os.environ and the settings attributes, and moves only
+    switches decided by a choice or a module-off (or moved before). **With nothing chosen, nothing changes**: today's
+    behaviour is exactly .env's. Called at startup and after each change; a change applies at once, no restart
+    (MAILBOX_POLL is read at startup: the page says so).
+  - API: `GET /api/modules` (any user), `GET /api/admin/modules` and `PUT /api/admin/modules/{key}` `{value|null,
+    reason}` (permission `admin.manage`, same-origin; 404 unknown, 409 bad value or server-locked). Every change writes
+    an audit row `module.switch` with before/after value and source.
+  - Failed-proof parts (PHOTO_SCOPE, PHOTO_WATER_CHECK) ask "Turn it on anyway?" first; each part shows its proof chip
+    and note. **Only the testing super admin holds admin.manage**: with SUPERADMIN=off nobody can change modules from
+    the UI; .env still works.
+  - Tests: `tests/test_modules.py` (6). Full suite 1384 passed, 6 skipped. Checked in sandbox :8008 (data/modules,
+    test passwords): toggle, "Use .env", module off greys its parts; keys conftest pins show locked (expected there).
+- **modules-v2: code in module folders (NOT live; the running :8000 has the old code in memory).** Backend files moved
+  into `backend/app/modules/<module>/`, each old path left as a one-line alias (`sys.modules[__name__] = moved`), so
+  `app.services.payapp` and `app.modules.payments.payapp` are the same object (monkeypatching either works). In-repo
+  imports rewritten; `app/eval` and `data/eval` untouched (they go through the aliases, so their prereg hashes still
+  name the old paths, and that's fine).
+  | Module | Backend files now in `app/modules/<module>/` | Files whose imports were rewritten | Full suite |
+  |---|---|---|---|
+  | payments | terms, estsummary, payapp, backup | 7 | 1384 passed, 6 skipped |
+  | photos | photo_context, photolog, scope_photo | 9 | 1384 passed, 6 skipped |
+  | intake | prefill, mailbox (main.py imports it from here) | 7 | 1384 passed, 6 skipped |
+  | reading | pagecopy | 2 | 1384 passed, 6 skipped |
+  | rooms | the whole package (8 files; its `__init__` keeps VERSION and `enabled()` plus MODULE) | 22 | 1384 passed, 6 skipped |
+  Each module's `__init__.py` holds its `MODULE` (what Admin > Modules shows). Shared plumbing (vision/, rules/, api/,
+  pipeline, facts) stays where it was. The old `app/services/rooms/__init__.py` registers the package and its 8
+  submodules under the old names. The eight `app/eval` scripts and `data/eval/terms_v1/score.py` import fine through
+  the aliases (checked in fresh processes).
+  Frontend: `frontend/src/modules/` holds `ModulesPanel.tsx`, `queries.ts`, `types.ts`; `photos/PhotoContext.tsx`;
+  `rooms/RoomsTab.tsx`, `rooms/queries.ts`, `rooms/types.ts`; `payments/PayApp.tsx` (pay-app card + its types, taken
+  out of Financials.tsx). tsc clean.
+- **Sandbox :8008 on the moved code** (restarted 6 Dec 23:45 IST, build in `data/modules/static`): Admin > Modules
+  lists the 5 modules; CLM-90013 Estimate > Rooms renders ("No adjuster report to compare with yet"); CLM-90017 Photos
+  and Supporting load with no console errors. The pay-app card can't show in any sandbox: conftest pins PAY_APPS off
+  (and the Modules page shows it locked there). Its code moved byte for byte (plus `export`); tsc clean.
+- **Scratch tools** (session scratchpad, not in the repo): `move_module.py <module> [--dry]` and `move_ts.py old=new ...`
+  (fixed after it missed 4 importers whose target had already moved: it now resolves against the original layout).
+- **Graph**: `.claude/graphify_code_update.py` stopped: `frontend-ng/src/index.html` (Angular session) changed, so the
+  graph needs the semantic pass `/graphify . --update`. Not run.
+- **LIVE 04:22 7 Dec (user: "Yes, go live")**: queue empty, GPU free, no code edited since 23:52 (checked again right
+  before the restart; the EST.L08 fix session, local_125ba7c3, was asked to hold edits and was told when done).
+  Backups `backend/data/backups/env-before-modules-20261207-0421`, `static-before-modules-20261207-0421`,
+  `app-before-modules-20261207-0421.db`. `npm run build` (index-eSaMiz9E.js), old :8000 stopped, preview "claims-app"
+  started (serverId ca07f672, PID 33016). Health 200; `module_settings` created, 0 rows (nothing chosen, so .env
+  decides as before); startup recheck ran 7 jobs; **open findings 142 -> 142, no group changed**; `mirror check` exit 0,
+  nothing missing. Not checked signed in on :8000 (no real passwords): the sandbox and tests cover the screens.
+- **Tunnel DOWN, not caused by the restart**: cloudflared lost its network at 03:48 7 Dec and Cloudflare dropped the
+  quick tunnel at 04:00 ("Tunnel not found"); the old link is dead. A restart gives a new public link: user's call.
+  SUPERADMIN is still on in .env (needed to use Admin > Modules): set it off before any link is shared.
+  Sandbox :8008 stopped; :8007 (photo session, PID 3108) still up.
+
+### op-base-v1: EST.L08 reads O&P on the base the estimate prints it on — LIVE 04:34 7 Dec (side session 125ba7c3 of de808adb; user: "Yes, go live")
+- **Cause (checked on a scratch copy of app.db, the opposite of the guess above):** CLM-90013's summary (p36) prints
+  Line Item Total 74,684.58 → Material Sales Tax 1,393.83 → Subtotal 76,078.41 → Overhead 7,608.14 → Profit 7,608.14,
+  i.e. 10 % + 10 % on the subtotal *with* tax. `op_percent` divided by the line item total *without* tax: 20.4 %, over
+  the 20 % baseline. SUMMARY_BLOCK only made it visible (before, the line item total was a room's 15,805.40).
+- **Fix:** `estsummary.Summary.order` keeps the block's rows in printed order; `estsummary.op_base()` names the base:
+  the last Line Item Total / Subtotal row before the first Overhead / Profit / O&P row. A Subtotal counts only when
+  line item total + the rows between (the tax) = it, to the cent; ambiguous coverages, no O&P row or no base row give
+  None. `estimate.header_values(v, db)` passes it in (SUMMARY_BLOCK on only); `op_percent` uses it unless the line item
+  total in use differs from the printed one (a person's correction wins). No printed base = today's behaviour exactly.
+  Rule 8 stores inputs + ordered steps + `op_base_version` "op-base-v1" on the finding and now on its pass check row
+  too; the pass reason names the base and the % of the line items alone. Money Decimal throughout.
+- **Before/after** (full `run_all` on two scratch copies, op-base off vs on; nothing else differs):
+  | Claim | EST.L08 base | O&P % | Outcome | Open findings |
+  |---|---|---|---|---|
+  | CLM-90013 before | Line Item Total $74,684.58 | 20.4 % (10.2 + 10.2) | flag, FND-1C4B21921EC5 open | 16 |
+  | CLM-90013 after | **Subtotal $76,078.41** (+ tax $1,393.83) | **20.0 % (10.0 + 10.0)** | **pass; finding resolved by the system** | **15** |
+  | CLM-90017 before = after | Line Item Total $254,319.29 | 20.0 % | pass | 7 (0 differences) |
+- Tests: `tests/test_op_base_v1.py` (9). Full suite 1393 passed, 6 skipped (was 1384 + 9 new); a later wording-only
+  guard in the pass reason re-ran the estimate/terms/op-base files, 57 passed. ruff F clean. Graph not updated
+  (`graphify_code_update.py` is blocked on the Angular change, see above).
+- **Pre-flight on all 7 claims the startup recheck touches** (scratch copies, op-base off vs on): only CLM-90013's
+  EST.L08 changes. CLM-78500's EST.L08 (24.9 %) stays open, rightly: its summary prints "Overhead (12.5%)" and
+  "Profit (12.5%)" straight after the line item total. No other file under app/tests/static/frontend changed since 04:22.
+- **LIVE 04:34 7 Dec**: queue empty (0 unfinished), GPU free. Backups `backend/data/backups/env-before-opbase-20261207-0433`,
+  `static-before-opbase-20261207-0433`, `app-before-opbase-20261207-0433.db` (integrity ok). No UI build (backend
+  only; build stays index-eSaMiz9E.js). Old :8000 (PID 33016) stopped; preview "claims-app" started **from this side
+  session** (serverId c72d74eb, PID 41964), so it lives as long as this session: restart it elsewhere before archiving
+  it. Health 200, sign-in page loads, no log errors. Startup recheck: 7 jobs done (1657-1663). Live: CLM-90013
+  FND-1C4B21921EC5 resolved by the system ("Condition no longer present"), EST.L08 check pass 20.0; CLM-90017 pass 20.0;
+  **open findings 142 -> 141**. `mirror check` exit 0: 6,168 rows, 0 missing/changed/extra.
+- Seen, not touched: CLM-90017 still has an older EST.L08 finding FND-9E2EC33D72B4 "O&P is 2231.6% of the line items"
+  (from the room-totals misread before summary-v1), status **accepted** by a person. Decided findings are never
+  reopened or resolved by a rules run; a reviewer may want to undo that decision.
+- Open product question, not built: O&P charged on sales tax is allowed by some carriers and not others. The pass
+  reason shows the tax is in the base; a separate review signal would be the carrier's rule, the user's call.

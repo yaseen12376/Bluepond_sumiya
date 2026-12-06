@@ -37,7 +37,7 @@ MODEL = Path(os.environ.get("LAYOUT_MODEL") or settings.data_dir / "models" / "p
 SHA256 = "250dbad1dfb9e4983fab75e1bf5085cd56ec3f41d5c7d0f8623ec74856e7aa67"
 URL = "https://www.modelscope.cn/models/RapidAI/RapidLayout/resolve/v1.2.0/onnx/pp_doc_layout/pp_doc_layoutv3.onnx"
 THREADS = int(os.environ.get("LAYOUT_THREADS", "4"))
-ENABLED = os.environ.get("SCAN_FIGURES", "on").strip().lower() in ("on", "1", "true")
+ENABLED: bool | None = None  # a test may force it; None: SCAN_FIGURES, read at call time (modules-v1: Admin > Modules)
 MODEL_CONF = 0.4  # rapid-layout's box threshold; photos need PHOTO_CONF
 PHOTO_CONF = 0.5
 MIN_COVER = fig.SHEET_COVER  # a placement this big (share of the page) can be a sheet of several pictures
@@ -56,7 +56,8 @@ _engine = None
 
 
 def available() -> bool:
-    return ENABLED and MODEL.is_file()
+    on = ENABLED if ENABLED is not None else os.environ.get("SCAN_FIGURES", "on").strip().lower() in ("on", "1", "true")
+    return on and MODEL.is_file()
 
 
 def _layout():

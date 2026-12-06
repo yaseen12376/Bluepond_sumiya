@@ -11,7 +11,7 @@ from app.db import SessionLocal
 from app.models import AIOutput, Document
 from app.services import descriptions as ds
 from app.services import pipeline, storage
-from app.services import scope_photo as sp
+from app.modules.photos import scope_photo as sp
 from app.services.rules import evidence as ev_rules
 from app.vision.tasks import item_box as ib
 from tests.test_api_contract import client, login  # noqa: F401  (module-scoped app fixture)

@@ -158,7 +158,7 @@ def create_claim(body: ClaimIn, db: Session = Depends(get_db), user: User = Depe
     audit.record(db, "claim.created", user=user, claim_id=cid, entity="claim", entity_id=cid, after=j(data))
     filed = None
     if body.prefill:  # the documents read on the form are filed now, with their readings and the person's edits
-        from app.services import prefill as prefill_svc
+        from app.modules.intake import prefill as prefill_svc
 
         filed = prefill_svc.file_claim(db, c, body.prefill, data, user)
     workflow.refresh(db, cid)

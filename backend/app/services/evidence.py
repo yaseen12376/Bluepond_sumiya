@@ -296,7 +296,7 @@ def index(db: Session, claim_id: str, compute: bool = False) -> Index:
     out crop hashes still missing (CPU jobs only; a page request matches copies by what is already stored)."""
     photos = photos_of(db, claim_id)
     # a number a reviewer gave a photo by accepting a photo-log pairing (services/photolog.py, context-v1)
-    from app.services.photolog import accepted_keys
+    from app.modules.photos.photolog import accepted_keys
 
     paired = accepted_keys(db, claim_id)
 

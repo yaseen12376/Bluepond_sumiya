@@ -21,8 +21,9 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import Claim, Payment
 from app.money import usd
-from app.services import backup as bk
+from app.modules.payments import backup as bk
 from app.services import billing, facts
+from app.modules.payments import payapp
 from app.services.rules import estimate as est
 from app.services.rules import semantic
 from app.vision import grounding as g
@@ -70,9 +71,15 @@ def invoices(db: Session, claim: Claim) -> list[dict]:
                     # kept as read in the stored output; here it is not money (CLM-90010: 2.00 DA read as $4.00)
                     l["read_amounts"] = {"total": est.money(l["total"]), "unit_price": est.money(l["unit_price"])}
                     l["total"] = l["unit_price"] = None
+        if payapp.on():  # payapp-v1: the page rows, to read a G702/G703 pay application from
+            from app.services.docs import pages_of
+
+            page_rows = pages_of(db, d)
+        else:
+            page_rows = None
         out.append({"document": d, "fields": f, "number": fval(f, "invoice_number"), "vendor": fval(f, "vendor"),
                     "date": g.parse_date(fval(f, "invoice_date")), "total": g.to_decimal(fval(f, "total")),
-                    "lines": lines, "pages": pages})
+                    "lines": lines, "pages": pages, "page_rows": page_rows})
     out.sort(key=lambda i: (i["date"] or i["document"].uploaded_at.date(), i["document"].uploaded_at))
     return out
 
@@ -332,6 +339,64 @@ def total_context(inv: dict, checks: list[dict], flag) -> None:
                             step("Difference", r["compared"] - inv["total"], "=", result=True)]})
 
 
+def category_line(inv: dict, l: dict, d: dict, recon: list, flag, est_label: str, est_doc: str | None) -> bool:
+    """payapp-v1: a pay application's category line against the estimate's category recap (services/payapp.py `d`).
+    True when it was reconciled here: a match, or billed above the category's total (a "price" flag for the
+    difference). False: no category decision, the line goes through the usual checks."""
+    if d["status"] not in ("match", "over"):
+        return False
+    where = f"Recap by Category, page {d['page']}"
+    row = {"invoice": inv["number"], "document_id": inv["document"].id, "line": est.line_view(l),
+           "estimate": {"code": "Recap", "description": f"{d['category']} ({where})", "total": d["allowed"],
+                        "refs": d["estimate_refs"]},
+           "status": "match", "how": d["how"], "category": d["category"]}
+    if d["status"] == "match":
+        recon.append(row)
+        return True
+    billed, allowed = Decimal(d["billed"]), Decimal(d["allowed"])
+    recon.append({**row, "status": "variance", "variance": ["price"]})
+    printed = d.get("printed")
+    flag("price", inv, l, f"{d['category']}: billed {usd(billed)} to date, the estimate's category totals {usd(allowed)}",
+         f"The pay application bills {usd(billed)} to date for {d['category']}; the estimate's {where} totals "
+         f"{usd(allowed)} for it.", billed - allowed, (d["billed_refs"] or []) + d["estimate_refs"],
+         {"measure": measure(billed, allowed, money=True)},
+         compare={"left": side("Invoice", inv_label(inv), inv["document"].id, [l]),
+                  "right": side("Estimate", est_label, est_doc, refs=d["estimate_refs"],
+                                values=[{"label": f"{d['category']} ({where})", "value": d["allowed"], "money": True,
+                                         "printed": True}]),
+                  "steps": [step("Billed to date", billed, printed=printed),
+                            step("The estimate's category total", allowed, "−", True),
+                            step("Above the estimate", billed - allowed, "=", result=True)]},
+         printed=printed_all(printed, True))
+    return True
+
+
+def summary_line_flags(invs: list[dict], pays: dict[str, dict], skip: set[str], flag, est_label: str,
+                       est_doc: str | None) -> None:
+    """payapp-v1: a pay application's O&P or tax line billed above the estimate's summary value (a "price" flag)."""
+    for inv in invs:
+        card = (pays.get(inv["document"].id) or {}).get("pay_app")
+        if not card or inv["document"].id in skip:
+            continue
+        for s in card["summary_lines"]:
+            if s["status"] != "over":
+                continue
+            billed, allowed = Decimal(s["billed"]), Decimal(s["allowed"])
+            flag("price", inv, None, f"{s['description']}: billed {usd(billed)}, the estimate's summary prints {usd(allowed)}",
+                 f"The pay application bills {usd(billed)} for {s['description']}; the estimate's summary (page "
+                 f"{s['page']}, “{s['label']}”) prints {usd(allowed)}.", billed - allowed,
+                 s["billed_refs"] + s["estimate_refs"], {"subject": f"payapp:{s['key']}"},
+                 compare={"left": side("Invoice", inv_label(inv), inv["document"].id, refs=s["billed_refs"],
+                                       values=[{"label": s["description"], "value": s["billed"], "money": True,
+                                                "printed": True}]),
+                          "right": side("Estimate", est_label, est_doc, refs=s["estimate_refs"],
+                                        values=[{"label": s["label"], "value": s["allowed"], "money": True,
+                                                 "printed": True}]),
+                          "steps": [step("Billed", billed, printed=True), step("The estimate's summary", allowed, "−", True),
+                                    step("Above the estimate", billed - allowed, "=", result=True)]},
+                 printed=True)
+
+
 def job_context(db: Session, invs: list[dict], cur: dict | None) -> dict[str, dict]:
     """context-v1: for each invoice, whether the current estimate is the same job (services/backup.same_job). Only a
     "different" verdict changes anything: that invoice's charges are not compared with this estimate."""
@@ -394,6 +459,18 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
                           "steps": [step("The lines add up to", lt), step("Printed total", inv["total"], "−", tp),
                                     step("Difference", lt - inv["total"], "=", result=True)]})
 
+    # payapp-v1 (PAY_APPS): billing corrections that net to zero, and a G702/G703 pay application's category, O&P and
+    # tax lines against the estimate's category recap and summary (services/payapp.py)
+    pays: dict[str, dict] = {}
+    if payapp.on():
+        from app.services.docs import pages_of
+
+        est_pages = pages_of(db, cur["document"]) if cur else None
+        for inv in invs:
+            pays[inv["document"].id] = payapp.review(inv, est_pages, est_doc)
+    decided = {(did, row): d for did, r in pays.items() for row, d in r["lines"].items()}
+    corrected = {k for k, d in decided.items() if d["status"] == "correction"}
+
     # duplicates (FIN-03, AC-043): same number, same vendor+amount+date, or charges already billed by the vendor
     dup_lines: set[tuple[str, int]] = set()
     for j, b in enumerate(invs):
@@ -415,6 +492,8 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
                 break
         else:
             for l in b["lines"]:
+                if (b["document"].id, l["row"]) in corrected:
+                    continue  # a billing correction's lines bill nothing together: never "billed again"
                 bl = billing.bills_for(l["description"], l.get("code"))
                 for a in invs[:j]:
                     if not (b["vendor"] and a["vendor"] and g.norm(b["vendor"]) == g.norm(a["vendor"])):
@@ -453,7 +532,8 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
 
     def plain_charge(inv: dict, l: dict) -> bool:
         return (inv["document"].id, l["row"]) not in dup_lines and inv["document"].id not in other_job and not (
-            re.search(OVERHEAD, l["description"] or "", re.I) and op_header is not None)
+            re.search(OVERHEAD, l["description"] or "", re.I) and op_header is not None) and (
+            (inv["document"].id, l["row"]) not in decided)
 
     ix = Lines(elines)  # each estimate line read once for all the charges
     lex = {(inv["document"].id, l["row"]): lexical(l, ix) for inv in invs for l in inv["lines"] if plain_charge(inv, l)}
@@ -473,6 +553,15 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
                 recon.append({"invoice": inv["number"], "document_id": inv["document"].id, "line": est.line_view(l),
                               "estimate": None, "status": "duplicate"})
                 continue
+            pd = decided.get(key)
+            if pd and pd["status"] == "correction":  # payapp-v1: lines that net to zero bill nothing, never leakage
+                recon.append({"invoice": inv["number"], "document_id": inv["document"].id, "line": est.line_view(l),
+                              "estimate": None, "status": "correction",
+                              "correction": {"rows": pd["rows"], "net": pd["net"]}})
+                continue
+            if pd and key[0] not in other_job and elines is not None:  # a pay application's category line
+                if category_line(inv, l, pd, recon, flag, est_label, est_doc):
+                    continue
             if key[0] in other_job:  # another job's estimate: nothing to reconcile the charge with here
                 recon.append({"invoice": inv["number"], "document_id": inv["document"].id, "line": est.line_view(l),
                               "estimate": None, "status": "separate_scope", "why": "different_job"})
@@ -526,6 +615,9 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
             matched.setdefault(e["code"] or str(e["row"]), []).append((inv, l))
             recon.append({"invoice": inv["number"], "document_id": inv["document"].id, "line": est.line_view(l),
                           "estimate": est.line_view(e), "status": "match", "score": round(score, 2), "how": how})
+
+    if pays:
+        summary_line_flags(invs, pays, other_job, flag, est_label, est_doc)
 
     # PRD v2.1 §12.2: reconciliation waits "until a comparable estimate or supported scope is available". An invoice
     # none of whose charges matches any estimate line (a mitigation contractor's or an expert's bill against a repair
@@ -617,9 +709,48 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
                                 "job": jobs.get(i["document"].id)}
                                for i in invs if i["document"].id in separate],
             "jobs": jobs,
+            # payapp-v1 (PAY_APPS): each pay application's card, and the billing corrections found on any invoice
+            "pay_apps": {did: r["pay_app"] for did, r in pays.items() if r.get("pay_app") and did not in other_job},
+            "corrections": {did: r["corrections"] for did, r in pays.items() if r.get("corrections")},
             "pending_invoices": pending_invoices(invs, elines),
             "meaning": vec.info() if vec else {"version": semantic.VERSION, "mode": semantic.mode(), "texts": 0},
             "rule_version": settings.ruleset}
+
+
+def pay_ledger(sink, b: dict) -> None:
+    """payapp-v1: the check ledger rows of the pay applications and billing corrections (passes included)."""
+    names = {i["document"].id: i["number"] or i["document"].filename for i in b["invoices"]}
+    for did, groups in (b.get("corrections") or {}).items():
+        for g_ in groups:
+            rows = g_["rows"]
+            sink.check("supporting", f"FIN.correction[{did}:{rows[0]}]",
+                       f"Invoice {names.get(did)}: lines {rows[0]}-{rows[-1]} net to {usd(g_['net'])}", "pass",
+                       value=g_["net"], refs=g_["refs"][:REFS_MAX],
+                       reason="A billing correction: together these lines bill nothing, so none of them is leakage ("
+                              + "; ".join(f"{d or '?'} {usd(a)}" for d, a in zip(g_["descriptions"], g_["amounts"])) + ").")
+    for did, card in (b.get("pay_apps") or {}).items():
+        n = names.get(did)
+        cats = card["categories"]
+        sink.check("supporting", f"FIN.pay_app[{did}]", f"Invoice {n}: read as an AIA pay application (G702/G703)", "pass",
+                   reason=f"{card['matched']} of {len(cats) + len(card['unmatched'])} category lines match the estimate's "
+                          f"Recap by Category" + (f" (page {card['recap_page']})" if card["recap_page"] else "")
+                          + (f"; {card['over']} billed above it" if card["over"] else "") + ".",
+                   refs=[r for c in cats for r in c["estimate_refs"]][:REFS_MAX])
+        for s in card["summary_lines"]:
+            sink.check("supporting", f"FIN.pay_app_summary[{did}:{s['key']}]",
+                       f"Invoice {n}: {s['description']} against the estimate's summary",
+                       {"match": "pass", "over": "flag", "unable": "unable"}[s["status"]], value=s["billed"],
+                       reference=s["allowed"], refs=s["billed_refs"] + s["estimate_refs"],
+                       reason=None if s["allowed"] else "The estimate's summary does not print this value.")
+        for i, c in enumerate(card["g702_checks"]):
+            sink.check("supporting", f"FIN.pay_app_g702[{did}:{i}]", f"Invoice {n}: {c['label']}",
+                       "pass" if c["ok"] else "review", value=c["computed"], reference=c["printed"], refs=c["refs"])
+        cv = card.get("contract_vs_rcv")
+        if cv:
+            sink.check("supporting", f"FIN.contract_sum[{did}]", f"Invoice {n}: original contract sum against the estimate's RCV",
+                       "pass" if cv["ok"] else "review", value=cv["contract_sum"], reference=cv["rcv"], refs=cv["refs"],
+                       reason=None if cv["ok"] else f"The pay application's contract sum {usd(cv['contract_sum'])} is not "
+                                                    f"the estimate's replacement cost value {usd(cv['rcv'])} (page {cv['rcv_page']}).")
 
 
 def pending_invoices(invs: list[dict], elines: list[dict]) -> list[str | None]:
@@ -631,7 +762,8 @@ def pending_invoices(invs: list[dict], elines: list[dict]) -> list[str | None]:
 def finding_key(f: dict) -> str:
     """The finding a flag belongs to: per charge, except the charges not in the estimate, one finding per invoice."""
     row = 0 if f["category"] == "out_of_scope" else (f["row"] or 0)
-    return f"{f['document_id']}:{row}:{f['category']}"
+    # a flag on no line of its own (a pay application's O&P or tax line, payapp-v1) names what it is about
+    return f"{f['document_id']}:{row}:{f['category']}" + (f":{f['subject']}" if f.get("subject") else "")
 
 
 # ---------------------------------------------------------------- payments (FIN-07)
@@ -880,8 +1012,9 @@ def run(db: Session, claim_id: str, sink) -> None:
                        reason="Pending reconciliation: no estimate or supported scope yet. The invoice is kept and indexed.", refs=refs)
         elif not any(f["document_id"] == did and f["category"] in ("quantity", "price", "out_of_scope") for f in b["flags"]):
             sink.check("supporting", f"FIN.reconcile[{did}]", f"Invoice {n}: reconciled to the estimate", "pass", refs=refs)
+    pay_ledger(sink, b)
     sb = supporting_build(db, claim)
-    expert_docs = {e["document_id"] for e in sb["expert_invoices"] if e["status"] != "not_tied"}
+    expert_docs ={e["document_id"] for e in sb["expert_invoices"] if e["status"] != "not_tied"}
     for s in b["separate_scope"]:
         if s["document_id"] in expert_docs:
             continue  # an expert fee tied to the adjuster report's expert is checked against that fee (FIN.expert_fee)

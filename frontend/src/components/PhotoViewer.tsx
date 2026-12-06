@@ -16,13 +16,14 @@ import {
   ScanSearch,
   ZoomOut,
 } from "lucide-react";
-import type { Observation, PhotoCheckT, PhotoGroup, PhotoT } from "../types";
+import type { Observation, PhotoCheckT, PhotoCtxT, PhotoGroup, PhotoT } from "../types";
 import { titleCase } from "../format";
 import { useDismissBox, usePhotoEvidence, useReview } from "../hooks";
 import { isActive, useJobs } from "./jobs";
 import { isTyping, prefersReducedMotion, useHotkey, vars } from "./motion";
 import { boxStyle, ProofChip, useEvidence } from "./Evidence";
 import { PhotoClaims } from "./PhotoClaims";
+import { PhotoContextRows } from "../modules/photos/PhotoContext";
 import { Button, cx, Disclosure, Empty, KV, Notice, Pill, ReasonModal, Spinner, Verdict } from "./ui";
 
 /* ---------- what a photo shows, as the rules see it ---------- */
@@ -257,6 +258,7 @@ export function PhotoViewer({
   selected,
   onSelect,
   below,
+  contexts,
 }: {
   claimId: string;
   /** In page order: the arrows and ← → step through them. */
@@ -266,6 +268,9 @@ export function PhotoViewer({
   onSelect?: (id: string) => void;
   /** Shown under the photo (the page's photo groups); on a phone it comes after the panel. */
   below?: ReactNode;
+  /** photo-context-v1 (PHOTO_CONTEXT on): per photo, what the AI sees beside what the documents say, shown under the
+   *  photo; the panel's statement checks then sit in "How the AI checked". Undefined while it is off. */
+  contexts?: Record<string, PhotoCtxT>;
 }) {
   const lens = useEvidence();
   const [own, setOwn] = useState<string | null>(null);
@@ -345,6 +350,8 @@ export function PhotoViewer({
   const rejected = status === "rejected";
   const group = photo.group ?? (a ? (obs.length ? "damage" : "context") : null);
   const anyUnsure = drawn.some(([, o]) => o.check === "unsure");
+  const ctxOn = contexts !== undefined;
+  const pcx = contexts?.[photo.document_id] ?? null;
 
   // Zoom to the focused box: scale about the top-left, then translate so the box centre lands mid-frame.
   const fb = focus !== null ? obs[focus]?.bbox : null;
@@ -610,6 +617,7 @@ export function PhotoViewer({
                           className="stage-tip m-2 flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] leading-none whitespace-nowrap"
                           style={{ maxWidth: Math.max(48, (x1 - x0) * size.w - 16) }}
                         >
+                          {pcx?.panels.find((x) => x.k === p.k) && <span className="shrink-0 font-semibold">{pcx.panels.find((x) => x.k === p.k)!.letter}</span>}
                           <span className="truncate font-medium">{name}</span>
                           {both && <span className="shrink-0 opacity-60">{words}</span>}
                         </span>
@@ -673,6 +681,9 @@ export function PhotoViewer({
             <span className="ml-auto hidden opacity-70 sm:inline">Click an area to zoom · ← → for the next photo</span>
           </div>
         </div>
+        {ctxOn && pcx && a && (
+          <PhotoContextRows pc={pcx} multi={multi} onSpot={setHover} onZoom={(i) => obs[i]?.bbox && setFocus(focus === i ? null : i)} />
+        )}
       </div>
 
       {/* the answer, the decision, what else to know with the source, then how it was found, folded (calm review,
@@ -787,15 +798,31 @@ export function PhotoViewer({
 
         {a && (
           <div className="divide-y divide-line px-4">
-            <Disclosure key={v5 && differs > 0 ? "differs" : "quiet"} plain defaultOpen={v5 && differs > 0} title="Texts vs this photo" summary={textsSummary}>
-              <div className="px-1 pb-2">
-                <PhotoClaims claimId={claimId} documentId={photo.document_id} lit={lit} onLight={setLit} />
-              </div>
-            </Disclosure>
+            {!ctxOn && (
+              <Disclosure key={v5 && differs > 0 ? "differs" : "quiet"} plain defaultOpen={v5 && differs > 0} title="Texts vs this photo" summary={textsSummary}>
+                <div className="px-1 pb-2">
+                  <PhotoClaims claimId={claimId} documentId={photo.document_id} lit={lit} onLight={setLit} />
+                </div>
+              </Disclosure>
+            )}
 
             {/* held open while editing: the marked areas are where an area is set aside */}
-            <Disclosure plain title="Details" summary={detailsSummary || undefined} open={editing || detailsOpen} onOpenChange={setDetailsOpen}>
+            <Disclosure
+              plain
+              title={ctxOn ? "How the AI checked" : "Details"}
+              summary={(ctxOn && textsSummary ? [textsSummary, detailsSummary].filter(Boolean).join(" · ") : detailsSummary) || undefined}
+              open={editing || detailsOpen}
+              onOpenChange={setDetailsOpen}
+            >
               <div className="space-y-5 px-1 pb-2">
+                {ctxOn && (
+                  <section aria-label="Each statement checked against the photo">
+                    <h4 className={sub}>Each statement checked against the photo</h4>
+                    <div className="mt-1.5">
+                      <PhotoClaims claimId={claimId} documentId={photo.document_id} lit={lit} onLight={setLit} />
+                    </div>
+                  </section>
+                )}
                 {src && (
                   <p className="text-[12.5px] text-fg-2">
                     Photo {src.k} of {src.of} on page {src.page} of {src.parent_filename ?? "its file"}.

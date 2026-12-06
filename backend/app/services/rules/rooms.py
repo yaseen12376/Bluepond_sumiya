@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import Claim
-from app.services.rooms import checks, live
+from app.modules.rooms import checks, live
 
 STAGE = "estimate"
 NA = {checks.SCOPE: "No room has a replacement of carpet, flooring, walls or a ceiling",

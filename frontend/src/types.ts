@@ -1887,6 +1887,89 @@ export interface PhotoEvidenceViewT {
   sets?: PhotoSetT[];
 }
 
+/* photo-context-v1 (6 Dec 2026): GET /api/claims/{id}/photo-context. The story the documents tell, then per photo what
+ * the AI sees beside what the documents say, word for word with the page. {enabled: false} while PHOTO_CONTEXT is off. */
+
+/** A statement of a claim document as printed: a report sentence, an estimate line, an inventory row or a caption. */
+export interface CtxQuoteT {
+  key: string;
+  kind: "report" | "estimate_line" | "inventory" | "caption";
+  text: string;
+  document_id: string;
+  document: string | null;
+  doc_type: string | null;
+  doc_type_label: string | null;
+  page: number | null;
+  place: string | null;
+  label: string | null;
+  refs: Ref[];
+  /** How it was matched: "words" (this damage of this part, in a specific word), "work" (the repair that answers it,
+   * same room only), "meaning" (bge-m3, same room only). */
+  how?: string;
+  score?: number;
+  /** Where the text sits: it names this photo ("cited"), the photo's room ("same room"), the room the words fit best
+   * ("best fit") or nowhere given ("claim"). Only "cited" and "same room" give a verdict. */
+  tier?: "cited" | "same room" | "best fit" | "claim";
+}
+
+/** matches / fits_unconfirmed: a document ties the text to the photo or its room. maybe: a sentence from elsewhere in
+ * the claim, shown for the reviewer to weigh, no verdict. photo_only: no text says it. */
+export type CtxLabel = "matches" | "fits_unconfirmed" | "maybe" | "photo_only";
+
+export interface CtxSpotT {
+  observations: number[];
+  panel: number | null;
+  letter: string | null;
+  component: string;
+  damage: string;
+  part_label: string;
+  damage_label: string;
+  severity: string | null;
+  check: "kept" | "unsure" | null;
+  words: string;
+  confirmed: boolean;
+}
+
+export interface CtxRowT {
+  spot: CtxSpotT;
+  label: CtxLabel;
+  label_text: string;
+  quotes: CtxQuoteT[];
+}
+
+export interface CtxFactT {
+  value: string;
+  refs: Ref[];
+  document_id?: string | null;
+  document: string | null;
+  doc_type_label?: string | null;
+  page: number | null;
+}
+
+export interface PhotoCtxT {
+  output_id: string;
+  place: { label: string | null; how: "cited" | "same room" | "best fit" | string | null };
+  panels: { k: number; letter: string; name: string | null; group: string | null }[];
+  status: "match" | "decide" | "none";
+  rows: CtxRowT[];
+  /** Texts that name this photo (its caption, a photo-log line), captions first. */
+  named: CtxQuoteT[];
+  cited: number;
+}
+
+export interface PhotoContextViewT {
+  enabled: boolean;
+  version?: string;
+  story?: { what: CtxFactT | null; when: CtxFactT | null; where: CtxFactT | null; cause: CtxFactT | null; quotes: CtxQuoteT[] };
+  counts?: { match: number; decide: number; unphotographed: number };
+  unphotographed?: (CtxQuoteT & { part: string; part_label: string })[];
+  photos?: Record<string, PhotoCtxT>;
+  meaning?: { threshold: number; mode: string; with_vector?: number; texts?: number };
+  /** The job that stores the result in ai_outputs (and computes missing meaning vectors): "queued" | "running" | null. */
+  job?: string | null;
+  output_id?: string | null;
+}
+
 export interface DescStatementT {
   document_id: string | null;
   document: string | null;

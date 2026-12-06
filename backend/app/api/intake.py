@@ -14,7 +14,8 @@ from app.api.documents import _latest_cls, doc_view
 from app.db import get_db, now
 from app.intake import claimno
 from app.models import PACKET, Claim, Document, IntakeItem, User
-from app.services import audit, intake, mailbox, prefill, workflow
+from app.services import audit, intake, workflow
+from app.modules.intake import mailbox, prefill
 from app.services.auth import current_user, require
 
 router = APIRouter(prefix="/api/intake", tags=["intake"])

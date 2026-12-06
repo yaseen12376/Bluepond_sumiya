@@ -1097,7 +1097,7 @@ def scope_prompts(lines: list[dict], photos: list[dict], roof: dict | None, loss
 
 
 def photo_scope(db: Session, claim: Claim, sink=None) -> list[dict]:
-    from app.services.rooms import checks as room_checks  # rooms-v1 imports the estimate rules, which import these
+    from app.modules.rooms import checks as room_checks  # rooms-v1 imports the estimate rules, which import these
 
     est = latest_estimate(db, claim.id)
     lines = []

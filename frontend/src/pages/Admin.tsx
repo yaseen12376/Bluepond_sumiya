@@ -1,5 +1,5 @@
 /**
- * Admin: who can sign in, this machine's local AI (the GPU guard in full, the models, the rule set) and, for the testing
+ * Admin: who can sign in, the modules that are on (modules-v1: on/off per module and switch), this machine's local AI (the GPU guard in full, the models, the rule set) and, for the testing
  * super admin only, permanent deletion. Read-only apart from the GPU guard's Close and the deletion.
  */
 import { useMemo, useState } from "react";
@@ -14,9 +14,10 @@ import { DeleteClaimModal } from "../components/DeleteClaim";
 import { aiStatus, GpuDetails, useHealth } from "../components/GpuPanel";
 import { vars } from "../components/motion";
 import { StandardsPanel } from "../components/StandardsPanel";
+import { ModulesPanel } from "../modules/ModulesPanel";
 import { Avatar, Button, Card, cx, Empty, ErrorBox, Figure, Figures, KV, Notice, PageHeader, Skeleton, Tabs, Verdict, type TabDef } from "../components/ui";
 
-type TabKey = "users" | "system" | "standards" | "danger";
+type TabKey = "users" | "modules" | "system" | "standards" | "danger";
 
 const initials = (name: string) =>
   name
@@ -328,6 +329,7 @@ export default function Admin() {
   const purge = can("claim.purge");
   const tabs: TabDef<TabKey>[] = [
     { key: "users", label: "Users" },
+    { key: "modules", label: "Modules", title: "Turn modules and their parts on or off" },
     { key: "system", label: "System" },
     { key: "standards", label: "Standards" },
     ...(purge ? [{ key: "danger" as const, label: "Danger zone", title: "Permanent deletion, for the testing super admin" }] : []),
@@ -353,10 +355,11 @@ export default function Admin() {
     );
   return (
     <div className="space-y-5">
-      <PageHeader title="Admin" sub="Who can sign in, this machine's local AI, and the rule set." />
+      <PageHeader title="Admin" sub="Who can sign in, the modules that are on, this machine's local AI, and the rule set." />
       <Tabs tabs={tabs} value={tab} onChange={setTab} variant="underline" />
       <div key={tab} className="anim-fade">
         {tab === "users" && <Users />}
+        {tab === "modules" && <ModulesPanel />}
         {tab === "system" && <System />}
         {tab === "standards" && <StandardsPanel />}
         {tab === "danger" && purge && <Danger />}

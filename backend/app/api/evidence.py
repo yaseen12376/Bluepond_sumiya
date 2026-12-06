@@ -15,6 +15,7 @@ from app.services import audit
 from app.services import claims_check as ccs  # also registers the claims-v2 job handler at startup
 from app.services import descriptions as ds
 from app.services import evidence as ev
+from app.modules.photos import photo_context as pcx  # also registers the photo-context job handler at startup
 from app.services.auth import current_user
 from app.vision import claim_check as cc
 from app.vision import photo_claims as pc
@@ -208,6 +209,24 @@ def damage_descriptions(claim_id: str, db: Session = Depends(get_db), user: User
     the documents, or a photo and its text, differ."""
     get_claim(db, claim_id)
     return j(ds.build(db, claim_id))
+
+
+@router.get("/claims/{claim_id}/photo-context")
+def photo_context(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The Photos tab's story card and, per photo, what the AI sees beside what the documents say (photo-context-v1,
+    services/photo_context.py). {"enabled": false} while PHOTO_CONTEXT is off: the screen keeps today's layout."""
+    get_claim(db, claim_id)
+    if not pcx.on():
+        return {"enabled": False}
+    res = pcx.build(db, claim_id)
+    if pcx.needs_job(db, claim_id, res):
+        pcx.queue(db, claim_id)
+        db.commit()
+    busy = db.scalars(select(Job).where(Job.claim_id == claim_id, Job.kind == pcx.JOB,
+                                        Job.status.in_(("queued", "running")))).first()
+    last = pcx.current(db, claim_id)
+    return j({**res, "job": busy.status if busy is not None else None,
+              "output_id": last.id if last is not None else None})
 
 
 @router.post("/claims/{claim_id}/photo-check-all")

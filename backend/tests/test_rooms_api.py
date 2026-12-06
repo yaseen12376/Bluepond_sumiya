@@ -7,8 +7,8 @@ from sqlalchemy import select
 from app.config import settings
 from app.db import SessionLocal
 from app.models import AuditEvent, Correction, Finding
-from app.services.rooms import checks
-from app.services.rooms import ledger as lg
+from app.modules.rooms import checks
+from app.modules.rooms import ledger as lg
 from app.services.rules import finding_id, run_all
 from tests.test_api_contract import client, login  # noqa: F401  (module-scoped app fixture)
 from tests.test_build2 import _doc, _row

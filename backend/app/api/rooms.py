@@ -22,9 +22,9 @@ from app.models import OPEN_FINDING, Claim, Correction, Finding, User
 from app.services import audit, workflow
 from app.services.auth import current_user, require
 from app.services.jobs import enqueue
-from app.services.rooms import VERSION as ROOMS_VERSION
-from app.services.rooms import brief, checks, photo_room
-from app.services.rooms import ledger as lg
+from app.modules.rooms import VERSION as ROOMS_VERSION
+from app.modules.rooms import brief, checks, photo_room
+from app.modules.rooms import ledger as lg
 from app.services.rules import finding_id
 
 router = APIRouter(prefix="/api", tags=["rooms"])

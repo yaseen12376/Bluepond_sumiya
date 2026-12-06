@@ -281,7 +281,10 @@ def financials_view(claim_id: str, db: Session = Depends(get_db), user: User = D
                                          "backup_page": (chk.get("backup") or {}).get("page"),
                                          "backup_refs": (chk.get("backup") or {}).get("refs") or []}
                          if chk.get("version") else None,
-                         "job": (b.get("jobs") or {}).get(d.id)})
+                         "job": (b.get("jobs") or {}).get(d.id),
+                         # payapp-v1 (PAY_APPS): a G702/G703 pay application's card, and lines that net to zero
+                         "pay_app": (b.get("pay_apps") or {}).get(d.id),
+                         "corrections": (b.get("corrections") or {}).get(d.id) or []})
     cats: dict[str, list[Finding]] = {}
     for f in fs.values():
         if f.category in LEAKAGE:

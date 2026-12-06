@@ -52,9 +52,9 @@ import { EstimateHeader } from "../../components/estimate/EstimateHeader";
 import { Breakdown, isUnsure, ProofLine, UnsureLines } from "../../components/estimate/Breakdown";
 import { itemName, lineNo, lineTitle } from "../../components/estimate/names";
 import { RuleLedger } from "../../components/estimate/RuleResults";
-import { RoomsTab } from "../../components/estimate/RoomsTab";
+import { RoomsTab } from "../../modules/rooms/RoomsTab";
 import { useEstimateReview, useSaveEstimateChanges } from "../../queries/estimate";
-import { useRooms } from "../../queries/rooms";
+import { useRooms } from "../../modules/rooms/queries";
 import type { EstLineT, RuleHitT, RuleResultT } from "../../types/estimate";
 
 type Tab = "lines" | "rooms" | "rules" | "discrepancies" | "duplicates" | "scope" | "prices" | "changes" | "totals";

@@ -9,6 +9,7 @@ import { ProofChip } from "../../components/Evidence";
 import { titleCase } from "../../format";
 import { stageRoute, stageShort } from "../../stages";
 import { countedBoxes, PhotoViewer, sevColor, shownGroup, worstSeverity, type ShownGroup } from "../../components/PhotoViewer";
+import { StoryCard, usePhotoContext } from "../../modules/photos/PhotoContext";
 import { useCanStage } from "../../components/StageControls";
 import { Skeleton, vars } from "../../components/motion";
 import { breakable, btnClass, Button, cx, Disclosure, Empty, ErrorBox, Modal, Spinner, Tabs } from "../../components/ui";
@@ -393,6 +394,9 @@ function PhotosView({ switcher }: { switcher: ReactNode }) {
   const photos = usePhotos(c.id);
   const relevant = usePhotosRelevant(c.id);
   const scope = useScopePrompts(c.id);
+  // photo-context-v1: the story card and, per photo, the AI's spots beside the documents' words (PHOTO_CONTEXT on)
+  const context = usePhotoContext(c.id);
+  const ctx = context.data?.enabled ? context.data : null;
   const [params, setParams] = useSearchParams();
   const canReview = useCanStage("adjuster") && !c.locked;
   const every = photos.data ?? [];
@@ -529,6 +533,7 @@ function PhotosView({ switcher }: { switcher: ReactNode }) {
         )}
         <div className="ml-auto">{switcher}</div>
       </div>
+      {ctx && <StoryCard ctx={ctx} onPick={pick} />}
       {!showAllPhotos && <ScopePrompts prompts={scope.data ?? []} />}
       {!showAllPhotos && !tied.length ? (
         <div className="card">
@@ -553,6 +558,7 @@ function PhotosView({ switcher }: { switcher: ReactNode }) {
             canReview={canReview}
             selected={selected}
             onSelect={pick}
+            contexts={ctx ? (ctx.photos ?? {}) : undefined}
             below={showAllPhotos ? <Groups g={g} selected={selected ?? g.order[0]?.document_id ?? null} onPick={pick} canReview={canReview} claimId={c.id} /> : undefined}
           />
         </>

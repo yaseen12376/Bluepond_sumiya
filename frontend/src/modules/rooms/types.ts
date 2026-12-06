@@ -1,5 +1,5 @@
-import type { Ref } from "../types";
-import type { DiscCompareT } from "./discrepancies";
+import type { Ref } from "../../types";
+import type { DiscCompareT } from "../../types/discrepancies";
 
 /** rooms-v1 (2 Dec 2026): GET /api/claims/{id}/rooms, the Estimate > Rooms tab. The estimate and the adjuster report are
  *  read apart, paired room by room, and compared by rules. Money is a string (Decimal); an amount is at stake, never a

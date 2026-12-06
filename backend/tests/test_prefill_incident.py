@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import fitz
 
-from app.services import prefill
+from app.modules.intake import prefill
 from app.vision.document import load_pdf
 
 

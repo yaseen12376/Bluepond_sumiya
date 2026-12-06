@@ -102,7 +102,21 @@ def fields(db: Session, claim_id: str, doc_type: str) -> dict[str, dict]:
         if name in best:
             o = best[name]
             res[name] = output_view(o, docs.get(o.document_id), corr.get(o.id, []), users)
-    return res
+    return _summary_rule(db, docs, res) if doc_type == "estimate" else res
+
+
+def _summary_rule(db: Session, docs: dict[str, Document], res: dict[str, dict]) -> dict[str, dict]:
+    """summary-v1 (SUMMARY_BLOCK, services/estsummary.py): an estimate's summary fields read from a room's totals row or
+    a recap row are re-picked from its summary block, or left for a person. Each field is judged on its own document."""
+    from app.modules.payments import estsummary
+
+    if not estsummary.on():
+        return res
+    out = dict(res)
+    for did in {f["document_id"] for f in res.values()}:
+        mine = {k: f for k, f in res.items() if f["document_id"] == did}
+        out.update(estsummary.apply(db, docs.get(did), mine))
+    return out
 
 
 def doc_fields(db: Session, d: Document) -> dict[str, dict]:
@@ -111,7 +125,8 @@ def doc_fields(db: Session, d: Document) -> dict[str, dict]:
                                              AIOutput.review_status != "superseded")).all()
     corr = corrections_for(db, [o.id for o in outs])
     users = {u.id: u for u in db.scalars(select(User))}
-    return {o.key: output_view(o, d, corr.get(o.id, []), users) for o in outs}
+    res = {o.key: output_view(o, d, corr.get(o.id, []), users) for o in outs}
+    return _summary_rule(db, {d.id: d}, res) if d.effective_type == "estimate" else res
 
 
 def value(db: Session, claim_id: str, doc_type: str, name: str):

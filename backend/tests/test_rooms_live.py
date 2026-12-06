@@ -9,7 +9,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.db import SessionLocal
 from app.models import OPEN_FINDING, AIOutput, Claim, Finding
-from app.services.rooms import checks, live, photo_room
+from app.modules.rooms import checks, live, photo_room
 from app.services.rules import run_all
 from app.vision import providers
 from app.vision.tasks import room_photo as rp

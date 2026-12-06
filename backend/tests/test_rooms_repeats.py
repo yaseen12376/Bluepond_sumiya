@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 
 from app.services import billing
-from app.services.rooms import est_side
+from app.modules.rooms import est_side
 
 
 def bills(desc):

@@ -528,3 +528,14 @@ class WageBenchmark(Base):
     source: Mapped[str] = mapped_column(String(120), default="BLS OEWS")
     series: Mapped[dict | None] = mapped_column(JSON)  # the series ids used
     retrieved_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class ModuleSetting(Base):
+    """A switch set on Admin > Modules (modules-v1, app/modules/registry.py): it wins over backend/.env and loses to the
+    server's own environment. One row per switch; clearing the choice deletes the row (every change is in
+    audit_events as "module.switch")."""
+    __tablename__ = "module_settings"
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)  # FORM_KIND_DESC, or MODULE_PHOTOS for a whole module
+    value: Mapped[str] = mapped_column(String(40))
+    updated_by: Mapped[str | None] = mapped_column(String(40))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)

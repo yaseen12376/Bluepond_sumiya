@@ -138,7 +138,7 @@ def _rooms_judged(db: Session, claim_id: str, sink) -> set:
     """The estimate lines rooms-v1 (ROOMS=on) weighs against the adjuster report's words for their room and item
     (ROOM.scope, consistent or flagged); empty while ROOMS is off."""
     from app.models import Claim
-    from app.services.rooms import checks as room_checks
+    from app.modules.rooms import checks as room_checks
 
     return room_checks.covered(db, db.get(Claim, claim_id), sink)["scope"]
 
@@ -190,7 +190,7 @@ def cross_doc(db: Session, claim_id: str, sink) -> None:
 def scope_photo(db: Session, claim_id: str, sink) -> None:
     """EVD.scope_photo: the scope a text asks for against the damage every photo of the whole item shows. A review
     signal for the Supporting page; it never names a cause, coverage or fraud."""
-    from app.services import scope_photo as sp
+    from app.modules.photos import scope_photo as sp
 
     for r in sp.results(db, claim_id):
         sink.add("adjuster", "EVD.scope_photo", r["title"], severity="medium", category="evidence", detail=r["detail"],

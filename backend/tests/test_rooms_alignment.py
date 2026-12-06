@@ -1,7 +1,7 @@
 """rooms-v1 room names and the pairing ladder (services/rooms/align.py): pure, no database."""
 import pytest
 
-from app.services.rooms import align
+from app.modules.rooms import align
 
 
 @pytest.mark.parametrize("label", [

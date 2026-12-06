@@ -2,7 +2,7 @@
 them up (ledger.build_from). Hand-built pages and lines shaped like the stored claims: pure, no database."""
 from decimal import Decimal
 
-from app.services.rooms import adj_side, est_side, ledger
+from app.modules.rooms import adj_side, est_side, ledger
 
 
 def page(pn, *texts):

@@ -7,6 +7,12 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent  # backend/
 
+# modules-v1 (6 Dec 2026, app/modules/registry.py): where each setting came from. PROCESS_KEYS were set before
+# backend/.env was read (a launcher, a sandbox, the test suite) and always win; ENV_FILE holds backend/.env's own values,
+# which a choice made on Admin > Modules overrides.
+PROCESS_KEYS: frozenset[str] = frozenset(os.environ)
+ENV_FILE: dict[str, str] = {}
+
 
 def _load_env() -> None:
     f = BASE / ".env"
@@ -16,7 +22,10 @@ def _load_env() -> None:
         line = raw.strip()
         if line and not line.startswith("#") and "=" in line:
             k, v = line.split("=", 1)
-            os.environ.setdefault(k.strip(), v.strip())
+            k, v = k.strip(), v.strip()
+            if k not in PROCESS_KEYS:
+                ENV_FILE.setdefault(k, v)
+            os.environ.setdefault(k, v)
 
 
 _load_env()

@@ -20,10 +20,13 @@ os.environ["INVOICE_CONTEXT"] = "off"  # context-v1 off whatever backend/.env sa
 os.environ["PAGE_COPY"] = "off"
 os.environ["PHOTO_PAIRING"] = "off"
 os.environ["SCOPE_PAGES"] = "off"  # scope-pages-v1 off whatever backend/.env says (test_scope_pages turns it on)
+os.environ["SUMMARY_BLOCK"] = "off"  # summary-v1 off whatever backend/.env says (test_terms_v1 turns it on per test)
+os.environ["PAY_APPS"] = "off"  # payapp-v1 off whatever backend/.env says (test_terms_v1 turns it on per test)
 os.environ["SCOPE_EMBED"] = "off"  # rules match by codes and words only: no embedding model in tests (test_rule_precision fakes one)
 os.environ["PHOTO_PANELS"] = "off"  # photo-v5 switches at their defaults, whatever backend/.env says (tests that want them on pass them)
 os.environ["PHOTO_WATER_CHECK"] = "off"
 os.environ["PHOTO_SCOPE"] = "off"  # scope-v1 off whatever backend/.env says (test_scope_photo turns it on per test)
+os.environ["PHOTO_CONTEXT"] = "off"  # photo-context-v1 off whatever backend/.env says (test_photo_context turns it on per test)
 # Photos: the code's default pipeline and check (v3) whatever backend/.env switches on (PHOTO_CHECK=v5 since 1 Dec);
 # photo-v5 and claims-v2 tests set v5 themselves. Under pytest only: scripts/sandbox*.py run this file for the test
 # password, and a sandbox follows backend/.env like :8000.
