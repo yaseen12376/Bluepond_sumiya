@@ -202,6 +202,8 @@ export interface DocDetail extends DocT {
   page_list: { number: number; width: number; height: number; source: string; image: string; lines: LineT[] }[];
   parent?: { id: string; filename: string; pages: number } | null;
   children?: { id: string; filename: string; kind?: string; doc_type: string | null; status: string; page_from: number | null; page_to: number | null }[];
+  /** context-v1: the photo-log entry suggested for this photo; it links texts only once a reviewer accepts it. */
+  photo_log?: { output_id: string; key: string; entry: string | null; p: number | null; review_status: string; refs: Ref[] } | null;
 }
 
 export interface FieldT {
@@ -444,6 +446,24 @@ export interface DocMeta extends PhotoMeta {
   copy?: string;
   /** Pictures found on a PDF's pages (fig-v1): photos filed as child documents, scans read into the page text. */
   figures?: { version: string; photos: number; documents: number; filed: number; repeats: number; not_filed: number; document_pages?: number[] };
+  /** A picture of a page of another file of the claim (pagecopy-v1): with the switch on it is counted once, as that page. */
+  page_copy?: PageCopyT;
+}
+
+export interface PageCopyT {
+  version: string;
+  /** The PDF whose page this picture shows; null when no page agrees. */
+  of: string | null;
+  file?: string;
+  page?: number;
+  /** Alignment score 0-1 and the page tiles that disagree (0 for a true copy). */
+  score?: number;
+  bad_tiles?: number;
+  tiles?: number;
+  /** Twin pages of the same PDF that agree as well (a sketch printed twice). */
+  same_as?: number[];
+  why?: string;
+  dismissed?: { by: string; user_id: string; at: string; reason: string };
 }
 
 /** Where a photo printed on a page of another file of the claim was found (fig-v1); null for an uploaded photo. */
@@ -1248,6 +1268,23 @@ export interface InvoiceT {
   flag_amount: string;
   duplicate: { of: string; of_document_id?: string; match: string; finding: FindingT | null } | null;
   methods: { layout: number; model: number };
+  /** context-v1: what the printed total was tied to (its lines, or its backup's own printed total). */
+  total_check?: InvoiceTotalCheckT | null;
+  /** context-v1: whether the current estimate is this invoice's job ("different": its charges are not compared). */
+  job?: { verdict: "same" | "same_work" | "different" | "unknown"; invoice_ids: string[]; estimate_ids: string[]; matched_lines: number; lines: number } | null;
+}
+
+export interface InvoiceTotalCheckT {
+  basis: "lines" | "lines_on_page" | "lines_on_page_plus_printed" | "backup" | "backup_adjusted" | "backup_differs" | null;
+  /** e.g. "Grand total on its backup, page 21" or "5 lines add up to". */
+  label: string | null;
+  compared: string | null;
+  /** Why it could not be checked (ok null). */
+  reason: string | null;
+  /** Lines read under a quantity-only header: not money, never added up. */
+  unpriced: number;
+  backup_page: number | null;
+  backup_refs: Ref[];
 }
 
 export interface ReconRowT {

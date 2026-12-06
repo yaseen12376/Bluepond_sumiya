@@ -374,6 +374,10 @@ def field_signals(name: str, f: dict, doc: DocContent, doc_type: str, ctx: Conte
     status = chk.get("status") or ("missing" if value in (None, "") else "unverified")
     sig: dict = {"field": name, "kind": kind, "value": value, "status": status, "narrative": name in NARRATIVE,
                  "model_confidence": f.get("model_confidence")}
+    # form-v1.9: a loss type read from a description box (no KIND OF LOSS box) is never Verified; its note, with the
+    # box and page, is the first reason the review shows (tasks/extract._mark_described)
+    if (chk.get("described") or {}).get("note"):
+        sig["described_note"] = chk["described"]["note"]
     # a conflict's value was found where it was cited (tasks/extract._pick only lets verified values conflict); the
     # conflict is a separate question, which printed value is the field's
     grounded = status in ("verified", "conflict")
@@ -662,7 +666,8 @@ def score(sig: dict, model: Model | None = None) -> dict | None:
     p = model.prob(x)
     veto = vetoes(x)
     hold = holds(sig)
-    ok = p >= model.threshold and not sig.get("narrative") and not veto and not hold
+    described = sig.get("described_note")
+    ok = p >= model.threshold and not sig.get("narrative") and not veto and not hold and not described
     failed: list[str] = []
     if not ok:
         why = explain(sig, model, x, top=len(model.names))
@@ -670,6 +675,8 @@ def score(sig: dict, model: Model | None = None) -> dict | None:
         failed = [r["text"] for r in why[:max(3, len(veto))]]
         if hold:
             failed = [sig.get("conflict_note") or conflict_note({}, [])] + failed[:2]
+        if described:
+            failed = [described] + failed[:2]
         failed = failed or [f"Only its cited line supports it (score {p:.2f}, Verified from {model.threshold:.2f})"]
     # what the field's own label prints when that is something else: a reviewer can take it with one click (stored as a
     # correction; the AI value stays in the history). A rules reading offered to a person, never applied by itself.

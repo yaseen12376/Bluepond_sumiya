@@ -8,7 +8,8 @@ grouped:
 - OCR / no-text pages go at most two per call, with their page images at 1280 px;
 - a table is requested only from pages that look like table rows (or policy clause pages), and not at all from
   pages whose rows the rules read and checked (vision/rows.py: those rows' lines are not sent, and such a page is
-  sent only when it prints a field's label or is the first page);
+  sent only when it prints a field's label or is the first page). A row is a line of three or more columns, or, with
+  SCOPE_PAGES=on, a two-column item row (`_item_row`: a quantity-only repair scope's "21. Baseboard - 3 1/4" | 13.89 LF");
 - a call asks for at most MAX_TABLE_ROWS rows: table pages are grouped by their rows, and a page with more is sent
   in chunks of lines, each under the table's header (column-aligned text from vision/rows.py);
 - photo pages (nearly all photos, little text: vision/figures.photo_page) are not read for fields at all: their
@@ -17,6 +18,7 @@ Each call gets an output budget (num_predict) sized to what it asks for, so a ru
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 
@@ -138,16 +140,66 @@ def clause_pages(doc: DocContent, top: int = 6) -> list[int]:
     return [n for _, n in sorted(scored, key=lambda x: (-x[0], x[1]))[:top]]
 
 
+# scope-pages-v1 (6 Dec): a two-column item row. CLM-90010's invoice 134281 carries an 18-page Xactimate repair scope
+# that prints DESCRIPTION | QTY only ("21. 5/8" - drywall per LF - up to 4 inches tall | 13.89 LF"): one column gap
+# per row, so none of its 17 row pages was a table page; only the pages that shared a call with one that was (p5,
+# p18-21) had their rows asked for, and 290 of its 384 rows were never read. The right cell must be a quantity with
+# its unit, or the row must be item-numbered: an estimate's summary ("Overhead | 9,448.00", "Net Claim | $39,369.34")
+# is neither, and is not a row.
+QTY_UNIT = re.compile(r"^-?\d[\d,]*\.\d{2}\s?([A-Za-z]{1,4})\.?$")  # 13.89 LF, 1.00 EA, 6.00 DA
+AMOUNT_CELL = re.compile(r"^\(?-?\$?\s?\d[\d,]*\.\d{2}\)?$")
+ITEM_NO = re.compile(r"^\d{1,4}\.\s+\S")  # "21. Baseboard"
+CURRENCY = {"usd", "cad", "eur", "gbp", "aud"}  # "1,234.56 USD" is an amount, not a quantity
+# a room's measurements printed as label | quantity ("Walls | 352.00 SF", "Floor Perimeter | 44.00 LF") are not rows
+MEASURE_LABEL = re.compile(r"(?i)^(?:(?:total|long|short|interior|exterior|surface|floor|ceil(?:ing)?\.?|walls?|"
+                           r"perimeter|area|and|&)\s*)+$")
+# a numbered summary line is not a charge: an AIA payment application's "1. Original Contract Sum . . . | $325,401.48"
+# (CLM-90014's BluSky invoice), or an estimate's totals, O&P, tax, RCV/ACV, deductible
+SUMMARY_ROW = re.compile(r"(?i)(?:\.\s?){4,}|\b(?:sub-?)?totals?\b|\bbalance\b|\bretainage\b|\bcontract\s+sum\b|"
+                         r"\b(?:amount|payment)\s+due\b|\bcertificates?\s+for\s+payment|\bo\s*&\s*p\b|\boverhead\b|"
+                         r"\bprofit\b|\btax\b|\breplacement\s+cost\b|\bactual\s+cash\b|\b(?:rcv|acv)\b|\bdepreciation\b|"
+                         r"\bdeductible\b|\bnet\s+claim\b")
+
+
+def _item_row(text: str) -> bool:
+    """A two-column line item: a description, then a quantity with its unit, or an item-numbered description with
+    an amount (not a summary line)."""
+    cells = text.split(" | ")
+    if len(cells) != 2:
+        return False
+    left, right = cells[0].strip(), cells[1].strip()
+    if not re.search(r"[A-Za-z]{3}", left) or MEASURE_LABEL.match(left):
+        return False
+    m = QTY_UNIT.match(right)
+    if m and m.group(1).lower() not in CURRENCY:
+        return True
+    return bool(ITEM_NO.match(left) and AMOUNT_CELL.match(right) and not SUMMARY_ROW.search(left))
+
+
+def scope_pages_on() -> bool:
+    """SCOPE_PAGES=on (backend/.env): two-column item rows count as table rows. Off by default, so a restart of the
+    app never puts it live by accident; read at call time, so tests and evals turn it on per run."""
+    return os.environ.get("SCOPE_PAGES", "off").strip().lower() in ("on", "1", "true", "yes")
+
+
+def _row_line(text: str, digits: bool) -> bool:
+    """A line shaped like a table row: three or more columns (with a digit, when `digits`), or (SCOPE_PAGES on) a
+    two-column item row."""
+    if text.count(" | ") >= 2:
+        return not digits or bool(MONEYISH.search(text) or re.search(r"\d", text))
+    return scope_pages_on() and _item_row(text)
+
+
 def is_table_page(p: VPage) -> bool:
     """A page with several column-separated rows that carry amounts or quantities. Never a drawing (cite-v1, 30 Nov:
     a floor plan's labels and dimensions sit in "rows" with column gaps, and CLM-90010's sketch pages were read as 92
     estimate lines; vision/pagetext.is_drawing)."""
-    rows = sum(1 for l in p.lines if l.text.count(" | ") >= 2 and (MONEYISH.search(l.text) or re.search(r"\d", l.text)))
+    rows = sum(1 for l in p.lines if _row_line(l.text, digits=True))
     return rows >= 3 and not drawing_page(p)
 
 
 def table_rows_on(p: VPage) -> int:
-    return sum(1 for l in p.lines if l.text.count(" | ") >= 2)
+    return sum(1 for l in p.lines if _row_line(l.text, digits=False))
 
 
 CLAUSE_START = re.compile(r"^\s*(?:[A-Z]\.\d+(?:\.[a-z\d]+)*\b|\d{1,2}\.\s|[A-Z]{1,4}-\d{1,4}\b|"

@@ -117,6 +117,14 @@ def get_doc(doc_id: str, db: Session = Depends(get_db), user: User = Depends(cur
     if kids:
         v["children"] = [{"id": k.id, "filename": k.filename, "kind": k.kind, "doc_type": k.effective_type, "status": k.status,
                           "page_from": k.page_from, "page_to": k.page_to} for k in kids]
+    if d.kind == "image":  # context-v1: the photo-log entry suggested for this photo (a reviewer accepts or rejects it)
+        from app.services import photolog
+
+        o = photolog.asked(db, d.claim_id).get(d.id)
+        if o is not None and (o.content or {}).get("key"):
+            v["photo_log"] = {"output_id": o.id, "key": o.content["key"], "entry": o.content.get("entry"),
+                              "p": (o.content.get("p") or {}).get(o.content.get("letter") or "", None),
+                              "review_status": o.review_status, "refs": o.source_refs or []}
     return v
 
 
@@ -247,6 +255,42 @@ def correct_type(doc_id: str, body: TypeFix, db: Session = Depends(get_db), user
     workflow.refresh(db, d.claim_id)
     db.commit()
     return doc_view(d, cls, seg)
+
+
+class NotACopy(BaseModel):
+    reason: str
+
+
+@router.post("/api/documents/{doc_id}/page-copy/dismiss")
+def page_copy_dismiss(doc_id: str, body: NotACopy, db: Session = Depends(get_db),
+                      user: User = Depends(require("intake.review"))):
+    """A reviewer says this picture is not a copy of the page the machine linked (context-v1). The machine's link is
+    kept and marked dismissed, so the picture counts as a document of its own again and the scan leaves it alone."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from app.db import now
+
+    d = db.get(Document, doc_id)
+    if not d:
+        raise HTTPException(404, "Document not found")
+    pc = (d.meta or {}).get("page_copy") or {}
+    if not pc.get("of"):
+        raise HTTPException(409, "This document is not linked as a copy of a page")
+    if pc.get("dismissed"):
+        return doc_view(d)
+    reason = (body.reason or "").strip()
+    if not reason:
+        raise HTTPException(400, "Say why it is not a copy")
+    d.meta = {**(d.meta or {}), "page_copy": {**pc, "dismissed": {"by": user.name, "user_id": user.id,
+                                                                  "at": j(now()), "reason": reason}}}
+    flag_modified(d, "meta")
+    audit.record(db, "document.page_copy_dismissed", user=user, claim_id=d.claim_id, entity="document", entity_id=d.id,
+                 before={"of": pc.get("of"), "page": pc.get("page")}, after={"dismissed": True}, reason=reason,
+                 rule_version=pc.get("version"), source_ref={"document_id": pc.get("of"), "page": pc.get("page")})
+    enqueue(db, "crosscheck", d.claim_id, message="Re-running rules: a picture is not a copy of a page")
+    workflow.refresh(db, d.claim_id)
+    db.commit()
+    return doc_view(d)
 
 
 @router.post("/api/documents/{doc_id}/reprocess")

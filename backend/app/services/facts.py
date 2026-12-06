@@ -193,7 +193,8 @@ def kinds_of(db: Session, docs: dict[str, Document], outs: list[AIOutput]) -> di
         rows = []
         for o in group:
             refs = [r for r in o.source_refs or () if isinstance(r, dict)]
-            cited = " | ".join(text.get(i, "") for r in refs for i in r.get("lines") or [])
+            # one cited line per text line: linekinds.flat reads it as before, cited_number sees where each line starts
+            cited = "\n".join(text.get(i, "") for r in refs for i in r.get("lines") or [])
             rows.append((o.content.get("cells") or {}, cited, bool(drawn) and from_drawing(o, drawn)))
         kinds = [lk.row_kind(c, t, s) for c, t, s in rows]
         if any(k == "line" and not lk.numbered(c) for (c, _, _), k in zip(rows, kinds)):

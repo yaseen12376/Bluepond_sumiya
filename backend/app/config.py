@@ -118,6 +118,10 @@ class Settings:
     # form-v1.5: when the box check turns an answer down, the re-ask also names the field's own box(es) holding a value
     # of the right kind ("the «CONTACT PHONE #» box"). Off until round 6 (app/eval/form_v1_r6.py) passes and the user says go.
     form_name_boxes = _on("FORM_NAME_BOXES", "off")
+    # form-v1.6-1.9: a loss type left empty on a form with no KIND / TYPE OF LOSS box at all is asked once more, from the
+    # DESCRIPTION OF LOSS box. v1.6, v1.7, v1.8 failed rounds 7-9. v1.9 = v1.7's question + a "Less sure" note with the box
+    # for the reviewer (extract._mark_described); off until round 10 (form_v1_r10.py) passes and the user says go.
+    form_kind_desc = _on("FORM_KIND_DESC", "off")
     segment = _on("SEGMENT", "on")  # split long multi-part PDFs into child documents
     docx_renderer = os.environ.get("DOCX_RENDERER", "word").strip().lower()  # word | python
     ocr_engine = os.environ.get("OCR_ENGINE", "rapidocr")

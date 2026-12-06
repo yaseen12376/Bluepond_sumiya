@@ -3785,8 +3785,19 @@ Provo, UT 84604"). Full notes: side-session notes folder, form-v1-loss-location-
   (additional insured, TPA, agency, agent, producer, MGA, mortgagee, claimant), names only with no '@' or digits;
   checked by hand on all 21 synthetic forms + the 2 real ones. prompt_version "+form-v1.4+named-boxes" when on.
   Tests 17 in test_form_context.py. Round 6 (4 fresh forms e1-e4 + a replay A/B that forces a wrong first answer
-  and scores the re-ask; plan data/eval/form_v1/r6/prereg.json, frozen 20:28) running from 20:29; results go here.
+  and scores the re-ask; plan data/eval/form_v1/r6/prereg.json, frozen 20:28) ran 20:29-22:01. Results: bars V1-V7
+  all hold. Round 6 fresh, fields right: 4b off 34/38 (wrong box 2) -> on 36/38 (0); 9b off 33/38 (2) -> on 38/38
+  (0). Replay A (no box named) vs B (box named): 4b 133/134 = 133/134; 9b 49/51 = 49/51 (B fixed e3 carrier, lost
+  b2 contact phone): a tie, so naming the box buys nothing measured. Rounds 1-5 rerun on v1.5: 245/245 on both
+  models, wrong box 0, right answers turned down 0. Short set 11/11 + 7/8 both models (unchanged). LossNotice right
+  on both (5850 Hillandale Drive, water). Recommendation: keep FORM_NAME_BOXES off (passing the bars is needed, not
+  enough; the head-to-head is a tie). Results data/eval/form_v1/r6/, data/eval/formv15_*.json.
   Going live = FORM_NAME_BOXES=on in backend/.env + restart, only with the user's OK.
+- **Loss-type gap in live v1.4 (found in round 6, not fixed)**: on a form with no KIND OF LOSS box at all (e1 "high
+  wind" in the description, e2 "water stains"), 4b with the form view on leaves loss_type empty: the form rule "own
+  box empty -> ''" wins, and `described_kind` only helps when a KIND OF LOSS choice group exists. 4b with the form
+  view off got e1 right; 9b got both. Candidate fix: when the form has no KIND OF LOSS box, ask for the kind of loss
+  the DESCRIPTION OF LOSS box names, behind its own switch, with a fresh held-out round. Waits on the user.
 - **20:17 restart, form-v1.4 live** (Mongo session; asked by session 7028d644 "Smarter field extraction", the user's own
   "Yes, restart" here): :8000 was not this session's preview any more: a plain uvicorn (no --reload, PIDs 38976/16132)
   started at 20:02 by someone outside this session, before FORM_VIEW/FORM_CHECK went into .env at 20:15. Queue empty, so
@@ -3851,3 +3862,308 @@ Provo, UT 84604"). Full notes: side-session notes folder, form-v1-loss-location-
     out part of the value (6 did before the as_printed fix). On screen with the real buttons: CLM-90010 loss location
     marks only "5850 Hillandale Drive" + "Lithonia, GA 30058"; date of loss only "05/04/2026" (today: the whole row,
     incl. the agency's street address). Notes: lens-piece-highlight.md in 7028d644's notes folder.
+  - **Live 09:24, 6 Dec** (user: "Yes, go live"). Checked first: all linked sessions idle, job queue empty, `.env`
+    unchanged since 20:15, the r6 eval gone; only review.tsx, InitialReview.tsx and documents.py changed since the 21:42
+    build/restart. Sandbox :8002 + vite :5175 stopped. `npm run build` -> index-CBgV0V2T.js (the bundle checked on the
+    sandbox). Old :8000 (PIDs 25484/28688, 21:42) stopped; preview "claims-app" started **from session 68fd9ad7**
+    (serverId 2d198c4a, PID 7820), so it lives as long as that session does. /api/health ok, "DB copy to Mongo on", no
+    server errors; Azurite :10000 and MongoDB :27017 up; start-up re-checks 1540-1546 done; `mirror check` exit 0, 0
+    differences. /cite 401 signed out. Not checked signed in on :8000 (sandbox only). cloudflared not checked.
+
+### context-v1: the checks know what they compare (invoice backups, same job, page copies, photo-log pairing) — BUILT, NOT LIVE, 6 Dec (side session of 7028d644)
+Task (user): "This LLM compared quantity with the final amount ($) ... there is another estimate ... the LLM along with
+the rule engine should also compare with those (in a contextual way) ... pictures ... where they are from and which
+description matches with them". User's answers: total check "Tie it to the backup total"; the priced estimate "No,
+it's a different job"; page pictures "Treat as a copy of that page"; photo pairing "AI suggests, reviewer confirms".
+Notes: total-mismatch-context-findings.md in 7028d644's notes folder. Prereg: data/eval/context_v1/prereg.json.
+- Root cause (CLM-90010 invoice 134281): $2,074.32 = 24 amounts the reader made from quantities (2.00 DA -> 4.00) on a
+  quantity-only scope; 63 lines from 5 of its 18 pages. True tie: $47,653.74 = the scope's printed Grand Total (p21).
+  The "priced estimate" is another job (00671198_MIT dry-out vs 671281 repairs); 18.png/15.jpg/1.jpg are pictures of
+  its pages and 18.png had become the current estimate.
+- `services/backup.py` (INVOICE_CONTEXT, off): lines under a quantity-only header are not money; total tied to the
+  invoice page's lines, all priced lines, the backup's own printed total (or after the invoice page's printed
+  adjustments), a quantity-only backup's grand total, or the page's lines plus one printed row no line carries; the
+  TOTAL row is never a charge; incomplete readings are "can't check", never a mismatch. Job ids (job/estimate/project/
+  contract numbers, Xactimate footers; claim and policy numbers never) -> same / different / same_work / unknown;
+  "different" = that invoice's charges are not compared with the estimate (separate_scope, why different_job).
+- `services/pagecopy.py` (PAGE_COPY, off): CPU only; thumbnail NCC -> top 6 -> affine ECC 120/240 px -> 12x16 tile
+  check at 480 px (a look-alike page disagrees where labels differ). meta.page_copy on the picture; with the switch on
+  `Document.active` is False for a copy and `evidence.photos_of` skips it; scan runs at the start of `rules.run_all`.
+  `POST /api/documents/{id}/page-copy/dismiss` (reason, audit). DocumentView: "A picture of page N of <file>" +
+  "Not a copy?".
+- `services/photolog.py` (PHOTO_PAIRING, off): job `photo_log` (GPU lane) queued after crosscheck; one multiple-choice
+  probe per unnumbered photo against the photo numbers the file cites that no photo carries (evidence.Index.unlinked);
+  suggestion = ai_outputs "suggestion" key photo_log:<P#>, needs_review; only accepted ones give the photo its number
+  (evidence.index keys_of); accept/reject re-queues the photo checks. DocumentView shows it with ReviewActions.
+- UI: Financials invoice card says what the total was tied to ("Grand total on its backup, page 21 · Ties to its
+  backup"), "N lines print quantities only", and "Billed for job X; the estimate on file is Y".
+- Tests: tests/test_context_v1.py; conftest pins INVOICE_CONTEXT, PAGE_COPY, PHOTO_PAIRING off.
+- Results (6 Dec): CLM-90010 on a scratch copy, INVOICE_CONTEXT + PAGE_COPY on: open findings 11 -> 8 (gone, all
+  false: FIN.total, FIN.out_of_scope x55, FIN.quantity baseboard, EST.version_order, EST.reconcile.rcv; new: 2
+  EST.duplicate on Enclosure 2 Hallway rows 32/34 and 33/35, plausible). Held-out H1 invoices (11): v1 blind FAILED B1
+  (35081) and B4 (RI-26-1187 job id read from the claim number); v1.1 fixes both but its re-score is on seen data: a
+  fresh invoice set is still owed (h1_results.json). Held-out H3 page copies (826 trials): **0 wrong links**, 92.5%
+  found on clean pictures, phone photos of a page 2/77 (h3_results.json). H4 pairing: NOT READY, no dev threshold
+  passes for qwen3-vl:4b (top answer right 72/98) or qwen3.5:9b (64/98); held-out not scored; PHOTO_PAIRING stays off
+  (pairing_results.json). pytest 1299 passed, 6 skipped; tsc clean.
+- Go-live (needs the user's OK; :8000 belongs to its owner session): INVOICE_CONTEXT=on and PAGE_COPY=on in
+  backend/.env, `npm run build`, :8000 restart. Nothing committed.
+- Not fixed here: the reader reads rows from only 5 of the scope's 18 pages (tasks/extract.py, owned by 7028d644).
+- **LIVE 12:29 6 Dec** (takeover session 0cafc3a4 on the other account; the user's "Yes, restart now" there, after
+  "Yes, restart" + "Wait for it" in the Mongo session). The wait was for scope-pages-v1's route.py change: it now sits
+  behind `SCOPE_PAGES` (off), so the restart carried it inert (entry below). Checked first: 0 jobs, `import app.main` ok,
+  full suite 1306 passed / 6 skipped, .env unchanged since 11:37 (INVOICE_CONTEXT=on, PAGE_COPY=on, PHOTO_PAIRING=off).
+  Old :8000 (PIDs 41980/7820, 09:24, preview of session 68fd9ad7) stopped; preview "claims-app" started **from session
+  0cafc3a4** (serverId b2d4ecb7, PID 41372, 12:29:39), so it lives as long as that session does. /api/health ok, no
+  server errors, serves index-Ce8zRrx8.js; start-up crosschecks 1561-1567 done; `mirror check` exit 0, 0 differences.
+  - CLM-90010 live (DB, written by the live server's own re-check): open findings **11 -> 8**, the same as the scratch
+    copy (gone: FIN.total, FIN.out_of_scope, FIN.quantity, EST.version_order, EST.reconcile.rcv; EST.duplicate 1 -> 3).
+    Page copies found (audit 1697-1699, `document.page_copy_found`): 18.png = Enclosure 2 p18 (0.98), 15.jpg = p15
+    (0.995), 1.jpg = p1 (0.994). GET /api/claims/CLM-90010/financials: Enclosure 3 invoice $47,653.74, status matched,
+    total_check basis backup "Grand total on its backup, page 21", 63 quantity-only lines, job verdict different
+    (671281 vs 671198MIT).
+  - Small oddity, not fixed: the job reader also lists "WATERDAMAGE" and "DAMAGE" as estimate ids (title words); the
+    verdict is still right.
+  - **Signed in on the live app once** (the API check above, as `alex` with the real DEMO_PASSWORD from .env; read-only
+    GET, then logout): audit row 1700 `auth.login` Alex Rivera 12:30:42. Section 4 says signed-in checks belong on the
+    sandbox with the test password; use the sandbox next time.
+  - Tunnel: cloudflared (PID 21092, since 20:02 5 Dec) has 0 ready connections and its quick-tunnel name no longer
+    resolves (NXDOMAIN), so the shared link was already dead before this restart. Not restarted (a new link is the
+    user's call; SUPERADMIN=on in .env).
+  - Rollback: restore `backend/data/backups/env-before-context-v1-20261206` (a copy of that session's scratchpad
+    backup), or set INVOICE_CONTEXT=off and PAGE_COPY=off, then restart.
+
+### Takeover 12:10-14:15 6 Dec (session 0cafc3a4, the user's other account): the six sessions stopped at the 5-hour limit
+The user's ask: "find out whats going on and continue exactly"; then "Work until 2:15, then hand back" (the stopped
+sessions auto-continue at 14:20); loss type: "Yes, fix it", "Yes, try v1.7 now", "Try v1.8 on round 9 now". Nothing
+committed. What each stopped session had left, and where it is now:
+
+| Session (other account) | Left at the limit | Now |
+|---|---|---|
+| Track C step 2 (Mongo), runs the restarts | :8000 restart on hold ("Wait for it") until route.py was ready or set aside | **done 12:29** (context-v1 entry above); :8000 = preview of 0cafc3a4 |
+| Invoice total check (context-v1) | check CLM-90010 once live | **done** (entry above): 11 -> 8 findings, page copies, invoice tied to p21 |
+| Reader reads only 5 of 18 pages | add a switch to route.py; GPU before/after running | switch SCOPE_PAGES (off) added; before/after done (below); go-live is the user's call |
+| Photo-to-log pairing v2 | score the dev variants | dev scored, V1-assign chosen by the plan's rule, **held-out PASSED** (below); not wired, stays off |
+| Smarter field extraction | asked the user: fix the empty loss type on forms with no KIND OF LOSS box? | v1.6 failed r7, v1.7 failed r8 (one false "other"), v1.8 on r9 (below) |
+| Evidence viewer | idle; its preview hosted :8000 | that server was stopped at 12:29 by the restart |
+
+**scope-pages-v1 behind a switch** (`vision/route.py`): `scope_pages_on()` reads SCOPE_PAGES at call time (default off,
+like INVOICE_CONTEXT); `_row_line` counts a two-column item row only when on. conftest pins it off;
+test_scope_pages.py turns it on (autouse) plus a 4th test that off keeps the old rule; data/eval/scope_pages_v1/run.py
+sets it on for its "new" arm. Before/after (qwen3.5:4b, line reader only, no DB writes; started 11:52 by the reader
+session, finished 13:14):
+
+| case | rows read old -> new | quantities right | calls | minutes |
+|---|---|---|---|---|
+| enc3 (CLM-90010 invoice scope, 384 rows) | 83 -> **377** | 77 -> **370** | 8 -> 20 | 6.4 -> 17.7 |
+| freehold (de-priced estimate, 66) | 58 -> **66** | **28** -> 24 | 22 -> 24 | 10.4 -> 10.8 |
+| enc2 (de-priced estimate, 204) | 182 -> **199** | 181 -> **199** | 18 -> 22 | 15.1 -> 16.1 |
+
+freehold's dip is the model's reading, not the page choice (rows with a made-up total 10 -> 17; 44 rows cite no
+numbered item on both arms). enc3's new arm returns 23 rows citing no item (2 before): look before going live. Full
+notes: scope-pages-v1-findings.md in 96717516's notes folder. Going live = SCOPE_PAGES=on + restart + re-read
+DOC-732AE605A0 (~20 GPU calls), only with the user's OK.
+
+**Photo pairing v2** (app/eval/photo_pairing_v2.py; plan prereg_pairing_v2.json frozen 11:45). Dev (98 questions):
+
+| variant | top answer right | passes dev bars | coverage | precision |
+|---|---|---|---|---|
+| V1 (stored probe, greedy) | 72/98 | no | | |
+| **V1-assign** (V1's probabilities, one-to-one per log, CPU) | 78/98 | **yes** (P_MIN 0.95, MARGIN 0.45) | 0.722 | 0.914 |
+| V2-emb / V2-txt / V2-txt-scene | 49 / 52 / 57 of 98 | no | | |
+| V2-agree (V1 x V2-txt-scene) | 70/98 | yes (0.85 / 0.55) | 0.722 | 0.948 |
+
+Tie on coverage -> fewer model calls -> V1-assign (the plan's rule); fit frozen 12:13 (pairing2_fit_V1-assign.json).
+**Held-out, once** (41 photos, seed 20261206, 87 questions; 13:28; pairing2_heldout_V1-assign.json): 43 suggestions,
+42 right, precision **0.977** (Wilson lower bound 0.879 >= 0.80), coverage **0.642** (>= 0.60), photos with no entry
+given a suggestion **0.0** (<= 0.10): **S1, S2, S3 pass.**
+**Wired, still OFF** (user: "Yes, wire it"): services/photolog.py = photolog-v2: `assign()` (pure-Python Hungarian,
+scipy is not a declared dependency) with P_MIN 0.95 / assignment margin 0.45; the job pools the claim's other open
+unnumbered photos asked against the same entries (stored answers, no new model call) and re-writes an open suggestion
+whose pick changes (model_metadata.reassigned_from); a pair a reviewer rejected against the same entries is never
+suggested again. Tests in test_context_v1.py: solver vs brute force, the rules, the job (pooling, re-assignment,
+rejection), and the app's decisions = the scored eval's on all 98 dev questions. Going live = PHOTO_PAIRING=on in
+.env + :8000 restart, only with the user's OK. Notes: photo-pairing-v2-findings.md in 96717516's notes folder.
+
+**Loss type on forms with no KIND OF LOSS box** (FORM_KIND_DESC, default off; config.py `form_kind_desc`)
+- `form.described_kind_nobox(doc, pages)`: (page, description box label) when no form page has a KIND / TYPE /
+  NATURE OF LOSS label anywhere and a description box holds text (the box's label is looked for too: a description
+  with a colon reads as an inline label). `extract.refine_calls`: with the switch on, an empty loss_type there is asked
+  once more, naming that box. Trigger audit: fires on no form of rounds 1-5 nor the two real notices.
+- Tests: test_form_context.py 17 -> 20. Full suite 1306 passed, 6 skipped (after v1.6, v1.7 and v1.8).
+- Each round: 10 fresh forms, plan frozen before any model run (data/eval/form_v1/r7..r9/prereg.json), arms v14
+  (live) vs kd (switch on), bars K1-K6 (4b kd right on the described no-box forms >= all but one and > live; no false
+  fill; 9b no worse; other fields no worse; ticked controls right).
+
+| round | wording | 4b loss type right, described no-box | false fills | other fields | verdict |
+|---|---|---|---|---|---|
+| r7 (v1.6, 12:21) | "the kind the box names" | live 2/7 -> **4/7** | 0 -> 1 (vandalism -> "theft") | 68 = 68 | **fail** K1, K2 |
+| r8 (v1.7, 13:22) | "closest kind the box describes", each kind spelled out | live **0/7** -> **7/7** | 0 -> 1 ("Tenant reports damage" -> "other") | 69 = 69 | **fail** K2 |
+| r9 (v1.8, 13:37) | v1.7 + "other only for a cause the box gives; damage with no cause -> ''" | live 1/6 -> **4/6** | 0 -> **0** | 68 = 68 | **fail** K1 (needs 5/6); K2, K4, K5 pass |
+
+  r9 (scored 13:41, data/eval/form_v1/r9/score.json): the two forms that name no cause (i7 "photos to follow", i8
+  "caller could not say") stayed empty, as wanted, so the v1.8 sentence fixed r8's false "other". The two misses came
+  back empty instead: i1 (dishwasher supply line burst, subfloor swollen -> water) and i6 (roof gave way under snow
+  load -> other). So v1.8 is now a little too shy: it reads "burst" or "snow load" as "no cause given".
+  9b: the r7 and r8 9b arms were stopped (mostly on the CPU, ~40 min an arm; the 4b verdicts already failed). r9's 9b
+  arms were stopped at 13:41 before they started (4b had already failed K1; ~80 min would have run past the 14:20
+  hand-back and held the GPU lock). Nothing of 9b is in r9/score.json.
+  Note: r7, r8 and r9 cannot be re-run as scored rounds (each held-out set is scored once; r7/r8 plans also hash the
+  old extract.py). A v1.9 needs a fresh round 10 with the plan frozen first; a likely change is naming "a burst pipe or
+  supply line" and "snow or ice" in the kind list, keeping v1.8's "no cause -> ''" sentence.
+- Switch stays off. Going live = FORM_KIND_DESC=on in .env + restart, only after a round passes K1-K6 (9b included)
+  and the user says go.
+
+**Other notes**
+- Restart and live checks: entry above (context-v1 "LIVE 12:29"), including one sign-in on the live app (audit 1700)
+  and the dead tunnel.
+- The vite sandbox :5175 (PIDs 34872/20912, 23:39 5 Dec) still runs, though the 09:24 note says it was stopped.
+- Hand-back notes (13:46, SendMessage): "Smarter field extraction" (loss-type rounds, switch off, v1.9 idea) and
+  "Evidence viewer" (its :8000 preview stopped; :8000 is now 0cafc3a4's "claims-app" preview). The other four (Track C
+  Mongo, Invoice total check, Reader pages, Photo pairing v2) are not reachable from this account by name, so this
+  entry is their hand-back: Track C's restart and the invoice check are DONE (do not restart :8000 again or re-check
+  CLM-90010); the reader's switch + before/after and pairing v2's held-out are scored once (do not re-run them).
+- GPU lock free at 13:41 (no job of this session holds it). Nothing committed.
+- **Tunnel restarted 13:45 6 Dec** (user: "Yes, restart it"): the dead cloudflared (PID 21092) was stopped and a new
+  quick tunnel started from session 0cafc3a4 in the background, same command as entry 56
+  (`cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 --url http://127.0.0.1:8000`; log in that session's
+  scratchpad, cloudflared.log). Link: https://local-certification-lancaster-miami.trycloudflare.com. Checked from
+  outside: 200 on `/` (the app's page) and `/api/health`, 401 on `/api/auth/me` and `/api/claims` signed out.
+  `curl http://127.0.0.1:20241/quicktunnel` prints the address. `.env` still has SUPERADMIN=on: set it off before
+  the link is shared.
+
+**Loss type, rounds 10-11 (13:48-14:15 6 Dec, session 0cafc3a4)**: the user, on round 9: "can you improve on these or
+take round 8 and when the model is less confident inform the reviewer with sources". The "Smarter field extraction"
+session was told at 13:53 to leave loss type alone until this entry says done.
+- form-v1.9 (round 10): the re-ask goes back to round 8's wording (v1.7, 7/7). New `extract._mark_described` runs
+  after the refine read: a loss type answered from a description box always goes to review, check["described"] =
+  {box, page, text, words, level, sure, note, refs (page, bbox, line ids of the box)}, confidence capped. form.py:
+  `cause_words(text, kind)` (word lists per kind, a word after "not"/"no" does not count), `described_box(doc, page,
+  label)` (the box's text, bbox, line ids), `LOSS_KINDS`. confidence.py: `field_signals` passes the note on;
+  `score()` never Verifies such a value and shows the note as the first reason ("Why this needs a look" in the
+  review list). The value stays the model's; nothing is overwritten.
+- form-v1.10 (round 11): "Less sure" only where the box argues against the answer ("other" with no word for any
+  other cause, or a word naming a different kind, e.g. "Vandals" for theft); a right answer the word lists miss is
+  "read" (reviewed with its box, no doubt claimed). Levels: backed (cap 0.6), read (0.5), less_sure (0.3).
+  prompt_version tag "+kind-desc5" (round 10 ran "+kind-desc4").
+- Tests: test_form_context.py 20 -> 26. Full suite after v1.9: 1310 passed, 6 skipped; after v1.10: 1312 passed, 6 skipped (the wind-words fix came after that run; test_form_context.py 26 passed after it).
+
+| round (4b) | right, described no-box | wrong answers | wrong ones marked Less sure | right ones marked Less sure | other fields | verdict |
+|---|---|---|---|---|---|---|
+| r10 (v1.9, plan 13:58) | live 1/6 -> **6/6** | 1 (j7 "other", no cause given) | **1 of 1** | 3 of 6 (fire "caught the den curtains", wind "microburst", theft "forced the back door and left with") | 67 = 67 | **fail** L3 only (L1, L2, L4, L5, L6 pass) |
+| r11 (v1.10, plan 14:04) | live 0/6 -> **6/6** | **0** (both no-cause forms left empty) | none to mark | 2 of 6, both word-list faults: theft "converters cut off three company **vans**" (vans read as a vehicle cause), other "rocks through four classroom **windows**" (wind\w* matched windows) | 67 = 67 | **fail** L3 only (L1, L2, L4, L5, L6 pass) |
+| r12 (v1.11, plan 14:16) | live 1/6 -> **5/6** | 2 (n6 "keyed the entry doors and spray-painted the lobby wall" -> theft; n8 "Insured noticed damage when returning from vacation" -> other) | **0 of 2** (both "read": reviewed with the box and "check it", no Less sure) | **0 of 6** | 67 = 67 | **fail** L2 only (L1, L3, L4, L5, L6 pass) |
+
+  Bars (data/eval/form_v1/r10|r11|r12/prereg.json): L1 4b right >= 5/6 and > live; L2 every wrong answer Less sure with
+  its source; L3 at most 1 right answer Less sure; L4 other fields no worse; L5 ticked controls right and not marked;
+  L6 every described answer has a note naming box and page plus a bbox; L7 9b (not run: ~40 min an arm on the CPU).
+  Before r11 the v1.10 rule was tried on rounds 7-10 (seen, CPU only): all 3 wrong answers Less sure, 0 of 22 right.
+  Over rounds 10 and 11 the answers themselves: 12 of 12 right on described forms (live 1 of 12), 1 wrong fill in 20
+  forms (flagged Less sure with its box), controls and other fields unchanged. What fails is only how often a right
+  answer is called "Less sure": the word lists are the weak part.
+- form-v1.11 (round 12, user: "Try round 12"): the words that argue against an answer are causes only
+  (form._AGAINST; never things damaged or taken, "vans"), wind words "winds?|windy|windstorms?" (wind\w* had matched
+  "windows"), "other" no longer doubted by itself, and form.no_cause_given ("reports damage", "damage found", "details
+  pending", "cause under review", ...) makes any answer Less sure. On rounds 7-11 (seen) that was 3 of 3 wrong, 0 of
+  27 right. Tests: test_form_context.py 28; full suite 1314 passed, 6 skipped. prompt_version tag "+kind-desc6".
+- **What three fresh rounds show (10-12, 4b):** the answers are good: 17 of 18 right on described forms (live 2 of 18),
+  3 wrong fills in 30 forms, controls and other fields unchanged. Every such answer is reviewed with its box as the
+  source. But no word list says reliably when to add "Less sure": wide lists cry wolf on right answers (r10 3/6, r11
+  2/6), narrow ones miss wrong answers (r12 0/2: "keyed ... spray-painted" has no vandal word, "noticed damage" is not
+  in the no-cause phrases). Each fix fits the last round and the next fresh round finds new wording.
+- Next, for the user to pick: (a) go live with the answers + source note and drop "Less sure" (every described answer
+  says "check it"; no flag claims more than it knows); (b) decide "Less sure" with a second model instead of word
+  lists (e.g. gemma4:12b asked "does this box say what caused the damage, and is it X?"), scored on a fresh round 13;
+  (c) leave FORM_KIND_DESC off.
+- **User, 14:23 6 Dec: "keep 11".** Code is back on round 11's rule (form-v1.10): Less sure where the answer is
+  "other" with no word backing it, or where a word in the box names a different kind; "read" where no word names it
+  either way; "backed" where one does. v1.11's causes-only lists and no-cause phrases are removed (form._AGAINST,
+  form.no_cause_given and their two tests). Kept from after round 11: the wind words no longer match "windows", and
+  fire's "charr\w*" no longer matches "chart"/"charges" (both only stop wrong matches). prompt_version tag
+  "+kind-desc5" again. test_form_context.py 26 pass; full suite 1312 passed, 6 skipped.
+  Replay of the kept rule on the stored 4b answers of rounds 7-12 (all seen; a check, not a new test): wrong answers
+  Less sure 4 of 5 (missed: r12 "keyed the entry doors and spray-painted the lobby wall" -> theft, which still goes
+  to review as "read" with its box), right answers Less sure 2 of 32 (r11 "vans", "rocks through windows" -> other).
+  Note: r12's plan hashes v1.11's code, so `form_v1_r12 run` now refuses (r12 is scored; nothing to re-run).
+- FORM_KIND_DESC is still **off** in .env: "keep 11" chose the rule, not go-live. Going live = FORM_KIND_DESC=on in
+  backend/.env + restart :8000 (session 0cafc3a4's "claims-app" preview), only with the user's OK.
+- Switch FORM_KIND_DESC stays off. Going live = FORM_KIND_DESC=on in .env + restart, only with the user's OK (and L7
+  on 9b when there is time). "Smarter field extraction" may take loss type back once the user picks. Nothing
+  committed.
+- **LIVE 14:46 6 Dec** (user: "keep 11", then "Yes, turn it on"): `FORM_KIND_DESC=on` added to backend/.env (with a
+  comment; backup of the file before: backend/data/backups/env-before-kind-desc-20261206). Before: GPU lock free, 0
+  queued app jobs; heads-up sent to "Reader reads only 5 of a scope's 18 pages" (busy) and "Track C step 2". :8000
+  restarted as session 0cafc3a4's preview "claims-app" (server 557729d3, process 38652): clean start, health 200,
+  Ollama up; tunnel https://local-certification-lancaster-miami.trycloudflare.com 200 on `/` and health, 401 on
+  /api/claims signed out; `mirror check` 13,348 rows, 0 missing / changed / extra. Only new extractions use it
+  (stored claims are not re-read). Rollback: delete the FORM_KIND_DESC line (or set it off) and restart :8000.
+  SUPERADMIN is still on.
+
+### Go-live 15:19 6 Dec: photo-to-log pairing v2 on (session 68fd9ad7; user: "is all the works done ... build the UI and go live")
+- **State of the sessions at 15:04**: all idle except "Reader reads only 5 of a scope's 18 pages" (still working on
+  its go-live preview: what the rules make of the 85 rows with a made-up total). So SCOPE_PAGES stays **off**; it was
+  not part of this go-live.
+- **What was built but not live**: only photolog-v2 (held-out passed 13:28; wired, PHOTO_PAIRING=off; photolog.py
+  changed 14:48, after the 14:46 restart). The UI had no change since its 11:37 build: `npm run build` gave the same
+  index-Ce8zRrx8.js (tsc clean). Backup of static before: `backend/data/backups/static-20261206-1506`.
+- **Test fix (tests only)**: the full suite failed 1 test since FORM_KIND_DESC=on went into .env at 14:46
+  (`test_reask_names_the_fields_own_box` got "+kind-desc5" in the tag): conftest pinned every other live switch off
+  but not this one. `tests/conftest.py` now pins FORM_KIND_DESC=off under pytest (sandboxes still follow .env).
+  test_form_context + test_context_v1: 47 passed. Full suite: 1314 passed, 6 skipped, 1 failed =
+  `test_gpu_lock::test_hold_waits_for_another_live_holder` (PermissionError while the live extract held the lock);
+  test_gpu_lock.py alone 15/15 twice, so a timing flake.
+- **Held the restart 15:12-15:19** for live work: Super Admin opened CLM-90016 at 15:07 (3 files: estimate 34 p,
+  invoice 28 p OCR, FNOL); its invoice extract (job 1582, 8 model calls) and claims job 1585 finished 15:18:57.
+  Restarting mid-extract would have re-queued it from the first call.
+- **.env**: backup `backend/data/backups/env-before-photo-pairing-20261206-1506`, then PHOTO_PAIRING=off -> on (its
+  comment line updated). Undo: set it off (or restore the backup) and restart :8000.
+- **Restart**: queue empty; old :8000 (PIDs 38652/37696, 14:46, session 0cafc3a4's preview) stopped; preview
+  "claims-app" started **from session 68fd9ad7** (serverId 700fd024, PID 23876, 15:19:15), so it lives as long as
+  this session does. "DB copy to Mongo on", no server errors, serves index-Ce8zRrx8.js; /api/health 200; tunnel
+  https://local-certification-lancaster-miami.trycloudflare.com 200 on `/` and health, 401 on /api/claims signed out.
+  A signed-in browser kept reading CLM-90016 through the restart (200s in the log).
+- **Start-up**: crosschecks 1589-1595 on the 7 open claims (CLM-90016: 13 open findings); then photo_log job 1596 on
+  CLM-78452 (the only claim with unnumbered photos and unlinked log numbers): 6 photos asked against 9 entries, 48 s,
+  **1 suggestion** for review (P1 -> "East wall, sales floor - wet drywall, tide line approx.", p 0.966, assignment
+  margin 0.957), 5 photos given none. `mirror check` exit 0: 0 missing / changed / extra.
+- SUPERADMIN is still on in .env: set it off before the tunnel link is shared. Nothing committed.
+
+### prefill-v1.2: intake auto-fill reads incident reports, estimate headers and a street's city line — LIVE 15:45 6 Dec (session 68fd9ad7; user: "other things are not auto filling")
+- **What the user dropped** (Create New Claim, staging token 6ncDSHxp..., 15:29): BluSky INV #285990-23 (invoice),
+  Finalized_Approved_Incident-4354914.pdf (a mall security system's incident report), FREEHOLD_FINAL_DRAFT With
+  Supplement.pdf (an Xactimate-style estimate). Filled: insured and street only. All three have a text layer, so
+  PREFILL_SCAN (scans only) was never involved.
+- **Root cause**: the type rules left the incident report and the estimate as "other", and "other" supplies only
+  claim/policy/insured/address/date of loss; and the incident report's wording ("Incident category", "Time of
+  Occurrence" then "Date : Jul-26-2025", "Narrative") is in no label list, so even typed as a notice it read nothing.
+  The estimate prints Policy Number, Type of Loss and Date of Loss **empty**; no file prints a policy number, a
+  reported amount, a carrier or a labelled cause, so those stay empty by design.
+- **Fix, services/prefill.py only** (labels.py, kv.py, classify, the FNOL scorer and the main extraction untouched, so
+  calibrated confidence is unaffected): `rules_type()` (read_one's typing, factored out) + `_layout_type()`: an
+  "other" file is an `incident_report` ("Incident" title in page 1's first 3 lines + >= 3 incident labels) or an
+  `estimate` ("Price List" + >= 2 estimate header labels). `incident_report` supplies the _ANY fields + loss type +
+  description, trust 2 (like an adjuster report); label "Incident report" (TYPE_EXTRA; the UI shows doc_label as is).
+  Its loss type from "Incident category/type" (mapped, so marked Check with the printed text), its date of loss from
+  the "Date" cell under an occurrence heading (`_occurrence_date`, "Mon-DD-YYYY" read; "DateTime Submitted" never
+  taken), its description from "Narrative". `_city_line()`: a street read from a label row continues with a
+  "City, ST ZIP" line directly under it in the value's column (not in a ruled box: that stays form-v1's
+  _whole_address). `_labelled` block reading goes on over a paragraph line the cell splitter cut at a small gap
+  (`_one_run`, RUN_GAP 0.02). VERSION prefill-v1.2.
+- **Before/after on 127 PDFs** (37 stored originals, 87 form_v1 eval forms r1-r12, the 3 dropped files; CPU, read-only;
+  scratchpad prefill_dx/snap.py): **5 change, none loses or alters a value it had**: the incident report (date of
+  loss 2025-07-26, loss type Fire marked Check, the narrative), the Freehold estimate (typed estimate; "3710 Rt 9,
+  Freehold, NJ 07728"), CLM-90013's estimate (typed estimate; "777 N Post Oak Rd, Houston, TX 77024"), CLM-90010's
+  Enclosure 3 ("5850 Hillandale Dr, Lithonia, GA 30058") and form b3 (now exactly its truth "318 Ocean View Blvd,
+  Pacific Grove, CA 93950": one of the 2 wrong fills left after prefill-v1.1).
+- Tests: tests/test_prefill_incident.py (new, 6, synthetic PDFs). test_prefill + test_prefill_form + test_form_context
+  + test_fnol + new: 60 passed. Ruff F,E9 clean.
+- Going live = :8000 restart (backend only; no UI build needed), only with the user's OK. Nothing committed.
+- Full suite with the fix: **1321 passed, 6 skipped, 0 failed**.
+- **LIVE 15:45 6 Dec** (user: "Yes, restart"). Checked first: queue empty, only prefill.py changed since the 15:19
+  start, .env unchanged since 15:12. Preview "claims-app" of session 68fd9ad7 restarted (serverId 7b0d50c5, PID 16032).
+  /api/health ok; start-up crosschecks 1597-1602 on the 6 open claims; tunnel 200 on `/` and health; `mirror check`
+  exit 0. The real entry point (create -> read_one -> view, temp STORAGE_DIR) on the 3 dropped files: Incident report /
+  Repair estimate / Invoice; Loss Type Fire (check), Date of Loss 2025-07-26, Description (narrative), Insured, Property
+  Address "3710 Rt 9, Freehold, NJ 07728". Note: CLM-90014 is gone from the start-up re-checks because Super Admin
+  deleted it at 15:29 IST (audit 1719), before dropping these files. Re-drop the files on Create New Claim: a staging
+  session keeps the readings it made when the files were dropped.

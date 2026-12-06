@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Download, Images, Rows3, Search, SquarePen, X, ZoomIn, ZoomOut } from "lucide-react";
 import { api } from "../../api";
 import { useAuth } from "../../auth";
@@ -13,7 +13,8 @@ import { isTyping, useHotkey, vars } from "../../components/motion";
 import { ReviewActions } from "../../components/review";
 import { copyText, EmailCard, SovCard } from "../../components/intake";
 import { useCanStage } from "../../components/StageControls";
-import { btnClass, Button, Card, Confidence, cx, Disclosure, Empty, ErrorBox, IconButton, KV, Pill, Skeleton } from "../../components/ui";
+import { btnClass, Button, Card, Confidence, cx, Disclosure, Empty, ErrorBox, errText, IconButton, KV, Pill, Skeleton, toast } from "../../components/ui";
+import { useRefreshClaim } from "../../hooks";
 import { useClaim } from "./ClaimLayout";
 import { partPages, TypeModal } from "./Documents";
 
@@ -27,6 +28,66 @@ const READ_STATUS: Record<string, string> = {
   duplicate: "Duplicate",
   retired: "Replaced",
 };
+
+/** A picture of a page of another file of the claim (pagecopy-v1, the user's choice 6 Dec: "treat as a copy of that
+ * page"). It links to that page; a reviewer can say it is not a copy, with a reason (kept in the audit trail). */
+function PageCopyNote({ d, claimId, canReview }: { d: DocT; claimId: string; canReview: boolean }) {
+  const pc = d.meta?.page_copy;
+  const refresh = useRefreshClaim(claimId);
+  const qc = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const [reason, setReason] = useState("");
+  const dismiss = useMutation({
+    mutationFn: () => api.post<DocT>(`/api/documents/${d.id}/page-copy/dismiss`, { reason: reason.trim() }),
+    onSuccess: () => {
+      refresh();
+      void qc.invalidateQueries({ queryKey: ["doc", d.id] });
+      toast("Kept as a document of its own. The checks run again.");
+      setAsking(false);
+    },
+  });
+  if (!pc?.of || !pc.page) return null;
+  const twins = pc.same_as?.length ? ` (p. ${pc.same_as.join(", ")} look the same)` : "";
+  if (pc.dismissed)
+    return (
+      <p className="mt-2 text-xs text-fg-3">
+        Looked like page {pc.page} of {pc.file}; {pc.dismissed.by} said it is not a copy: {pc.dismissed.reason}
+      </p>
+    );
+  return (
+    <div className="mt-3 rounded-lg bg-accent-soft px-3 py-2 ring-1 ring-accent/20 ring-inset">
+      <div className="text-xs text-fg-2">
+        A picture of{" "}
+        <Link to={`/claims/${claimId}/documents/${pc.of}?page=${pc.page}`} className="link font-medium">
+          page {pc.page} of {pc.file}
+        </Link>
+        {twins}
+      </div>
+      <div className="mt-0.5 text-[11.5px] text-fg-3">
+        {d.active === false ? "Counted once: the checks read that page, not this picture." : "The checks still read it on its own (page-copy switch off)."}
+      </div>
+      {canReview &&
+        (asking ? (
+          <div className="mt-2 space-y-1.5">
+            <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is it not a copy?" autoFocus />
+            {dismiss.error && <p className="text-xs text-danger">{errText(dismiss.error)}</p>}
+            <div className="flex justify-end gap-1.5">
+              <Button variant="ghost" size="sm" onClick={() => setAsking(false)}>
+                Cancel
+              </Button>
+              <Button variant="secondary" size="sm" loading={dismiss.isPending} disabled={reason.trim().length < 3} onClick={() => dismiss.mutate()}>
+                Not a copy
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" className="mt-1 text-[11.5px] font-medium text-accent hover:underline" onClick={() => setAsking(true)}>
+            Not a copy?
+          </button>
+        ))}
+    </div>
+  );
+}
 
 export default function DocumentView() {
   const c = useClaim();
@@ -302,6 +363,27 @@ export default function DocumentView() {
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-warn-soft px-3 py-2 ring-1 ring-warn/25 ring-inset">
               <span className="text-xs font-medium text-warn">The AI wasn't sure of the type</span>
               <ReviewActions outputId={d.classification_output_id} claimId={c.id} status="unreviewed" label="Document type" value={d.doc_type_label} allowCorrect={false} />
+            </div>
+          )}
+          {d.meta?.page_copy?.of && <PageCopyNote d={d} claimId={c.id} canReview={canType} />}
+          {d.photo_log && (
+            // context-v1: the AI suggests which photo-log entry this photo is; it links texts only once accepted
+            <div className="mt-3 rounded-lg bg-surface-2 px-3 py-2 ring-1 ring-line ring-inset">
+              <div className="text-xs text-fg-3">
+                {d.photo_log.review_status === "accepted" ? "Photo log entry (accepted)" : "The AI suggests this is photo-log entry"}{" "}
+                <b className="mono-id text-fg">{d.photo_log.key.replace(/^P(\d+)$/, "P-$1")}</b>
+              </div>
+              {d.photo_log.entry && <p className="mt-0.5 text-[13px] text-fg">{d.photo_log.entry}</p>}
+              <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                {d.photo_log.refs[0]?.document_id && d.photo_log.refs[0].document_id !== d.id ? (
+                  <Link to={`/claims/${c.id}/documents/${d.photo_log.refs[0].document_id}?page=${d.photo_log.refs[0].page ?? 1}`} className="link text-xs">
+                    Where the log prints it
+                  </Link>
+                ) : (
+                  <span />
+                )}
+                <ReviewActions outputId={d.photo_log.output_id} claimId={c.id} status={d.photo_log.review_status} label="Photo-log entry" value={d.photo_log.key} allowCorrect={false} onDone={() => void doc.refetch()} />
+              </div>
             </div>
           )}
           {(d.parent || d.duplicate_of) && (

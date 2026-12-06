@@ -580,8 +580,11 @@ def _arith(row: dict) -> dict:
 
 
 def _form_tag() -> str:
-    """The form version in prompt_version: "+form-v1.4", "+form-v1.4+named-boxes" with FORM_NAME_BOXES on."""
-    return "+" + formmod.VERSION + ("+named-boxes" if settings.form_name_boxes else "")
+    """The form version in prompt_version: "+form-v1.4", "+form-v1.4+named-boxes" with FORM_NAME_BOXES on,
+    "+kind-desc5" with FORM_KIND_DESC on (form-v1.10, kept; round 12's v1.11 ran "+kind-desc6", round 10 "+kind-desc4", round 9 "+kind-desc3"; round 7's v1.6 runs say "+kind-desc", round 8's v1.7
+    "+kind-desc2")."""
+    return ("+" + formmod.VERSION + ("+named-boxes" if settings.form_name_boxes else "")
+            + ("+kind-desc5" if settings.form_kind_desc else ""))
 
 
 def _named(doc: DocContent, name: str, pages) -> str:
@@ -598,6 +601,53 @@ def _named(doc: DocContent, name: str, pages) -> str:
     return " (" + " or ".join(f"the «{label}» box" for _, label in found) + ")"
 
 
+def _mark_described(doc: DocContent, res: dict, calls: list[Call]) -> None:
+    """form-v1.9 (FORM_KIND_DESC): a loss type answered from a description box (the form has no KIND OF LOSS box) is a
+    reading of the description, never printed as such: it always goes to review, with the box as its source, and
+    check["described"] says how well the box's own words back it. A word naming the answer's kind ("burst" for water)
+    -> the note quotes it; none -> "Less sure" and a lower confidence. The value itself is left as the model gave it."""
+    for c in calls:
+        for n, (page, label) in (c.extra.get("described") or {}).items():
+            f = res["fields"].get(n)
+            if not f or f.get("value") in (None, ""):
+                continue
+            value = str(f["value"]).strip().lower()
+            text, box, lines = formmod.described_box(doc, page, label)
+            words = formmod.cause_words(text, value)
+            # form-v1.10: round 10 said "Less sure" for 3 right answers whose box names the cause in words the list
+            # lacks ("caught the den curtains", "a microburst"). Less sure now only where the box's words argue against
+            # the answer: "other" with no word for any other cause, or a word naming a different kind ("Vandals" for
+            # theft). An answer no word names either way is "read": reviewed with its box, no doubt claimed.
+            # Kept after round 12 (user, 6 Dec: "keep 11"): v1.11's causes-only lists and no-cause phrases missed both
+            # wrong answers of round 12, so round 11's rule stays (6/6 right there, no wrong answer, 2 right ones Less
+            # sure: "vans", and "windows" which the wind words no longer match)
+            against = [(k, w[0]) for k in formmod.LOSS_KINDS if k != value and (w := formmod.cause_words(text, k))]
+            level = "backed" if words else "less_sure" if value == "other" or against else "read"
+            q = text if len(text) <= 160 else text[:157].rstrip() + "…"
+            q = q + ("" if q[-1:] in (".", "!", "?", "…") else ".")
+            where = f"the «{label}» box on page {page}"
+            if level == "backed":
+                note = (f"Read from {where}, because this form has no KIND OF LOSS box: “{q}” The word “{words[0]}” "
+                        f"points to {value}.")
+            elif level == "read":
+                note = (f"Read from {where}, because this form has no KIND OF LOSS box: “{q}” No single word there names "
+                        f"{value}: check it.")
+            elif against:
+                note = (f"Less sure: {where} says “{against[0][1]}”, which points to {against[0][0]}, not {value}: “{q}” "
+                        "This form has no KIND OF LOSS box. Check the loss type.")
+            else:
+                note = (f"Less sure: {where} may not say what caused the damage: “{q}” This form has no KIND OF LOSS box. "
+                        "Check the loss type.")
+            ref = {"page": page, "bbox": box, "lines": lines}
+            chk = {**f["check"], "described": {"box": label, "page": page, "text": text, "words": words, "level": level,
+                                               "sure": level != "less_sure", "note": note, "refs": [ref]}}
+            if not chk.get("refs") and box:
+                chk["refs"] = [ref]
+            cap = {"backed": 0.6, "read": 0.5}.get(level, 0.3)
+            res["fields"][n] = {**f, "check": chk, "review": True,
+                                "confidence": min(f["confidence"], cap) if f.get("confidence") is not None else cap}
+
+
 def refine_calls(doc: DocContent, doc_type: str, res: dict, skip: frozenset[str] = frozenset()) -> list[Call]:
     """One more look for critical fields that are missing, unverified or only partly matched, on the pages that print
     their label (if no page prints the label, "missing" is the right answer and nothing is asked)."""
@@ -610,6 +660,7 @@ def refine_calls(doc: DocContent, doc_type: str, res: dict, skip: frozenset[str]
     # form-v1.4: a look-alike field left empty while its own box on a form page is filled (the LOCATION OF LOSS box),
     # or a loss type left empty where no KIND OF LOSS box is ticked and the loss is described, is asked once more
     filled: dict[str, tuple[int, str]] = {}
+    nobox: set[str] = set()  # form-v1.6: loss_type asked from the description because the form has no KIND OF LOSS box
     if check_on(doc_type):
         first = [p.number for p in doc.pages][:FORM_ASK_PAGES]
         for n, f in res["fields"].items():
@@ -617,6 +668,10 @@ def refine_calls(doc: DocContent, doc_type: str, res: dict, skip: frozenset[str]
                 continue
             hit = (formmod.filled_own_box(doc, n, first) if n in formmod.SPLIT
                    else formmod.described_kind(doc, first) if n == "loss_type" else None)
+            if not hit and n == "loss_type" and settings.form_kind_desc:
+                hit = formmod.described_kind_nobox(doc, first)
+                if hit:
+                    nobox.add(n)
             if hit:
                 filled[n] = hit
                 weak.append(n)
@@ -639,12 +694,24 @@ def refine_calls(doc: DocContent, doc_type: str, res: dict, skip: frozenset[str]
             f"which is not where the {n.replace('_', ' ')} is printed: give the value printed in that field's own box"
             f"{_named(doc, n, pgs)}, or \"\" if that box is empty." for n in names if n in wrong and wrong[n][0].get("box"))
         boxes += "".join(
-            (f" No box under KIND OF LOSS is ticked: give the kind of loss the «{filled[n][1]}» box names, or \"\" "
+            # form-v1.7: "the kind ... the box names" (v1.6) got "" for damage only described ("flooded the hallway
+            # carpet", "soaked the stock room") and "theft" for vandalism on round 7 (4b): ask for the closest kind
+            # the box describes, saying what each kind covers. form-v1.8 ("damage with no cause -> ''") stopped round
+            # 8's false "other" but left "burst" and "snow load" empty on round 9. form-v1.9 asks with v1.7's wording
+            # (7/7 on round 8) and leaves the doubt to the reviewer: _mark_described checks the answer against the
+            # box's own words and says "Less sure" with the box when none of them names that kind
+            (f" This form has no KIND OF LOSS box: from what the «{filled[n][1]}» box describes, give the closest kind "
+             "of loss: water (a leak, a burst or dripping pipe, flooding, a sprinkler), fire (fire, smoke, scorching), "
+             "wind, hail, theft (something was taken), or other (vandalism, a vehicle striking the building, anything "
+             "else). Give \"\" only if the box does not say what caused the damage." if n in nobox else
+             f" No box under KIND OF LOSS is ticked: give the kind of loss the «{filled[n][1]}» box names, or \"\" "
              "if it names none." if n == "loss_type" else
              f" The «{filled[n][1]}» box is filled in: give the {n.replace('_', ' ')} printed in it (all of its lines "
              "on one line), or \"\" if it is not one.") for n in names if n in filled)
         boxes = boxes.strip()
-        calls.append(Call(pages=list(pgs), images=img, fields=names, table=False, extra={"refine": True}, skip=skip,
+        described = {n: list(filled[n]) for n in names if n in nobox}
+        calls.append(Call(pages=list(pgs), images=img, fields=names, table=False,
+                          extra={"refine": True, **({"described": described} if described else {})}, skip=skip,
                           note="These fields were not found or not confirmed in an earlier read. Read these lines carefully; "
                                "return \"\" if a field is really not printed." + (f" {boxes}" if boxes else ""),
                           num_predict=route._budget(len(names), False, 0, len(ps) if img else 0,
@@ -670,6 +737,7 @@ def extract(doc: DocContent, doc_type: str, model: str | None = None, images: st
             raws, metas = raws + r2, metas + m2
             pages = sorted(set(pages) | {p for c in rc for p in c.pages})
             res = ground(raws, doc, doc_type, home=home, layout_rows=rule_rows, pages=pages)
+            _mark_described(doc, res, rc)
     method = plan["method"] or ("model" if any(c.table for c in calls) else None)
     res.update({"doc_type": doc_type, "model": tm if tm == vm or not any(m.get("images") for m in metas) else f"{tm} + {vm}",
                 "models": sorted({m["model"] for m in metas if m.get("model")}),

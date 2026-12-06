@@ -212,6 +212,12 @@ def review_output(output_id: str, body: Review, db: Session = Depends(get_db), u
                  before={**before, "value": (o.content or {}).get("value")},
                  after={"review_status": o.review_status, "value": body.value}, reason=body.reason)
     enqueue(db, "crosscheck", o.claim_id, message="Re-running rules after review")
+    if o.output_type == "suggestion" and (o.key or "").startswith("photo_log:"):
+        # a photo-log pairing decided: the texts that cite its number now reach (or leave) the photo, so the photo's
+        # statements are checked again (context-v1)
+        from app.services.evidence import queue_evidence
+
+        queue_evidence(db, o.claim_id)
     workflow.refresh(db, o.claim_id)
     db.commit()
     return {"review_status": o.review_status}

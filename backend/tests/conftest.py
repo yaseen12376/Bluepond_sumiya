@@ -16,6 +16,10 @@ os.environ["DEMO_PASSWORD"] = "test-pass"
 # the testing super admin, with a test password (never the one in backend/.env); sandboxes load these too
 os.environ["SUPERADMIN"] = "on"
 os.environ["SUPERADMIN_PASSWORD"] = "test-super"
+os.environ["INVOICE_CONTEXT"] = "off"  # context-v1 off whatever backend/.env says (test_context_v1 turns it on per test)
+os.environ["PAGE_COPY"] = "off"
+os.environ["PHOTO_PAIRING"] = "off"
+os.environ["SCOPE_PAGES"] = "off"  # scope-pages-v1 off whatever backend/.env says (test_scope_pages turns it on)
 os.environ["SCOPE_EMBED"] = "off"  # rules match by codes and words only: no embedding model in tests (test_rule_precision fakes one)
 os.environ["PHOTO_PANELS"] = "off"  # photo-v5 switches at their defaults, whatever backend/.env says (tests that want them on pass them)
 os.environ["PHOTO_WATER_CHECK"] = "off"
@@ -27,6 +31,7 @@ if "pytest" in sys.modules:
     os.environ.update(PHOTO_PIPELINE="v3", PHOTO_CHECK="v3", PHOTO_QUICK_MODEL="", PHOTO_SECOND_MODEL="",
                       PHOTO_READ_SIDE="")
     os.environ["ROOMS"] = "off"  # rooms-v1 off whatever backend/.env says (test_rooms_checks turns it on per test)
+    os.environ["FORM_KIND_DESC"] = "off"  # form-v1.10 off whatever backend/.env says (live since 14:46 6 Dec); test_form_context turns it on per test
     # the room checks as held-out scored them, every code a flag: the go-live's notes-only codes (scope, overlap, the
     # live default) and photo check A are test_rooms_live's, which sets them itself
     os.environ.update(ROOMS_NOTES_ONLY="", ROOM_PHOTO="off", MODEL_ROOM_PHOTO_SECOND="")

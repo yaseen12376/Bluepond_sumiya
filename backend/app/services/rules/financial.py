@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models import Claim, Payment
 from app.money import usd
+from app.services import backup as bk
 from app.services import billing, facts
 from app.services.rules import estimate as est
 from app.services.rules import semantic
@@ -52,12 +53,26 @@ def fval(f: dict, k: str) -> str | None:
 
 def invoices(db: Session, claim: Claim) -> list[dict]:
     rows = facts.rows(db, claim.id, "invoice")
+    ctx = bk.on()
     out = []
     for d in facts.docs_of(db, claim.id, "invoice"):
         f = facts.doc_fields(db, d)
+        mine = [r for r in rows if r["document_id"] == d.id]
+        lines = [est.to_line(r) for r in mine]
+        pages = None
+        if ctx:  # context-v1: a line read under a quantity-only header has no printed amount (services/backup.py)
+            pages = bk.Pages.of(db, d)
+            for r, l in zip(mine, lines):
+                chk = (r.get("cell_checks") or {}).get("total")
+                l["total_status"] = chk.get("status") if isinstance(chk, dict) else chk
+                l["priced"] = pages.priced(l["refs"])
+                if l["priced"] is False and (l["total"] is not None or l["unit_price"] is not None):
+                    # kept as read in the stored output; here it is not money (CLM-90010: 2.00 DA read as $4.00)
+                    l["read_amounts"] = {"total": est.money(l["total"]), "unit_price": est.money(l["unit_price"])}
+                    l["total"] = l["unit_price"] = None
         out.append({"document": d, "fields": f, "number": fval(f, "invoice_number"), "vendor": fval(f, "vendor"),
                     "date": g.parse_date(fval(f, "invoice_date")), "total": g.to_decimal(fval(f, "total")),
-                    "lines": [est.to_line(r) for r in rows if r["document_id"] == d.id]})
+                    "lines": lines, "pages": pages})
     out.sort(key=lambda i: (i["date"] or i["document"].uploaded_at.date(), i["document"].uploaded_at))
     return out
 
@@ -280,6 +295,62 @@ def billed_side(pairs: list[tuple[dict, dict]]) -> dict:
                 [x for _, x in pairs])
 
 
+def total_context(inv: dict, checks: list[dict], flag) -> None:
+    """context-v1 (services/backup.py): the invoice total against what its lines and its backup really print. Lines
+    with no printed price are never added up against a dollar total; a quantity-only backup is tied to its own printed
+    grand total; a mismatch is raised only on lines that are money, all read and found where they are printed."""
+    trefs = (inv["fields"].get("total") or {}).get("refs") or []
+    r = bk.total_check(inv.get("pages"), inv["total"], inv["lines"], trefs)
+    bkp = r["backup"]
+    checks.append({"document_id": inv["document"].id, "invoice": inv["number"], "lines_total": est.money(r["lines_total"]),
+                   "printed": est.money(inv["total"]), "ok": r["ok"], "basis": r["basis"], "label": r["label"],
+                   "compared": est.money(r["compared"]), "reason": r["reason"], "backup": bkp,
+                   "adjustments": r["adjustments"], "unpriced": r["unpriced"], "version": r["version"]})
+    if r["ok"] is not False:
+        return
+    tp = field_printed(inv["fields"], "total")
+    if r["basis"] == "backup_differs":
+        left = side("Backup", inv_label(inv), inv["document"].id, refs=bkp["refs"],
+                    values=[{"label": bkp["label"].strip().capitalize(), "value": est.money(r["compared"]), "money": True,
+                             "printed": True}])
+        title = f"{inv['number']}: the invoice total differs from its backup's {bkp['label'].strip().lower()}"
+        detail = (f"Its lines print quantities only, so they are not added up. Backup {bkp['label'].strip().lower()} "
+                  f"(page {bkp['page']}) {usd(r['compared'])}; printed invoice total {usd(inv['total'])}.")
+        first = step(f"Backup {bkp['label'].strip().lower()}", r["compared"], printed=True)
+    else:
+        left = side("Invoice lines", inv_label(inv), inv["document"].id, refs=[x for l in inv["lines"] for x in l["refs"] or []],
+                    values=[{"label": r["label"] or "Lines add up to", "value": est.money(r["compared"]), "money": True,
+                             "printed": None}])
+        title = f"{inv['number']}: lines do not add up to the invoice total"
+        detail = f"Lines total {usd(r['compared'])}; printed total {usd(inv['total'])}."
+        first = step("The lines add up to", r["compared"])
+    flag("total", inv, None, title, detail, D0, trefs + (bkp["refs"] if bkp else []),
+         compare={"left": left,
+                  "right": side("Printed total", inv_label(inv), inv["document"].id, refs=trefs,
+                                values=[{"label": "Total", "value": est.money(inv["total"]), "money": True, "printed": tp}]),
+                  "steps": [first, step("Printed total", inv["total"], "−", tp),
+                            step("Difference", r["compared"] - inv["total"], "=", result=True)]})
+
+
+def job_context(db: Session, invs: list[dict], cur: dict | None) -> dict[str, dict]:
+    """context-v1: for each invoice, whether the current estimate is the same job (services/backup.same_job). Only a
+    "different" verdict changes anything: that invoice's charges are not compared with this estimate."""
+    if not cur or not cur["lines"]:
+        return {}
+    epages = bk.Pages.of(db, cur["document"])
+    claim = cur["document"].claim
+    # the claim and policy numbers are on every document of the claim: never a job id (context-v1.1)
+    same_claim = {claim.id, claim.policy_number or ""} if claim else set()
+    est_ids = bk.job_ids(epages, cur["fields"], skip=same_claim)
+    out = {}
+    for inv in invs:
+        skip = same_claim | {inv["number"] or "", fval(inv["fields"], "invoice_number") or "",
+                             fval(inv["fields"], "claim_number") or "", fval(inv["fields"], "policy_number") or ""}
+        inv_ids = bk.job_ids(inv.get("pages"), inv["fields"], skip=skip)
+        out[inv["document"].id] = bk.same_job(inv_ids, est_ids, bk.same_work_share(inv["lines"], cur["lines"]))
+    return out
+
+
 def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
     """The invoice checks. embed="compute" (the rule run) may ask the embedding model for the vectors it lacks; the
     screens use "cached" (est.build)."""
@@ -302,6 +373,9 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
     # invoice totals (AC-042)
     checks = []
     for inv in invs:
+        if bk.on():
+            total_context(inv, checks, flag)
+            continue
         lt = sum((l["total"] for l in inv["lines"] if l["total"] is not None), D0)
         ok = inv["total"] is not None and inv["lines"] and abs(lt - inv["total"]) <= TOLERANCE
         checks.append({"document_id": inv["document"].id, "invoice": inv["number"], "lines_total": est.money(lt),
@@ -373,9 +447,13 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
                         break
 
     # invoice lines against the current estimate (FIN-02/04): by code, description or words, then by meaning
+    # context-v1: an invoice for another job than the current estimate's is not compared with it (services/backup.py)
+    jobs = job_context(db, invs, cur) if bk.on() else {}
+    other_job = {d for d, j in jobs.items() if j["verdict"] == "different"}
+
     def plain_charge(inv: dict, l: dict) -> bool:
-        return (inv["document"].id, l["row"]) not in dup_lines and not (re.search(OVERHEAD, l["description"] or "", re.I)
-                                                                        and op_header is not None)
+        return (inv["document"].id, l["row"]) not in dup_lines and inv["document"].id not in other_job and not (
+            re.search(OVERHEAD, l["description"] or "", re.I) and op_header is not None)
 
     ix = Lines(elines)  # each estimate line read once for all the charges
     lex = {(inv["document"].id, l["row"]): lexical(l, ix) for inv in invs for l in inv["lines"] if plain_charge(inv, l)}
@@ -394,6 +472,10 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
             if key in dup_lines:
                 recon.append({"invoice": inv["number"], "document_id": inv["document"].id, "line": est.line_view(l),
                               "estimate": None, "status": "duplicate"})
+                continue
+            if key[0] in other_job:  # another job's estimate: nothing to reconcile the charge with here
+                recon.append({"invoice": inv["number"], "document_id": inv["document"].id, "line": est.line_view(l),
+                              "estimate": None, "status": "separate_scope", "why": "different_job"})
                 continue
             if not elines:  # PRD v2.1 §12.2: an invoice-only file is kept; its reconciliation waits for an estimate or scope
                 recon.append({"invoice": inv["number"], "document_id": inv["document"].id, "line": est.line_view(l),
@@ -452,6 +534,7 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
     hit = {r["document_id"] for r in recon if r["status"] in ("match", "variance")}
     separate = {inv["document"].id for inv in invs if elines and inv["document"].id not in hit
                 and any(r["document_id"] == inv["document"].id and r["status"] == "not_in_estimate" for r in recon)}
+    separate |= other_job
     if separate:
         flags[:] = [f for f in flags if not (f["category"] == "out_of_scope" and f["document_id"] in separate)]
         for r in recon:
@@ -529,8 +612,11 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
             "out_of_scope": groups, "pending": bool(invs) and not elines,
             "separate_scope": [{"document_id": i["document"].id, "invoice": i["number"] or i["document"].filename,
                                 "vendor": i["vendor"], "lines": len(i["lines"]), "total": est.money(i["total"]),
-                                "refs": (i["fields"].get("total") or {}).get("refs") or []}
+                                "refs": (i["fields"].get("total") or {}).get("refs") or [],
+                                "why": "different_job" if i["document"].id in other_job else "no_match",
+                                "job": jobs.get(i["document"].id)}
                                for i in invs if i["document"].id in separate],
+            "jobs": jobs,
             "pending_invoices": pending_invoices(invs, elines),
             "meaning": vec.info() if vec else {"version": semantic.VERSION, "mode": semantic.mode(), "texts": 0},
             "rule_version": settings.ruleset}
@@ -766,12 +852,26 @@ def run(db: Session, claim_id: str, sink) -> None:
     for inv, chk in zip(b["invoices"], b["checks"]):
         n, did = inv["number"] or inv["document"].filename, inv["document"].id
         refs = (inv["fields"].get("total") or {}).get("refs") or []
-        if chk["ok"] is True:
+        if chk["ok"] is True and chk.get("basis") in ("backup", "backup_adjusted"):  # context-v1
+            b_ = chk["backup"]
+            adj = f", after the invoice's printed adjustments ({', '.join(usd(a) for a in chk['adjustments'])})" if chk["adjustments"] else ""
+            sink.check("supporting", f"FIN.total[{did}]", f"Invoice {n}: total matches its backup's {b_['label'].strip().lower()}",
+                       "pass", value=chk["compared"], reference=chk["printed"], refs=refs + b_["refs"],
+                       reason=f"{b_['label'].strip().capitalize()} {usd(chk['compared'])} on page {b_['page']} of its backup{adj}."
+                              + (" Its lines print quantities only, so they are not added up as money." if chk.get("unpriced") else ""))
+        elif chk["ok"] is True:
             sink.check("supporting", f"FIN.total[{did}]", f"Invoice {n}: lines add up to the printed total", "pass",
-                       value=chk["lines_total"], reference=chk["printed"], refs=refs)
+                       value=chk.get("compared") or chk["lines_total"], reference=chk["printed"], refs=refs)
+        elif chk["ok"] is None and chk.get("reason"):
+            sink.check("supporting", f"FIN.total[{did}]", f"Invoice {n}: lines against the printed total", "unable",
+                       reason=chk["reason"], refs=refs)
         if (did, "duplicate") not in flagged_docs:
             sink.check("supporting", f"FIN.duplicate[{did}]", f"Invoice {n}: no duplicate found", "pass", refs=refs)
-        if did in {s["document_id"] for s in b["separate_scope"]}:
+        if (b.get("jobs") or {}).get(did, {}).get("verdict") == "different":
+            sink.check("supporting", f"FIN.reconcile[{did}]", f"Invoice {n}: reconciled to the estimate", "unable",
+                       reason="The estimate on file is for a different job, so the invoice's charges are not compared with it.",
+                       refs=refs)
+        elif did in {s["document_id"] for s in b["separate_scope"]}:
             sink.check("supporting", f"FIN.reconcile[{did}]", f"Invoice {n}: reconciled to the estimate", "unable",
                        reason="No charge on it matches a line of the estimate: it is reconciled with its own scope "
                               "(drying and equipment logs for mitigation, the adjuster report for an expert fee).", refs=refs)
@@ -785,6 +885,18 @@ def run(db: Session, claim_id: str, sink) -> None:
     for s in b["separate_scope"]:
         if s["document_id"] in expert_docs:
             continue  # an expert fee tied to the adjuster report's expert is checked against that fee (FIN.expert_fee)
+        j = s.get("job") or {}
+        if s.get("why") == "different_job":  # context-v1: one note, no charge compared with another job's estimate
+            ij, ej = (j.get("invoice_ids") or ["?"])[0], (j.get("estimate_ids") or ["?"])[0]
+            cur_label = b["estimate"]["label"] if b["estimate"] else ""
+            sink.add("supporting", "FIN.separate_scope", f"{s['invoice']}: no priced estimate for its job ({ij}) in the file",
+                     severity="low", category="reconciliation", key=s["document_id"],
+                     detail=f"Invoice {s['invoice']} bills job {ij}; estimate {cur_label} is job {ej}, a different job "
+                            f"({j.get('matched_lines', 0)} of the invoice's {j.get('lines', 0)} lines read are printed in it). "
+                            "Its charges are not compared with another job's estimate. Ask for the priced estimate of "
+                            f"job {ij}, or accept the invoice as billed: a reviewer decides.",
+                     refs=s["refs"], data={"invoice": s["invoice"], "outcome": "review", "why": "different_job", "job": j})
+            continue
         sink.add("supporting", "FIN.separate_scope", f"{s['invoice']}: no charge matches the estimate; reconcile it with its own scope",
                  severity="low", category="reconciliation", key=s["document_id"],
                  detail=f"None of the {s['lines']} charges on {s['invoice']}" + (f" ({s['vendor']}, {usd(s['total'])})" if s["total"] else "")

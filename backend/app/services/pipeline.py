@@ -15,6 +15,7 @@ from app.models import PACKET, AIOutput, Claim, Document, Job, Page
 from app.services import audit, intake, segments, storage
 from app.services.docs import children, pages_of, pdf_path
 from app.services.jobs import CLASSIFY_PRIORITY, HANDLERS, enqueue, handler, priority_for
+from app.services import photolog  # noqa: F401  (registers the photo_log job, context-v1; PHOTO_PAIRING off by default)
 from app.vision import document as vdoc
 from app.vision import figures as vfig
 from app.vision import imagecheck, ocr_reread
@@ -584,6 +585,8 @@ def crosscheck_job(db: Session, job: Job) -> None:
 
     n = run_all(db, job.claim_id)
     job.message = f"{n} open finding(s)"
+    if photolog.on():  # which photo-log entry each unnumbered photo is: suggested for a reviewer (off by default)
+        photolog.queue(db, job.claim_id)
     if settings.photo_scope:  # scope-v1: the item reads the whole-item check still needs (off by default)
         from app.services import scope_photo
 

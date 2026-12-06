@@ -277,6 +277,9 @@ class Group:
 class Index:
     groups: list[Group]
     stats: dict
+    # photo numbers the file's texts cite that no photo carries ("P-01" in a photo log, the uploads named by content):
+    # number -> the texts citing it (context-v1 photo-log pairing, services/photolog.py)
+    unlinked: dict[str, list[Text]] = field(default_factory=dict)
 
     def group_of(self, doc_id: str) -> Group | None:
         return next((g for g in self.groups if doc_id in g.ids), None)
@@ -285,13 +288,21 @@ class Index:
 def photos_of(db: Session, claim_id: str) -> list[Document]:
     q = select(Document).where(Document.claim_id == claim_id, Document.kind == "image").order_by(Document.uploaded_at,
                                                                                                  Document.id)
-    return [d for d in db.scalars(q) if d.status not in INACTIVE and d.effective_type == "photo"]
+    return [d for d in db.scalars(q) if d.status not in INACTIVE and d.effective_type == "photo" and not d.copies_a_page]
 
 
 def index(db: Session, claim_id: str, compute: bool = False) -> Index:
     """Every photo of the claim as one picture per group of copies, with the texts that describe it. `compute`: work
     out crop hashes still missing (CPU jobs only; a page request matches copies by what is already stored)."""
     photos = photos_of(db, claim_id)
+    # a number a reviewer gave a photo by accepting a photo-log pairing (services/photolog.py, context-v1)
+    from app.services.photolog import accepted_keys
+
+    paired = accepted_keys(db, claim_id)
+
+    def keys_of(d: Document) -> set[str]:
+        return photo_keys(d) | ({paired[d.id]} if d.id in paired else set())
+
     groups: list[Group] = []
     for d in photos:
         g, how = None, None
@@ -302,10 +313,10 @@ def index(db: Session, claim_id: str, compute: bool = False) -> Index:
                 g = cand
                 break
         if g is None:
-            groups.append(Group(primary=d, keys=set(photo_keys(d))))
+            groups.append(Group(primary=d, keys=set(keys_of(d))))
         else:
             g.copies.append((d, how))
-            g.keys |= photo_keys(d)
+            g.keys |= keys_of(d)
     rank = {d.id: i for i, d in enumerate(photos)}
     for g in groups:  # the copy with the most detail (largest file) is the one checked; ties: the first one filed
         members = [g.primary] + [c for c, _ in g.copies]
@@ -317,8 +328,9 @@ def index(db: Session, claim_id: str, compute: bool = False) -> Index:
     by_doc = {d.id: g for g in groups for d in [g.primary] + [c for c, _ in g.copies]}
     by_key: dict[str, list[Document]] = {}
     for d in photos:
-        for k in photo_keys(d):
+        for k in keys_of(d):
             by_key.setdefault(k, []).append(d)
+    unlinked: dict[str, list[Text]] = {}
     stats = {"photos": len(photos), "distinct": len(groups), "copies": len(photos) - len(groups),
              "texts": {"caption": 0, "report": 0, "damage_item": 0}, "refs_unlinked": 0, "refs_ambiguous": 0,
              "headings_dropped": 0}
@@ -389,8 +401,11 @@ def index(db: Session, claim_id: str, compute: bool = False) -> Index:
                          _union([ln.get("bbox") for ln in used]), label=", ".join(dict.fromkeys(k for k, _, _ in refs)),
                          context=ctx)
                 for k in dict.fromkeys(k for k, _, _ in refs):
-                    for photo in link(k, fam):
+                    hits = link(k, fam)
+                    for photo in hits:
                         attach(photo, t)
+                    if not by_key.get(k):
+                        unlinked.setdefault(k, []).append(t)
     for d in photos:
         s = d.source or {}
         if s.get("channel") != "figure" or not str(s.get("caption") or "").strip():
@@ -422,7 +437,9 @@ def index(db: Session, claim_id: str, compute: bool = False) -> Index:
         for k in keys:
             for photo in link(k, fam):
                 attach(photo, t)
-    return Index(groups, stats)
+            if not by_key.get(k):
+                unlinked.setdefault(k, []).append(t)
+    return Index(groups, stats, unlinked)
 
 
 # ---------------------------------------------------------------- the check, in the photo job

@@ -3,6 +3,7 @@ rows), audit_events is append-only (DB triggers), money is Decimal (Money type),
 the PRD 6.1 output contract (AIOutput)."""
 from __future__ import annotations
 
+import os
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -161,7 +162,16 @@ class Document(Base):
 
     @property
     def active(self) -> bool:
-        return self.status not in INACTIVE and self.effective_type != PACKET
+        return self.status not in INACTIVE and self.effective_type != PACKET and not self.copies_a_page
+
+    @property
+    def copies_a_page(self) -> bool:
+        """A picture of a page of another file of this claim (services/pagecopy.py, context-v1): with the PAGE_COPY
+        switch on it stops counting as a document of its own. A reviewer's "Not a copy" (dismissed) stands."""
+        if self.kind != "image" or os.environ.get("PAGE_COPY", "off").strip().lower() not in ("on", "1", "true", "yes"):
+            return False
+        pc = (self.meta or {}).get("page_copy") or {}
+        return bool(pc.get("of")) and not pc.get("dismissed")
 
 
 class Page(Base):

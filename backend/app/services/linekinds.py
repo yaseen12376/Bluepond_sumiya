@@ -23,7 +23,8 @@ Order of the tests (the first that holds names the row):
 3. not numbered: recap (its printed text ends in a share like "1.02%" and it has no quantity), totals, summary (O&P,
    tax, RCV, ACV, deductible ...), measurements without an amount, blank (no amount and no line code: a row with its
    own code and no amount stays a line, like a numbered one), fragment (an amount but neither a number nor a
-   description);
+   description). With SCOPE_PAGES=on, a row with a quantity and no amount that cites a printed line starting with its
+   item number is a numbered line, not blank or measure (scope-pages-v1, 6 Dec: a quantity-only repair scope);
 4. what is left, on a numbered document whose numbered lines add up to its printed total, is "extra": the total proves
    the numbered lines are all of it. Otherwise it stays a line (an estimate without line numbers keeps all its rows).
 """
@@ -58,6 +59,7 @@ SUMMARY = re.compile(r"(?i)\b(?:o\s*&\s*p|overhead|profit|sales\s+tax|material\s
                      r"actual\s+cash|rcv\b|acv\b|depreciation|deductible|net\s+claim|coverage\b|policy\s+limit)")
 MEASURE = re.compile(r"(?i)missing\s+wall|opens\s+into|\bheight\s*:|\d[\d,]*(?:\.\d+)?\s*(?:sf|lf|sy)\s+"
                      r"(?:walls?\b|ceil|floor|perim)")
+CITED_NO = re.compile(r"(?m)^\s*\d{1,4}\.\s+\S")  # a cited printed line that starts with its item number
 
 
 def _value(c):
@@ -95,6 +97,18 @@ def flat(text: str | None) -> str:
     return re.sub(r"\s+", " ", (text or "").replace(" | ", " ")).strip()
 
 
+def cited_number(cells: dict, cited: str | None) -> bool:
+    """scope-pages-v1 (SCOPE_PAGES=on): a row with a quantity that cites a printed line starting with its item number
+    ("21. Baseboard - 3 1/4" | 13.89 LF") is a numbered line, though the reading left the number out of its cells.
+    CLM-90010's quantity-only repair scope prints no amounts, so such a row was "blank" (no amount, no code) and 234 of
+    its 405 rows were set aside; whether a real line was listed came down to the model copying "21." or not. `cited`:
+    the printed lines the row cites, one per line (facts.kinds_of)."""
+    from app.vision.route import scope_pages_on
+
+    return (scope_pages_on() and _dec(_value(cells.get("qty"))) not in (None, Decimal(0))
+            and bool(CITED_NO.search(cited or "")))
+
+
 def row_kind(cells: dict, cited: str, sketch: bool = False) -> str:
     """The kind of one row from its cells and the printed text of the lines it cites (before the document rule)."""
     m = money(cells)
@@ -112,6 +126,8 @@ def row_kind(cells: dict, cited: str, sketch: bool = False) -> str:
     if not has_qty and (SUMMARY.search(desc) or (not desc and SUMMARY.search(text))):
         return "summary"
     if m != "priced":
+        if m == "none" and cited_number(cells, cited):  # a quantity-only scope's numbered line (SCOPE_PAGES)
+            return "line"
         if MEASURE.search(desc) or MEASURE.search(text):
             return "measure"
         if m == "zero":
@@ -148,6 +164,7 @@ def classify(rows: list[tuple[dict, str, bool]], printed: list[Decimal]) -> list
     totals its line items may add up to (facts.printed_totals)."""
     kinds = [row_kind(c, t, s) for c, t, s in rows]
     pairs = [(c, k) for (c, _, _), k in zip(rows, kinds)]
-    if any(k == "line" and not numbered(c) for c, k in pairs) and is_numbered_doc(pairs) and ties_out(pairs, printed):
-        kinds = ["extra" if k == "line" and not numbered(c) else k for c, k in pairs]
+    num = [numbered(c) or cited_number(c, t) for c, t, _ in rows]  # a row citing its printed number is numbered too
+    if any(k == "line" and not n for (_, k), n in zip(pairs, num)) and is_numbered_doc(pairs) and ties_out(pairs, printed):
+        kinds = ["extra" if k == "line" and not n else k for (_, k), n in zip(pairs, num)]
     return kinds

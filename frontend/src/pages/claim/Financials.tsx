@@ -9,6 +9,7 @@ import {
   CircleCheck,
   CircleX,
   Copy,
+  Info,
   FileText,
   GitCompareArrows,
   HandCoins,
@@ -342,16 +343,31 @@ function Invoices({ v, flags, onShow }: { v: FinancialsViewT; flags: FinFlagT[];
             <Sigma className="size-4 text-slate-400" />
           )}
           <span className="text-slate-600">
-            Lines total <Amt v={inv.lines_total} strong />
+            {inv.total_check?.label && inv.total_check.compared ? inv.total_check.label : "Lines total"} <Amt v={inv.total_check?.compared ?? inv.lines_total} strong />
           </span>
+          {inv.total_check?.backup_refs?.length ? (
+            <SourceButton refs={inv.total_check.backup_refs} documentId={inv.document_id} title={inv.total_check.label ?? "Backup total"} value={money(inv.total_check.compared, true)} />
+          ) : null}
           <span className="text-slate-600">
             Printed total <Amt v={inv.total} strong />
           </span>
-          <span className={cx("text-xs", inv.total_ok === false ? "text-red-600" : "text-slate-500")}>
-            {inv.total_ok === true ? "Adds up" : inv.total_ok === false ? "Does not add up" : "Not checked"}
-          </span>
+          <span className={cx("text-xs", inv.total_ok === false ? "text-red-600" : "text-slate-500")}>{totalWord(inv)}</span>
           {F.get("total")?.refs?.length ? <SourceButton refs={F.get("total")?.refs} title="Invoice total" value={money(inv.total, true)} className="ml-auto" /> : null}
         </div>
+        {(inv.total_check?.unpriced ?? 0) > 0 && (
+          <p className="mx-5 mt-1.5 text-[12px] text-slate-500">
+            {inv.total_check!.unpriced} line{inv.total_check!.unpriced === 1 ? "" : "s"} print quantities only, so they are not added up as dollars.
+          </p>
+        )}
+        {inv.job?.verdict === "different" && (
+          <div className="mx-5 mt-3 flex items-start gap-2.5 rounded-xl bg-sky-50 px-4 py-3 text-[13px] text-sky-900 ring-1 ring-sky-200">
+            <Info className="mt-0.5 size-4 shrink-0" />
+            <span>
+              Billed for job <b className="mono-id">{inv.job.invoice_ids[0] ?? "?"}</b>; the estimate on file is <b className="mono-id">{inv.job.estimate_ids[0] ?? "?"}</b>
+              {inv.job.lines ? ` (${inv.job.matched_lines} of ${inv.job.lines} lines in common)` : ""}. Its charges are not compared with that estimate.
+            </span>
+          </div>
+        )}
 
         {inv.duplicate && (
           <div className="mx-5 mt-3 flex items-start gap-2.5 rounded-xl bg-sky-50 px-4 py-3 text-[13px] text-sky-900 ring-1 ring-sky-200">
@@ -1321,6 +1337,15 @@ function PageSkeleton({ title }: { title: string }) {
 }
 
 /** The invoices & financials screen. Supporting Reports & Invoices (Supporting.tsx) reuses it and adds its report blocks. */
+/** How the invoice total stands, in plain words (context-v1 says what it was tied to). */
+function totalWord(inv: InvoiceT): string {
+  const b = inv.total_check?.basis;
+  if (inv.total_ok === true)
+    return b === "backup" ? "Ties to its backup" : b === "backup_adjusted" ? "Ties to its backup after the invoice page's adjustments" : "Adds up";
+  if (inv.total_ok === false) return b === "backup_differs" ? "Does not match its backup" : "Does not add up";
+  return inv.total_check?.reason ? `Not checked: ${inv.total_check.reason}` : "Not checked";
+}
+
 export default function Financials({
   title = "Financials",
   before,

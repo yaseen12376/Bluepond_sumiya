@@ -380,3 +380,155 @@ def test_plain_page_is_not_a_form(tmp_path):
     lid = _line(doc, "12 Elm Street").id
     v = F.check_value(doc, "property_address", "12 Elm Street, Springfield, IL 62701", [lid])
     assert v is None or v.outcome != "bad"  # prose is never ruled out by the box rule
+
+
+def _nobox_form(path, description):
+    """A loss notice with no KIND / TYPE OF LOSS box at all, only a DESCRIPTION OF LOSS box (round 6's e1 / e2)."""
+    pdf = fitz.open()
+    pg = pdf.new_page(width=612, height=792)
+    _heading(pg, (40, 30, 572, 52), "PROPERTY LOSS NOTICE", 14)
+    _box(pg, (40, 52, 306, 74), "INSURER", ["Blue Ridge Property & Casualty"])
+    _box(pg, (306, 52, 572, 74), "POLICY NUMBER", ["BRP-DP-517726"])
+    _box(pg, (40, 74, 306, 108), "LOCATION OF LOSS", ["66 Laurel Branch Rd", "Asheville, NC 28804"])
+    _box(pg, (306, 74, 572, 108), "DATE OF LOSS", ["03/11/2026"])
+    _box(pg, (40, 108, 572, 136), "DESCRIPTION OF LOSS", [description] if description else [])
+    pdf.save(path)
+    pdf.close()
+    return load_pdf(path, ocr=False)
+
+
+def test_no_kind_of_loss_box_asks_the_description_when_switched_on(tmp_path, monkeypatch):
+    """form-v1.6 (FORM_KIND_DESC): a loss type left "" on a form with no KIND OF LOSS box at all is asked once more,
+    from the description box, only with the switch on; the v1.4 trigger (an unticked KIND OF LOSS box) is unchanged."""
+    doc = _nobox_form(tmp_path / "nobox.pdf", "Tree limb fell through the porch roof in high wind.")
+    pages = [p.number for p in doc.pages]
+    assert F.described_kind(doc, pages) is None  # no KIND OF LOSS choices: v1.4 never asked
+    assert F.described_kind_nobox(doc, pages) == (1, "DESCRIPTION OF LOSS")
+    raws = [{"loss_type": {"value": "", "lines": []}}]
+    monkeypatch.setattr(settings, "form_check", True)
+
+    def asked(on):
+        monkeypatch.setattr(settings, "form_kind_desc", on)
+        res = ex.ground(raws, doc, "fnol", only_fields=["loss_type"])
+        return [c for c in ex.refine_calls(doc, "fnol", res) if "loss_type" in c.fields]
+
+    assert not asked(False)
+    calls = asked(True)
+    assert len(calls) == 1 and calls[0].pages == [1]
+    assert "has no KIND OF LOSS box" in calls[0].note and "«DESCRIPTION OF LOSS» box describes" in calls[0].note
+    # form-v1.9: round 8's wording (v1.7); the doubt goes to the reviewer (_mark_described), not into the question
+    assert "vandalism" in calls[0].note and "only if the box does not say what caused the damage" in calls[0].note
+    assert calls[0].extra.get("described") == {"loss_type": [1, "DESCRIPTION OF LOSS"]}
+    # a loss type already found asks nothing more
+    found = [{"loss_type": {"value": "wind", "lines": [_line(doc, "Tree limb").id]}}]
+    res = ex.ground(found, doc, "fnol", only_fields=["loss_type"])
+    assert not [c for c in ex.refine_calls(doc, "fnol", res) if "loss_type" in c.fields]
+    # an unticked KIND OF LOSS box keeps the v1.4 wording, switch on or off
+    unt = _unticked_form(tmp_path / "unticked.pdf")
+    assert F.described_kind_nobox(unt, [p.number for p in unt.pages]) is None
+    res = ex.ground(raws, unt, "fnol", only_fields=["loss_type"])
+    note = next(c for c in ex.refine_calls(unt, "fnol", res) if "loss_type" in c.fields).note
+    assert "No box under KIND OF LOSS is ticked" in note and "has no KIND OF LOSS box" not in note
+
+
+def test_no_kind_box_and_no_description_asks_nothing(tmp_path, monkeypatch):
+    doc = _nobox_form(tmp_path / "blank.pdf", "")
+    assert F.described_kind_nobox(doc, [p.number for p in doc.pages]) is None
+    monkeypatch.setattr(settings, "form_check", True)
+    monkeypatch.setattr(settings, "form_kind_desc", True)
+    res = ex.ground([{"loss_type": {"value": "", "lines": []}}], doc, "fnol", only_fields=["loss_type"])
+    assert not [c for c in ex.refine_calls(doc, "fnol", res) if "loss_type" in c.fields]
+
+
+def test_form_tag_names_the_kind_desc_switch(monkeypatch):
+    monkeypatch.setattr(settings, "form_name_boxes", False)
+    monkeypatch.setattr(settings, "form_kind_desc", False)
+    assert ex._form_tag() == "+" + F.VERSION
+    monkeypatch.setattr(settings, "form_kind_desc", True)
+    assert ex._form_tag() == "+" + F.VERSION + "+kind-desc5"
+
+
+def test_cause_words_name_each_kind_and_skip_negations():
+    assert F.cause_words("The line to the dishwasher burst; the subfloor is swollen.", "water") == ["burst"]
+    assert F.cause_words("The weight of the snow collapsed the carport roof.", "other") == ["snow", "collapsed"]
+    assert F.cause_words("Not a fire: the sprinkler system discharged", "fire") == []
+    assert F.cause_words("Not a fire: the sprinkler system discharged", "water") == ["sprinkler"]
+    assert F.cause_words("Tenant reports damage in unit 4B; adjuster to inspect Monday.", "other") == []
+    assert F.cause_words("Insured reports damage to the carport.", "other") == []  # "carport" is not "car"
+    assert F.cause_words("anything", "flood") == [] and F.cause_words("", "water") == []
+    # round 11: "windows" is not a word for wind
+    assert F.cause_words("Teenagers threw rocks through four classroom windows.", "wind") == []
+    assert F.cause_words("Derecho winds snapped the flagpole; a windy night.", "wind") == ["winds", "windy"]
+
+
+def _described(tmp_path, monkeypatch, description, value):
+    """The loss type the re-ask gave (`value`) on a form with no KIND OF LOSS box, as extract() marks it."""
+    doc = _nobox_form(tmp_path / "d.pdf", description)
+    monkeypatch.setattr(settings, "form_check", True)
+    monkeypatch.setattr(settings, "form_kind_desc", True)
+    res = ex.ground([{"loss_type": {"value": "", "lines": []}}], doc, "fnol", only_fields=["loss_type"])
+    calls = [c for c in ex.refine_calls(doc, "fnol", res) if "loss_type" in c.fields]
+    res = ex.ground([{"loss_type": {"value": value, "lines": [_line(doc, description[:12]).id]}}], doc, "fnol",
+                    only_fields=["loss_type"])
+    ex._mark_described(doc, res, calls)
+    return res["fields"]["loss_type"]
+
+
+def test_described_loss_type_goes_to_review_with_its_box(tmp_path, monkeypatch):
+    """form-v1.9: a loss type read from the description is never taken as printed: it is reviewed, its source is the
+    description box (page and box), and the note says which word backs it; the value is the model's."""
+    f = _described(tmp_path, monkeypatch, "The line to the dishwasher burst; the subfloor is swollen.", "water")
+    d = f["check"]["described"]
+    assert f["value"] == "water" and f["review"] is True and f["confidence"] <= 0.6
+    assert d["sure"] is True and d["level"] == "backed" and d["words"] == ["burst"]
+    assert d["page"] == 1 and d["box"] == "DESCRIPTION OF LOSS"
+    assert d["refs"][0]["page"] == 1 and d["refs"][0]["bbox"] and d["refs"][0]["lines"]
+    assert "«DESCRIPTION OF LOSS» box on page 1" in d["note"] and "“burst” points to water" in d["note"]
+    assert not d["note"].startswith("Less sure")
+
+
+def test_described_loss_type_with_no_word_for_it_is_less_sure(tmp_path, monkeypatch):
+    """Round 8's h7: "other" for a box that gives no cause. Kept as the model gave it, but "Less sure", quoted, lower
+    confidence, so the reviewer sees the doubt and where to look."""
+    f = _described(tmp_path, monkeypatch, "Tenant reports damage in unit 4B; adjuster to inspect Monday.", "other")
+    d = f["check"]["described"]
+    assert f["value"] == "other" and f["review"] is True and f["confidence"] <= 0.3
+    assert d["sure"] is False and d["level"] == "less_sure" and d["words"] == []
+    assert d["note"].startswith("Less sure: the «DESCRIPTION OF LOSS» box on page 1 may not say what caused")
+    assert "Tenant reports damage in unit 4B" in d["note"] and d["refs"][0]["bbox"]
+
+
+def test_described_note_is_the_first_reason_and_never_verified():
+    from app.vision import confidence as cf
+
+    class M:  # a model that would verify anything
+        threshold, version, names = 0.5, "t", []
+
+        def prob(self, x):
+            return 0.99
+
+    sig = {"field": "loss_type", "kind": "text", "value": "water", "status": "verified",
+           "described_note": "Read from the «DESCRIPTION OF LOSS» box on page 1"}
+    out = cf.score(sig, M())
+    assert out["verified"] is False and out["failed"][0] == sig["described_note"]
+    assert cf.score({**sig, "described_note": None}, M())["verified"] is True
+
+
+def test_described_loss_type_no_word_names_is_read_not_less_sure(tmp_path, monkeypatch):
+    """form-v1.10: round 10 called "caught the den curtains" -> fire "Less sure". A right answer the word lists miss is
+    not doubted: reviewed with its box ("read"), no "Less sure"."""
+    f = _described(tmp_path, monkeypatch, "A candle left unattended caught the den curtains.", "fire")
+    d = f["check"]["described"]
+    assert d["level"] == "read" and d["sure"] is True and 0.3 < f["confidence"] <= 0.5 and f["review"] is True
+    assert d["note"].startswith("Read from the «DESCRIPTION OF LOSS» box on page 1") and "No single word" in d["note"]
+    assert "”." not in d["note"]  # the quote's own full stop, not a second one
+
+
+def test_described_loss_type_a_word_for_another_kind_is_less_sure(tmp_path, monkeypatch):
+    """Round 7's g8: "Vandals spray-painted ..." answered theft. The box's own word points to other: Less sure, and the
+    note says which word."""
+    f = _described(tmp_path, monkeypatch, "Vandals spray-painted the storefront and smashed the display case.", "theft")
+    d = f["check"]["described"]
+    assert d["level"] == "less_sure" and d["sure"] is False and f["confidence"] <= 0.3
+    assert d["note"].startswith("Less sure: the «DESCRIPTION OF LOSS» box on page 1 says “vandals”, which points to "
+                                "other, not theft")

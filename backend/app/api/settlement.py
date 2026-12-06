@@ -274,7 +274,14 @@ def financials_view(claim_id: str, db: Session = Depends(get_db), user: User = D
                          "duplicate": {"of": dup["other"], "of_document_id": dup.get("other_document_id"), "match": dup["match"],
                                        "finding": dup["finding"]} if dup else None,
                          "methods": {"layout": sum(x["method"] == "layout" for x in inv["lines"]),
-                                     "model": sum(x["method"] != "layout" for x in inv["lines"])}})
+                                     "model": sum(x["method"] != "layout" for x in inv["lines"])},
+                         # context-v1 (INVOICE_CONTEXT): what the total was tied to, and whether the estimate is its job
+                         "total_check": {"basis": chk.get("basis"), "label": chk.get("label"), "compared": chk.get("compared"),
+                                         "reason": chk.get("reason"), "unpriced": chk.get("unpriced") or 0,
+                                         "backup_page": (chk.get("backup") or {}).get("page"),
+                                         "backup_refs": (chk.get("backup") or {}).get("refs") or []}
+                         if chk.get("version") else None,
+                         "job": (b.get("jobs") or {}).get(d.id)})
     cats: dict[str, list[Finding]] = {}
     for f in fs.values():
         if f.category in LEAKAGE:

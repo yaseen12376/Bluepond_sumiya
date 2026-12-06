@@ -74,7 +74,8 @@ from app.vision.schemas import TYPE_LABELS
 
 log = logging.getLogger("prefill")
 
-VERSION = "prefill-v1.1"  # 5 Dec: form pages read box by box (FORM_CHECK)
+VERSION = "prefill-v1.2"  # 6 Dec: incident reports and estimate headers typed by rules; their fields; a street's city line
+# (prefill-v1.1, 5 Dec: form pages read box by box with FORM_CHECK)
 READ_PAGES = 6  # a PDF's first pages: where a notice, a declarations page or an estimate's header prints the claim
 EXTRA_PAGES = 4  # later pages that read as a loss notice (an FNOL inside a packet), read as well
 SCAN_LIMIT = 400  # pages whose text is looked at for those (text only, no rendering)
@@ -110,8 +111,12 @@ SUPPLIES: dict[str, tuple[str, ...]] = {
     "adjuster_report": (*_ANY, "carrier", "loss_type", "cause_of_loss", "property_type"),
     "policy": ("policy_number", "insured_name", "carrier", "property_type"),
     "estimate": (*_ANY, "carrier", "loss_type"),
+    # prefill-v1.2: a site's incident report (a mall's security system, a property manager's log) is no loss notice,
+    # but it is where the loss is first written down: its category, when it happened and its narrative
+    "incident_report": (*_ANY, "loss_type", "loss_description"),
     "photo": (),
 }
+TYPE_EXTRA = {"incident_report": "Incident report"}  # a type only the intake reader gives (the filed file is classified)
 KV_FIELDS = ("claim_number", "policy_number", "carrier", "insured_name", "property_address", "date_of_loss",
              "date_reported", "loss_type", "cause_of_loss", "reported_amount", "contact_name", "contact_phone",
              "contact_email")
@@ -127,7 +132,62 @@ def trust(doc_type: str | None, field: str) -> int:
         return 0
     if doc_type == "policy" and field in ("policy_number", "insured_name", "carrier"):
         return 1
-    return {"adjuster_report": 2, "policy": 3, "estimate": 4}.get(doc_type or "", 5)
+    return {"adjuster_report": 2, "incident_report": 2, "policy": 3, "estimate": 4}.get(doc_type or "", 5)
+
+
+def type_label(doc_type: str) -> str:
+    return TYPE_LABELS.get(doc_type) or TYPE_EXTRA.get(doc_type, doc_type)
+
+
+# prefill-v1.2: two layouts the type rules leave as "other", told apart by the labels page 1-2 print
+INCIDENT_TITLE = re.compile(r"\bincident\b", re.I)
+INCIDENT_LABELS = {"incident number", "incident category", "incident type", "incident status", "incident severity",
+                   "narrative", "time of occurrence", "date of occurrence", "incident date", "incident location"}
+ESTIMATE_LABELS = {"estimator", "date entered", "date inspected", "date received", "date est completed", "estimate",
+                   "type of estimate", "type of loss", "date of loss"}
+
+
+def _label_heads(content: DocContent, pages: int = 2) -> set[str]:
+    """The labels printed on a file's first pages: each cell's text before its colon (or the whole cell), normalised."""
+    heads: set[str] = set()
+    for p in content.pages[:pages]:
+        if not p.lines:
+            continue
+        for cs in kvmod.page_cells(content, p):
+            for c in cs:
+                n = lab.norm_label(c.text.split(":", 1)[0])
+                if n and len(n.split()) <= 5:
+                    heads.add(n)
+    return heads
+
+
+def _layout_type(content: DocContent) -> str | None:
+    """An incident report: an "Incident" title in page 1's first lines and at least three incident labels ("Incident
+    Number", "Incident category", "Narrative", "Time of Occurrence"). An estimate's header block (Xactimate and the
+    like): "Price List" with at least two more estimate labels ("Estimator", "Date Entered", "Type of Loss")."""
+    if not content.pages or not content.pages[0].lines:
+        return None
+    heads = _label_heads(content)
+    first = content.pages[0].lines[:3]
+    if any(INCIDENT_TITLE.search(ln.text) and len(ln.text.split()) <= 6 for ln in first) \
+            and len(heads & INCIDENT_LABELS) >= 3:
+        return "incident_report"
+    if "price list" in heads and len(heads & ESTIMATE_LABELS) >= 2:
+        return "estimate"
+    return None
+
+
+def rules_type(content: DocContent, email: bool = False) -> tuple[str, str | None]:
+    """(the type the rules give a file, the FNOL scorer's level). No model: classify's title and page-share priors
+    with the FNOL scorer; what they leave as "other" may still be an incident report or an estimate (prefill-v1.2)."""
+    from app.vision.tasks import classify as C
+
+    counts = C.family_counts(content)
+    fn = vfnol.score(content, email=email)
+    dt = C.fnol_prior(C.keyword_prior(content, counts), fn) or "other"
+    if dt == "other":
+        dt = _layout_type(content) or dt
+    return dt, fn.level
 
 
 # ---------------------------------------------------------------- staging store
@@ -385,10 +445,8 @@ def read_one(token: str, key: str) -> None:
         if chk and chk["kind"] == "photo":
             dt, how, level = "photo", "photo check", None
         else:
-            counts = C.family_counts(content)
-            fn = vfnol.score(content, email=email)
-            dt = C.fnol_prior(C.keyword_prior(content, counts), fn) or "other"
-            how, level = "rules", fn.level
+            dt, level = rules_type(content, email=email)
+            how = "rules"
         reads = read_fields(content, dt)
     finally:
         if content.path is not None:
@@ -400,7 +458,7 @@ def read_one(token: str, key: str) -> None:
     def put(s: dict) -> None:
         for x in s["files"]:
             if x["key"] == key and x["status"] != "removed":
-                x.update(status="read", detail=None, doc_type=dt, doc_label=TYPE_LABELS.get(dt, dt), type_how=how,
+                x.update(status="read", detail=None, doc_type=dt, doc_label=type_label(dt), type_how=how,
                          fnol=level, pages=total, pages_read=[p.number for p in content.pages], ocr_pages=ocr_pages,
                          source="mixed" if len(sources) > 1 else (sources.pop() if sources else "none"),
                          seconds=round(time.time() - t0, 1))
@@ -545,6 +603,81 @@ def _own_box(content: DocContent, name: str) -> kvmod.KV | None:
     return None
 
 
+_CITY_LINE = re.compile(r"^\s*[A-Za-z][A-Za-z .'-]{1,40}?\s*,\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?\s*$")
+_HAS_ZIP = re.compile(r"\b[A-Z]{2},?\s+\d{5}\b|\b\d{5}(?:-\d{4})?\s*$")
+
+
+def _city_line(content: DocContent, kv: kvmod.KV) -> kvmod.KV:
+    """A street read from a "Label: value" row of a page that is no form ("Property: | 3710 Rt 9") goes on in the
+    line directly under it, in the value's own column ("Freehold , NJ 07728", an estimate's header): read whole
+    ("3710 Rt 9, Freehold, NJ 07728"). Only a line that is just a city, a state and a ZIP; a ruled box's rows are
+    form-v1's (_whole_address), and a value that already has a ZIP is left as read (prefill-v1.2)."""
+    if kv.value_box is None or not kv.lines or _HAS_ZIP.search(kv.raw or ""):
+        return kv
+    f = _form_page(content, kv.lines[-1])
+    if f is not None and any(f.cells[s.cell].ruled for s in f.segs_for(kv.lines[-1], str(kv.raw or kv.value))):
+        return kv  # a ruled box: its rows and continuation boxes are form-v1's
+    page = next((p for p in content.pages if p.number == kv.page), None)
+    ids = [ln.id for ln in page.lines] if page is not None else []
+    if kv.lines[-1] not in ids:
+        return kv
+    i = ids.index(kv.lines[-1])
+    if i + 1 >= len(ids):
+        return kv
+    ln, nxt = page.lines[i], page.lines[i + 1]
+    cells = kvmod.page_cells(content, page)[i + 1]
+    if len(cells) != 1 or abs(cells[0].x0 - kv.value_box[0]) > 0.02 \
+            or nxt.bbox[1] - ln.bbox[3] > kvmod.BELOW_GAP * kvmod._line_h(ln) or not _CITY_LINE.match(cells[0].text):
+        return kv
+    city = re.sub(r"\s+,", ",", " ".join(cells[0].text.split()))  # "Freehold , NJ 07728" -> "Freehold, NJ 07728"
+    kv.value = kv.raw = f"{(kv.raw or str(kv.value)).strip(' ,')}, {city}"
+    kv.lines = list(dict.fromkeys(kv.lines + [nxt.id]))
+    kv.bbox = [round(min(kv.bbox[0], nxt.bbox[0]), 4), round(min(kv.bbox[1], nxt.bbox[1]), 4),
+               round(max(kv.bbox[2], nxt.bbox[2]), 4), round(max(kv.bbox[3], nxt.bbox[3]), 4)]
+    kv.value_box = [kv.value_box[0], kv.value_box[1], max(kv.value_box[2], round(cells[0].x1, 4)), round(nxt.bbox[3], 4)]
+    return kv
+
+
+# an incident report's date of loss: "Date : Jul-26-2025" in a row under its "Time of Occurrence" heading
+OCCURRENCE_HEADS = {"time of occurrence", "date of occurrence", "date and time of occurrence", "date time of occurrence",
+                    "occurrence"}
+OCCURRENCE_DATE = {"date", "date of occurrence", "occurrence date", "incident date", "date of incident"}
+INCIDENT_KIND_LABELS = {"incident category", "incident type", "type of incident", "category of incident"}
+NARRATIVE_LABELS = {"narrative", "incident narrative", "narrative of incident"}
+_MON_DASH = re.compile(r"\b([A-Za-z]{3,9})-(\d{1,2})-(\d{4})\b")  # "Jul-26-2025"
+
+
+def _occurrence_date(content: DocContent) -> dict | None:
+    """The first "Date" cell (with its value after a colon) in the three lines under an occurrence heading, read as a
+    date ("Jul-26-2025" read as "Jul 26, 2025"). The reported date beside it ("DateTime Submitted") is not taken: an
+    incident report's submission is not the claim's report."""
+    for p in content.pages:
+        if not p.lines:
+            continue
+        cells = kvmod.page_cells(content, p)
+        for i, ln in enumerate(p.lines):
+            if len(cells[i]) != 1 or lab.norm_label(cells[i][0].text) not in OCCURRENCE_HEADS:
+                continue
+            for k in range(i + 1, min(len(p.lines), i + 4)):
+                for c in cells[k]:
+                    if ":" not in c.text:
+                        continue
+                    head, raw = c.text.split(":", 1)
+                    if lab.norm_label(head) not in OCCURRENCE_DATE:
+                        continue
+                    got = kvmod.extract_value("date_of_loss", "date", _MON_DASH.sub(r"\1 \2, \3", raw))
+                    if got is None:
+                        continue
+                    vl = p.lines[k]
+                    ids = [ln.id, vl.id]
+                    text, conf, ocr = _line_info(content, ids)
+                    return {"value": got[0], "raw": raw.strip(), "label": f"{lab.norm_label(ln.text)} › date",
+                            "how": "below_heading", "page": p.number, "lines": ids, "bbox": [round(v, 4) for v in vl.bbox],
+                            "value_box": [round(c.x0, 4), round(vl.bbox[1], 4), round(c.x1, 4), round(vl.bbox[3], 4)],
+                            "text": text, "conf": conf, "ocr": ocr, "alternatives": [], "origin": "label"}
+    return None
+
+
 def _kv_read(content: DocContent, name: str) -> dict | None:
     keep = None
     if settings.form_check:
@@ -553,6 +686,8 @@ def _kv_read(content: DocContent, name: str) -> dict | None:
     kv = kvmod.read_field(content, "fnol", name, keep=keep)
     if settings.form_check and name in vform.SPLIT:
         kv = _whole_address(content, kv) if kv is not None else _own_box(content, name)
+    if kv is not None and name in vform.SPLIT:
+        kv = _city_line(content, kv)
     if kv is None:
         return None
     text, conf, ocr = _line_info(content, kv.lines)
@@ -571,6 +706,15 @@ PROP_LABELS = {"property type", "type of property", "occupancy", "occupancy type
                "type of structure", "risk type", "property use", "use of property", "building use", "property class"}
 MAX_DESC_LINES = 8
 MAX_DESC_CHARS = 900
+
+
+RUN_GAP = 0.02  # a paragraph line the cell splitter cut at a wide space ("fire.   There was ...") is still one line
+
+
+def _one_run(cells: list) -> bool:
+    """Whether a line's cells are one run of text: each starts within RUN_GAP of the one before (a second column
+    starts far to the right). A line of one cell always is (prefill-v1.2: a narrative went on past such a line)."""
+    return all(b.x0 - a.x1 <= RUN_GAP for a, b in zip(cells, cells[1:]))
 
 
 def _cell_label(text: str, labels: set[str]) -> tuple[str, str] | None:
@@ -616,13 +760,13 @@ def _labelled(content: DocContent, labels: set[str], block: bool) -> dict | None
                 if block:
                     for k in range(start + 1, min(len(p.lines), start + 1 + MAX_DESC_LINES)):
                         nl, cs = p.lines[k], cells[k]
-                        if len(cs) != 1 or abs(cs[0].x0 - x0) > 0.04:
+                        if not cs or abs(cs[0].x0 - x0) > 0.04 or not _one_run(cs):
                             break
                         if nl.bbox[1] - last.bbox[3] > 1.2 * kvmod._line_h(last):
                             break
                         if kvmod._HEADING.match(nl.text) or lab.is_label(cs[0].text) or _cell_label(cs[0].text, labels):
                             break
-                        texts.append(cs[0].text)
+                        texts.append(" ".join(c.text for c in cs))
                         ids.append(nl.id)
                         last = nl
                 value = " ".join(t.strip() for t in texts if t.strip())
@@ -678,8 +822,17 @@ def read_fields(content: DocContent, doc_type: str) -> dict[str, dict]:
             r = _kv_read(content, name)
             if r is not None:
                 out[name] = r
+    incident = doc_type == "incident_report"
+    if incident and "loss_type" not in out:  # "Incident category : Fire (Building)" (shown as Fire, marked)
+        r = _labelled(content, INCIDENT_KIND_LABELS, block=False)
+        if r is not None:
+            out["loss_type"] = r
+    if incident and "date_of_loss" not in out:
+        r = _occurrence_date(content)
+        if r is not None:
+            out["date_of_loss"] = r
     if "loss_description" in want:
-        r = _labelled(content, DESC_LABELS, block=True)
+        r = _labelled(content, DESC_LABELS | NARRATIVE_LABELS if incident else DESC_LABELS, block=True)
         if r is not None:
             out["loss_description"] = r
     if "property_type" in want:

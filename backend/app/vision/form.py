@@ -993,6 +993,78 @@ def described_kind(doc: DocContent, pages: list[int]) -> tuple[int, str] | None:
     return None
 
 
+def described_kind_nobox(doc: DocContent, pages: list[int]) -> tuple[int, str] | None:
+    """form-v1.6 (FORM_KIND_DESC): (page, description box label) when none of the form pages has a KIND / TYPE /
+    NATURE OF LOSS box at all and a description-of-loss box holds text. Round 6 (5 Dec): on such forms (e1 "high wind",
+    e2 "water stains") qwen3.5:4b left loss_type empty, because the form rule "own box empty -> ''" won and
+    described_kind only looks where a KIND OF LOSS choice group exists. The re-ask then names the description box."""
+    place = re.compile(_LOSS_PLACE, re.IGNORECASE)
+    forms = [(p, f) for p in pages if (f := read(doc, p)) is not None]
+    for _, f in forms:
+        for s in f.segs:
+            if _KIND.search(s.text) or any(_KIND.search(t) for _, t in f.context(s)):
+                return None  # the form has its own box for the kind of loss: described_kind's case, or none
+    for p, f in forms:
+        for s in f.segs:
+            if s.kind in ("value", "inline"):
+                # the box's label too, not only the nearest: a description with a colon ("Not a fire: the sprinkler
+                # system discharged") reads as an inline label "Not a fire" inside the DESCRIPTION OF LOSS box
+                lab = next((t for k, t in f.context(s) if k in ("inline", "row", "box")
+                            and _DESCRIPTION.search(t) and not place.search(t)), None)  # not "DESCRIBE LOCATION OF LOSS"
+                if lab:
+                    return p, lab
+    return None
+
+
+# form-v1.9 (6 Dec): the words that name each kind of loss. A loss type read from a description box (no KIND OF LOSS
+# box) is checked against the box's own words: a word naming the answer's kind -> the note says which; none -> "Less
+# sure" for the reviewer. Written before round 10's forms; a rules check on the AI's answer, never an answer itself.
+_CAUSE = {
+    "water": r"water|leak\w*|burst\w*|pipes?|plumbing|flood\w*|drip\w*|sprinklers?|sump|overflow\w*|supply lines?|"
+             r"back(?:ed)? up|seep\w*|soak\w*|frozen|ice dams?|rain\w*|damp",
+    "fire": r"fires?|smoke\w*|soot\w*|scorch\w*|burn\w*|flames?|charr\w*|ignit\w*|blaze|sparks?|alight",
+    # "winds?|windy|windstorms?", not wind\w*: round 11 read "windows" as a word for wind; "charr\w*", not char\w*
+    # ("chart", "charges"). Both fixed after round 11 and kept with its rule (user, 6 Dec 14:23: "keep 11")
+    "wind": r"winds?|windy|windstorms?|gusts?|gale|storm\w*|squall|tornado|hurricane|blew|blown|tore|torn",
+    "hail": r"hail\w*|ice pellets?",
+    "theft": r"theft|stole\w*|steal\w*|burglar\w*|break-?in|broke in|thie\w*|stripped|pried|robb\w*|looted",
+    "other": r"vandal\w*|graffiti|vehicles?|trucks?|cars?|vans?|forklift|struck|crash\w*|collid\w*|collaps\w*|snow|"
+             r"trees?|impact|lightning|earthquake|sinkhole|animals?|riot",
+}
+LOSS_KINDS = tuple(_CAUSE)
+_NOT_BEFORE = re.compile(r"\b(?:not|no|never|isn't|wasn't)\s+(?:\w+\s+){0,2}$", re.IGNORECASE)
+
+
+def cause_words(text: str, kind) -> list[str]:
+    """The words of `text` that name the kind of loss `kind` (water, fire, wind, hail, theft, other), lower-case, in
+    order; a word right after "not" / "no" ("Not a fire") does not count."""
+    pat = _CAUSE.get(str(kind or "").strip().lower())
+    if not pat or not text:
+        return []
+    out = []
+    for m in re.finditer(rf"\b(?:{pat})\b", text, re.IGNORECASE):
+        if not _NOT_BEFORE.search(text[max(0, m.start() - 30):m.start()]):
+            out.append(m.group(0).lower())
+    return out
+
+
+def described_box(doc: DocContent, page: int, label: str) -> tuple[str, list[float] | None, list[str]]:
+    """What the «label» box holds on `page`: its text (an inline piece keeps its own label: "Not a fire: the sprinkler
+    system discharged"), the box around those pieces (normalised, as stored line boxes) and their line ids."""
+    f = read(doc, page)
+    if f is None:
+        return "", None, []
+    segs = [s for s in f.segs if s.kind in ("value", "inline")
+            and any(t == label for k, t in f.context(s) if k in ("inline", "row", "box"))]
+    if not segs:
+        return "", None, []
+    text = " ".join((f"{s.label}: " if s.kind == "inline" and s.label and s.label != label else "") + s.text
+                    for s in segs).strip()
+    box = [round(min(s.x0 for s in segs), 4), round(min(s.y0 for s in segs), 4),
+           round(max(s.x1 for s in segs), 4), round(max(s.y1 for s in segs), 4)]
+    return text, box, list(dict.fromkeys(s.line for s in segs))
+
+
 def box_text(doc: DocContent, line_id: str, value: str | None) -> tuple[str, list[float], str | None] | None:
     """For the evidence viewer: when a cited line crosses box edges, the piece(s) that hold the value, their box and
     the label of the box. None when the line is one piece (or the page is not a readable form)."""
