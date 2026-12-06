@@ -40,13 +40,15 @@ interface View {
 
 /** GET /api/documents/{id}/cite (cite-v1): one page read again from the PDF's text layer by rules. Boxes are in the frame
  * the page image is shown in; `lines` carry the cited lines' text without reprinted words; on a drawing, `match` is the
- * label that prints the value, `near` the labels around it and `describe` one line for a person. */
+ * label that prints the value, `near` the labels around it and `describe` one line for a person. On a ruled form
+ * (form-v1, FORM_CHECK on), a stored line that runs across several boxes carries `piece`: the part that holds the value
+ * and that part's own box, so the highlight covers that box and not its neighbours; `text` is then "BOX LABEL: value". */
 interface CiteT {
   version: string;
   page: number;
   rotation: number;
   reprints_dropped: number;
-  lines: { id: string; box: number[] | null; text: string }[];
+  lines: { id: string; box: number[] | null; text: string; piece?: { text: string; box: number[]; label: string | null; version: string } }[];
   boxes: number[][];
   drawing: { kind: string; label: string; title: string | null } | null;
   match: { text: string; label: string; how: string; box: number[] } | null;
@@ -139,11 +141,19 @@ function LensBody({ req, claimId, onClose }: { req: EvidenceReq; claimId: string
     let cited: LineT[] = [];
     if (!pg) return { markers, cited };
     const byId = new Map(pg.lines.map((l) => [l.id, l]));
+    // form-v1: a cited line that runs across ruled boxes is marked over the box that holds the value, not the whole line
+    const pieces = new Map<string, number[]>();
+    for (const l of cite?.lines ?? []) if (l.piece?.box?.length === 4) pieces.set(l.id, l.piece.box);
     const pageRefs = refs.filter((r) => r.page === (isImage ? 1 : page));
     pageRefs.forEach((r, ri) => {
       const ls = (r.lines ?? []).map((id) => byId.get(id)).filter((l): l is LineT => !!l);
-      const own = ls.length ? ls.map((l) => l.bbox) : r.bbox && !(isImage && r.observation !== undefined) ? [r.bbox] : [];
-      own.forEach((b, i) => markers.push({ id: `cite-${ri}-${i}`, box: b, label: "Cited source", color: "#eab308", focus: true }));
+      const own = ls.length
+        ? ls.map((l) => ({ box: pieces.get(l.id) ?? l.bbox, piece: pieces.has(l.id) }))
+        : r.bbox && !(isImage && r.observation !== undefined)
+          ? [{ box: r.bbox, piece: false }]
+          : [];
+      // a narrowed box gets its own key, so the marker draws in again over the piece instead of jumping
+      own.forEach((o, i) => markers.push({ id: `cite-${ri}-${i}${o.piece ? "-piece" : ""}`, box: o.box, label: "Cited source", color: "#eab308", focus: true }));
       cited.push(...ls);
     });
     if (cite?.drawing && cite.match) {

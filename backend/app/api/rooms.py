@@ -118,7 +118,7 @@ def view(db: Session, claim: Claim) -> dict:
             "documents": {"estimate": led.get("estimate_document"),
                           "reports": [{"id": d, "label": labels[d]} for d in led.get("report_documents") or []]},
             "stats": stats, "water": res["water"],
-            "photos": {"state": photo_state, "estimate": len(photos.get("estimate") or []),
+            "photos": {"state": photo_state, "paired": photo_room.paired(), "estimate": len(photos.get("estimate") or []),
                        "report": len(photos.get("report") or []), "read": shown["read"],
                        "unplaced": shown["unplaced"]}}
 

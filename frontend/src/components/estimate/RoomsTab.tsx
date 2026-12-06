@@ -266,8 +266,8 @@ function FlagCard({ f, c, claimId, canAct }: { f: RoomFlagT; c: RoomCardT; claim
       </header>
       {cmp ? (
         <div className="mt-3 grid gap-2.5 md:grid-cols-2">
-          <Side s={cmp.left} kind="text_text" />
-          <Side s={cmp.right} kind="text_text" />
+          <Side s={cmp.left} kind={f.data.disc === "photo_text" ? "photo_text" : "text_text"} />
+          <Side s={cmp.right} kind={f.data.disc === "photo_text" ? "photo_text" : "text_text"} />
         </div>
       ) : (
         <div className="mt-2 flex flex-wrap items-start gap-x-3 gap-y-1.5">
@@ -486,7 +486,10 @@ function Reads({
             </ul>
           )}
           <p className="mt-1 text-[12px] text-pretty text-fg-3">
-            {photos.read ?? 0} of {(photos.estimate ?? 0) + (photos.report ?? 0)} photos read room by room so far. What a photo seems to show is a note for you, never a flag.
+            {photos.read ?? 0} of {(photos.estimate ?? 0) + (photos.report ?? 0)} photos read room by room so far.{" "}
+            {photos.paired
+              ? "Two photo readers check each photo. Where carpet, flooring, walls or a ceiling is replaced or repainted and the room's photos show little or no damage, it is flagged; anything else a photo seems to show is a note for you."
+              : "What a photo seems to show is a note for you, never a flag."}
           </p>
         </section>
       )}

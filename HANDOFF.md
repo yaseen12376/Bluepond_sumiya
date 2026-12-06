@@ -2,7 +2,7 @@
 
 First written Fri 6 Nov 2026. **Updated Sat 7 Nov 2026, 09:40, after Build #4 (log 16).**
 
-> **Newest state: log entry 57 (2 Dec, 20:50: rooms-v1's room checks D1-D5 are built behind `ROOMS=off`, steps 2-3 of Track A, in session `ddc5753b` on the second account; Angular runs in its own session; :8000 and the tunnel are off since the 19:40 reboot, by the user's choice), at the end of section 11.** The last live build is entry 55's (calm review UI, faster Supporting page, gzip; built 07:19, not committed). PRD v2.1 itself is entry 37 (29–30 Nov; presented Tue 1 Dec). Entry 36 (claims-v2) is still open: see 37's "Open". Sections 1–10 were last rewritten on 7 Nov. Where a later log entry disagrees with them, the log entry wins.
+> **Newest state: log entry 69 (5 Dec, 11:00: the Mongo copy is live: DB_MIRROR=mongo, :8000 restarted as this session's preview, MongoDB in the Terminal tab "MongoDB copy"; 5,694 rows copied, check 0 differences). Entry 68 (10:57: PyMongo and MongoDB 8.0 installed, real round trip passes). Entry 67 (5 Dec, 10:48: the guided Supporting screen is live: one verdict line with 3 bars, problems numbered biggest first with "Next problem", allowed-vs-billed bars; Admin lists every model job, gemma4:e4b included). Entry 66 (5 Dec: Track C step 2, Mongo, built as option C, "copy first": with DB_MIRROR=mongo every saved change is copied into MongoDB while SQLite stays the app's database; tested on a stand-in store; PyMongo and the MongoDB 8.0 stand-in not installed yet, nothing live). Entry 65 (5 Dec, 09:55: rooms-v1 is live with photo check A, count and paint as flags, scope and overlap as notes; a lock bug that slowed live photo reads 30 s a call was fixed and the 36 room photos are read, 0 flags; Track C step 1 live: :8000 on STORAGE_BACKEND=blob with Azurite in the Terminal tab "Azurite blob", all 2,488 files in Blob; next: Track C step 2, Mongo). Entry 64 (5 Dec: free re-scoring of saved answers; no rule robustly beats A; a learned rule and a safer strict bar are leads that need a third never-seen set). Entry 63 (5 Dec, 06:04: A and B together, scored once on a second never-seen set of 113 photos: A, the strict "is it there?" check on the two-model combination, passes; A+B and B's words check fail; the user decides on going live), at the end of section 11. Entry 62 is the quick round 2 on 60 seen photos (only a strict "is the surface there?" check helps; the light-vs-moderate grade is the root cause). Entry 61 is the fresh set's one score (both leads failed). Entry 58 is rooms-v1 (Track A), 59 the Angular port, 60 the photo-model screen.** The last live build is entry 55's (calm review UI, faster Supporting page, gzip; built 07:19, not committed). PRD v2.1 itself is entry 37 (29–30 Nov; presented Tue 1 Dec). Entry 36 (claims-v2) is still open: see 37's "Open". Sections 1–10 were last rewritten on 7 Nov. Where a later log entry disagrees with them, the log entry wins.
 
 Release is **Tue 10 Nov 2026**. Everything in the release scope is built: Builds #1–#3 plus settlement, approvals, payment, closure and the claim pack. Build #4 adds the Reports page, an audit-trail CSV export and bulk accept on Coverage.
 - Commits on branch `build-1-workbench`: `a5e60ad V1`, `feb0f5a new design` (with the demo-walk fixes, log 14), and `c0e903e` (this file and the graph, log 15).
@@ -3434,3 +3434,420 @@ Entries 1–8 come from the first session and are committed in `a5e60ad V1`.
   1. Before any switch: port React changes made after 3 Dec (`npm run sync:shared`, then each changed `.tsx` into its twin), run the checks and the parity plans.
   2. Optional: trim the first load (193 KB gzipped against React's 157 KB).
   3. Switch :8000 only on the user's OK, keeping React's build as the fallback.
+
+**60. 4 Dec: quick photo screen of newer models and a "look first" prompt (30 dev photos), then a full dev run of its winner. Gemma 4 E4B with the new prompt won the screen but lost the full dev run to today's reader, which stays. Gemma 4 E4B is the best checker of a photo against the adjuster's words (screen only). Nothing is live** (branch `angular`; nothing committed. Session `9db5742e` on this account. The user asked for newer models and better prompting, tested on "smart photos and descriptions" rather than full runs; their choices are in memory `photo-probe-choices-4dec`.)
+- What it is:
+  - `backend/app/eval/photo_probe.py` (new, not frozen; tests `backend/tests/test_photo_probe.py`): `pick` writes 30 dev photos to `data/eval/rooms/probe/set.json`, seeded, chosen where qwen3-vl:4b goes wrong (8 part-of-room photos it calls whole, 4 undamaged surfaces it grades light, 7 surfaces it grades though they are out of the photo) plus controls (6 whole rooms with lights or fans, 5 real damage). `run --model M --arm rp1|rp2|doc` (under the GPU lock, cached per photo), `score` writes `probe/score.json`.
+  - Arms: rp1 = today's room-photo-v1 prompt, one read. rp2 = "look first": walls in view, then per surface "in the frame?" then "any mark? yes/no" then the grade; code turns "no mark" into none and "not in frame" into cannot tell. doc = the photo plus one adjuster sentence about a visible surface, said true and said false (60 checks per model); the model answers agree / disagree / cannot tell and gives its own grade.
+  - Held-out photos were not used (spent, entry 58). The probe is chosen where the baseline fails, so its numbers are not real rates: compare models and arms with each other only.
+  - `backend/scripts/gpu_queue.py` ran the steps detached (queue in this session's scratchpad `probe_queue/`); 11 steps, 08:17 to 09:26, all exit 0.
+- Prompt lesson (smoke test, first 6 photos): any "cannot_tell" choice on "any mark?" (a blanket "cannot_tell is a good answer" line, then one scoped to dark or blurred photos) made qwen3-vl:4b answer cannot_tell for the marks on 5 of 6 photos, walls in full view included. Yes/no only, with "not in the frame" as the one way to abstain, fixed it.
+- Results, look-first prompt (rp2), 30 photos (lower is better for the 1st and 5th columns):
+
+  | model | part-of-room called whole /18 | lights/fans exact /137 | undamaged graded none /58 | real damage caught /10 | wrong condition flags | s/photo |
+  |---|---|---|---|---|---|---|
+  | qwen3-vl:4b (today) | **7** | 114 | 54 | 9 | 11 of 69 | 9 |
+  | qwen3.5:4b | 9 | 120 | 49 | 9 | 9 of 67 | 14 |
+  | gemma4:e4b | 10 | **123** | **56** | **10** | **8 of 67** | 13 |
+  | minicpm-v4.6 | 16 | 116 | 54 | 3 | 23 of 79 | 6 |
+
+  - Today's prompt (rp1) vs look-first, part-of-room called whole: qwen3-vl 12 → 7, qwen3.5:4b 12 → 9, gemma4:e4b 13 → 10, minicpm 18 → 16. Undamaged graded none: qwen3-vl 0 → 54 (it never says none with rp1); gemma4:e4b already 54 with rp1. minicpm loses damage with rp2 (6 → 3 of 10). Counts move little (114-123 of 137 everywhere).
+  - The ceiling/floor rule and the 3-walls rule did not help as code rules (the walls rule equals the model's own view answer; the ceiling/floor rule drops real whole rooms: qwen3-vl 10/12, gemma 9/12, qwen3.5:4b 1/12).
+- Photo against the adjuster's words (doc arm; false sentences are clear opposites, e.g. "heavily damaged, must be replaced" on a lightly stained carpet, the client's own example):
+
+  | model | true sentence agreed /30 | false sentence caught /30 | false agreed /30 | own grade pulled by false text | s/check |
+  |---|---|---|---|---|---|
+  | gemma4:e4b | **30** | **30** | **0** | 8 of 27 | **2.3** |
+  | minicpm-v4.6 | 24 | 29 | 1 | 5 of 30 | 4.8 |
+  | qwen3-vl:4b | 29 | 15 | 1 | **2 of 28** | 10 |
+  | qwen3.5:4b | 23 | 11 | 0 | 2 of 30 | 7.6 |
+
+  Use only the agree/disagree answer from a call that saw the words, never its grade (Gemma's grade moved toward the false text on 8 of 27). Subtler false text (moderate vs heavy) was not tested.
+- The leftover "graded a surface that is not in the photo" mistakes are the same photos for every model: mostly an area rug on a wooden floor that the models call carpet, while the labeller (like an estimate) does not count a rug as carpet (seen on `co_289a0cf37738.jpg`, `co_26b6e9b7b478.jpg`). A prompt line "a loose rug is not carpet" should clear most of them; not yet tried.
+- Molmo 2 not tried: the user's condition was "only if counting stays the weak spot". Counting is not: every model counts 83-90% exactly, and the count path's held-out failure was the whole-room call (25 of 27 wrong count flags came from part-of-room photos, entry 58).
+- Big models, look-first prompt only (probe, 30 photos): gemma4:12b called 1 of 18 part-of-room photos whole (but 2 of 12 real whole rooms part), counts 125/137, wrong condition flags 6 of 59, 51 s per read; qwen3.5:9b 5 of 18, counts 120, unseen graded 8/48 (fewest), wrong flags 8 of 67, 46 s per read.
+- **The full dev run (user's go-ahead, 12:38-14:39) rejects the screen's winner.** gemma4:e4b with rp3 (look-first plus the rug line), all 262 usable dev photos, through `room_photo.read`'s own two reads and merge (`photo_probe dev-run`, the `call` hook swaps only the prompt), scored by `rooms_photo.score` itself (`photo_probe dev-score`; file `data/eval/rooms/photo_score_dev_gemma4_e4b+rp3.json`, reads `probe/dev_reads_gemma4_e4b_rp3.json`, 0 errors):
+
+  | dev, 262 photos | today (qwen3-vl:4b, rp-1) | gemma4:e4b, rp3 |
+  |---|---|---|
+  | view agrees with the label | **56%** | 53% |
+  | part-of-room photos called whole | 97 of 125 | 96 of 125 |
+  | count path: flags right | 18 of 48 (0.38) | 27 of 63 (0.43) |
+  | count path: right-count rooms flagged ("fits") | **3 of 46** | 8 of 46 |
+  | condition path: flags right | **64 of 72 (0.89, Wilson 0.80)** | 61 of 79 (0.77) |
+  | condition path: surfaces the labeller could not judge, flagged | **8** | 16 |
+
+  - Why: the view mistake is the same for both (a part-of-room photo still reads as a room). Gemma counts one light or fan short more often (8 "fits" flags, e.g. 2 labelled, 1 read twice). The look-first "no mark means none" makes it answer none on walls and hard floors the labeller could not judge (13 of its 16), where today's reader answered light on 8. The rug line helped a little (carpet graded on 4 of 22 hard-floor probe photos, 6 without it; carpet wrong flags 2 on dev against today's 4).
+  - The lesson: a probe picked where the baseline fails flatters every other model and prompt (those photos are the baseline's bad luck, and it does not repeat). The probe can rule a model out (minicpm fails everywhere) but cannot pick a winner. Screen a candidate on a random dev sample, or on all of dev, before believing it.
+- Decision: today's reader stays (qwen3-vl:4b, rp-1). No room-photo-v2 from this screen. ROOM_PHOTO stays off.
+- **Two photo models combined (the user asked whether models can be combined, ~15:00).** Today's reader and gemma4:e4b's rp3 reads of the same 262 dev photos, merged across models by the reader's own rules (narrower view, heavier condition, a count only where all four reads agree; `photo_probe.combine_reads`, `dev-combo --model gemma4:e4b`, no model call; file `data/eval/rooms/photo_score_dev_combo_qwen3-vl_4b-instruct+gemma4_e4b.json`):
+
+  | dev, 262 photos | today alone | gemma4:e4b alone | both must agree |
+  |---|---|---|---|
+  | condition path: flags right | 64 of 72 (0.89, Wilson 0.80) | 61 of 79 (0.77) | **59 of 63 (0.94, Wilson 0.85)** |
+  | real catches flagged (of 77) | **64** | 61 | 59 |
+  | flags on surfaces the labeller could not judge | 8 | 16 | **4** |
+  | condition gate (dev) | no | no | **yes** |
+  | count path: flags right | 18 of 48 | 27 of 63 | 11 of 32 (still fails: the view) |
+  | s per photo, both models, two reads each | **25** | 26 | 51 |
+
+  - The combination passes the condition bar on dev, which neither model does alone. The rule was picked after seeing dev, and the held-out set is spent: it needs a fresh held-back photo set (new photos, blind labels) and its own pre-registered bar before any go-live.
+  - On this 4 GB GPU only one model is loaded at a time: run all of a claim's photos through one model, then the other (one swap per claim, not per photo).
+- Next:
+  1. Optional, cheap: gemma4:12b's view call (1 of 18 on the probe) on a random dev sample, not the probe, before any longer run. It is ~50 s per read on this GPU, so a full two-read dev run would take ~7 h.
+  2. Optional, cheap: the photo-vs-words check (gemma4:e4b, separate call, agree/disagree only, ~2.3 s) on all 79 dev condition photos with true and false sentences, plus subtler false ones (moderate vs heavy); then its own prereg before anyone sees it.
+- Checks: `pytest tests/test_photo_probe.py` 5 passed; ruff clean; the rp2 prompt's fingerprint was the same before and after the rp3 refactor (`d54fd8725b5bc101`); `prereg verify` scope_v1 unchanged; `prereg_rooms verify` rooms_photo unchanged.
+
+**61. 4 Dec: a fresh, never-seen photo set checks entry 60's two leads once. Both fail their bars: the two-model damage check (combo-v1) and the photo-vs-words check (words-v1). Today's reader stays; nothing goes live** (branch `angular`; nothing committed. Built and run in session `9db5742e` on this account up to the reads; the reads' end, the score and this entry in session "Process running check" `f31ebd`, on the user's "continue from here".)
+- What it is:
+  - `backend/app/eval/rooms_fresh.py` (new; tests `backend/tests/test_rooms_fresh.py`): `fetch` takes new Wikimedia Commons condition photos with Track A's own licence/size/type rules (`seed/fetch_photos.py`), dropping any photo seen in an earlier set (title or Commons SHA-1); `sheets | copies | manifest | prompts` reuse `rooms_photo.py` pointed at `seed/photos_rooms_fresh` and `data/eval/rooms_fresh` (`fresh()`); `read`, `read-rp3`, `read-words` under the GPU lock; `score` once.
+  - `backend/app/eval/prereg_fresh.py` (new): `plan` (bars, rules, model digests, prompt and code hashes) written 20:50, before any fresh photo was fetched; `freeze` (plus the photo list and labels) 21:56, after the blind labels; changed between plan and freeze: nothing. `score` is refused unless the freeze still matches, and only once (`data/eval/rooms_fresh/scored.json`).
+  - Set: 264 candidates fetched; screened and labelled blind by Sonnet agents with Track A's own instructions (87 kept plus 13 rescued by a second look); 100 labelled, 97 usable. Mix: ceiling 51, mixed rooms 37, wall 7, carpet 2 (most carpet candidates were not interiors). Every photo grades all four surfaces.
+  - Reads (detached `backend/scripts/gpu_queue.py`, queue in `9db5742e`'s scratchpad `fresh_queue/`): today's reader 21:56-22:42, gemma4:e4b rp3 22:42-23:34, words 23:34-23:47; all exit 0, 97/97 and 97/97 photos, 288/288 words checks, 0 errors (checked before scoring). Scored 23:47:53; `prereg_fresh verify` says unchanged, scored once.
+- Results (file `data/eval/rooms_fresh/score_fresh.json`):
+
+  | condition path, 97 fresh photos | bar | both must agree (combo-v1) | today's reader alone | gemma4:e4b rp3 alone |
+  |---|---|---|---|---|
+  | flags right | precision >= 0.90 | **50 of 60 (0.83)** | 58 of 74 (0.78) | 56 of 81 (0.69) |
+  | Wilson low | >= 0.80 | **0.72** | 0.68 | 0.58 |
+  | real cases flagged (of 86) | - | 50 | **58** | 56 |
+  | right replacements flagged | <= 2% | 3 of 133 (2.3%) | 3 of 133 (2.3%) | 4 of 133 (3.0%) |
+  | surfaces not in the photo, flagged | <= 8 | **7** | 13 | 21 |
+  | gate | | **fail** | fail | fail |
+
+  | words check (gemma4:e4b), 96 photos | bar | result |
+  |---|---|---|
+  | true sentence called false | <= 5% | **3 of 96 (3%), pass** |
+  | clear false sentence caught | >= 90%, Wilson low >= 0.80 | 80 of 96 (83%), Wilson 0.75, **fail** |
+  | subtle false caught (reported only) | - | 70 of 96 (73%) |
+
+- Why (read after the score; it cannot change the verdict):
+  - Combining still helps (precision 0.83 against 0.78 and 0.69), but dev's 0.94 did not hold. 7 of the combo's 10 wrong flags are surfaces the labeller marked as not in the photo (carpet 3, hard floor 3, ceiling 1), graded by both models anyway: the same failure as held-out (entry 58). The other 3 are hard floors labelled moderate, read light.
+  - The words check fails in the direction that matters for leakage. "Heavily damaged throughout and must be replaced" said of a lightly damaged surface (the client's own example) was caught on 2 of 12; said of an undamaged one, 17 of 21. Said "shows no damage" of a heavily damaged surface, it was caught on 47 of 47. The 30/30 on the screen (entry 60) came from clear opposites on picked photos. The light-damage subgroup is small (12), so this is a pointer, not a rate.
+  - The set leans to ceilings and heavy damage (47 of 96 words photos are heavy), which makes the words check's 83% look better than its light-damage cases.
+- Decision (by the plan): combo-v1 and words-v1 stay off. Today's reader (qwen3-vl:4b, rp-1) stays; `ROOM_PHOTO` stays off. This fresh set is now spent: any later rule needs another new set and its own plan.
+- Next (the user's choice):
+  1. Close the photo-model work here and move to Blob, then Mongo, then Azure on local stand-ins (memory `meeting-changes-2dec`'s order).
+  2. Or one more photo round aimed at the two causes: a separate "is this surface in the photo?" call before any grade, and the overstated-light direction of the words check. Dev first, then a new fresh set (fetch, blind labels, about 2 h of GPU).
+- Checks: `pytest tests/test_rooms_fresh.py tests/test_photo_probe.py` 12 passed; ruff clean on both new modules.
+
+**62. 5 Dec: quick photo round 2 on 60 seen photos, with both models kept together. Of the research-based tweaks, only a strict "is the surface there at all?" double-check helps the damage flags (33 of 35 right). Nothing helps the client's case: a lightly damaged surface written up as "must be replaced". The root cause is the grade itself: both models call 20 of 29 lightly damaged surfaces moderate. Nothing is live** (branch `angular`; nothing committed. Session "Process running check" `f31ebd`, on the user's "one more photo round, keep this model combination, test on just some test cases; research how to improve local VLMs; show comparisons so we decide together". The user chose 60 photos.)
+- What it is: `backend/app/eval/photo_round2.py` (new; tests `backend/tests/test_photo_round2.py`, 6 passed; ruff clean). `pick` → `data/eval/photo_round2/set.json`: 60 photos from Track A's dev and the 4 Dec fresh set (both seen), 15 each by the labelled grade of the photo's subject surface (light = all 15 there are; 24 dev, 36 fresh), seed 20261205. `run --model` (GPU, cached per question), `score` → `data/eval/photo_round2/score.json`. Ran detached via `scripts/gpu_queue.py` (queue in this session's scratchpad `round2_queue/`), 00:27-00:44, 0 errors. Reader: 41 existence questions, 41 boxes, 41 zoom grades; gemma: 41 + 41, plus 180 words checks two ways (72 new words-v1 answers; the 108 fresh ones reused).
+- Research behind the arms (web, 5 Dec): verify that an object exists before trusting a description, and only where it matters (self-validation, arXiv 2601.22451; selective verification); crop-and-re-ask for small details (ViCrop, Zoom-Refine; HiDe finds the crop does the work); VLM sycophancy, where a leading text pulls the answer (MM-SY, ICLR 2025; LQCD; VIPER); yes-bias on binary questions, with calibration from probabilities; describe-then-decide with indicator questions (wildfire damage, arXiv 2509.01895). Ollama 0.40.19 returns logprobs (`provider.probe`, claims-v2).
+- Damage path (a replacement flagged when both models say light at most; Track A's bars: precision >= 0.90, Wilson >= 0.80, fits <= 2%, unseen <= max(1, 5%)):
+
+  | 60 photos | today (D0) | + "is it there?" (D2) | + strict, both >= 90% sure (D2s) | + zoom (D3) | zoom only (Dz) |
+  |---|---|---|---|---|---|
+  | flags right | 37/41 (90%) | 34/37 (92%) | **33/35 (94%)** | 28/30 (93%) | 31/34 (91%) |
+  | Wilson low | 0.77 | 0.79 | **0.81** | 0.79 | 0.77 |
+  | real cases flagged (of 64) | **37** | 34 | 33 | 28 | 31 |
+  | flags on surfaces not in the photo (of 116) | 3 | 2 | **1** | **1** | 2 |
+  | right replacements flagged (of 60) | 1 | 1 | 1 | 1 | 1 |
+  | passes the bars | no | no | **yes, by 0.01** | no | no |
+
+  - D1 (code rule: no grade where either model says not in the photo) changed nothing: the models believe the surface is there.
+  - D2s removed 6 flags: 2 wrong (hard floors not in the photo) and 4 right (3 carpets, where the reader was 17-72% sure, and a hard floor where gemma was 78% sure). Its 0.9 bar was added after a 3-photo smoke test showed p(yes) near 1.0, so it is a lead, not a result.
+  - Zoom (the reader boxes the surface, crop enlarged to 1024 px, both models grade the crop) costs catches: the crops are graded heavier (moderate) on 6 right flags. About 6.4 s a crop a model, against about 1-2 s for "is it there?".
+- Words check (60 photos x true / clear false / subtle false; bars: true called false <= 5%, clear false caught >= 90%):
+
+  | | today (W0: Gemma reads the sentence) | look first, compare in code (W1) | confidence bar (W2, best of 0.5/0.3/0.2/0.1) |
+  |---|---|---|---|
+  | true sentence called false | **4/60 (7%)** | 12/60 (20%) | 6-10/60 |
+  | clear false caught | 42/60 (70%) | **43/60 (72%)** | 26-30/60 |
+  | "must be replaced" said of light damage | 2/15 | **4/15** | 0-3/15 |
+  | "must be replaced" said of undamaged | 11/15 | **12/15** | 0/15 |
+  | "no damage" said of damaged | **29/30** | 27/30 | 26-27/30 |
+  | subtle false caught | 28/60 | **43/60** | 24-30/60 |
+
+  - W2 is worst: a bare agree/disagree question (no grade asked beside it) makes Gemma agree almost always. W1 is never pulled by the text but inherits the models' grade: 11 of its 12 false alarms are surfaces labelled light.
+- Root cause (no GPU): surfaces labelled light (29): both models combined grade 7 light, 20 moderate, 2 heavy; the reader alone the same; Gemma 10 none, 2 light, 17 moderate. Labelled none (35): the reader says light on 33 (it never says none), Gemma none on 29. The reader's own "share damaged" does not separate them (light labels read 50-90% damaged on 18 of 27). A spot check of 4 disputed photos: 2 labels look right (the reader named "standing water" on a dry wall and "sagging" in a clean hallway), 1 is arguable, 1 label looks too light (a ceiling with a patch of missing plaster, `fr_f2f61685b0df.jpg`).
+- Decision: none yet; the user decides from the comparison. Options put to them: (A) carry the strict "is it there?" step to a new never-seen set; (B) work on the light-vs-moderate grade itself (indicator questions with code deciding the grade; reference photos in the prompt; a second blind label pass on the light surfaces); (C) close photo work and move to Blob, then Mongo, then Azure.
+
+**63. 5 Dec: A and B together (the user's pick from entry 62), checked once on a second never-seen photo set (fresh2). A (strict-v1) PASSES its bars on both label views; A+B and B's words check FAIL. A's right flags are mostly "replace" on undamaged surfaces: it catches 9 of 34 lightly damaged ones. Nothing is live; going live is the user's call** (branch `angular`; nothing committed. Session "Process running check" `f31ebd`, on the user's "A and B together"; the user chose about 100 photos with light damage searched for on purpose.)
+- What A and B are (`backend/app/eval/photo_round2.py`, B added to entry 62's module; tests `backend/tests/test_photo_round2.py`, 8 passed):
+  - A (strict-v1): today's two-model combination (combo-v1), and a flag only where both models are at least 90% sure the surface is in the photo (`exists_prompt`, p(yes) from logprobs).
+  - B (indicators): six yes/no questions per surface (any mark; broken/torn/fallen; sagging/warped/soaked; covers most of it; peeling/bubbling/lifting; large or dark stain). Code sets the grade: no mark = none; broken, sagging or most = heavy; peeling or big = moderate; otherwise light (`grade_from`). Damage path: an indicator counts when either model says yes ("either"); words check: when both do ("both"). Picked on the 60 seen photos, below.
+- B on the 60 seen photos (entry 62's set; `run-b`, `score-b` -> `data/eval/photo_round2/score_b.json`; queue 00:54-01:20, 0 errors). Damage path, first labels: either+strict 36 of 38 right (Wilson 0.83, passes), gemma+strict 37/39 (0.83, passes), both+strict 44/49 (0.78, fails: 4 right replacements flagged), today+strict 33/35 (0.81). B alone, without A, fails everywhere (12-14 flags on surfaces not in the photo). Words check: both catches the client's case ("must be replaced" said of light damage) on 9 of 15 (today 2 of 15) but calls 11 of 60 true sentences false (18%; bar 5%).
+- Second blind label pass on the 60 (new ids, new order, separate Sonnet agents): 92% of surfaces fall on the same side of the flag line. The labels are mostly sound; the score's primary view keeps only surfaces both labels agree on.
+- Pre-registration (`backend/app/eval/prereg_fresh2.py`; set code `backend/app/eval/fresh2.py`, tests `backend/tests/test_fresh2.py` 3 passed): plan written 01:22:16, before any fetch. Arms that decide: A strict-v1 and A+B (indicators-either+strict) on Track A's bars (precision >= 0.90, Wilson >= 0.80, fits <= 2%, unseen <= max(1, 5%)) with at least 30 flags; B words (indicators-both) on words-v1's bars. Reported only: today's combo, B without A, today's words-v1.
+- The set: 215 photos from the plan's sources (light-damage searches), screened twice blind: only 53 usable (the searches returned mostly exteriors and documents). Topped up at 02:50, before any label or read, with 150 more from the best-yielding interior categories (`fresh2.TOP_UP`: Abandoned interiors, Dropped ceilings, Damaged walls, Damp, Living rooms), screened the same way (60 kept plus 5 rescued). 118 to the labellers, 113 usable. First labels by surface: wall none 38 / light 15 / moderate 15 / heavy 33; ceiling 40/9/16/18; hard floor 28/11/13/16; carpet 4 visible, all none. Second blind labels (new ids, new order): same side on 417 of 452 surfaces (92%).
+- Frozen 03:21:38 (`data/eval/prereg_fresh2.json`); changed since the plan, in the open: `app/eval/fresh2.py` (the 4 Dec set's exclusion fix, the top-up, guards against redrawing answered sheets) and `protocol.sources` (the top-up). `prereg_fresh2 verify` says unchanged.
+- Reads: detached `scripts/gpu_queue.py`, queue in this session's scratchpad `fresh2_queue/`: reader 03:21-04:10, gemma rp3 04:10-05:00, words 05:00-05:12, B gemma 05:12-05:49, B reader 05:49-06:03; all exit 0. The first B reader step failed in 1 s (B needs both models' reads to know which surfaces are in view; my queue order) and was re-run last. The score was taken off the queue because `fresh2.score` does not check the reads are complete; checked by hand first (scratchpad `fresh2_complete.py`): 113/113 reads each, B 1081 + 1311 answers, 333/333 words, 0 missing, 0 errors. `verify` unchanged. Scored once 06:04:24 -> `data/eval/rooms_fresh2/score_fresh2.json`.
+- Results, primary view (surfaces both blind labels put on the same side; 35 of 452 left out). Bars: right >= 90% with Wilson >= 0.80, right replacements flagged <= 2%, not-in-photo flagged <= max(1, 5%), at least 30 flags.
+
+  | damage path, 113 photos | today (combo-v1, reported) | **A: + strict "is it there?"** | B indicators alone (reported) | A+B |
+  |---|---|---|---|---|
+  | flags right | 107 of 113 (95%) | **96 of 100 (96%)** | 116 of 131 (89%) | 104 of 110 (95%) |
+  | Wilson low | 0.89 | **0.90** | 0.82 | 0.89 |
+  | right replacements flagged (of 94) | 1 | **1** | 5 | 3 (3.2%, over the bar) |
+  | surfaces not in the photo flagged (of 185) | 5 | **3** | 10 | **3** |
+  | lightly damaged surfaces caught (of 34) | 11 | 9 | - | **17** |
+  | undamaged surfaces caught (of 104) | **96** | 87 | - | 87 |
+  | gate | pass (reported only) | **pass (decides A)** | fail | fail (decides B) |
+
+  First labels alone (no surface left out): A 98 of 102 (Wilson 0.90, fits 1/111, unseen 3/196), pass; A+B 106 of 113, fits 3/111, fail.
+
+  | words check, 100 photos | bar | today (words-v1) | B: look first, indicators-both |
+  |---|---|---|---|
+  | true sentence called false | <= 5% | **4 (4%)** | 16 (16%) |
+  | clear false sentence caught | >= 90%, Wilson >= 0.80 | **83 (Wilson 0.74)** | 80 (0.71) |
+  | "must be replaced" said of light damage (reported) | - | 2 of 9 | **7 of 9** |
+  | gate | | fail | fail |
+
+- Read after the score (cannot change the verdict):
+  - This set is easier than 4 Dec's: today's combination alone passes here (107/113) and failed there (50/60; 7 of its 10 wrong flags were surfaces not in the photo, against 5 of 185 here). The plan's photos and the top-up's score alike (A: 37/39 and 59/61), so the top-up did not make it easier; the 4 Dec set had more carpet and hard floor out of frame.
+  - What A adds on this set: 2 fewer flags on surfaces not in the photo and 1 point more right, for 11 fewer catches. Across the two sets, the strict check is the one change that hits the 4 Dec failure (surfaces not in the photo).
+  - The client's case is still mostly missed: A flags 9 of 34 lightly damaged surfaces (ceiling 2/9, wall 4/14, hard floor 3/11), and 87 of 104 undamaged ones. B's indicator grade doubles the light catches (17) but flags 3 right replacements (moderate damage read as light), so A+B fails on that bar by 2 surfaces.
+- Decision by the plan: A (combo-v1 + strict-v1) passed on a never-seen set; B did not (damage or words). Going live with A is the user's call: it means the second model and two existence questions per surface in the live photo path (about 1 minute a photo on this GPU, against about 25 s today), shown as a review signal mainly for "replace" written against a surface the photo shows undamaged. fresh2 is now spent.
+
+**64. 5 Dec: "can we tweak something to get better results?" Free re-scoring of the saved answers (fresh2's 113 photos, now spent, so exploration only, plus a cross-check on round 2's 60). No decision rule robustly beats A. Two leads need a GPU round and a third never-seen set. Nothing is live** (branch `angular`; nothing committed. Session "Process running check" `f31ebd`. Scripts in the scratchpad: `tweaks_offline.py`, `tweaks_ind.py`, `tweaks_r2.py`, run from `backend/`; no repo code changed.)
+
+  | rule (strict = both models >= bar on "is it there?") | fresh2: right / flags | right replacements flagged (of 94) | not in photo (of 185) | light caught (of 34) | round 2 (60 seen): right / flags |
+  |---|---|---|---|---|---|
+  | A as scored (strict 0.9) | 96/100 | 1 | 3 | 9 | 32/33 |
+  | strict 0.99 | **76/76** | **0** | **0** | 7 | **24/24** |
+  | reader's own grade + strict | 101/105 | 1 | 3 | 11 | 33/34 |
+  | gemma's own grade + strict | 104/113 | 6 (fail) | 3 | 17 | 36/37 |
+  | A OR B, votes, B with other bars or modes | all fail: every gain in light catches came with 3+ moderate surfaces flagged | | | 14 to 29 | - |
+  | learned rule on B's 12 yes/no answers (leave-one-photo-out; bar picked on the same photos, optimistic) | 105/109 | 1 | 3 | **16** | - |
+
+- Why: the indicators split none from damaged well, but light from moderate badly. About a third of moderate surfaces show no moderate sign (the reader says "large or dark stain" on 11 of 36), and light ones trip "broken" or "most" (B called 12 of the 25 light surfaces A misses heavy). The reader alone calls 18 of those 25 moderate.
+- Words check: no combination passes (best: words-v1 OR the combined grade, 10% true called false, 91% clear false caught; words-v1 OR B, 18% and 93%).
+- Research: retrieved reference photos help small Qwen VLMs a lot on fine-grained medical grading ([arXiv 2607.18819](https://arxiv.org/pdf/2607.18819): Qwen 3.5 4B 0.24 to 0.62 with retrieved examples), but FewMMBench finds most instruction-tuned models gain little from few-shot; adjacent-grade probability mass is a known ambiguity signal (Beirut study). On this 4 GB GPU, reference photos would multiply photo time several times.
+- Options put to the user: (1) strict 0.99 as a safer A (no GPU, fewer catches); (2) learn the rule from data: B's questions plus grade probabilities on the ~420 labelled photos already on disk (about 4 h GPU, unattended), then a third never-seen set (about 5 h, mostly unattended); (3) stop photo work and move to Blob, Mongo and Azure.
+
+**65. 5 Dec: rooms-v1 goes live with photo check A (the user's "wire in the best performing one yet", then "Switch rooms on with A"). Count and paint flag; scope and overlap are notes only; A flags a replaced or repainted surface whose room photos show little or no damage. Then Track C starts: Blob on Azurite** (branch `angular`; nothing committed. Session "Process running check" `f31ebd`. Choices in memory `rooms-golive-with-a-5dec`.)
+
+- **What A is in the app** (`vision/tasks/room_photo_pair.py`, new): the reader (MODEL_ROOM_PHOTO, rp-1) and the second model (MODEL_ROOM_PHOTO_SECOND=gemma4:e4b, rp3 + rug line) each read a photo twice (mirrored second read, merged), are combined (a surface is light-at-most only when both say so), and both answer "is any <surface> inside this photo?" by logprob. A light-at-most grade counts only when the surface is in view and both p(yes) >= ROOM_PHOTO_THERE (0.9). Prompts, schemas, the rp3 fingerprint, the existence question and the combining rule are the fresh2-tested ones word for word: `tests/test_rooms_live.py` holds them equal to `eval/photo_probe.py` and `eval/photo_round2.py`.
+- **The job** (`services/rooms/photo_room.py`): ROOM_PHOTO=on with a second model is "paired". Reads go CHUNK=6 photos at a time: the reader reads and asks its existence questions for the chunk, then the second model does, so the 4 GB card swaps models once a chunk. A stored read is current only for its (version, model pair, fingerprint): `identity()`. `placed()` (shared by the Rooms tab notes and the flags) puts each read on its room card; `sure_grade()` is condition_of with A's double-check (a heavier grade always counts, so it can only hold a flag back).
+- **The go-live layer** (`services/rooms/live.py`, new; one hook in `checks.for_claim`, so every reader of the result, including EST.L10's step-back and the "covered" lines, sees it):
+  - ROOMS_NOTES_ONLY (default `ROOM.scope,ROOM.overlap`): their findings leave the review list and become a card note ("Shown as a note, not a flag: this check has not passed its accuracy test yet."). Their lines are no longer "covered", so EST.L10, the PHO.scope prompts and EVD's repair-or-replace raise as before rooms-v1. Ledger row: `na`, "Notes only on the Rooms tab".
+  - ROOM.photo (A): a replacement of carpet, flooring, walls or a ceiling (D1's items), or 3+ finish coats (or 2 seal + 2 paint) on walls or a ceiling that the word path did not flag, where `sure_grade` is none or light. Same exceptions as D1/D4, plus "the adjuster report describes damage beyond light" (the photos may miss the damaged part). Photo-vs-text compare payload (`data.disc` photo_text, so Supporting lists it too), amount = ACV at stake (paint: the extra coats' share), never savings. A-flagged lines are "covered" (scope or paint) and carpet replacements fold EST.L10. Ledger row ROOM.photo: pass / unable / na when nothing is flagged.
+  - Settings (`config.py`): MODEL_ROOM_PHOTO_SECOND, ROOM_PHOTO_THERE (0.9), ROOMS_NOTES_ONLY. Tests run the checks as scored (conftest: ROOMS_NOTES_ONLY="", ROOM_PHOTO=off); `test_rooms_live.py` sets the live values itself.
+- **UI** (React, live): a room flag's two sides render as photo-vs-text when `data.disc` is photo_text; the Rooms tab's photo line says what flags when A is on (`photos.paired`); ROOM.photo gets the photo reason chips.
+- **Frozen records** (`verify`): `rooms_text` (checks.py: the one hook), `rooms_photo`, `fresh` and `fresh2` (photo_room.py) show "changed" after scoring. All four were scored before today; the checks' own logic is unchanged.
+- **Dry run** (`scripts/rooms_dryrun.py --name rooms --tag dryrun_5dec`, sandbox copy, models off, so no photo reads): 15 claims, 4 room flags (count and paint on CLM-78600 and its twin), 0 doubles. The showcase's carpet scope flag is now a note.
+- **Live switch** (`backend/.env`, appended): ROOMS=on, ROOM_PHOTO=on, MODEL_ROOM_PHOTO_SECOND=gemma4:e4b, ROOM_PHOTO_THERE=0.9, ROOMS_NOTES_ONLY=ROOM.scope,ROOM.overlap. UI backup: `backend/data/backups/static-20261205-0810` (live bundle before: index-D8AaR-B-.js).
+- **Tests**: `test_rooms_live.py` (new, 8) leaves the shared test database as the showcase seed files it (its fixture deletes its ROOM.photo rows and pair reads, then re-runs the rules as scored); before that fix it broke 3 `test_rooms_showcase` tests when run first. Full suite before the storage work: 1217 passed, 6 skipped; with it (08:50): 1224 passed, 6 skipped.
+- **Live** (08:20): UI rebuilt (index-UlzPkU5t.js), :8000 started (preview "claims-app", no --reload). Startup re-check: 7 open claims re-ruled with rooms on (ledger: scope 7 na, overlap 7 na, ROOM.photo 7 na until the photos are read, count 1 pass / 3 unable / 3 na, paint 3 pass / 4 na), 0 room flags so far. Then the room_photo job (CLM-90009 first) reads the 142 child photos with both models, 6 at a time: about 1 min a photo, so 2-3 hours. ROOM.photo can flag only after a claim's photos are read and its rules re-run.
+- **Track C step 1: Blob storage** (meeting of 2 Dec). Installed with the user's OK: Azurite via npm in `C:\Users\asus\tools\azurite` (374 packages, 209 MB, more than the "about 5 MB" first said), and `azure-storage-blob 12.31.1` + `azure-core 1.41.0` in the venv and requirements.txt.
+  - `services/blob.py` (new): the container client (AZURE_STORAGE_CONNECTION_STRING, else Azurite's `UseDevelopmentStorage=true`; BLOB_CONTAINER, default `claims`; 2 retries, 5 s connect timeout), upload with MD5, download via a .part file, delete, delete_prefix, listing.
+  - `services/storage.py`: the folder stays the working copy every reader opens; with STORAGE_BACKEND=blob, Blob is the store of record under the same relative names. save_original uploads (once: content-addressed), `keep()` after a caller writes a file, `abs_path` downloads a file the folder lacks, `exists`, `remove` (both), `sync()` + CLI `python -m app.services.storage sync` (skips staging/ and *.part). A Blob error never stops the work: it is logged and the next sync uploads the file. STORAGE_BACKEND=local (the default) never calls Blob.
+  - Call sites: pipeline (page images, thumbnails, reading copies), report.py (final report, claim pack), checklist_xlsx (write + redownload), removal.drop_files (now storage.remove), api/reports `on_disk` (storage.exists), api/settlement `_stored` (download on a miss). The mailbox inbox is outside storage; prefill staging is scratch.
+  - Azurite: `backend/scripts/azurite.cmd` (127.0.0.1:10000, data in backend/data/azurite, git-ignored). Not auto-started: after a reboot, run it before a server with STORAGE_BACKEND=blob.
+  - Backfill (08:30): 2,488 files uploaded in 80 s, 0 failed; a second sync uploads 0; names and sizes all match; 40 random files downloaded back, 0 byte differences. Disk C: has about 12 GB free (98% full); the copy costs about 0.5 GB.
+  - Tests: `tests/test_storage_blob.py` (7: an in-memory container, the app's own paths, and one real round trip on Azurite, skipped when it is not running).
+- **Slow live reads, found 09:10 (my bug, fixed in code, live server not yet restarted)**: the user asked why the live pace was far slower than the test run (118 photos, both models, about 1h40 of reads). Ollama's log showed every call followed by a ~33 s gap, and the server log showed `checkpoint write failed ... database is locked` after each one. In `photo_room.read_missing`, `copy()` set the twin's `also_in` after `keep()` committed; the next query autoflushed it and held SQLite's write lock through the next chunk's model calls, so each checkpoint write (its own session, 30 s busy timeout) waited 30 s and failed. Up to 12 calls a photo meant up to 6 minutes lost a photo. The test runs never checkpointed (no job), so they never hit it. Fix: `also_in` set before keep() commits, and flush() commits before every chunk. New test `test_no_write_lock_is_held_through_a_model_call` reproduced it (failed before, passes after). Full suite with the fix: 1225 passed, 6 skipped. Live with the user's OK ("Yes, restart now"): :8000 restarted 09:23, job 1434 resumed; calls back to back (reader ~10 s a read, 0.25 s a question; gemma ~15 s, 1.8 s), checkpoints saving again; about 1 min a photo. (My "142 photos" counted every image on file; the job reads only photos placed in rooms.)
+- **Photo reads done 09:53** (job 1434: 27 more after the restart, 36 in all on CLM-90009, 3 of them copies; the only open claim with room lines and photos). Rules re-ran 9 s later: ROOM.photo `na` "No replaced or repainted surface in a room with a usable photo", paint pass (77 lines), count unable, scope/overlap notes; 0 room flags.
+- **Live on Blob (09:55, the user's "After photos finish")**: sync first (0 new: reads are rows, not files; 2,488 already). Azurite moved out of this session's background shell into the Terminal tab "Azurite blob" (same data folder, all 2,488 there), so it outlives the session. `.env` backed up to `backend/data/backups/env-before-blob-20261205`, then `STORAGE_BACKEND=blob` appended. Queue empty, :8000 restarted. Checks with the live settings: backend blob / container claims / Azurite; a marker original uploaded on save, came back after its local copy was deleted, removed from both (count 2,488 -> 2,488); no server errors; the 8 startup re-checks done. Not checked through the UI (sign-in needs the demo password, which lives in .env). Undo: delete the STORAGE_BACKEND line (or set local) and restart :8000; the folder still has every file.
+- **Not done / next**: (1) done: the live switch to Blob (above). After a reboot, start Azurite before :8000 (memory `restart-after-reboot`). (2) Track C step 2: Mongo on a local stand-in. (3) The Angular UI session runs apart (frontend-ng). (4) A third never-seen photo set if the user wants the learned rule or the 0.99 bar tried (entry 64).
+
+**66. 5 Dec: Track C step 2, Mongo, built as option C ("copy first", the user's pick from three options). SQLite stays the database the app reads and writes; with DB_MIRROR=mongo every saved change is also copied into MongoDB. Built and tested on a stand-in store; nothing installed, nothing live** (branch `angular`; nothing committed. Session started from "Process running check" `c116984a`. Planning notes, sizes and research: the side-session notes folder, `track-c-step2-mongo-findings.md`.)
+- **The options put to the user** (counted 5 Dec: 25 tables, about 11,800 rows, 72 files and about 415 database calls): A, replace SQLite (2-3 weeks, high risk to tests and demo, all 7 locked files change); B, one middle layer for both stores (about 2 weeks, the 7 locked files change); **C, copy first** (about 1.5 days, no existing test changes, no locked file touched), then move reading over one area at a time later, each checked against SQLite's answer first.
+- **`services/mongo.py`** (new): the PyMongo client (MONGO_URL, default `mongodb://127.0.0.1:27017/?directConnection=true`; MONGO_DB, default `claims`; 5 s timeouts), a Decimal <-> Decimal128 codec (money never a float; Decimal128 refuses a value it cannot hold exactly), `MongoStore` (ids, docs, put = replace by _id, add = insert-only via $setOnInsert, drop, meta, index, counts) and `init_replica_set()` (one-machine replica set rs0, so a later step can use transactions).
+- **`services/mirror.py`** (new): one collection per table, the primary key as `_id`; times cut to the millisecond (Mongo's precision), a date as that day's midnight, JSON as SQLite holds it.
+  - Session hooks note the rows a transaction touched: `after_flush` for ORM changes; `do_orm_execute` lists the rows of bulk UPDATE/DELETE statements before they run (the 30 in the code, `Query.delete()` included; checked by a probe: each records its exact rows, no whole-table fallback); `after_commit` queues them, `after_rollback` drops them. Only sessions on the copy's own engine count.
+  - One background thread re-reads the committed rows from SQLite (one short connection, closed before Mongo is written) and writes them. Saves never wait for Mongo. A failure is logged once, kept and retried with the next commit or after 60 s.
+  - audit_events is add-only in the copy too: an existing audit document is never replaced or removed; `sync` reports a differing one and leaves it. SQLite's triggers still guard the original.
+  - Guard: the Mongo database records which SQLite file it copies (`_mirror` collection); a process on another file (a sandbox, a test) is refused and copies nothing.
+  - CLI from backend/: `python -m app.services.mirror init [--rebind] | sync | check | status` (init: replica set + bind + indexes on the columns SQLite indexes; sync: copy missing/changed, remove what SQLite no longer has except audit rows; check: the same compare, nothing written, exit 1 on any difference).
+- **Wiring**: `config.py` DB_MIRROR (off by default), MONGO_URL, MONGO_DB; `main.py` starts the copy right after init_db when DB_MIRROR=mongo (its first pass is a full sync, so every start catches up) and stops it at shutdown; `conftest.py` forces DB_MIRROR=off (tests and sandboxes never write into the live copy). `scripts/mongo.cmd` (new): mongod from `C:\Users\asus\tools\mongodb\bin`, 127.0.0.1:27017, `--replSet rs0`, data in `backend/data/mongo` (git-ignored).
+- **Tests**: `tests/test_mirror.py` (new, 12: 11 on a dict-backed store, 1 real round trip on a local MongoDB, skipped when it or PyMongo is missing). Ruff clean on the new and changed files. None of the changed files is in a locked (pre-registered) list.
+- **Full suite** (DB_MIRROR off, as always in tests): **1236 passed, 7 skipped** (1225 + 11 new; the 7th skip is the real-Mongo round trip). :8000, `.env` and `backend/static` untouched; the live server runs the old main.py until its next restart, and with DB_MIRROR unset the new one behaves the same.
+- **Not done / next** (each only with the user's OK): (1) install PyMongo 4.20.2 in the venv and requirements.txt (0.83 MB wheel; dnspython is already there); (2) MongoDB Community 8.0.38 Windows zip (809 MB download; keep only `bin/mongod.exe`, 78 MB, in `C:\Users\asus\tools\mongodb\bin`; the zip and 2.1 GB of debug files deleted; C: has about 17 GB free), start it in its own Terminal tab with `scripts/mongo.cmd`, run `mirror init`, then the real round-trip test; (3) a first `mirror sync` of the live database and `mirror check` = 0 differences; (4) live: `.env` backup, `DB_MIRROR=mongo` appended, :8000 restarted (start order after a reboot becomes Ollama, Azurite, MongoDB, :8000); undo = delete the line and restart; (5) later: move reading over one area at a time (option B, piece by piece), each area checked against SQLite's answer on live data first; an Azure DocumentDB Local smoke test before the Azure step.
+
+**67. 5 Dec, 10:48: guided Supporting screen and the full Admin model list, live on :8000** (the user's "Yes" to "Build the redesigned Supporting screen plus the full Admin model list?", after they found the page "too many sentences" and asked why gemma4:e4b was not on Admin. Branch `angular`; nothing committed. Choices in memory `guided-review-5dec`.)
+- **Why gemma4:e4b was missing:** Admin > System listed 4 fixed roles. gemma4:e4b is the room photos' second reader (photo check A, entry 65); it is not the text-vs-photo checker (that is MODEL_CLAIMS + MODEL_CLAIMS_SECOND, both qwen3.5:4b today).
+- **Server:** `api/settlement.py` `verdict()` adds `verdict` to `/financials`: a one-line headline; `blocked` (invoices whose total flag is still open, with `gap` = total - lines, worked out on the server); `bars` (Estimate, Invoice total, and "Its lines add up to" when a total is off), each with a whole-percent width of the largest. `rules/financial.py` `measure()` adds `measure` {billed, allowed, unit, money, allowed_pct} to quantity and price flags (findings store none of it). `services/model_roles.py` (new) adds `model_jobs` to `/api/health`: every model job, its model and on/off from the same switches the jobs read. main.py change is one import and one key; the Mongo session's lifespan lines are untouched.
+- **UI:** `ReviewList guided` (opt-in): each group is a numbered problem in the page's order, one open at a time, "Next problem →" (round to the first open one), a decided problem shows ✓ and keeps its number; rows, decisions, keys (J/K/A/R/I/U/N), deep links and group decisions are as before (focusing a row opens its problem). `ReviewGroupVM` gains fact, chip, lead and tone; `StageScreen` gains `needsTitle`. Financials/Supporting with a `verdict`: the verdict card replaces the lead paragraph and the 4 figures; plain titles (Invoice total doesn't add up · Charged but not in the estimate · More than the estimate allows · Priced above the estimate · Possibly charged twice · AI readings to double-check); order: blocker, leakage largest first, payments, expert invoices, other checks, readings; the unprinted amounts are a chip ("14 not printed: AI's reading, $1,237"); quantity and price rows show an allowed-vs-billed bar (grey allowed, amber extra). Admin's Models card lists `model_jobs` (falls back to the old 4 rows on an older server).
+- **CLM-90010 as served:** "This invoice can't be checked in full yet"; bars $30,486 / $47,654 / $2,074 (red); 1 Invoice total doesn't add up ($45,579 of its total has no line behind it, Blocks checking); 2 Charged but not in the estimate, 45 charges, $1,413 (14 not printed: $1,237); 3 More than the estimate allows, 3 lines, $145; 4 AI readings to double-check, 28. Admin: 11 jobs, room photos second reader gemma4:e4b on.
+- **Tests:** `tests/test_guided_review.py` (new, 5). Full suite **1241 passed, 7 skipped**. tsc clean; ruff adds nothing new on the changed files.
+- **Live:** backup of the old UI `backend/data/backups/static-20261205-1044`; `npm run build` (index-CnWrRgFC.js); queue empty, DB_MIRROR unset; :8000 restarted as preview "claims-app" (serverId 221a5e46). Not checked by eye: the pane is on sign-in. Undo: copy the backup back over `backend/static`; no restart is needed, because the old UI ignores the new `verdict`, `measure` and `model_jobs` keys.
+- **Open:** the Supporting discrepancy cards (photo vs text) still sit above the numbered list, unnumbered; the other stages keep the calm list until the user says they like this one.
+- **Follow-up, 11:10 (the user's "why 0$ and all being shown its not needed right?" on problem 2's list):** 28 of the 45 charges not in the estimate on 134281 showed "$0.00 · model reading". They are not $0: the reader got a description and quantity but no price or total (39 of the invoice's 63 lines have no total read, which is also why the lines add up to $2,074 against $47,654). Fix: `rules/financial.py` marks such a flag `unread` (amount still 0, so no money changes); `leak_groups` counts `unread_items` per group and finding; `verdict.blocked[].unread` counts the invoice's lines with no total. UI: the charge list shows the priced charges, then one folded line "28 more charges with no amount read: they add nothing until checked on the invoice" (opened, each says "no amount read", no $0.00 and no reading mark); problem 2's fact "17 charges no estimate line matches · 28 more with no amount read"; problem 1's fact "$45,579 of its total is unexplained · 39 of its 63 lines have no amount read" and its lead says to check those amounts on the invoice. The "model's reading" sentence in the panel is gone (the chip says it). The All details tabs (Invoices, Leakage) still list such lines at $0.00. `tests/test_guided_review.py` +1 (6).
+
+**68. 5 Dec, 10:57: Track C step 2 continued: PyMongo and the local MongoDB are installed (the user's "Yes, both"), MongoDB runs in its own Terminal tab, and the real round trip passes. The live database is not copied yet and the copy is not on** (branch `angular`; nothing committed. Same session as entry 66.)
+- **Installed:** PyMongo 4.20.2 in the venv (0.83 MB; dnspython was already there), added to `requirements.txt`. MongoDB Community 8.0.38 for Windows: zip downloaded (809,171,598 bytes, resumed once after a dropped connection), SHA-256 checked against MongoDB's published `.sha256`, only `bin/mongod.exe` (78 MB) and the licence files kept in `C:\Users\asus\tools\mongodb`; its 2.1 GB of debug files were never unpacked, and the zip was deleted. C: has about 25 GB free.
+- **Running:** `scripts/mongo.cmd` in the Terminal tab "MongoDB copy" (127.0.0.1:27017, data in `backend/data/mongo`). Made a one-machine replica set rs0 once (`mongo.init_replica_set()`; "initiated", then "ready"). Not auto-started: after a reboot, start it like Azurite, before :8000 once DB_MIRROR=mongo.
+- **Checked on the real server:** `tests/test_mirror.py` 12 passed (the round trip included: money stored as Decimal128 "1234567.89", bytes and JSON exact, sync then check = 0 differences, the live hook copies a change; its test database dropped after). A probe: an aborted transaction leaves 0 documents, a committed one keeps Decimal('10.00'), a 41-digit amount is refused ("Inexact") instead of rounded. Only admin/config/local databases remain; the `claims` database does not exist yet.
+- **Not done / next (each with the user's OK):** (1) `python -m app.services.mirror init` (binds the `claims` database to `backend/data/app.db`, makes the indexes), then `sync` and `check` = 0 differences: reads the live SQLite file only, writes only to Mongo; (2) live: back up `.env`, append `DB_MIRROR=mongo`, restart :8000 (start order after a reboot: Ollama, Azurite, MongoDB, :8000); undo = delete the line and restart; (3) later, reading moves over one area at a time.
+
+**69. 5 Dec, 11:00: the Mongo copy is live (the user's "Copy and switch on"). With DB_MIRROR=mongo every saved change is copied into the local MongoDB; SQLite stays the database the app reads and writes** (branch `angular`; nothing committed. Same session as entries 66 and 68.)
+- **Copy first:** `mirror init` bound the `claims` database to `backend\datapp.db` and made 27 indexes; `mirror sync` copied 5,688 rows into 15 collections in 2.2 s (24 collections in all, the rest empty); `mirror check`: 0 missing, 0 changed, 0 extra.
+- **Why half the rows of 10:10:** the audit trail shows `claim.deleted` for CLM-90009 by Super Admin at 10:15 IST (audit row 1635). Its documents, pages, AI outputs and jobs went with it; its audit rows stayed (append-only). CLM-90009 was the only open claim with room lines and photos (entry 65), so the Rooms tab has no photo-checked claim now. 12 claims remain.
+- **Live switch:** `.env` backed up to `backend/data/backups/env-before-mirror-20261205` (byte-identical), then a comment and `DB_MIRROR=mongo` appended. No job queued or running (0 not finished). :8000 (PID 27556, entry 67's) stopped; started again with preview_start "claims-app" **from this session** (serverId ce2724c1), so it now lives as long as this session does. Log: "DB copy to Mongo on (...app.db)", no errors. The 6 start-up re-check jobs (1456-1461) ran and their saves were copied: `mirror check` after them, 5,694 rows, 0 differences.
+- **Undo:** delete the two DB_MIRROR lines from `.env` and restart :8000. The Mongo copy can stay or be dropped; nothing reads it yet.
+- **After a reboot:** Ollama, Azurite, then MongoDB (`backend\scripts\mongo.cmd` in a Terminal tab), then :8000, then the tunnel (memory `restart-after-reboot`). If MongoDB is not running, the app still works: copies fail quietly, are kept and retried, and the next start's full sync catches up.
+- **Next (each with the user's OK):** move reading over one area at a time (the B layer, piece by piece), each area checked against SQLite's answer first; an Azure DocumentDB Local smoke test before Track C step 3 (Azure).
+- **11:13 restart** (the parent session's fix for CLM-90010's $0 "not in estimate" charges: `rules/financial.py` `unread`, `api/settlement.py` `unread_items`; the user's "Yes, restart"): queue empty first; preview "claims-app" restarted from this session (serverId 200da87a), serving index-CYH0Mcwi.js; "DB copy to Mongo on", no server errors; /api/health ok; 6 start-up re-checks (to job 1467) copied; `mirror check` 5,701 rows, 0 differences.
+
+### Claim pages redesign — LIVE 13:22 5 Dec (session 8b74a546; user: "Yes, build it live")
+User approved "Yes, claim pages first" (reference board look, premium, not AI-looking; show each part before live).
+- Server: `GET /api/claims/{id}/checks?stage=` (passed / unable / not_applicable from rule_checks) and `stages[].checks`
+  counts on the claim (app/api/claims.py; tests/test_stage_checks.py). Needs an :8000 restart to serve them.
+- Header: facts strip (Claim | Date of loss | Cause | Policy | Loss location; grid below lg) + status as dot+word
+  (`StatusText`/`statusTone` in ui.tsx). `StageTracker.tsx` is a labelled stepper (numbered markers, "N to decide",
+  ink underline on the page's step; markers + one line on narrow screens).
+- StageScreen: `ChecklistHead` ("N to decide · N decided · N checks passed" + split bar; default title "Flagged
+  findings") and `VerifiedChecks` fold (components/StageChecks.tsx), via the `checks` prop on all 6 stage pages.
+- `ReviewList dock` on the 6 stage pages (not insights.tsx): ≥1280px, the selected row (first open one by default) shows
+  in a sticky right panel: source pages (`RefCrop`, two side by side when the panel is wide), proof, How, decisions at
+  the foot. Selected row = 2px rule in its tone. Narrower screens open rows in place as before.
+- Preview: sandbox copy `backend/data/sandbox-ui` on :8002 (STORAGE_BACKEND=local, models off) + vite `--mode sandbox`
+  on :5175 (both stopped). Built with `npm run build`; :8000 restarted by the Mongo session (it runs :8000) at ~13:20.
+- Next (user's order): Workbench in this look, then the Leadership dashboard, then the solid-ink sidebar shell. Show
+  each before live. Open: "Reject…" kept (preview said "Not an issue"); frontend-ng (Angular) is behind this.
+- **13:22 start, live** (Mongo session, at the parent session's request after the user's "Yes, build it live"): :8000 was
+  already down, "stopped by the app" at 12:31 (no error in its log), so this was a fresh start of preview "claims-app"
+  (serverId 3033cedd), serving index-BBfQFjZP.js (built 13:21). /api/health ok, 0 jobs running; the new
+  `/api/claims/{id}/checks` route answers 401 signed-out (route present); "DB copy to Mongo on", no server errors;
+  `mirror check` 5,707 rows, 0 differences. cloudflared was not running at 13:22 (not started here).
+
+### All pages, reference look — LIVE 14:14 5 Dec (session 8b74a546; user: "Yes, make it live")
+User sent "Claim Audit System (1).html" ("want it like this but more premium UI. similar layout", "build for all pages");
+answers: solid deep navy sidebar · real date filter · Workbench counts = our queues · all pages, one preview, one go-live.
+- Shell: `.side-ink` navy tokens (index.css) on the sidebar (Layout.tsx); PageHeader h1 26px.
+- Server: reporting period = the day a claim was received, inclusive. `queues.Filters.date_from/date_to`, `queues.day()`
+  (400 on a bad day), `queues.in_period()`. `/api/leadership/summary?from=&to=` (every figure + every drill link carries
+  the period; returns `period`), `/api/leadership/summary.xlsx` (Export: Summary, By category, By month, By adjuster;
+  app/services/exports/dashboard_xlsx.py), `/api/leadership/reports?from=&to=` (settlement/productivity follow it),
+  `/api/workbench?from=&to=`. Category labels now worded for every category (sol → Statement of loss, …).
+  Tests: tests/test_period_filter.py (4).
+- Dashboard (pages/Leadership.tsx + components/leadership/Period.tsx, Overview.tsx): header with All · Month · Quarter ·
+  Year · Custom (in the URL: ?period=, ?from=&to=) + Export; 4 figures (Total claims, Potential leakage, Needs review,
+  Confirmed leakage); 2×2: Audit outcome ring, Leakage by category ring (top 5 + others → All categories tab), Claims
+  received line, Leakage status bars. Tabs below: Team and cycle time (default), All categories, Settlements, AI
+  quality, Productivity.
+- Workbench (pages/Workbench.tsx, components/WorkbenchTable.tsx): 4 queue tiles (All open, Needs review, Ineligible /
+  hold, Processing issues; Proceeding + My queue beside the table title), filter row (search, Audit stage, Received
+  from–to, Clear filters), table Claim number | Insured | Date of loss (≥1536px, else under the name) | Audit stage |
+  Status (mixed queues only, dot + word) | Reason/Issue/Open items | Amount | next step; 25 a page with page numbers.
+  Default queue is still Needs review. No business segment (no field) and no row checkboxes (no bulk action).
+- Audit Trail rows lead with words ("Signed in", "Signed off") with the code beside. Intake, claim tabs: inherit.
+  Admin (super admin only) not looked at in the preview.
+- Preview: sandbox :8002 (+ vite :5175, `--mode sandbox`). Going live = `npm run build` + an :8000 restart (the Mongo
+  session runs :8000), only after the user's OK.
+- **14:14 restart, all-pages redesign live** (Mongo session; the parent relayed the user's "Yes, make it live" from
+  session 8b74a546, then the user's own "Yes, restart" here after the safety check blocked the peer-only request):
+  queue empty first; preview "claims-app" restarted (serverId 74825034), serving index-DsT182S3.js (built 14:03);
+  /api/health ok, 0 jobs; `/api/leadership/summary.xlsx` answers 401 signed-out (route present); "DB copy to Mongo on",
+  no server errors; `mirror check` 5,713 rows, 0 differences. cloudflared still not running (not started here).
+- **14:14 live**: :8000 restarted by the Mongo session after the user's OK there (serverId 74825034); health ok, the
+  .xlsx route present, mirror 0 differences in 5,713 rows; cloudflared off.
+- **Dark-theme dropdown fix, live ~14:30 (UI-only build, no restart; user: "fix this looks out of normal")**: the
+  Workbench stage select had a see-through background, so its list opened white with near-white text. Now
+  `select option` takes --sf/--tx app-wide (index.css), the stage select is appearance-none with our chevron, empty
+  date fields are grey (`date-quiet`). :8000 serves index-C4h-xU7P.js / index-CJcnEuPM.css.
+
+### form-v1.4: which box a value is printed in (loss location fix) — LIVE 20:17 5 Dec (side session of 8b74a546; user: "yes go live")
+Task (user): "make it smarter so the llm knows which is loss location looking at the docs ... DO research and fix
+this". CLM-90010 LossNotice.pdf (ACORD 1) gave the insured's mailing address as the loss location: the extractor saw
+rows of text with no box labels, and `group_rows` joins text across box edges (p1:L26 "DATE OF BIRTH | FEIN | ... |
+Provo, UT 84604"). Full notes: side-session notes folder, form-v1-loss-location-findings.md.
+- New `backend/app/vision/form.py` (rules only): ruled boxes from the PDF's vector lines (PyMuPDF get_drawings,
+  lattice approach), pieces cut at box edges, checkboxes ([x] / [ ]), label vs value, context nearest-first (inline,
+  row, box, stacked boxes, section). `view()` = the page box by box, each value tagged «box › stack · section»;
+  continuation boxes (CITY, STATE, ZIP under LOCATION OF LOSS / STREET) follow their box. `judge`/`check_value` =
+  whose box is it (loss location never from mailing/contact/agency/consultant/billing boxes; policy number not the
+  agency customer id; claim number not the policy, report or prior claim number; contact not the agency's contact).
+- `app/vision/tasks/extract.py`: FORM_VIEW sends form pages box by box + FORM_RULE + sharper FORM_HINTS (fnol,
+  adjuster_report). FORM_CHECK: an answer printed in another field's box is not taken (field = not found,
+  `check.rejected` keeps the model's answer, its box and reason; nothing overwritten) and the field is asked once
+  more, told which box was wrong; the same words given again outside the field's own box stay turned down; an empty
+  loss location whose LOCATION OF LOSS box is filled, and an empty loss type where no KIND OF LOSS box is ticked but
+  the loss is described, are asked once more naming the box. prompt_version gets "+form-v1.4" when used.
+- `app/api/documents.py` /cite: with FORM_CHECK on, a cited line that crosses boxes shows only the piece holding the
+  value, with its box label (`lines[].piece`). `document.py`: group_rows split into row_items + wide_gap (same output on
+  154 stored pages). `config.py`: FORM_VIEW, FORM_CHECK (default **off**), FORM_TYPES (fnol,adjuster_report).
+- Tests: tests/test_form_context.py (15). Full suite on v1.4: 1263 passed, 8 skipped (50 min, because photo tests wait
+  on the GPU lock while an eval holds it).
+- Eval: app/eval/form_v1.py, form_v1_r2..r5.py; five rounds, each plan frozen before any run (data/eval/form_v1/
+  {prereg.json, r2..r5/prereg.json}), 21 synthetic ACORD-style forms + LossNotice.pdf + the RMR notice, 245 fields.
+  First run of each round (held out at the time), form off -> on:
+  | model | fields right | wrong box |
+  |---|---|---|
+  | qwen3.5:4b (live) | 208/245 -> **234/245** | 23 -> **1** |
+  | qwen3.5:9b | 228/245 -> **238/245** | 12 -> **1** |
+  v1.4 on all 245: 4b **245/245**, 9b 244/245, wrong box 0. Round 5 (fresh, v1.4): 4b 34/39 -> **39/39**, 9b 36/39 ->
+  **39/39**. LossNotice on 4b: 6/10 -> **10/10** (loss location 5850 Hillandale Drive, Lithonia, GA 30058; policy
+  CPP-0916235-01 not the agency id PEAKCAP-01; no claim number). Short set fnol.pdf/adjuster_report.pdf unchanged on
+  both (11/11, 7/8). Round-5 bars: all hold on 4b; U4 missed by one field on 9b (b1 contact phone left empty after
+  the agency phone was rightly turned down).
+- **Going live = FORM_VIEW=on and FORM_CHECK=on in backend/.env + an :8000 restart by the session that runs :8000, only
+  after the user's OK.** Nothing committed.
+- Open: Lens.tsx could narrow the yellow highlight to `piece.box`; scanned/faxed forms have no vector lines (form-v1 is
+  inert there); initial.py falls back to `claim.property_address` when the FNOL has none (may be a prefilled mailing
+  address); 9b's b1 re-ask; RMR shows a false "[ ] Tel." checkbox (cosmetic).
+- **form-v1.5 (FORM_NAME_BOXES, default off, NOT live)**, for 9b's b1 miss (user: "then fix 9bs miss"; the miss did not
+  come back in 3 fresh 9b tries, likely 9b's CPU-offload wobble): when the box check turns an answer down, the re-ask
+  also names the field's own box(es) holding a value of the right kind ("give the value printed in that field's own
+  box (the «CONTACT PHONE #» box), or ..."). `form.own_boxes`: never a section heading, never another party's box
+  (additional insured, TPA, agency, agent, producer, MGA, mortgagee, claimant), names only with no '@' or digits;
+  checked by hand on all 21 synthetic forms + the 2 real ones. prompt_version "+form-v1.4+named-boxes" when on.
+  Tests 17 in test_form_context.py. Round 6 (4 fresh forms e1-e4 + a replay A/B that forces a wrong first answer
+  and scores the re-ask; plan data/eval/form_v1/r6/prereg.json, frozen 20:28) running from 20:29; results go here.
+  Going live = FORM_NAME_BOXES=on in backend/.env + restart, only with the user's OK.
+- **20:17 restart, form-v1.4 live** (Mongo session; asked by session 7028d644 "Smarter field extraction", the user's own
+  "Yes, restart" here): :8000 was not this session's preview any more: a plain uvicorn (no --reload, PIDs 38976/16132)
+  started at 20:02 by someone outside this session, before FORM_VIEW/FORM_CHECK went into .env at 20:15. Queue empty, so
+  both PIDs were stopped and preview "claims-app" started (serverId bba1571c, 20:17:34). /api/health ok, 0 jobs; FORM_VIEW
+  and FORM_CHECK on, DB_MIRROR=mongo, STORAGE_BACKEND=blob; serving index-C4h-xU7P.js (the 14:32 build, unchanged); no
+  server errors; `mirror check` 5,729 rows, 0 differences. cloudflared not checked or started.
+- **20:22 Lens highlight narrowed to the value's own box, live (UI-only build, no restart; user: "restart and make the
+  changes live")** (side session of 7028d644): `components/Lens.tsx` draws the yellow highlight over `/cite`'s
+  `lines[].piece.box` when a cited line runs across ruled boxes (FORM_CHECK on); lines without `piece` keep their stored
+  box. Previewed on sandbox :8002 (`data/sandbox-ui`, FORM_CHECK on) + vite :5175: CLM-90010 LossNotice p1 L26 narrows
+  from "DATE OF BIRTH | FEIN | MARITAL STATUS | Provo, UT 84604" to "Provo, UT 84604"; form-v1.4's L45+L46 citation to
+  "5850 Hillandale Drive" + "Lithonia, GA 30058" (not REPORT NUMBER). Only Lens.tsx had changed since the 14:32 build;
+  `npm run build` → :8000 serves index-C41vQpoT.js (the change is in review-DRUVHU6t.js). Not signed-in-checked on :8000.
+  **Gap (user: "Not now")**: /cite returns `piece` only when the request carries `value`; the Initial review header
+  (`InitialReview.tsx` Meta, field rows) and stage review rows (`ReviewList.tsx`) open the Lens without one, so those
+  buttons still show the whole line. Notes: side-session notes folder of 7028d644, lens-piece-highlight.md.
+- **21:42 restart: ICR-v2.2 (loss location says where it came from) and prefill-v1.1 (intake auto-fill skips box
+  titles on form pages), both live** (side session 14387133 of 7028d644; user: "Yes, build A+B+C", then "Yes, go
+  live"; prefill-v1.1 built in side session 282a7386 with the user's OK there). Notes: side-session notes folders of
+  7028d644 (loss-location-fallback-findings.md) and 14387133 (prefill-form-check-findings.md, with rollback steps).
+  - ICR-v2.2, `rules/initial.py`: `loss_location(db, claim, fn)` returns from = fnol | claim | not_taken. "claim" = the
+    FNOL gives none, so the claim record's address is used: header note "From the claim record, not the FNOL", refs =
+    the accepted intake auto-fill reading, and a SOV match on it is a review, not a pass. "not_taken" = the claim
+    address is the answer the FNOL's box check turned down (e.g. its mailing box), so it is not used: "To confirm" +
+    an amber note, and the SOV check is a review. `validations` "Property address not found" names the box the answer
+    was turned down for. `pipeline.py` now keeps `check.rejected` (value, box, reason, lines, refs). UI:
+    InitialReview Meta note; review.tsx field table shows the "Not taken" note + a source button to that box.
+    Tests +3 (test_v21_icr, test_pipeline); full suite 1268 passed, 6 skipped.
+  - prefill-v1.1, `prefill.py` + `kv.py` (`read_field(keep=)`), only with FORM_CHECK on (it is): on text-layer form
+    pages a box title, an unticked checkbox or another party's box is not taken; the loss address is completed from its
+    box. On 25 labelled forms wrong auto-fills 66 -> 2, no field right before is wrong now (forms seen while designing).
+    tests/test_prefill_form.py (6). LossNotice: policy, carrier, insured, date of loss, contact are now left empty.
+  - Restart: queue empty; the old :8000 (PIDs 11220/27896, 20:17) stopped; preview "claims-app" started here (serverId
+    8426795b, PID 28688, 21:42:29). `npm run build` -> index-B19qy32d.js (was index-C41vQpoT.js). /api/health ok, no
+    server errors; startup re-ran rules on the 6 open claims (6 crosscheck done, no GPU jobs). The form-v1 r6 eval
+    (PID 37596, qwen3.5:9b) held the GPU lock throughout and was not touched. cloudflared not checked.
+  - Live effect today: none visible. All 6 open claims get their loss location from the FNOL (from = fnol), because
+    their FNOLs were read before form-v1.4 went live. CLM-90010 still shows the mailing address "4956 North 300 West,
+    Provo, UT 84604" and CLM-90013 "75 Arlington Street, Boston" (the consultant's office) until their FNOLs are read
+    again. Not checked on screen (needs a sign-in).
+  - **22:20-23:13: both FNOLs read again with form-v1.4** (user: "Yes, re-read them"). CLM-90010: the Super Admin
+    account re-processed its 3 documents at 22:20 (not this session); LossNotice.pdf now gives **5850 Hillandale Drive,
+    Lithonia, GA 30058** (from = fnol). CLM-90013: this session re-processed DOC-D82796C273 (the RMR loss notice) the
+    way POST /api/documents/{id}/reprocess does, as a system action (audit `document.reprocess`, actor "Claude Code
+    session", with a reason; script in session 14387133's scratchpad, reread_fnol.py). The notice is a mostly blank form
+    (Address, City, Date of Loss, Cause all empty; it prints a building name, the WTW claim consultant's office block and
+    a copy list), so extract-v4+form-v1.4 finds 0/14 fields, which is right for the loss fields. Initial review now shows
+    **777 N Post Oak Rd, "From the claim record, not the FNOL"** with the estimate as its source: the first live
+    ICR-v2.2 fallback. The 1 Dec reading is kept as superseded: claim number "8", carrier "Willis Towers Watson",
+    loss location "75 Arlington Street" (all wrong), insured "GHI Investments LLC" (printed as the building name; the
+    header still shows it from another source) and contact Dennis Manning + phone + email (the consultant). Open
+    findings unchanged (16). The script's rows were copied to Mongo with `mirror sync`; `mirror check` 0 differences.
+- **23:36-00:10 proof buttons pass their value, so the viewer marks only the value's box: built and checked on the
+  sandbox, NOT live** (side session 68fd9ad7 of 7028d644; user: "Yes, pass the value", "check if the highlight is
+  correct"). Going live needs `npm run build` + an :8000 restart together (the UI without the /cite fix would cut the
+  amount off the seeded policies' deductible rows). Nothing committed.
+  - UI: `InitialReview.tsx` header (Meta `proof`; the loss location never sends "To confirm"), fact rows, SOV location
+    rows; `review.tsx` "Not taken" note sends the turned-down answer. ReviewList rows unchanged (no single value).
+  - `api/documents.py` `as_printed`: the viewer's box match spells a stored "10000" as the page prints it ("$10,000");
+    form.py and the reading pipeline untouched. tests/test_cite_printed.py (3).
+  - Check, every ICR header + fact row of all 12 claims on a fresh sandbox copy: 123 rows, 112 lines narrowed, 0 leave
+    out part of the value (6 did before the as_printed fix). On screen with the real buttons: CLM-90010 loss location
+    marks only "5850 Hillandale Drive" + "Lithonia, GA 30058"; date of loss only "05/04/2026" (today: the whole row,
+    incl. the agency's street address). Notes: lens-piece-highlight.md in 7028d644's notes folder.

@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 
 from app.config import settings
+from app.vision import form as formmod
 from app.vision import grounding as g
 from app.vision import kv as kvmod
 from app.vision import route
@@ -48,6 +49,76 @@ Rules:
 - Dates: YYYY-MM-DD.
 - Wording given as an example or illustration in the document is not a value for this claim.
 - confidence: high = clearly printed; medium = partly legible or read from layout; low = uncertain."""
+
+# form-v1 (settings.form_view): form pages are sent box by box (vision/form.py), and the fields that look alike on a
+# loss notice say which box they come from
+FORM_RULE = """- On a form, a value belongs to the box it is printed in: «...» after a line names that box (and its section). Take each field only from its own box. A mailing address is not the loss location unless the loss location box says so; the agency's, broker's or consultant's details are never the insured's or the contact's; an agency customer id is not a policy number; a policy number is not a claim number. [ ] is an empty checkbox and [x] a ticked one: an option counts only when ticked. If a field's own box is empty, return "", unless that field's description names another place to look."""
+# form-v1.3: "If a field's own box is empty, return ''" made qwen3.5:4b return "" for loss_type when no KIND OF LOSS box
+# was ticked, though the loss_type description says to take the kind of loss the description names then
+FORM_NOTE = ("Form pages are listed box by box: label lines first, then what is filled in, each value line followed by "
+             "«its box label · section».")
+FORM_ASK_PAGES = 6  # form-v1.4: the pages looked at for a filled own box when a field came back empty
+FORM_HINTS: dict[str, dict[str, str]] = {
+    "fnol": {
+        "claim_number": "the carrier's claim number, if printed (never the policy number); \"\" if none is printed",
+        "policy_number": "policy number, from the POLICY NUMBER box (not an agency customer id, NAIC code or claim number)",
+        "carrier": "insurance company (carrier / insurer) name; not the agency, broker, TPA or claim consultant",
+        "insured_name": "insured / policyholder name, from the NAME OF INSURED / named insured box (not the contact, "
+                        "agency or carrier)",
+        # form-v1.1: said what it is first; "never the insured's address" made qwen3.5:4b answer "" on filled boxes
+        "property_address": "loss location: the address where the loss happened, as printed in the LOCATION OF LOSS "
+                            "/ loss address / property address box: street, city, state and ZIP on one line (when the "
+                            "street and the city, state, ZIP are in two boxes under that label, join them). Not a "
+                            "mailing address (unless that box says the loss is at it), and not an agency's, broker's, "
+                            "mortgagee's or consultant's address. \"\" if that box is empty",
+        "date_of_loss": "date the loss occurred (DATE OF LOSS box; not the form's own date or a date of birth)",
+        "date_reported": "date the loss was reported (date reported / notice date box), not the date of loss",
+        "loss_type": "type of loss: water, fire, wind, hail, theft or other - the ticked [x] KIND OF LOSS box; if no "
+                     "box is ticked, the kind of loss the DESCRIPTION OF LOSS names (\"roof dented by hail\" -> hail); "
+                     "\"\" if neither",
+        "cause_of_loss": "cause of loss as written (a cause of loss box, or the loss description); a checkbox option "
+                         "counts only when ticked [x]",
+        "reported_amount": "estimated / reported loss amount (PROBABLE AMOUNT / estimated loss box)",
+        "contact_name": "contact person for this claim, from the CONTACT box or section (not the agency's or "
+                        "broker's contact)",
+        "contact_phone": "the claim contact's phone number (CONTACT section; not the agency's, broker's or a fax number)",
+        "contact_email": "the claim contact's email (CONTACT section; not the agency's or broker's)",
+    },
+    "adjuster_report": {
+        "loss_location": "loss location / property address (where the loss happened) as printed in the report "
+                         "header; not a mailing address, and not the adjuster's or the carrier's office address",
+    },
+}
+
+
+def form_on(doc_type: str) -> bool:
+    return settings.form_view and doc_type in settings.form_types
+
+
+def check_on(doc_type: str) -> bool:
+    return settings.form_check and doc_type in settings.form_types
+
+
+def field_spec(doc_type: str) -> dict[str, str]:
+    """The fields asked for a document type, with the form hints when form-v1 is on."""
+    spec = dict(FIELDS.get(doc_type, FIELDS["other"]))
+    if form_on(doc_type):
+        spec.update({k: v for k, v in FORM_HINTS.get(doc_type, {}).items() if k in spec})
+    return spec
+
+
+def _views(doc: DocContent, doc_type: str, c: Call) -> dict[int, list[str]]:
+    """Form pages of the call, box by box (vision/form.py). Table pages and pages sent column-aligned stay as rows."""
+    if not form_on(doc_type):
+        return {}
+    out = {}
+    for p in doc.pages:
+        if p.number not in c.pages or p.number in (c.aligned or {}) or (c.table and route.is_table_page(p)):
+            continue
+        v = formmod.page_view(doc, p.number, c.skip)
+        if v:
+            out[p.number] = v
+    return out
 
 
 def _prompt(doc_type: str, fields: list[tuple[str, str]], table, text: str, has_images: bool, sparse: bool = False,
@@ -89,7 +160,7 @@ def _from_sparse(out: dict, names: list[str], tname: str | None) -> dict:
 
 
 def _call(doc: DocContent, doc_type: str, c: Call, text_model: str, vision_model: str, sparse: bool) -> tuple[dict, dict]:
-    spec = dict(FIELDS.get(doc_type, FIELDS["other"]))
+    spec = field_spec(doc_type)
     fields = [(n, spec[n]) for n in c.fields if n in spec]
     table = TABLES.get(doc_type) if c.table else None
     pages = [p for p in doc.pages if p.number in c.pages]
@@ -99,15 +170,20 @@ def _call(doc: DocContent, doc_type: str, c: Call, text_model: str, vision_model
     schema = (sparse_schema(doc_type, names, with_table=bool(table)) if use_sparse
               else extraction_schema(doc_type, names, with_table=bool(table)))
     model = vision_model if imgs else text_model
-    out, meta = provider.chat_json(model=model, system=SYSTEM, schema=schema, images=imgs or None, task="extract",
+    views = _views(doc, doc_type, c)
+    aligned = {**(c.aligned or {}), **views}
+    note = f"{c.note} {FORM_NOTE}".strip() if views else c.note
+    system = f"{SYSTEM}\n{FORM_RULE}" if views else SYSTEM
+    out, meta = provider.chat_json(model=model, system=system, schema=schema, images=imgs or None, task="extract",
                                    prompt=_prompt(doc_type, fields, table, doc.text(pages=c.pages, skip=c.skip or None,
-                                                                                    aligned=c.aligned or None),
-                                                  bool(imgs), use_sparse, c.note),
+                                                                                    aligned=aligned or None),
+                                                  bool(imgs), use_sparse, note),
                                    num_predict=c.num_predict)
     if use_sparse and meta.get("salvaged") is None:
         out = _from_sparse(out, names, table[0] if table else None)
-    meta.update({"pages": c.pages, "prompt_version": PROMPT_VERSION, "fields_asked": len(names), "table": bool(table),
-                 "split": c.split or None, "refine": bool(c.extra.get("refine")) or None})
+    meta.update({"pages": c.pages, "prompt_version": PROMPT_VERSION + (_form_tag() if views else ""),
+                 "fields_asked": len(names), "table": bool(table), "split": c.split or None,
+                 "refine": bool(c.extra.get("refine")) or None, "form_pages": sorted(views) or None})
     return out, meta
 
 
@@ -275,7 +351,7 @@ def plan_model_calls(doc: DocContent, doc_type: str, pages: list[int], plan: dic
     return calls
 
 
-def _check_field(name: str, cand: dict, doc: DocContent, lmap, ordered) -> dict:
+def _check_field(name: str, cand: dict, doc: DocContent, lmap, ordered, doc_type: str | None = None) -> dict:
     value = str(cand.get("value") or "").strip()
     cited = [str(x) for x in cand.get("lines") or []]
     kind = g.kind_of(name)
@@ -293,9 +369,35 @@ def _check_field(name: str, cand: dict, doc: DocContent, lmap, ordered) -> dict:
         chk = g.verify(value, kind, cited, lmap, ordered, signed=not g.is_deduction(name))
         conf = g.confidence(chk, cand.get("confidence"))
     canon = g.canonical(value or None, kind, chk, name)
-    return {"value": canon, "raw_value": value if canon != (value or None) else None, "kind": kind, "model_lines": cited,
-            "model_confidence": cand.get("confidence"), "check": chk, "confidence": conf,
-            "review": chk["status"] in ("unverified", "relocated", "partial", "conflict") or (conf is not None and conf < 0.8)}
+    out = {"value": canon, "raw_value": value if canon != (value or None) else None, "kind": kind, "model_lines": cited,
+           "model_confidence": cand.get("confidence"), "check": chk, "confidence": conf,
+           "review": chk["status"] in ("unverified", "relocated", "partial", "conflict") or (conf is not None and conf < 0.8)}
+    if doc is not None and doc_type and value and check_on(doc_type):
+        out = _box_check(name, out, doc, value, chk.get("lines") or cited)
+    return out
+
+
+def _box_check(name: str, f: dict, doc: DocContent, value: str, lines: list[str]) -> dict:
+    """form-v1: rules validate where the value is printed. A value read from another field's box (the insured's
+    mailing address given as the loss location) is not taken: the field is "not found" with the reason, and the
+    model's answer is kept under check.rejected (machine values are never lost, only not used)."""
+    try:
+        v = formmod.check_value(doc, name, value, lines)
+    except Exception:  # noqa: BLE001  (a rules check must never stop an extraction)
+        return f
+    if v is None:
+        return f
+    f = {**f, "form": v.view()}
+    if v.outcome != "bad":
+        return f
+    where = f"the «{v.label}» box" if v.label else "this spot"
+    rej = {"value": value, "lines": f["check"].get("lines") or lines, "refs": f["check"].get("refs") or [],
+           "box": v.label, "reason": v.reason, "context": v.view()["context"]}
+    note = (f"Not taken: \"{value}\" is printed in {where}, which is not where the "
+            f"{name.replace('_', ' ')} is printed" if v.label else f"Not taken: \"{value}\" is {v.reason}")
+    return {**f, "value": None, "raw_value": value, "confidence": None, "review": False,
+            "check": {"status": "missing", "match": 0.0, "lines": [], "refs": [], "ocr_conf": None,
+                      "rejected": [rej], "note": note}}
 
 
 RANK = {"verified": 0, "cited": 1, "relocated": 2, "partial": 3, "unverified": 3, "conflict": 3, "missing": 4}
@@ -367,13 +469,14 @@ def ground(raws: list[dict], doc: DocContent, doc_type: str, only_fields: list[s
     fields = {}
     kvs: dict | None = None
     for n in names:
-        cands = [_check_field(n, r[n], doc, lmap, ordered) for r in raws if isinstance(r.get(n), dict)]
+        cands = [_check_field(n, r[n], doc, lmap, ordered, doc_type=doc_type) for r in raws if isinstance(r.get(n), dict)]
         if len(cands) > 1 and kvs is None:  # the second reader settles two printed values; only read when needed
             try:
                 kvs = kvmod.read(doc, doc_type)
             except Exception:  # noqa: BLE001  (a rules reader must never stop an extraction)
                 kvs = {}
         fields[n] = _pick(n, cands, home, (kvs or {}).get(n)) if cands else _check_field(n, {}, doc, lmap, ordered)
+        fields[n] = _keep_rejected(fields[n], cands, n)
     _cross_checks(fields)
     tables = {}
     if doc_type in TABLES and not only_fields:
@@ -403,6 +506,40 @@ def ground(raws: list[dict], doc: DocContent, doc_type: str, only_fields: list[s
                                    "review": not ok, "method": "model"})
         tables[tname] = _merge_rows(layout_rows, model_rows, doc) if layout_rows else model_rows
     return {"fields": fields, "tables": tables}
+
+
+def _same_words(a: str, b: str) -> bool:
+    """Two answers with the same words (case, commas and spacing aside)."""
+    ta, tb = formmod._tokens(a), formmod._tokens(b)
+    return bool(ta) and ta == tb
+
+
+def _keep_rejected(f: dict, cands: list[dict], name: str = "field") -> dict:
+    """A field left "not found" keeps every answer the box check turned down (one per read), so the reviewer sees what
+    was read and why it was not taken. A field that was found elsewhere keeps them too, as a quiet note."""
+    rej, seen = [], set()
+    for c in cands:
+        for r in c["check"].get("rejected") or []:
+            k = (str(r.get("value")).strip().lower(), tuple(r.get("lines") or []))
+            if k not in seen:
+                seen.add(k)
+                rej.append(r)
+    if not rej:
+        return f
+    chk = {**f["check"], "rejected": rej}
+    said = str(f.get("raw_value") or f["value"] or "")
+    again = next((r for r in rej if _same_words(str(r.get("value") or ""), said)), None) if said else None
+    if again is not None and (f.get("form") or {}).get("outcome") != "ok":
+        # form-v1.4: the value the box check turned down, given again by a later read that does not cite it in the
+        # field's own box (a re-ask citing the empty LOCATION OF LOSS line for the mailing address): still not taken
+        where = f"the «{again['box']}» box" if again.get("box") else "a box for something else"
+        return {**f, "value": None, "raw_value": said, "confidence": None, "review": False,
+                "check": {"status": "missing", "match": 0.0, "lines": [], "refs": [], "ocr_conf": None, "rejected": rej,
+                          "note": f"Not taken: \"{said}\" is printed in {where}, which is not where the "
+                                  f"{name.replace('_', ' ')} is printed"}}
+    if f["value"] in (None, ""):
+        chk["note"] = next((c["check"]["note"] for c in cands if c["check"].get("rejected")), chk.get("note"))
+    return {**f, "check": chk}
 
 
 def _merge_rows(rule: list[dict], model: list[dict], doc: DocContent) -> list[dict]:
@@ -442,24 +579,74 @@ def _arith(row: dict) -> dict:
     return {k: v for k, v in out.items() if k in ("calc", "acv_calc", "ok")}
 
 
+def _form_tag() -> str:
+    """The form version in prompt_version: "+form-v1.4", "+form-v1.4+named-boxes" with FORM_NAME_BOXES on."""
+    return "+" + formmod.VERSION + ("+named-boxes" if settings.form_name_boxes else "")
+
+
+def _named(doc: DocContent, name: str, pages) -> str:
+    """form-v1.5 (FORM_NAME_BOXES): " (the «CONTACT PHONE #» box)" naming the field's own box(es) with a value of the
+    field's kind on the re-asked pages, so the second read is pointed at the right box; "" when off or none is found."""
+    if not settings.form_name_boxes:
+        return ""
+    try:
+        found = formmod.own_boxes(doc, name, g.kind_of(name), list(pages))
+    except Exception:  # noqa: BLE001  (a hint must never stop an extraction)
+        return ""
+    if not found:
+        return ""
+    return " (" + " or ".join(f"the «{label}» box" for _, label in found) + ")"
+
+
 def refine_calls(doc: DocContent, doc_type: str, res: dict, skip: frozenset[str] = frozenset()) -> list[Call]:
     """One more look for critical fields that are missing, unverified or only partly matched, on the pages that print
     their label (if no page prints the label, "missing" is the right answer and nothing is asked)."""
     weak = [n for n in CRITICAL.get(doc_type, [])
             if n in res["fields"] and res["fields"][n]["check"]["status"] in ("missing", "unverified", "partial")]
+    # form-v1: a field whose answer the box check turned down is asked once more, told which box it came from
+    wrong = {n: f["check"]["rejected"] for n, f in res["fields"].items()
+             if check_on(doc_type) and f["check"].get("rejected") and f["value"] in (None, "")}
+    weak += [n for n in wrong if n not in weak]
+    # form-v1.4: a look-alike field left empty while its own box on a form page is filled (the LOCATION OF LOSS box),
+    # or a loss type left empty where no KIND OF LOSS box is ticked and the loss is described, is asked once more
+    filled: dict[str, tuple[int, str]] = {}
+    if check_on(doc_type):
+        first = [p.number for p in doc.pages][:FORM_ASK_PAGES]
+        for n, f in res["fields"].items():
+            if f["value"] not in (None, "") or n in weak:
+                continue
+            hit = (formmod.filled_own_box(doc, n, first) if n in formmod.SPLIT
+                   else formmod.described_kind(doc, first) if n == "loss_type" else None)
+            if hit:
+                filled[n] = hit
+                weak.append(n)
     by_pages: dict[tuple[int, ...], list[str]] = {}
     for n in weak:
-        lp = route.label_pages(doc, doc_type, n, top=2, skip=skip)
+        lp = [filled[n][0]] if n in filled else route.label_pages(doc, doc_type, n, top=2, skip=skip)
+        if not lp and n in wrong:  # no label page known: the page the wrong answer was read from
+            lp = sorted({r.get("page") for x in wrong[n] for r in x.get("refs") or [] if r.get("page")})[:2]
         if lp:
             by_pages.setdefault(tuple(sorted(lp)), []).append(n)
     by_no = {p.number: p for p in doc.pages}
     calls = []
     for pgs, names in by_pages.items():
-        ps = [by_no[x] for x in pgs]
+        ps = [by_no[x] for x in pgs if x in by_no]
+        if not ps:
+            continue
         img = any(p.source in ("ocr", "none") for p in ps)
+        boxes = " ".join(
+            f"An earlier answer for {n} (\"{wrong[n][0]['value']}\") is printed in the «{wrong[n][0]['box']}» box, "
+            f"which is not where the {n.replace('_', ' ')} is printed: give the value printed in that field's own box"
+            f"{_named(doc, n, pgs)}, or \"\" if that box is empty." for n in names if n in wrong and wrong[n][0].get("box"))
+        boxes += "".join(
+            (f" No box under KIND OF LOSS is ticked: give the kind of loss the «{filled[n][1]}» box names, or \"\" "
+             "if it names none." if n == "loss_type" else
+             f" The «{filled[n][1]}» box is filled in: give the {n.replace('_', ' ')} printed in it (all of its lines "
+             "on one line), or \"\" if it is not one.") for n in names if n in filled)
+        boxes = boxes.strip()
         calls.append(Call(pages=list(pgs), images=img, fields=names, table=False, extra={"refine": True}, skip=skip,
                           note="These fields were not found or not confirmed in an earlier read. Read these lines carefully; "
-                               "return \"\" if a field is really not printed.",
+                               "return \"\" if a field is really not printed." + (f" {boxes}" if boxes else ""),
                           num_predict=route._budget(len(names), False, 0, len(ps) if img else 0,
                                                     sum(route._chars(p, skip) for p in ps))))
     return calls
@@ -485,7 +672,8 @@ def extract(doc: DocContent, doc_type: str, model: str | None = None, images: st
             res = ground(raws, doc, doc_type, home=home, layout_rows=rule_rows, pages=pages)
     method = plan["method"] or ("model" if any(c.table for c in calls) else None)
     res.update({"doc_type": doc_type, "model": tm if tm == vm or not any(m.get("images") for m in metas) else f"{tm} + {vm}",
-                "models": sorted({m["model"] for m in metas if m.get("model")}), "prompt_version": PROMPT_VERSION,
+                "models": sorted({m["model"] for m in metas if m.get("model")}),
+                "prompt_version": PROMPT_VERSION + (_form_tag() if any(m.get("form_pages") for m in metas) else ""),
                 "calls": metas, "latency_s": round(sum(m.get("latency_s") or 0 for m in metas), 1), "ocr_used": doc.ocr_used,
                 "pages_read": pages, "table_method": method, "rows_read": plan["summary"], "rows_result": plan["result"]})
     res["summary"] = _stats(res)

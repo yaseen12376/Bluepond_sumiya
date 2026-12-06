@@ -4,7 +4,7 @@ from __future__ import annotations
 from sqlalchemy import select
 
 from app.db import SessionLocal
-from app.models import AuditEvent, Claim, Finding, RuleCheck
+from app.models import AIOutput, AuditEvent, Claim, Document, Finding, RuleCheck
 from app.services.rules import initial as I
 from app.services.rules import run_all
 from tests.test_api_contract import client, login  # noqa: F401  (module-scoped app fixture)
@@ -168,3 +168,79 @@ def test_peril_flood_is_flagged_and_gradual_seepage_goes_to_review(client):  # n
     assert p["outcome"] == "flag" and "B.1.g" in p["reason"] and p["extra"]["ineligible_candidate"]
     cid = _scenario(client, "CLM-ICR10", insured=insured, addr=addr, cause="Long-term leak at a supply line fitting")
     assert _by(_eval(cid))["ICR.peril"]["outcome"] in ("pass", "review")  # never a flag on ambiguous wording
+
+
+# ---------------------------------------------------------------- ICR-v2.2: where the loss location comes from
+MAIL = "88 Harbor Rd, Evanston, IL 60201"
+NOT_TAKEN = {"value": None, "raw_value": MAIL, "kind": "text",
+             "check": {"status": "missing", "match": 0.0,
+                       "note": f"Not taken: \"{MAIL}\" is printed in the «INSURED'S MAILING ADDRESS» box, which is not where the "
+                               "property address is printed",
+                       "rejected": [{"value": MAIL, "box": "INSURED'S MAILING ADDRESS", "lines": ["p1:L26"],
+                                     "refs": [{"page": 1, "bbox": [0.1, 0.3, 0.45, 0.32], "lines": ["p1:L26"]}]}]}}
+
+
+def _fnol_address(cid, content, claim_addr):
+    """The FNOL's loss location reading replaced (synthetic), and the claim record's address set."""
+    with SessionLocal() as db:
+        o = db.scalars(select(AIOutput).join(Document, Document.id == AIOutput.document_id).where(
+            AIOutput.claim_id == cid, AIOutput.key == "property_address", Document.doc_type == "fnol")).one()
+        o.content, o.source_refs = content, []
+        db.get(Claim, cid).property_address = claim_addr
+        db.commit()
+
+
+def test_loss_location_from_the_claim_record_is_labelled_and_a_match_on_it_is_a_review(client):  # noqa: F811
+    cid = _scenario(client, "CLM-ICR20", insured="Elmwood Medical Suites, L.L.C. d/b/a Elmwood Dental",
+                    addr="455 Elm Street, Unit 1, Chicago, IL 60614")
+    res = _eval(cid)
+    assert res["header"]["loss_location_from"] == "fnol" and res["header"]["loss_location_note"] is None
+    assert _by(res)["ICR.sov_location"]["outcome"] == "pass" and res["header"]["refs"]["loss_location"]
+    # the FNOL gives no loss location: the claim record's (here kept as intake read it from the estimate) is used, said so
+    _fnol_address(cid, {"value": None, "kind": "text", "check": {"status": "missing", "match": 0.0}},
+                  "455 Elm Street, Unit 1, Chicago, IL 60614")
+    with SessionLocal() as db:
+        est = Document(id="DOC-ICR20E", claim_id=cid, filename="estimate.pdf", sha256="SHA-ICR20E", size=1, kind="pdf",
+                       storage_path="x", page_count=1, doc_type="estimate", doc_type_confidence=0.99, status="processed")
+        db.add(est)
+        db.flush()
+        db.add(AIOutput(id="OUT-ICR20P", claim_id=cid, stage_key="intake", document_id=est.id, output_type="intake_prefill",
+                        key="property_address", content={"final_value": "455 Elm Street, Unit 1, Chicago, IL 60614", "outcome": "accepted"},
+                        source_refs=[{"page": 1, "bbox": [0.12, 0.17, 0.33, 0.19], "lines": ["p1:L6"]}], model_metadata={"provider": "rules"}))
+        db.commit()
+    res = _eval(cid)
+    h, sov = res["header"], _by(res)["ICR.sov_location"]
+    assert h["loss_location"] == "455 Elm Street, Unit 1, Chicago, IL 60614" and h["loss_location_from"] == "claim"
+    assert h["loss_location_note"] == "From the claim record, not the FNOL"
+    assert h["refs"]["loss_location"][0]["document_id"] == "DOC-ICR20E"  # where intake read it
+    assert sov["outcome"] == "review" and "claim record" in sov["reason"] and sov["extra"]["loss_location_from"] == "claim"
+    assert res["disposition"] == "needs_review"  # no document behind the match: a person confirms it
+    # a person changed the claim's address after intake: no intake evidence for it, and an SOV miss names its source
+    _fnol_address(cid, {"value": None, "kind": "text", "check": {"status": "missing", "match": 0.0}}, "12 Oak Avenue, Chicago, IL 60614")
+    res = _eval(cid)
+    sov = _by(res)["ICR.sov_location"]
+    assert res["header"]["refs"]["loss_location"] == [] and sov["outcome"] == "flag"
+    assert sov["extra"]["facts"][0]["label"] == "Claim record address (not on the FNOL)" and "FNOL loss location" not in sov["reason"]
+
+
+def test_claim_address_that_the_fnol_prints_in_another_box_is_not_used(client):  # noqa: F811
+    cid = _scenario(client, "CLM-ICR21", insured="Elmwood Medical Suites, L.L.C. d/b/a Elmwood Dental")
+    _fnol_address(cid, NOT_TAKEN, "88 Harbor Road, Evanston, IL")  # filled in from the same wrong box
+    res = _eval(cid)
+    h, sov = res["header"], _by(res)["ICR.sov_location"]
+    assert h["loss_location"] is None and h["loss_location_from"] == "not_taken"
+    assert "«INSURED'S MAILING ADDRESS»" in h["loss_location_note"] and "Confirm the loss location" in h["loss_location_note"]
+    assert sov["outcome"] == "review" and sov["value"] is None and sov["refs"][0]["lines"] == ["p1:L26"]
+    assert sov["refs"][0]["document_id"]  # opens the FNOL at the mailing box
+    with SessionLocal() as db:
+        v = next(x for x in I.validations(db, db.get(Claim, cid)) if x["code"] == "property_address")
+    assert v["outcome"] == "warning" and "was not taken" in v["detail"] and v["refs"]
+    # a claim address that is not the turned-down one is used (labelled); outputs saved before `rejected` was stored still work
+    old = {**NOT_TAKEN, "check": {k: x for k, x in NOT_TAKEN["check"].items() if k != "rejected"}}
+    _fnol_address(cid, old, "455 Elm Street, Unit 1, Chicago, IL 60614")
+    h = _eval(cid)["header"]
+    assert h["loss_location_from"] == "claim" and h["loss_location"] == "455 Elm Street, Unit 1, Chicago, IL 60614"
+    _fnol_address(cid, old, MAIL)
+    res = _eval(cid)
+    assert res["header"]["loss_location_from"] == "not_taken" and "«INSURED'S MAILING ADDRESS»" in res["header"]["loss_location_note"]
+    assert I.box_turned_down({"value": "x", "check": NOT_TAKEN["check"]}) == []  # a field with a value (read or corrected)

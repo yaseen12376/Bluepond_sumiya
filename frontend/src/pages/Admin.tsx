@@ -166,18 +166,35 @@ function System() {
         <Card title="GPU and memory" icon={<Cpu className="size-4" />} subtitle="AI steps wait for free memory rather than spill onto the CPU">
           <GpuDetails health={h} />
         </Card>
-        <Card title="Models" subtitle="Set in backend/.env; every model runs on this machine">
-          <dl className="divide-y divide-line">
-            <KV label="Document extraction">{model(h.models.extract)}</KV>
-            <KV label="Classification">{model(h.models.fast)}</KV>
-            <KV label="Photo analysis">{model(h.models.photo)}</KV>
-            <KV label="Second opinion">
-              <span className="inline-flex items-center gap-2">
-                {model(h.models.second)}
-                <span className={cx("text-xs font-normal", h.models.second_opinion ? "text-ok" : "text-fg-3")}>{h.models.second_opinion ? "on" : "off"}</span>
-              </span>
-            </KV>
-          </dl>
+        <Card title="Models" subtitle="Every job a local model does. Set in backend/.env; every model runs on this machine">
+          {h.model_jobs ? (
+            <ul className="divide-y divide-line">
+              {h.model_jobs.map((m) => (
+                <li key={m.key} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2">
+                  <span className={cx("min-w-0 text-[13px]", m.on ? "text-fg-2" : "text-fg-3")}>
+                    {m.job}
+                    {m.note && <span className="text-fg-3">{m.note}</span>}
+                  </span>
+                  <span className="inline-flex items-baseline gap-2.5">
+                    {m.model ? <span className={cx(!m.on && "opacity-60")}>{model(m.model)}</span> : <span className="text-xs text-fg-3">not set</span>}
+                    <span className={cx("w-6 text-right text-xs", m.on ? "text-ok" : "text-fg-3")}>{m.on ? "on" : "off"}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <dl className="divide-y divide-line">
+              <KV label="Document extraction">{model(h.models.extract)}</KV>
+              <KV label="Classification">{model(h.models.fast)}</KV>
+              <KV label="Photo analysis">{model(h.models.photo)}</KV>
+              <KV label="Second opinion">
+                <span className="inline-flex items-center gap-2">
+                  {model(h.models.second)}
+                  <span className={cx("text-xs font-normal", h.models.second_opinion ? "text-ok" : "text-fg-3")}>{h.models.second_opinion ? "on" : "off"}</span>
+                </span>
+              </KV>
+            </dl>
+          )}
           {installed.length > 0 && (
             <div className="mt-3 border-t border-line pt-3">
               <div className="mb-1.5 text-xs font-medium text-fg-3">Installed in Ollama</div>

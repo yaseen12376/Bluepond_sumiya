@@ -75,8 +75,30 @@ export interface StageT {
   total_items?: number;
   /** The readings part of open_items, by document: what "Readings to check" lists (largest first). */
   readings?: ReadingDocT[];
+  /** Claim pages (5 Dec 2026): the rules' checks on this stage by outcome ({"pass": 7, "flag": 1, "na": 1}). */
+  checks?: Record<string, number>;
   blocker: boolean;
   can_act: boolean;
+}
+
+/** One rules check of a stage (GET /api/claims/{id}/checks?stage=): a passed, unrun or not-applicable one. */
+export interface StageCheckT {
+  check_id: string;
+  label: string;
+  value: string | null;
+  reference: string | null;
+  reason: string | null;
+  source_refs: Ref[];
+  rule_version: string | null;
+}
+
+export interface StageChecksT {
+  stage: string;
+  counts: Record<string, number>;
+  passed: StageCheckT[];
+  unable: StageCheckT[];
+  not_applicable: StageCheckT[];
+  evaluated_at: string | null;
 }
 
 /** AI readings of one document (or of the whole claim, document_id null) waiting for a person, by kind of reading. */
@@ -200,7 +222,15 @@ export interface FieldT {
   confidence: number | null;
   /** `alternatives`: other values printed for this field (each where it is printed). A `conflict` lists them; a value
    * its label settled keeps them for reference. */
-  check: { status?: string; match?: number | null; ocr_conf?: number | null; note?: string; alternatives?: AltValueT[] };
+  check: {
+    status?: string;
+    match?: number | null;
+    ocr_conf?: number | null;
+    note?: string;
+    alternatives?: AltValueT[];
+    /** form-v1: answers the box check did not take (printed in another field's box), with that box and where. */
+    rejected?: { value: string; box?: string | null; reason?: string | null; lines?: string[]; refs?: Ref[] }[];
+  };
   kind: string | null;
   needs_review: boolean;
   review_status: string;
@@ -612,6 +642,9 @@ export interface HealthT {
   /** `paused`: this server's job runner is off (RUN_JOBS=off), so queued steps never start. */
   jobs?: { running: number; lanes?: Record<string, number | null>; last_model: string | null; paused?: boolean };
   models: { extract: string; fast: string; photo: string; second: string; second_opinion: boolean; text?: string; vision?: string };
+  /** Every job a local model does, its model and whether it runs today (app/services/model_roles.py; absent from an
+   * older server). */
+  model_jobs?: { key: string; job: string; model: string | null; on: boolean; note: string | null }[];
 }
 
 export interface DemoUser {
@@ -1103,6 +1136,29 @@ export interface FinFlagT {
   amount_printed?: boolean | null;
   /** On a charge not in the estimate: the one finding of its invoice covers this many charges. */
   group?: { lines: number; amount: string; unprinted: string; unprinted_lines: number };
+  /** Over the estimate (quantity, price): what was billed against what the estimate allows, and the allowed part's
+   * whole-percent share of the billed figure (server-worked; the page draws the bar from it). */
+  measure?: MeasureT;
+  /** A charge not in the estimate whose line has no total read (a quantity, no price): its amount is not $0, it is
+   * unknown, and adds nothing until it is checked. */
+  unread?: boolean;
+}
+
+export interface MeasureT {
+  billed: string;
+  allowed: string;
+  unit: string | null;
+  money: boolean;
+  allowed_pct: number;
+}
+
+/** The invoices screen's answer in one line (api/settlement.py verdict). `blocked`: invoices whose open total flag says
+ * their lines do not add up to the printed total, with the part no line explains (`gap`, negative when the lines add up
+ * to more). `bars`: estimate, invoice total and (when a total is off) what the lines add up to, `pct` of the largest. */
+export interface VerdictT {
+  headline: string;
+  blocked: { document_id: string; invoice: string; total: string; lines_total: string; lines: number; unread?: number; gap: string }[];
+  bars: { key: "estimate" | "invoiced" | "lines"; label: string; amount: string; pct: number }[];
 }
 
 /** One line on a side of a comparison, with which of its amounts its page prints (true), does not (false) or was not
@@ -1170,7 +1226,9 @@ export interface LeakGroupT {
   amount: string;
   unprinted: string;
   unprinted_items: number;
-  findings?: { key: string; invoice: string | null; document_id: string; items: number[]; amount: string; unprinted: string; unprinted_items: number }[];
+  /** charges with no amount read (a quantity, no price): they add nothing (guided review; absent from an older server) */
+  unread_items?: number;
+  findings?: { key: string; invoice: string | null; document_id: string; items: number[]; amount: string; unprinted: string; unprinted_items: number; unread_items?: number }[];
 }
 
 export interface InvoiceT {
@@ -1251,6 +1309,8 @@ export interface FinancialsViewT {
   /** leak-v1: the open flags grouped for "Needs you" (absent from an older server). `unprinted`: the part of `amount`
    * the invoices do not print where their lines point (the model's reading). */
   needs?: { groups: LeakGroupT[]; decisions: number; flags: number; amount: string; unprinted: string; unprinted_items: number };
+  /** guided review (5 Dec 2026; absent from an older server) */
+  verdict?: VerdictT;
   leakage: { by_category: CategoryAmountsT[]; total: AmountsByStatusT };
   summary: {
     estimate: { label: string | null; document_id: string | null; rcv: string | null; overhead_profit: string | null; refs: Ref[]; basis: string };

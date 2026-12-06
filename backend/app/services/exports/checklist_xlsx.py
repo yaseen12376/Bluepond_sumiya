@@ -31,7 +31,7 @@ from app.models import (
     User,
     stage_key,
 )
-from app.services import audit, facts
+from app.services import audit, facts, storage
 from app.services.auth import role_label
 from app.services.exports.audit_xlsx import as_text, header, put
 from app.stages import LABELS, STAGE_KEYS
@@ -263,7 +263,7 @@ def generate(db: Session, claim: Claim, user: User) -> tuple[ChecklistExport, by
     fp = fingerprint(db, claim)
     for row in db.scalars(select(ChecklistExport).where(ChecklistExport.claim_id == claim.id, ChecklistExport.kind == "audit_checklist")
                           .order_by(ChecklistExport.created_at.desc())):
-        p = settings.storage_dir / row.path
+        p = storage.abs_path(row.path)  # on Blob: brought back when the folder lacks it
         if (row.scope or {}).get("fingerprint") == fp and p.exists() and hashlib.sha256(p.read_bytes()).hexdigest() == row.sha256:
             audit.record(db, "checklist.redownload", user=user, claim_id=claim.id, entity="checklist_export", entity_id=row.id,
                          after={"sha256": row.sha256}, reason="Unchanged claim: the stored snapshot was returned", rule_version=row.ruleset)
@@ -278,6 +278,7 @@ def generate(db: Session, claim: Claim, user: User) -> tuple[ChecklistExport, by
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "xb") as fh:  # write-once: refuses to overwrite
         fh.write(data)
+    storage.keep(rel)
     sha = hashlib.sha256(data).hexdigest()
     row = ChecklistExport(id=eid, claim_id=claim.id, kind="audit_checklist", path=rel, sha256=sha, ruleset=info["ruleset"],
                           scope={**info["scope"], "fingerprint": fp}, created_by=user.id, created_at=at)

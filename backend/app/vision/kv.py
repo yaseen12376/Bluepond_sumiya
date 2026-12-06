@@ -35,6 +35,7 @@ API:
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from difflib import SequenceMatcher
 
@@ -344,12 +345,16 @@ def _candidates(doc: DocContent, doc_type: str, name: str) -> list[KV]:
     return out
 
 
-def read_field(doc: DocContent, doc_type: str, name: str) -> KV | None:
+def read_field(doc: DocContent, doc_type: str, name: str, keep: Callable[[KV], bool] | None = None) -> KV | None:
     """The field's first printed "label: value" pair in reading order; other distinct values printed under its labels
-    are kept as `alternatives` (a long policy can print "Deductible" in several places)."""
+    are kept as `alternatives` (a long policy can print "Deductible" in several places). `keep`, when given, drops
+    pairs before the first is chosen (the intake reader's form-box check, services/prefill.py); without it every
+    caller reads as before."""
     if name in lab.PARAPHRASE or not lab.labels_for(name):
         return None
     cands = _candidates(doc, doc_type, name)
+    if keep is not None:
+        cands = [c for c in cands if keep(c)]
     if not cands:
         return None
     kind = g.kind_of(name)

@@ -14,7 +14,7 @@ from app.api import rooms  # rooms-v1: the Estimate > Rooms tab (2 Dec 2026; ROO
 from app.compress import JSONGzip
 from app.config import settings
 from app.db import init_db
-from app.services import gpu
+from app.services import gpu, model_roles
 from app.services import pipeline  # noqa: F401  (registers job handlers)
 from app.services import workflow
 from app.services.jobs import runner
@@ -71,6 +71,10 @@ def ensure_super_admin() -> str:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    if settings.db_mirror == "mongo":  # Track C step 2: a copy of every table in Mongo; SQLite stays the database
+        from app.services import mirror
+
+        mirror.start()
     ensure_super_admin()
     hold_removed_claims()
     runner.after_job = workflow.refresh
@@ -86,6 +90,10 @@ async def lifespan(app: FastAPI):
 
         mailbox.stop()
     runner.stop()
+    if settings.db_mirror == "mongo":
+        from app.services import mirror
+
+        mirror.stop()  # the last commits' copy, if Mongo answers in time; the next start's full sync covers the rest
 
 
 app = FastAPI(title=settings.app_name, lifespan=lifespan)
@@ -104,7 +112,8 @@ def health():
                      "paused": not runner.started},
             "models": {"extract": settings.model_extract, "fast": settings.model_fast, "photo": settings.model_photo,
                        "text": settings.model_text, "vision": settings.model_vision,
-                       "second": settings.model_second, "second_opinion": settings.second_opinion}}
+                       "second": settings.model_second, "second_opinion": settings.second_opinion},
+            "model_jobs": model_roles.roles()}
 
 
 INDEX = settings.static_dir / "index.html"

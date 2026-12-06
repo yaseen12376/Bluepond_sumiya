@@ -2,11 +2,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api";
 import type { QueueKey, WorkbenchT } from "../types/workbench";
 
-/** One call: the queue counts and the rows of the selected queue, filtered by the page's URL params. */
-export function useWorkbench(queue: QueueKey, filters: Record<string, string>) {
-  const sp = new URLSearchParams({ queue, ...filters });
+/** Rows per page of a Workbench queue. */
+export const WB_PAGE = 25;
+
+/** One call: the queue counts and one page of the selected queue's rows, filtered by the page's URL params. */
+export function useWorkbench(queue: QueueKey, filters: Record<string, string>, page = 1) {
+  const sp = new URLSearchParams({ queue, ...filters, limit: String(WB_PAGE), offset: String((page - 1) * WB_PAGE) });
   return useQuery({
-    queryKey: ["workbench", queue, filters],
+    queryKey: ["workbench", queue, filters, page],
     queryFn: () => api.get<WorkbenchT>(`/api/workbench?${sp.toString()}`),
     refetchInterval: 20_000,
     placeholderData: (prev) => prev,

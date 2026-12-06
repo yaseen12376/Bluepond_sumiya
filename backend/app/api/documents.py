@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -14,7 +16,11 @@ from app.services.auth import current_user, require
 from app.services.docs import children, first_page, ordered, page_of, pages_of, pdf_path
 from app.services.jobs import enqueue
 from app.services.pipeline import enqueue_classify, route
+from app.config import settings
+from app.vision import form as formmod
 from app.vision import pagetext
+from app.vision.document import DocContent, Line
+from app.vision.document import Page as VPage
 from app.vision.schemas import ALL_TYPES, TYPE_LABELS
 
 router = APIRouter(tags=["documents"])
@@ -149,6 +155,8 @@ def cite(doc_id: str, page: int, value: str | None = None, lines: str | None = N
     out = {"version": pagetext.VERSION, "page": page, "rotation": rot[0] if rot else 0, "reprints_dropped": pt.dropped if pt else 0,
            "lines": [{"id": i, "box": by_id[i].get("bbox"), "text": clean.get(i, by_id[i].get("text") or "")} for i in ids],
            "boxes": hints, "drawing": None, "match": None, "near": [], "describe": None}
+    if settings.form_check and pg.source == "text" and not rot and ids and value:
+        _form_pieces(out, d, pg, path, value)
     drawing = pt.drawing if pt and pt.words else pagetext.drawing_page({"lines": pg.lines})
     if not drawing:
         return out
@@ -165,6 +173,41 @@ def cite(doc_id: str, page: int, value: str | None = None, lines: str | None = N
         out["drawing"] = {"kind": "drawing", "label": "drawing", "title": None}
         out["describe"] = f"A drawing, p. {page}"
     return out
+
+
+def _form_pieces(out: dict, d: Document, pg, path, value: str) -> None:
+    """form-v1: a stored line that crosses box edges on a form ("DATE OF BIRTH | FEIN | ... | Provo, UT 84604") is
+    shown as the piece that holds the value, with its box's label; `piece` carries that piece's own box. Read again
+    from the PDF by rules; nothing stored changes, and a page that is not a readable form keeps its lines as they are."""
+    lines = [Line(x["id"], x["page"], x["text"], tuple(x["bbox"]), x.get("conf")) for x in pg.lines or []]
+    dc = DocContent("pdf", [VPage(pg.number, pg.width, pg.height, None, pg.source, lines)], path=path)
+    match = as_printed(value, [ln["text"] for ln in out["lines"]])
+    for ln in out["lines"]:
+        try:
+            got = formmod.box_text(dc, ln["id"], match)
+        except Exception:  # noqa: BLE001  (a view aid must never break the viewer)
+            got = None
+        if got:
+            text, box, label = got
+            ln["piece"] = {"text": text, "box": box, "label": label, "version": formmod.VERSION}
+            ln["text"] = f"{label}: {text}" if label else text
+
+
+_BARE_NUMBER = re.compile(r"(?<![\d,.])\d{4,}(?![\d,])")
+
+
+def as_printed(value: str, texts: list[str]) -> str:
+    """A stored amount "10000" is printed "$10,000", which the box match reads as the words "10" and "000"; spell it
+    the way the cited lines print it, so the box that holds the amount is marked too (a peril's deductible: "Water
+    damage | $10,000"). Only for the viewer's match: nothing stored changes, and a number printed without separators
+    (a ZIP, a year, a policy number) is left as it is."""
+    printed = " ".join(texts)
+
+    def one(m: re.Match) -> str:
+        s = f"{int(m.group()):,}"
+        return s if s in printed else m.group()
+
+    return _BARE_NUMBER.sub(one, value)
 
 
 class TypeFix(BaseModel):

@@ -83,7 +83,7 @@ export function Steps({ steps }: { steps: CmpStepT[] }) {
 }
 
 /** The cited part of a page, with the cited lines marked (the page as the Lens shows it; boxes in its shown frame). */
-function RefCrop({ refs, documentId, label }: { refs: Ref[]; documentId: string | null; label?: string }) {
+export function RefCrop({ refs, documentId, label }: { refs: Ref[]; documentId: string | null; label?: string }) {
   const head = refs.find((r) => r.page);
   const docId = head?.document_id || documentId || "";
   const doc = useQuery({ queryKey: ["doc", docId], queryFn: () => api.get<DocDetail>(`/api/documents/${docId}`), enabled: !!docId, staleTime: 5 * 60_000 });

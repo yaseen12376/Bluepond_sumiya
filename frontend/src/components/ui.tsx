@@ -179,7 +179,7 @@ export function PageHeader({ title, sub, actions, eyebrow }: { title: ReactNode;
     <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
       <div className="min-w-0">
         {eyebrow && <div className="mb-1 text-xs font-medium text-fg-3">{eyebrow}</div>}
-        <h1 className="font-display text-[24px] leading-[1.15] font-semibold text-fg">{title}</h1>
+        <h1 className="font-display text-[26px] leading-[1.15] font-semibold tracking-[-0.025em] text-fg">{title}</h1>
         {sub && <p className="mt-1 text-sm text-fg-2">{sub}</p>}
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -1321,6 +1321,44 @@ export function Verdict({
     >
       {icon ? <span className="[&_svg]:size-3.5">{icon}</span> : <span aria-hidden className="size-1.5 rounded-full bg-current" />}
       {children}
+    </span>
+  );
+}
+
+const STATUS_DOT: Record<VerdictTone, string> = { danger: "bg-danger", warn: "bg-warn", ok: "bg-ok", accent: "bg-accent", neutral: "bg-fg-3" };
+const AS_VERDICT: Partial<Record<Tone, VerdictTone>> = {
+  green: "ok", teal: "ok", blue: "accent", sky: "accent", indigo: "accent", amber: "warn", orange: "warn", red: "danger", pink: "danger",
+};
+/** A workflow status's tone (completed → ok, needs_review → warn, blocked → danger, the rest neutral or accent). */
+export const statusTone = (status?: string | null): VerdictTone => AS_VERDICT[STATUS_TONE[status ?? ""] ?? "slate"] ?? "neutral";
+
+/** A status as a dot and a word, with no fill (claim pages, 5 Dec 2026): the dot carries the tone and the word stays
+ *  ink, except a fault, whose word is red too. A status still at work shows the live dot. */
+export function StatusText({
+  tone,
+  status,
+  children,
+  className,
+  title,
+}: {
+  tone?: VerdictTone;
+  status?: string | null;
+  children?: ReactNode;
+  className?: string;
+  title?: string;
+}) {
+  const t = tone ?? statusTone(status);
+  return (
+    <span
+      title={title}
+      className={cx(
+        "inline-flex items-center gap-1.5 text-[12.5px] leading-5 font-medium whitespace-nowrap",
+        t === "danger" ? "text-danger" : "text-fg-2",
+        className,
+      )}
+    >
+      {LIVE.has(status ?? "") ? <span className="live-dot" /> : <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", STATUS_DOT[t])} />}
+      {children ?? STATUS_LABEL[status ?? ""] ?? titleCase(status)}
     </span>
   );
 }

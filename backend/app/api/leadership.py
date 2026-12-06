@@ -15,7 +15,8 @@ from collections import Counter
 from decimal import Decimal
 from urllib.parse import urlencode
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.api import reports as rep
@@ -79,8 +80,17 @@ def _median(xs: list[float]) -> float | None:
     return round(statistics.median(xs), 2) if xs else None
 
 
-def build_summary(db: Session) -> dict:
+def build_summary(db: Session, date_from: str | None = None, date_to: str | None = None) -> dict:
+    """The portfolio, or the claims received in a reporting period (all pages, 5 Dec 2026: the dashboard's Month /
+    Quarter / Year / Custom switch). Every figure and every drill link reads the same claims."""
     ctx = queues.load(db)
+    if date_from or date_to:
+        ctx.claims = [c for c in ctx.claims if queues.in_period(c, date_from, date_to)]
+    period = {"from": date_from, "to": date_to}
+
+    def dr(queue: str = "all", **kw: str | None) -> str:
+        return drill(queue, **period, **kw)
+
     f0 = queues.Filters()
     live = ctx.claims
     open_ = [c for c in live if c.status not in queues.CLOSED]
@@ -96,7 +106,7 @@ def build_summary(db: Session) -> dict:
         s = split(fs)
         if s["counts"]["findings"] or any(x.status in OPEN_FINDING for x in fs):
             by_category.append({"category": k, "label": queues.category_label(k), "open_findings": sum(x.status in OPEN_FINDING for x in fs),
-                                **s, "drill": drill("all", category=k)})
+                                **s, "drill": dr("all", category=k)})
     by_category.sort(key=lambda r: (-Decimal(r["identified"]), r["label"]))
 
     months: dict[str, list[Claim]] = {}
@@ -106,7 +116,7 @@ def build_summary(db: Session) -> dict:
     for m in sorted(months)[-12:]:
         s = split([f for c in months[m] for f in ctx.findings.get(c.id, [])])
         trend.append({"month": m, "claims": len(months[m]), "identified": s["identified"], "addressed": s["addressed"],
-                      "drill": drill("all", month=m)})
+                      "drill": dr("all", month=m)})
 
     adjusters = []
     for key, name, username in [*((u.id, u.name, u.username) for u in ctx.users.values() if u.role == "adjuster"), (None, "Unassigned", "unassigned")]:
@@ -119,8 +129,8 @@ def build_summary(db: Session) -> dict:
         closed = [(c.closed_at - c.created_at).total_seconds() / 86400 for c in cs if c.closed_at]
         adjusters.append({"id": key, "name": name, "claims": len(cs), "open": len(oc), "needs_review": nr,
                           "flags": sum(len(queues._open(ctx, c.id)) for c in oc), "identified": s["identified"], "addressed": s["addressed"],
-                          "median_cycle_days": _median(closed), "drill": drill("all", adjuster=username),
-                          "drill_review": drill("needs_review", adjuster=username)})
+                          "median_cycle_days": _median(closed), "drill": dr("all", adjuster=username),
+                          "drill_review": dr("needs_review", adjuster=username)})
     adjusters.sort(key=lambda r: (-r["open"], r["name"]))
 
     closed_days = [(c.closed_at - c.created_at).total_seconds() / 86400 for c in live if c.closed_at]
@@ -133,42 +143,68 @@ def build_summary(db: Session) -> dict:
                     hrs.append((s.completed_at - s.started_at).total_seconds() / 3600)
         stages.append({"stage": key, "label": label, "median_hours": _median(hrs), "timed": len(hrs),
                        "waiting": sum(1 for c in open_ if queues.norm_stage(queues.workflow_stage(c)) == key),
-                       "drill": drill("all", stage=key)})
+                       "drill": dr("all", stage=key)})
     ages = [(anchor - c.created_at).total_seconds() / 86400 for c in open_]
     overdue = sum(1 for c in open_ if "needs_review" in queues.memberships(ctx, c, None) and queues.review_info(db, ctx, c)["overdue"])
 
     allsplit = split(all_f)
     reopened = [c for c in live if c.id in ctx.reopened]
     return {
-        "as_of": j(anchor), "ruleset": settings.ruleset, "currencies": sorted({c.currency or "USD" for c in live}) or ["USD"],
+        "as_of": j(anchor), "period": period, "ruleset": settings.ruleset, "currencies": sorted({c.currency or "USD" for c in live}) or ["USD"],
         "kpis": {
-            "claims": {"value": len(live), "open": len(open_), "closed": len(live) - len(open_), "drill": drill("all")},
-            "needs_review": {"value": counts["needs_review"], "overdue": overdue, "drill": drill("needs_review")},
-            "ineligible_hold": {"value": counts["ineligible_hold"], "drill": drill("ineligible_hold")},
-            "processing_issues": {"value": counts["processing_issues"], "drill": drill("processing_issues")},
-            "open_exposure": {"amount": fmt(sum((c.reported_amount for c in open_ if c.reported_amount is not None), D0)), "drill": drill("all")},
-            "reopened": {"value": len(reopened), "drill": drill("all", reopened="1")},
+            "claims": {"value": len(live), "open": len(open_), "closed": len(live) - len(open_), "drill": dr("all")},
+            "needs_review": {"value": counts["needs_review"], "overdue": overdue, "drill": dr("needs_review")},
+            "ineligible_hold": {"value": counts["ineligible_hold"], "drill": dr("ineligible_hold")},
+            "processing_issues": {"value": counts["processing_issues"], "drill": dr("processing_issues")},
+            "open_exposure": {"amount": fmt(sum((c.reported_amount for c in open_ if c.reported_amount is not None), D0)), "drill": dr("all")},
+            "reopened": {"value": len(reopened), "drill": dr("all", reopened="1")},
         },
         "leakage": {**allsplit, "note": "Identified is the potential amount flagged on findings, not savings. Addressed is what a reviewer accepted "
-                                        "with a settlement adjustment.", "drill": drill("all"), "drill_review": drill("needs_review")},
+                                        "with a settlement adjustment.", "drill": dr("all"), "drill_review": dr("needs_review")},
         "by_category": by_category, "trend": trend,
-        "review_mix": [{"queue": k, "label": lbl, "count": counts[k], "drill": drill(k)} for k, lbl in queues.QUEUES if k != "my_queue"],
+        "review_mix": [{"queue": k, "label": lbl, "count": counts[k], "drill": dr(k)} for k, lbl in queues.QUEUES if k != "my_queue"],
         "by_adjuster": adjusters,
         "cycle": {"closed_claims": len(closed_days), "median_days_to_close": _median(closed_days),
                   "median_open_age_days": _median(ages), "stages": stages, "overdue_reviews": overdue,
                   "review_sla_days": queues.REVIEW_SLA_DAYS},
-        "reopen": {"claims": len(reopened), "rate": round(len(reopened) / len(live), 4) if live else None, "drill": drill("all", reopened="1")},
+        "reopen": {"claims": len(reopened), "rate": round(len(reopened) / len(live), 4) if live else None, "drill": dr("all", reopened="1")},
         "flag_mix": dict(Counter(f.severity for f in all_f if f.status in OPEN_FINDING)),
     }
 
 
+def _period(date_from: str | None, date_to: str | None) -> tuple[str | None, str | None]:
+    """The reporting period's bounds as ISO days, or a 400 for a value that is not a day or a range that runs backwards."""
+    try:
+        lo, hi = queues.day(date_from, "from"), queues.day(date_to, "to")
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    if lo and hi and lo > hi:
+        raise HTTPException(400, "from must be on or before to")
+    return lo, hi
+
+
 @router.get("/summary")
-def summary(db: Session = Depends(get_db)):
-    return build_summary(db)
+def summary(date_from: str | None = Query(None, alias="from"), date_to: str | None = Query(None, alias="to"),
+            db: Session = Depends(get_db)):
+    return build_summary(db, *_period(date_from, date_to))
+
+
+@router.get("/summary.xlsx")
+def summary_xlsx(date_from: str | None = Query(None, alias="from"), date_to: str | None = Query(None, alias="to"),
+                 db: Session = Depends(get_db)):
+    """The dashboard's Export: the same figures, for the same period, as a workbook."""
+    from app.services.exports import dashboard_xlsx
+    lo, hi = _period(date_from, date_to)
+    name = "dashboard_" + ("_".join(x for x in (lo or "start", hi or now().date().isoformat())) if (lo or hi) else "all") + ".xlsx"
+    return Response(dashboard_xlsx.build(build_summary(db, lo, hi)),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.get("/reports")
-def reports(db: Session = Depends(get_db), user: User = Depends(require("portfolio.view"))):
-    """The settlement register, AI quality and productivity views folded in from the old Reports page."""
-    return rep.build(db)
+def reports(date_from: str | None = Query(None, alias="from"), date_to: str | None = Query(None, alias="to"),
+            db: Session = Depends(get_db), user: User = Depends(require("portfolio.view"))):
+    """The settlement register, AI quality and productivity views folded in from the old Reports page; the settlement and
+    productivity views follow the dashboard's reporting period (AI quality is the model evaluation, not per claim)."""
+    return rep.build(db, *_period(date_from, date_to))
 

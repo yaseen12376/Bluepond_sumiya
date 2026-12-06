@@ -223,14 +223,35 @@ const RESULT_TONE: Record<string, { bar: string; text: string }> = {
   processing_failed: { bar: "bg-danger", text: "text-danger" },
 };
 
-function Meta({ label, value, refs, title }: { label: string; value: ReactNode; refs?: Ref[]; title?: string }) {
+function Meta({
+  label,
+  value,
+  refs,
+  title,
+  note,
+  warn,
+  proof,
+}: {
+  label: string;
+  value: ReactNode;
+  refs?: Ref[];
+  title?: string;
+  /** Where the value came from, when it is not the document the label implies (ICR-v2.2: the loss location). */
+  note?: string | null;
+  warn?: boolean;
+  /** The printed value the source button looks for (default: `value` when it is text). The viewer then marks the box
+   *  that holds it on a ruled form, not the whole stored line (form-v1). `null` when the shown text is not a reading. */
+  proof?: string | null;
+}) {
+  const find = proof !== undefined ? proof : typeof value === "string" ? value : null;
   return (
     <div className="min-w-0">
       <dt className="text-[11.5px] font-medium text-fg-3">{label}</dt>
       <dd className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[13.5px] text-fg">
         <span className="min-w-0 break-words">{value ?? <span className="text-fg-3">Not read yet</span>}</span>
-        {refs && refs.length > 0 && <SourceButton refs={refs} title={title ?? label} />}
+        {refs && refs.length > 0 && <SourceButton refs={refs} title={title ?? label} value={find} />}
       </dd>
+      {note && <dd className={cx("mt-0.5 text-[11.5px] leading-snug text-pretty", warn ? "text-warn" : "text-fg-3")}>{note}</dd>}
     </div>
   );
 }
@@ -273,7 +294,14 @@ function ResultHeader({ d }: { d: IcrT }) {
         <Meta label="Insured name" value={h.insured} refs={h.refs.insured} />
         <Meta label="Cause of loss" value={h.cause} refs={h.refs.cause} />
         <Meta label="Date of loss" value={fmtDate(h.date_of_loss)} refs={h.refs.date_of_loss} />
-        <Meta label="Loss location" value={h.loss_location} refs={h.refs.loss_location} />
+        <Meta
+          label="Loss location"
+          value={h.loss_location ?? (h.loss_location_from === "not_taken" ? "To confirm" : null)}
+          refs={h.refs.loss_location}
+          proof={h.loss_location}
+          note={h.loss_location_from === "fnol" ? null : h.loss_location_note}
+          warn={h.loss_location_from === "not_taken"}
+        />
         <Meta label="Policy period" value={h.policy_start || h.policy_end ? `${fmtDate(h.policy_start) ?? "?"} to ${fmtDate(h.policy_end) ?? "?"}` : null} refs={h.refs.policy_start} title="Policy period" />
         <Meta
           label="Applicable deductible"
@@ -445,7 +473,7 @@ function FactRows({ rows, empty }: { rows: IcrFactRow[]; empty: string }) {
         <li key={f.name} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2.5 text-[13.5px]">
           <span className="w-44 shrink-0 text-fg-3">{f.label}</span>
           <span className="min-w-0 flex-1 break-words text-fg">{f.value ?? "-"}</span>
-          {f.refs.length > 0 && <SourceButton refs={f.refs} title={f.label} />}
+          {f.refs.length > 0 && <SourceButton refs={f.refs} title={f.label} value={f.value} />}
         </li>
       ))}
     </ul>
@@ -683,6 +711,7 @@ export default function InitialReview() {
   return (
     <>
     <StageScreen
+      checks={{ claimId: c.id, stage: c.stages.find((s) => s.key === "initial_review") }}
       title="Initial claim review"
       status={d.stage.status}
       lead={lead}
@@ -696,7 +725,7 @@ export default function InitialReview() {
       before={noFnol && !x.details.policy.length ? null : <ResultHeader d={x} />}
       needsCount={openRows}
       progress={progress}
-      list={<ReviewList claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} waiting={waiting} />}
+      list={<ReviewList dock claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} waiting={waiting} />}
       allClear={
         done
           ? null
@@ -749,7 +778,7 @@ export default function InitialReview() {
                           {l.building_no ? ` · building ${l.building_no}` : ""}
                         </span>
                         <span className="min-w-0 flex-1 break-words text-fg">{l.address}</span>
-                        {l.refs.length > 0 && <SourceButton refs={l.refs} title={`Location ${l.location_no ?? i + 1}`} />}
+                        {l.refs.length > 0 && <SourceButton refs={l.refs} title={`Location ${l.location_no ?? i + 1}`} value={l.address} />}
                       </li>
                     ))}
                   </ul>

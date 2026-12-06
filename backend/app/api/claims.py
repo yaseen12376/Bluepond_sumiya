@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.common import STATUS_LABELS, claim_card, exposure, get_claim, j
 from app.db import get_db, new_id, now
-from app.models import FINDING_STATUSES, LEGACY_FINDING_STATUS, OPEN_FINDING, AIOutput, AuditEvent, Claim, Finding, Job, User, stage_key
+from app.models import FINDING_STATUSES, LEGACY_FINDING_STATUS, OPEN_FINDING, STAGES, AIOutput, AuditEvent, Claim, Finding, Job, RuleCheck, User, stage_key
 from app.services import audit, removal, workflow
 from app.services.auth import STAGE_PERM, can, current_user, require
 from app.services.jobs import runner
@@ -175,12 +175,14 @@ def get_claim_detail(claim_id: str, db: Session = Depends(get_db), user: User = 
     card = claim_card(db, c, users)
     counts = workflow.stage_counts(db, claim_id)  # the same count the stage status, the page and the bar use
     readings = workflow.readings_to_check(db, claim_id)  # the readings part of open_items, by document
+    checks = check_counts(db, claim_id)  # the rules' own outcomes, passed ones included: the stage header's "verified"
     none = workflow.StageCount()
     stages = [{"key": s.key, "seq": s.seq, "label": LABELS[s.key], "status": s.status, "note": s.note,
                "started_at": j(s.started_at), "completed_at": j(s.completed_at),
                "completed_by": users[s.completed_by].name if s.completed_by in users else None,
                "open_items": counts.get(s.key, none).open, "decided_items": counts.get(s.key, none).decided,
                "total_items": counts.get(s.key, none).total, "readings": readings.get(s.key, []),
+               "checks": checks.get(s.key, {}),
                "blocker": counts.get(s.key, none).blocker or s.status == "blocked",
                "can_act": can(user, STAGE_PERM[s.key])} for s in c.stages]
     activity = db.scalars(select(AuditEvent).where(AuditEvent.claim_id == claim_id).order_by(AuditEvent.id.desc()).limit(40)).all()
@@ -188,6 +190,41 @@ def get_claim_detail(claim_id: str, db: Session = Depends(get_db), user: User = 
             "contact": c.contact, "status_reason": c.status_reason, "locked": c.locked, "stages": stages,
             "next_action": workflow.next_action(db, c), "exposure": exposure(db, c), "as_of": j(now()),
             "activity": [audit_view(a) for a in activity]}
+
+
+def check_counts(db: Session, claim_id: str) -> dict[str, dict[str, int]]:
+    """Per stage, the rules' checks by outcome ({"pass": 7, "flag": 1, "na": 1}) from the last rules run."""
+    out: dict[str, dict[str, int]] = {}
+    for key, outcome, n in db.execute(select(RuleCheck.stage_key, RuleCheck.outcome, func.count())
+                                      .where(RuleCheck.claim_id == claim_id).group_by(RuleCheck.stage_key, RuleCheck.outcome)):
+        out.setdefault(key, {})[outcome] = n
+    return out
+
+
+def _check_view(r: RuleCheck) -> dict:
+    return {"check_id": r.check_id, "label": r.label, "value": r.value, "reference": r.reference, "reason": r.reason,
+            "source_refs": r.source_refs or [], "rule_version": r.rule_version}
+
+
+@router.get("/claims/{claim_id}/checks")
+def stage_checks(claim_id: str, stage: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """The checks a stage passed, could not run, or found not applicable (claim pages, 5 Dec 2026): the folded
+    "verified checks" under a stage's flagged findings. Flagged checks are not listed here: their findings are the
+    stage's review list, decided there. Read only, from the last rules run."""
+    get_claim(db, claim_id)
+    key = stage_key(stage)
+    if key not in dict(STAGES):
+        raise HTTPException(404, f"No stage {stage}")
+    rows = db.scalars(select(RuleCheck).where(RuleCheck.claim_id == claim_id, RuleCheck.stage_key == key)
+                      .order_by(RuleCheck.seq, RuleCheck.id)).all()
+    counts: dict[str, int] = {}
+    for r in rows:
+        counts[r.outcome] = counts.get(r.outcome, 0) + 1
+    return {"stage": key, "counts": counts,
+            "passed": [_check_view(r) for r in rows if r.outcome == "pass"],
+            "unable": [_check_view(r) for r in rows if r.outcome == "unable"],
+            "not_applicable": [_check_view(r) for r in rows if r.outcome == "na"],
+            "evaluated_at": j(max(r.evaluated_at for r in rows)) if rows else None}
 
 
 def audit_view(a: AuditEvent) -> dict:

@@ -107,6 +107,17 @@ class Settings:
     temperature = float(os.environ.get("MODEL_TEMPERATURE", "0") or 0)
     keep_alive = os.environ.get("OLLAMA_KEEP_ALIVE", "10m")
     extract_sparse = _on("EXTRACT_SPARSE", "off")  # ask only for the fields a page group actually prints
+    # form-v1 (5 Dec 2026, vision/form.py): form pages are read box by box, each value with the label of its box, and
+    # the field hints say which box a field comes from (FORM_VIEW); a value printed in another field's box (the loss
+    # location from the insured's mailing address, the policy number from the agency customer id) is ruled out, asked
+    # again once, and the evidence viewer shows only the box a citation sits in (FORM_CHECK). Off until its held-out
+    # eval passes and the user says go.
+    form_view = _on("FORM_VIEW", "off")
+    form_check = _on("FORM_CHECK", "off")
+    form_types = frozenset(t.strip() for t in os.environ.get("FORM_TYPES", "fnol,adjuster_report").split(",") if t.strip())
+    # form-v1.5: when the box check turns an answer down, the re-ask also names the field's own box(es) holding a value
+    # of the right kind ("the «CONTACT PHONE #» box"). Off until round 6 (app/eval/form_v1_r6.py) passes and the user says go.
+    form_name_boxes = _on("FORM_NAME_BOXES", "off")
     segment = _on("SEGMENT", "on")  # split long multi-part PDFs into child documents
     docx_renderer = os.environ.get("DOCX_RENDERER", "word").strip().lower()  # word | python
     ocr_engine = os.environ.get("OCR_ENGINE", "rapidocr")
@@ -159,6 +170,17 @@ class Settings:
     # touching the frozen MODEL_PHOTO / MODEL_FAST. "llamacpp:<name>" runs a model through llama.cpp
     # (vision/providers/__init__.py). Empty: today's photo and text models
     model_room_photo = os.environ.get("MODEL_ROOM_PHOTO", "").strip() or model_photo
+    # photo check A (5 Dec 2026, HANDOFF 63-65): with ROOM_PHOTO=on and this second model, each room photo is read by
+    # both models (MODEL_ROOM_PHOTO with rp-1, this one with rp3, vision/tasks/room_photo_pair.py) and combined, so a
+    # surface is light-at-most only when both say so; and a light-at-most grade counts only when both models answer
+    # yes, at least ROOM_PHOTO_THERE sure, to "is any <surface> inside this photo?". Passed its never-seen test (fresh2,
+    # 113 photos) at 0.9: 96 of 100 flags right. Empty: one reader, and ROOM_PHOTO=on raises no photo flag
+    model_room_photo_second = os.environ.get("MODEL_ROOM_PHOTO_SECOND", "").strip()
+    room_photo_there = float(os.environ.get("ROOM_PHOTO_THERE", "0.9"))
+    # the room checks shown as notes on the Rooms tab, never flags: scope (D1) and overlap (D3) failed held-out
+    # (HANDOFF 58); count and paint passed and flag
+    rooms_notes_only = frozenset(s.strip() for s in os.environ.get("ROOMS_NOTES_ONLY", "ROOM.scope,ROOM.overlap").split(",")
+                                 if s.strip())
     model_brief = os.environ.get("MODEL_BRIEF", "").strip() or model_fast
     scope_small = float(os.environ.get("SCOPE_SMALL", "0.15"))  # at most this share of the item damaged: "small"
     scope_big = float(os.environ.get("SCOPE_BIG", "0.5"))  # at least this share: "large"
@@ -170,6 +192,18 @@ class Settings:
     data_dir = BASE / "data"
     # STORAGE_DIR lets tests and throwaway copies keep their files apart from the real store
     storage_dir = Path(os.environ["STORAGE_DIR"]) if os.environ.get("STORAGE_DIR") else BASE / "storage"
+    # Track C (5 Dec 2026): STORAGE_BACKEND=blob keeps every claim file in Azure Blob as the store of record, the folder
+    # above as its working copy (services/storage.py, services/blob.py). With no connection string it is Azurite, the
+    # local stand-in (scripts/azurite.cmd); "local" (the default) never calls Blob.
+    storage_backend = os.environ.get("STORAGE_BACKEND", "local").strip().lower()
+    blob_connection = os.environ.get("AZURE_STORAGE_CONNECTION_STRING", "").strip()
+    blob_container = os.environ.get("BLOB_CONTAINER", "claims").strip()
+    # Track C step 2 (5 Dec 2026): DB_MIRROR=mongo keeps a copy of every table in MongoDB while SQLite stays the database
+    # the app reads and writes (services/mirror.py, services/mongo.py). Locally MongoDB Community 8.0 as a one-machine
+    # replica set (scripts/mongo.cmd); on Azure, MONGO_URL names Azure DocumentDB. "off" (the default) never calls Mongo.
+    db_mirror = os.environ.get("DB_MIRROR", "off").strip().lower()
+    mongo_url = os.environ.get("MONGO_URL", "mongodb://127.0.0.1:27017/?directConnection=true").strip()
+    mongo_db = os.environ.get("MONGO_DB", "claims").strip()
     # STATIC_DIR lets a sandbox serve its own UI build while the real server keeps backend/static
     static_dir = Path(os.environ["STATIC_DIR"]) if os.environ.get("STATIC_DIR") else BASE / "static"
     token_hours = 12

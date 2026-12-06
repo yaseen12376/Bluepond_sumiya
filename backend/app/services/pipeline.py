@@ -74,6 +74,7 @@ def ingest(db: Session, job: Job) -> None:
     pdf = src if doc.kind == "pdf" else None  # the PDF the pages come from (photos are cut from it)
     if doc.kind in intake.COPY_KINDS:  # the reading copy is what the viewer shows and citations point at
         copy, copy_rel, info, extra = intake.reading_copy(doc)
+        storage.keep(copy_rel)
         doc.meta = {**info, "copy": copy_rel}
         content = vdoc.load_pdf(copy)
         pdf = copy
@@ -84,7 +85,10 @@ def ingest(db: Session, job: Job) -> None:
     for p in content.pages:
         fp, rel = storage.derived_path(doc.id, f"p{p.number}.{'jpg' if doc.kind == 'image' else 'png'}")
         fp.write_bytes(p.image)
-        _thumb(p.image, storage.derived_path(doc.id, f"t{p.number}.jpg")[0])
+        tp, trel = storage.derived_path(doc.id, f"t{p.number}.jpg")
+        _thumb(p.image, tp)
+        storage.keep(rel)  # on Blob: the page image and its thumbnail are uploaded too
+        storage.keep(trel)
         db.add(Page(document_id=doc.id, number=p.number, width=p.width, height=p.height, image_path=rel, source=p.source,
                     lines=[l.to_dict() for l in p.lines], meta=p.meta or None))
     doc.page_count, doc.ocr_used = len(content.pages), content.ocr_used
@@ -369,6 +373,8 @@ def extract_job(db: Session, job: Job) -> None:
                   "tokens_out": sum(c.get("output_tokens") or 0 for c in r["calls"])})
     for name, f in r["fields"].items():
         check = {k: f["check"].get(k) for k in ("status", "match", "ocr_conf", "note", "alternatives") if f["check"].get(k) is not None}
+        if f["check"].get("rejected"):  # form-v1: the answers the box check did not take, with the box and lines they came from
+            check["rejected"] = [{k: x.get(k) for k in ("value", "box", "reason", "lines", "refs")} for x in f["check"]["rejected"]]
         content_ = {"value": f["value"], "kind": f["kind"], "doc_type": dt, "check": check,
                     "model_lines": f["model_lines"], "model_confidence": f["model_confidence"]}
         if f.get("raw_value") is not None:

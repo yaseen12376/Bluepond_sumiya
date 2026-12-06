@@ -1,18 +1,22 @@
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
-import { RotateCcw } from "lucide-react";
+import { Download, RotateCcw } from "lucide-react";
 import { useAuth } from "../auth";
-import { dateTime, money } from "../format";
+import { dateTime, money, plural } from "../format";
 import { useLeadership, useLeadershipReports } from "../queries/leadership";
-import { ByAdjuster, CycleTime, ReviewMix, Trend } from "../components/leadership/Breakdowns";
-import { ByCategory, LeakageHero } from "../components/leadership/Leakage";
-import { Amount, Card, ErrorBox, Figure, Figures, PageHeader, Skeleton, Tabs, type TabDef } from "../components/ui";
+import { ByAdjuster, CycleTime } from "../components/leadership/Breakdowns";
+import { ByCategory } from "../components/leadership/Leakage";
+import { AuditOutcome, CategoryRing, ClaimsReceived, LeakageStatus } from "../components/leadership/Overview";
+import { PeriodSwitch, periodQuery, periodText, usePeriod } from "../components/leadership/Period";
+import { Amount, btnClass, Card, cx, ErrorBox, Figure, Figures, PageHeader, Skeleton, Tabs, type TabDef } from "../components/ui";
 import { AiTab, ProductivityTab, SettlementTab } from "./Reports";
 
-/** Leadership Dashboard (PRD v2.1 §3.3, §4). Only users with `portfolio.view`; everyone else goes to the Workbench.
- *  Exception-led: what needs attention first, then leakage identified vs addressed. Every figure opens a filtered Workbench.
- *  The settlement register, AI quality and productivity views of the old Reports page are tabs here. */
+/** Leadership Dashboard (PRD v2.1 §3.3, §4), in the client's reference layout (all pages, 5 Dec 2026). Only users with
+ *  `portfolio.view`; everyone else goes to the Workbench. A reporting period on top (All, Month, Quarter, Year, Custom)
+ *  narrows every figure on the server; four headline figures; where open claims stand and potential leakage by category
+ *  as rings; claims received by month; the leakage status. The team, the full category list, the settlement register,
+ *  AI quality and productivity follow as tabs. Every figure opens its claims in the Workbench, for the same period. */
 
-const TABS = ["overview", "settlement", "ai", "productivity"] as const;
+const TABS = ["team", "categories", "settlement", "ai", "productivity"] as const;
 type TabKey = (typeof TABS)[number];
 
 export default function Leadership() {
@@ -24,78 +28,129 @@ export default function Leadership() {
 function Dashboard() {
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
-  const tab: TabKey = TABS.find((k) => k === params.get("tab")) ?? "overview";
-  const q = useLeadership();
-  const rep = useLeadershipReports(tab !== "overview");
+  const [period, setPeriod] = usePeriod();
+  const qs = periodQuery(period);
+  const tab: TabKey = TABS.find((k) => k === params.get("tab")) ?? "team";
+  const q = useLeadership(qs);
+  const reportTab = tab === "settlement" || tab === "ai" || tab === "productivity";
+  const rep = useLeadershipReports(reportTab, qs);
   const d = q.data;
 
-  const tabs: TabDef<TabKey>[] = [
-    { key: "overview", label: "Overview" },
-    { key: "settlement", label: "Settlements", count: rep.data?.settlement.rows.length },
-    { key: "ai", label: "AI quality", count: rep.data?.ai.waiting, tone: rep.data?.ai.waiting ? "amber" : undefined },
-    { key: "productivity", label: "Productivity" },
-  ];
-  const setTab = (k: TabKey) =>
+  const setTab = (k: TabKey, scroll = false) => {
     setParams(
       (p) => {
-        if (k === "overview") p.delete("tab");
+        if (k === "team") p.delete("tab");
         else p.set("tab", k);
         return p;
       },
       { replace: true },
     );
+    if (scroll) requestAnimationFrame(() => document.getElementById("dash-tabs")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
+
+  const header = (
+    <PageHeader
+      title="Leadership dashboard"
+      sub={
+        d ? (
+          <>
+            {periodText(period)} · {d.currencies.join(", ")} · as of {dateTime(d.as_of)} UTC · Business Income not included
+          </>
+        ) : (
+          "Loading the portfolio"
+        )
+      }
+      actions={
+        <>
+          <PeriodSwitch period={period} onChange={setPeriod} />
+          <a href={`/api/leadership/summary.xlsx${qs}`} download className={btnClass("secondary", "sm")} title="Download these figures for this period as an Excel workbook">
+            <Download className="size-4" aria-hidden /> Export
+          </a>
+        </>
+      }
+    />
+  );
 
   if (q.isPending)
     return (
       <div className="space-y-5">
-        <PageHeader title="Leadership Dashboard" sub="Loading the portfolio" />
-        <Skeleton className="h-[92px] rounded-xl" />
-        <Skeleton className="h-64 rounded-[14px]" />
+        {header}
+        <Skeleton className="h-[104px] rounded-xl" />
+        <div className="grid gap-5 lg:grid-cols-2">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-[236px] rounded-[14px]" />
+          ))}
+        </div>
       </div>
     );
-  if (!d) return <ErrorBox error={q.error} />;
+  if (!d)
+    return (
+      <div className="space-y-5">
+        {header}
+        <ErrorBox error={q.error} />
+      </div>
+    );
   const k = d.kpis;
+  const l = d.leakage;
+  const pct = Number(l.identified) ? Math.round((Number(l.addressed) / Number(l.identified)) * 100) : 0;
+
+  const tabs: TabDef<TabKey>[] = [
+    { key: "team", label: "Team and cycle time" },
+    { key: "categories", label: "All categories", count: d.by_category.length },
+    { key: "settlement", label: "Settlements", count: rep.data?.settlement.rows.length },
+    { key: "ai", label: "AI quality", count: rep.data?.ai.waiting, tone: rep.data?.ai.waiting ? "amber" : undefined },
+    { key: "productivity", label: "Productivity" },
+  ];
 
   return (
-    <div className="space-y-5">
-      <PageHeader
-        title="Leadership Dashboard"
-        sub={
-          <>
-            Portfolio view · {d.currencies.join(", ")} · as of {dateTime(d.as_of)} UTC · Business Income is not included
-          </>
-        }
-      />
+    <div className={cx("space-y-5 transition-opacity duration-200", q.isPlaceholderData && "opacity-60")} aria-busy={q.isPlaceholderData}>
+      {header}
+
       <Figures>
-        <Figure i={0} label="Open claims" value={k.claims.open} sub={`${k.claims.closed} closed · ${money(k.open_exposure.amount)} reported`} onClick={() => nav(k.claims.drill)} title="Open all open claims in the Workbench" />
+        <Figure i={0} label="Total claims" value={k.claims.value} sub={`${k.claims.open} open · ${k.claims.closed} closed`} onClick={() => nav(k.claims.drill)} title="Open these claims in the Workbench" />
         <Figure
           i={1}
+          label="Potential leakage"
+          value={<Amount value={money(l.identified)} />}
+          sub={`${plural(l.counts.findings, "finding")} · not savings yet`}
+          onClick={() => nav(l.drill)}
+          title="Open the claims that carry it"
+        />
+        <Figure
+          i={2}
           label="Needs review"
           value={k.needs_review.value}
-          sub={k.needs_review.overdue ? `${k.needs_review.overdue} past the ${d.cycle.review_sla_days}-day turnaround` : "None overdue"}
+          sub={k.needs_review.overdue ? <span className="text-warn">{k.needs_review.overdue} past the {d.cycle.review_sla_days}-day turnaround</span> : "None overdue"}
           onClick={() => nav(k.needs_review.drill)}
         />
-        <Figure i={2} label="Ineligible / Hold" value={k.ineligible_hold.value} sub="Rule candidates and authorised holds" onClick={() => nav(k.ineligible_hold.drill)} />
-        <Figure i={3} label="Processing issues" value={k.processing_issues.value} sub="Technical failures, not coverage decisions" onClick={() => nav(k.processing_issues.drill)} />
+        <Figure
+          i={3}
+          label="Confirmed leakage"
+          value={<Amount value={money(l.addressed)} />}
+          sub={pct ? `${pct}% of potential, accepted with an adjustment` : "Accepted with an adjustment"}
+          onClick={() => nav(l.drill)}
+        />
       </Figures>
-      <Tabs tabs={tabs} value={tab} onChange={setTab} variant="underline" />
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <AuditOutcome rows={d.review_mix} />
+        <CategoryRing rows={d.by_category} total={l.identified} onAll={() => setTab("categories", true)} />
+        <ClaimsReceived rows={d.trend} />
+        <LeakageStatus l={l} />
+      </div>
+
+      <div id="dash-tabs" className="scroll-mt-20 pt-2">
+        <Tabs tabs={tabs} value={tab} onChange={(t) => setTab(t)} variant="underline" />
+      </div>
       <div key={tab} className="anim-fade space-y-5">
-        {tab === "overview" && (
+        {tab === "team" && (
           <>
-            <LeakageHero d={d} />
-            <div className="grid gap-5 lg:grid-cols-2">
-              <ByCategory rows={d.by_category} />
-              <div className="space-y-5">
-                <ReviewMix rows={d.review_mix} />
-                <Trend rows={d.trend} />
-              </div>
-            </div>
             <ByAdjuster rows={d.by_adjuster} />
             <div className="grid gap-5 lg:grid-cols-2">
               <CycleTime c={d.cycle} />
               <Card title="Cycle and rework" subtitle="How long claims take, and how often work is reopened">
                 <dl className="grid grid-cols-2 gap-4">
-                  <Stat label="Median days to close" value={d.cycle.median_days_to_close} sub={`${d.cycle.closed_claims} closed claims`} />
+                  <Stat label="Median days to close" value={d.cycle.median_days_to_close} sub={plural(d.cycle.closed_claims, "closed claim")} />
                   <Stat label="Median age of open claims" value={d.cycle.median_open_age_days} sub="days" />
                 </dl>
                 <Link to={d.reopen.drill} className="mt-4 flex items-center justify-between gap-3 rounded-lg bg-surface-2 px-3 py-2.5 text-[13px] hover:bg-surface-3">
@@ -111,9 +166,10 @@ function Dashboard() {
             </div>
           </>
         )}
-        {tab !== "overview" &&
+        {tab === "categories" && <ByCategory rows={d.by_category} />}
+        {reportTab &&
           (rep.data ? (
-            <>
+            <div className={cx("space-y-5 transition-opacity duration-200", rep.isPlaceholderData && "opacity-60")}>
               {tab === "settlement" && (
                 <>
                   <Figures cols={3}>
@@ -126,7 +182,7 @@ function Dashboard() {
               )}
               {tab === "ai" && <AiTab d={rep.data} />}
               {tab === "productivity" && <ProductivityTab d={rep.data} />}
-            </>
+            </div>
           ) : rep.isPending ? (
             <Skeleton className="h-64 rounded-[14px]" />
           ) : (

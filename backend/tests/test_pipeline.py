@@ -165,3 +165,41 @@ def test_extract_job_scores_fields_and_rereads_a_disputed_value(client, monkeypa
     assert any("re-read" in why or "label reads" in why for why in ph["calibrated"]["failed"]), ph["calibrated"]["failed"]
     assert calls.count("reread") >= 1
 
+
+
+def test_extract_job_keeps_the_answer_the_box_check_turned_down(client, monkeypatch):
+    """form-v1 + ICR-v2.2: a field the box check left "not found" keeps the answer it turned down, with the box and the
+    lines it is printed in (check.rejected), so Initial Review can say why and show where. The value stays empty."""
+    from app.services import pipeline as pl
+
+    real = pl.extract
+    mail = "PO Box 12, Chicago, IL 60601"
+
+    def ext(content, dt, **kw):
+        r = real(content, dt, **kw)
+        f = r["fields"]["property_address"]
+        r["fields"]["property_address"] = {
+            **f, "value": None, "raw_value": mail, "confidence": None, "review": False,
+            "check": {"status": "missing", "match": 0.0, "lines": [], "refs": [], "ocr_conf": None,
+                      "note": f"Not taken: \"{mail}\" is printed in the «INSURED'S MAILING ADDRESS» box, which is not where "
+                              "the property address is printed",
+                      "rejected": [{"value": mail, "box": "INSURED'S MAILING ADDRESS", "reason": "a mailing address box",
+                                    "lines": ["p1:L9"], "refs": [{"page": 1, "bbox": [0.1, 0.2, 0.4, 0.22], "lines": ["p1:L9"]}],
+                                    "context": ["INSURED'S MAILING ADDRESS"]}]}}
+        return r
+
+    monkeypatch.setattr(pl, "extract", ext)
+    monkeypatch.setattr(ollama.OllamaProvider, "chat_json", fake_chat_json)
+    monkeypatch.setattr(ollama.OllamaProvider, "ensure_only", lambda self, m: None)
+    login(client, "hannah")
+    cid = client.post("/api/claims", json={"id": "CLM-T3", "insured_name": "Riverside Retail LLC"}).json()["id"]
+    pdf = FNOL.read_bytes() + b"\n% CLM-T3"
+    assert client.post(f"/api/claims/{cid}/documents", files=[("files", ("fnol.pdf", pdf, "application/pdf"))]).status_code == 200
+    assert client.post(f"/api/claims/{cid}/submit").status_code == 200
+    with SessionLocal() as db:
+        drain(db)
+    pa = {f["name"]: f for f in client.get(f"/api/claims/{cid}/initial-review").json()["fields"]}["property_address"]
+    assert pa["value"] is None and pa["raw_value"] == mail and pa["check"]["note"].startswith("Not taken")
+    rej = pa["check"]["rejected"][0]
+    assert rej["box"] == "INSURED'S MAILING ADDRESS" and rej["lines"] == ["p1:L9"] and rej["refs"][0]["page"] == 1
+    assert "context" not in rej  # only what the screens use is stored

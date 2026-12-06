@@ -34,7 +34,7 @@ from app.models import (
     User,
 )
 from app.money import usd
-from app.services import audit, pricing, report, workflow
+from app.services import audit, pricing, report, storage, workflow
 from app.services import settlement as stl
 from app.services.auth import can, current_user, is_super, require, role_label
 from app.services.rules import estimate as est_rules
@@ -112,7 +112,8 @@ def _part(flags: list[dict], idx: list[int]) -> dict:
     reading: counted as potential leakage, and marked)."""
     loose = [i for i in idx if flags[i].get("amount_printed") is False and _amt(flags[i])]
     return {"amount": est_rules.money(sum((_amt(flags[i]) for i in idx), D0)),
-            "unprinted": est_rules.money(sum((_amt(flags[i]) for i in loose), D0)), "unprinted_items": len(loose)}
+            "unprinted": est_rules.money(sum((_amt(flags[i]) for i in loose), D0)), "unprinted_items": len(loose),
+            "unread_items": sum(1 for i in idx if flags[i].get("unread"))}  # no amount read: they add nothing
 
 
 def leak_groups(flags: list[dict]) -> dict:
@@ -140,6 +141,46 @@ def leak_groups(flags: list[dict]) -> dict:
     out.sort(key=lambda g: (g["category"] == "total", -Decimal(g["amount"] or 0)))
     every = [i for g in out for i in g["items"]]
     return {"groups": out, "decisions": sum(g["decisions"] for g in out), "flags": len(every), **_part(flags, every)}
+
+
+def verdict(invoices: list[dict], flags: list[dict], needs: dict, summary: dict, pending: bool) -> dict:
+    """The invoices screen's answer in one line, and where the money stands (guided review, 5 Dec 2026).
+    An invoice whose total flag is still open (its lines do not add up to its printed total) cannot be checked in full:
+    `blocked` names each, with the part of the printed total that no line explains (`gap`: total - lines; negative when
+    the lines add up to more) and how many of its lines have no amount read (`unread`). `bars`: the estimate RCV, the invoices' total and, when a total does not add up, what their
+    lines add up to; each `pct` is its whole-percent width against the largest (display only: the browser adds no money)."""
+    n = len(invoices)
+    open_total = {flags[i]["document_id"] for g in needs["groups"] if g["category"] == "total" for i in g["items"]}
+    blocked = [{"document_id": i["document_id"], "invoice": i["number"] or i["filename"], "total": i["total"],
+                "lines_total": i["lines_total"], "lines": len(i["lines"]),
+                "unread": sum(1 for x in i["lines"] if x.get("total") is None),
+                "gap": est_rules.money(Decimal(i["total"]) - Decimal(i["lines_total"]))}
+               for i in invoices if i["document_id"] in open_total and i["total"] is not None and i["lines_total"] is not None]
+    if not n:
+        head = "No invoices on this claim yet"
+    elif blocked:
+        head = ("This invoice can't be checked in full yet" if n == 1 else
+                f"Invoice {blocked[0]['invoice']} can't be checked in full yet" if len(blocked) == 1 else
+                f"{len(blocked)} invoices can't be checked in full yet")
+    elif pending:
+        head = "The invoice waits for an estimate to check it against" if n == 1 else "The invoices wait for an estimate to check them against"
+    elif needs["decisions"]:
+        head = "Some charges on this invoice need a decision" if n == 1 else "Some charges need a decision"
+    else:
+        head = "No charge goes beyond the estimate"
+    rcv = summary["estimate"]["rcv"]
+    bars: list[tuple[str, str, Decimal]] = []
+    if rcv is not None:
+        bars.append(("estimate", "Estimate", Decimal(rcv)))
+    if n:
+        bars.append(("invoiced", "Invoice total" if n == 1 else "Invoice totals", Decimal(summary["invoiced"]["submitted"])))
+        if any(i["total_ok"] is False for i in invoices):
+            lines = sum((Decimal(i["lines_total"]) for i in invoices if i["lines_total"] is not None), D0)
+            bars.append(("lines", "Its lines add up to" if n == 1 else "Their lines add up to", lines))
+    top = max((a for _, _, a in bars), default=D0)
+    return {"headline": head, "blocked": blocked,
+            "bars": [{"key": k, "label": lbl, "amount": est_rules.money(a),
+                      "pct": max(0, min(100, int(a * 100 / top))) if top > 0 else 0} for k, lbl, a in bars]}
 
 
 # ---------------------------------------------------------------- Screen 7: estimate analysis
@@ -268,9 +309,10 @@ def financials_view(claim_id: str, db: Session = Depends(get_db), user: User = D
                                                "adjustments", "net", "currency")},
         "issues": [i for i in live["issues"] if i["kind"] == "input" or i["code"] in ("payment_evidence", "reconcile")],
     }
+    needs = leak_groups(flags)
     # sent as JSONBody: on CLM-90009 this body is 8.3 MB, and FastAPI's jsonable_encoder pass alone took 1.1 s
     return JSONBody({"stage": _stage(c, "supporting"), "invoices": invoices, "reconciliation": b["reconciliation"], "flags": flags,
-                     "needs": leak_groups(flags),
+                     "needs": needs, "verdict": verdict(invoices, flags, needs, summary, b["pending"]),
                      "leakage": leak, "summary": summary, "payment_evidence": fin_rules.payment_evidence(db, c),
                      "prior_payments": [payment_view(p, users) for p in prior], "findings": [finding_view(f) for f in fs.values()],
                      "estimate_label": cur["label"] if cur else None, "rule_version": b["rule_version"],
@@ -787,8 +829,11 @@ def generate_report(claim_id: str, db: Session = Depends(get_db), user: User = D
 def _stored(rel: str | None):
     if not rel:
         raise HTTPException(404, "Not generated yet")
-    p = (settings.storage_dir / rel).resolve()
-    if settings.storage_dir.resolve() not in p.parents or not p.exists():
+    try:
+        p = storage.abs_path(rel)  # on Blob: brought back when the folder lacks it
+    except ValueError:
+        raise HTTPException(404, "File missing") from None
+    if not p.exists():
         raise HTTPException(404, "File missing")
     return p
 

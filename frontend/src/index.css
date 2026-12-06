@@ -420,6 +420,22 @@ body {
   .input:focus {
     box-shadow: var(--focus);
   }
+  /* A dropdown's list is drawn by the browser: give its options the theme's colours, or a select with a see-through
+   * background opens a white list with near-white text in the dark theme (5 Dec 2026, the Workbench stage filter). */
+  select option {
+    background-color: var(--sf);
+    color: var(--tx);
+  }
+  /* a date field's calendar button, quiet until pointed at */
+  .date-quiet::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.55;
+    transition: opacity var(--d-3) var(--ease-standard);
+  }
+  .date-quiet:hover::-webkit-calendar-picker-indicator,
+  .date-quiet:focus::-webkit-calendar-picker-indicator {
+    opacity: 1;
+  }
   .label {
     @apply mb-1.5 block text-[13px] font-medium text-fg-2;
   }
@@ -457,6 +473,13 @@ body {
   .tbl-hover tbody tr:hover {
     @apply bg-surface-2;
     box-shadow: inset 2px 0 0 var(--ac);
+  }
+  /* the Workbench in the reference layout (5 Dec 2026): a roomier ledger, headers in words, not shouted */
+  .tbl-wb th {
+    @apply py-3 text-[12.5px] font-semibold text-fg-2;
+  }
+  .tbl-wb td {
+    @apply py-3;
   }
   /* A table whose rows stack on phones (FieldTable). Below 48rem each row is a flex line that wraps: its cells say where
    * they go with max-md: classes (label and value take a whole line; confidence, source and actions share the last).
@@ -964,6 +987,42 @@ body {
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--ac);
+}
+/* all pages (5 Dec 2026, the client's reference layout): the sidebar is one flat deep navy in both themes, no gradient
+ * or glow. Its tokens are scoped here, so every child (links, badge, the glide marker, Collapse) reads as on dark */
+.side-ink {
+  color-scheme: dark;
+  --side: #131834;
+  --side-on: rgb(255 255 255 / 0.085);
+  --sf: #131834;
+  --sf2: #181e3d;
+  --sf3: rgb(255 255 255 / 0.07);
+  --tx: #f5f6fb;
+  --t2: #bcc2d8;
+  --t3: #868ea9;
+  --bd: rgb(255 255 255 / 0.075);
+  --bd2: rgb(255 255 255 / 0.14);
+  --ac: #b1bfff;
+  --am: #f2bb63;
+  --ams: rgb(242 187 99 / 0.16);
+  --shadow-btn2: inset 0 0 0 1px rgb(255 255 255 / 0.05);
+}
+:root[data-theme="dark"] .side-ink {
+  --side: #0e1228;
+  --sf: #0e1228;
+}
+/* claim pages (5 Dec 2026): docked, the selected row carries a full-height 2px rule in its tone (red, amber, accent)
+ * and a faint ink tint; the sources panel beside the list shows it */
+[data-rv-docked] .rv-row[data-open="true"] {
+  background-color: color-mix(in oklab, var(--tx) 3%, transparent);
+}
+[data-rv-docked] .rv-row[data-open="true"]::before {
+  top: 0;
+  bottom: 0;
+  height: auto;
+  width: 2px;
+  border-radius: 0;
+  background: var(--rv-tone, var(--ac));
 }
 /* disc-v1: the whole item around its damage, dashed so the damage box stays the thing the eye lands on */
 .crop-item {

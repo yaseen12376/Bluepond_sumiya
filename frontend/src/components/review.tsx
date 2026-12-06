@@ -316,6 +316,12 @@ export function FieldTable({
             const why = (f.calibrated?.failed ?? []).filter(
               (w) => !(conflict && w.startsWith("Also printed on")) && !(labelled && w.startsWith("The value printed after its label")),
             );
+            // form-v1: the model's answer is printed in another field's box (the insured's mailing address given as the
+            // loss location), so it was not taken: say why, and where it is printed, instead of "Not present in the document"
+            const notTaken = !shown && (f.check?.note ?? "").startsWith("Not taken") ? (f.check?.note ?? null) : null;
+            const notTakenRefs = notTaken ? (f.check?.rejected ?? []).flatMap((r) => r.refs ?? []) : [];
+            // the answer that was turned down, so the viewer marks its own box (e.g. the mailing address), not the line
+            const notTakenValue = notTaken ? (f.check?.rejected?.[0]?.value ?? null) : null;
             return (
               <tr key={`${f.output_id}:${f.key}`} className={cx(attention && "bg-warn-soft/40", flash === f.output_id && "anim-flash")}>
                 <td className="max-md:basis-full">
@@ -347,7 +353,7 @@ export function FieldTable({
                       )}
                     </div>
                   )}
-                  {f.raw_value && f.review_status !== "corrected" && (
+                  {f.raw_value && f.review_status !== "corrected" && !notTaken && (
                     <div className="mt-0.5 text-xs text-slate-500" title="The model's own text; the value above is cleaned from the cited line">
                       Model wrote <span className="font-mono text-[11px] text-slate-600">{f.raw_value}</span>
                     </div>
@@ -363,7 +369,15 @@ export function FieldTable({
                       onDone={() => setFlash(f.output_id)}
                     />
                   )}
-                  {f.calibrated && !f.calibrated.verified && why.length > 0 && f.review_status === "unreviewed" ? (
+                  {notTaken ? (
+                    <div className="mt-0.5 flex flex-wrap items-start gap-x-1.5 gap-y-1 text-xs text-amber-700">
+                      <TriangleAlert className="mt-px size-3 shrink-0" />
+                      <span className="min-w-0 flex-1">{notTaken}</span>
+                      {notTakenRefs.length > 0 && (
+                        <SourceButton refs={notTakenRefs} documentId={f.document_id} title={`${label}: where the answer not taken is printed`} value={notTakenValue} />
+                      )}
+                    </div>
+                  ) : f.calibrated && !f.calibrated.verified && why.length > 0 && f.review_status === "unreviewed" ? (
                     <ul className="mt-0.5 space-y-0.5 text-xs text-amber-700 max-md:mt-2 max-md:space-y-1" aria-label="Why this needs a look">
                       {why.map((w) => (
                         <li key={w} className="flex items-start gap-1">
@@ -713,7 +727,7 @@ export const isOpenFinding = (status: string) => status === "open" || status ===
 export const quoted = (reason: string | null | undefined, sep = " · ") => (reason?.trim() ? `${sep}“${reason.trim()}”` : "");
 
 const LEAKAGE = new Set(["quantity", "price", "duplicate", "scope", "out_of_scope", "leakage"]);
-/** A room flag (rooms-v1, 2 Dec 2026: ROOM.scope, .count, .overlap, .paint). Its amount is what is at stake, never a
+/** A room flag (rooms-v1, 2 Dec 2026: ROOM.scope, .count, .overlap, .paint; 5 Dec: .photo, photo check A). Its amount is what is at stake, never a
  *  saving: it is deducted only as an amount the reviewer types (the user's choice), never prefilled. */
 export const isRoomFlag = (code?: string | null) => !!code?.startsWith("ROOM.");
 /** The settlement deducts accepted estimate findings only (services/settlement.py adjustments: EST.*, not the totals
@@ -726,7 +740,7 @@ export const settlesFromEstimate = (code?: string | null) =>
  * decide most: a photo against the text, documents that differ, and lines that may repeat. A reviewer's words only:
  * never the photo reader's conclusion about cause, coverage or fraud. */
 // by code, or by the rule family a Brief card carries ("ADJ.contradiction"); mirrors services/disc.py
-const PHOTO_TEXT = /^(PHO\.(count(\.|$)|scope\.(carpet|paint|dishwasher$)|roof_condition)|EVD\.(scope_photo|text_photo))/;
+const PHOTO_TEXT = /^(PHO\.(count(\.|$)|scope\.(carpet|paint|dishwasher$)|roof_condition)|EVD\.(scope_photo|text_photo)|ROOM\.photo$)/;
 const TEXT_TEXT = /^(ADJ\.((contradiction|rpt|progress)(\.|$)|scope_expanded|scope_missing|expert_fee_vs_invoice)|EVD\.cross_doc|EST\.X03)/;
 const DUPLICATE = /^(EST|FIN)\.duplicate(\.|$)/;
 const REASONS: Record<"photo" | "text" | "duplicate", Partial<Record<DispStatus, string[]>>> = {

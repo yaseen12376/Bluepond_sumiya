@@ -88,14 +88,14 @@ function Sidebar({
   const { rect, ready } = useActiveRect(nav, loc.pathname);
   const needs = `${attention} ${attention === 1 ? "claim needs" : "claims need"} someone`;
   return (
-    <div className={cx("flex h-full flex-col overflow-hidden border-r border-line bg-[var(--side)]", rail && "[&_.logo-word]:opacity-0")}>
+    <div className={cx("side-ink flex h-full flex-col overflow-hidden border-r border-line bg-[var(--side)] text-fg", rail && "[&_.logo-word]:opacity-0")}>
       <Link
         to="/"
         onClick={onNavigate}
         aria-label="BluePond.ai home"
         className="flex h-14 shrink-0 items-center px-[19px] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
       >
-        <Logo tone="auto" animate size={26} />
+        <Logo tone="light" animate size={26} />
       </Link>
       <nav ref={nav} className="relative flex-1 space-y-0.5 px-3 pt-3" aria-label="Main">
         {rect && (

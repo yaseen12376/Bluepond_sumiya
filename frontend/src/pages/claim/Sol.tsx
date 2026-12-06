@@ -144,12 +144,13 @@ export default function Sol() {
 
   return (
     <StageScreen
+      checks={{ claimId: c.id, stage: c.stages.find((s) => s.key === "sol") }}
       title="Statement of Loss"
       status={v.stage.status}
       lead={lead}
       needsCount={needsCount}
       progress={progress}
-      list={<ReviewList claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} waiting={waiting} />}
+      list={<ReviewList dock claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} waiting={waiting} />}
       allClear={done ? null : latest ? `Nothing here needs you. ${v.counts.pass} lines pass${unable.length ? `, ${unable.length} could not be verified` : ""}.` : "No Statement of Loss to review yet."}
       figureCols={4}
       figures={

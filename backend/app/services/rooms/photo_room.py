@@ -10,6 +10,12 @@ first read.
 ROOM_PHOTO=shadow: the reads show on their room's card as notes ("the photo seems to show ..."), never as a flag. The
 photo paths' decisions (count_verdict, condition_of) are pure functions that the evaluation scores (eval/rooms_photo.py);
 they hold back or raise flags only once their held-out gate passes and the user says so (ROOM_PHOTO=on, plan part 8).
+
+ROOM_PHOTO=on with MODEL_ROOM_PHOTO_SECOND (photo check A, 5 Dec 2026, HANDOFF 63-65; the user's go-live): each photo is
+read by both models and combined, with the "is the surface there?" double-check (vision/tasks/room_photo_pair.py), and
+services/rooms/live.py raises ROOM.photo where a replaced or repainted surface's photos show little or no damage. The
+count path stays a note (it failed held-out). The job reads in chunks, each model a chunk at a time, so the 4 GB card
+swaps models once a chunk instead of twice a photo.
 """
 from __future__ import annotations
 
@@ -27,6 +33,7 @@ from app.services import jobs
 from app.services.rooms import align
 from app.vision import providers
 from app.vision.tasks import room_photo as rp
+from app.vision.tasks import room_photo_pair as pair
 
 log = logging.getLogger("rooms.photos")
 OUTPUT = JOB = "room_photo"
@@ -67,9 +74,27 @@ VIEW_WORDS = {"whole_room": "most of the room", "part_of_room": "part of the roo
               "other": "not a room view", "cannot_tell": "an unclear view"}
 
 
+CHUNK = 6  # photos a model reads before the other model takes the card (paired reads)
+
+
 def mode() -> str:
     m = (settings.room_photo or "off").strip().lower()
     return m if settings.rooms and m in MODES else "off"
+
+
+def paired() -> bool:
+    """Photo check A is on: ROOM_PHOTO=on and a second model (MODEL_ROOM_PHOTO_SECOND)."""
+    return mode() == "on" and bool(settings.model_room_photo_second)
+
+
+def identity(model: str | None = None) -> tuple[str, str, str]:
+    """(version, model name, prompt fingerprint) of the reads in use: the two-model pair when A is on, else the one
+    reader. A stored read of another kind is not current and is read again."""
+    model = model or settings.model_room_photo
+    if paired():
+        second = settings.model_room_photo_second
+        return pair.VERSION, pair.pair_name(model, second), pair.pair_sha(model, second)
+    return rp.VERSION, model, rp.prompt_sha(model)
 
 
 # ---------------------------------------------------------------- the photos and their rooms
@@ -169,19 +194,18 @@ def photo_list(db: Session, led: dict) -> list[dict]:
 
 
 # ---------------------------------------------------------------- reads: stored, missing, queued, made
-def _current(o: AIOutput, model: str, sha: str) -> bool:
+def _current(o: AIOutput, ident: tuple[str, str, str]) -> bool:
     c = o.content or {}
     m = c.get("model") or {}
-    return c.get("version") == rp.VERSION and m.get("name") == model and m.get("prompt_sha") == sha
+    return (c.get("version"), m.get("name"), m.get("prompt_sha")) == ident
 
 
 def stored(db: Session, claim_id: str, model: str | None = None) -> dict[str, AIOutput]:
-    """{photo document id: its current read} (this version, prompt and model)."""
-    model = model or settings.model_room_photo
-    sha = rp.prompt_sha(model)
+    """{photo document id: its current read} (this version, prompt and model, or pair of models)."""
+    ident = identity(model)
     rows = db.scalars(select(AIOutput).where(AIOutput.claim_id == claim_id, AIOutput.output_type == OUTPUT,
                                              AIOutput.review_status != "superseded").order_by(AIOutput.created_at))
-    return {o.document_id: o for o in rows if _current(o, model, sha)}
+    return {o.document_id: o for o in rows if _current(o, ident)}
 
 
 def _ledger(db: Session, claim: Claim) -> dict:
@@ -254,49 +278,131 @@ def _store(db: Session, claim_id: str, p: dict, content: dict, meta: dict, *, co
     return o
 
 
-def read_missing(db: Session, claim_id: str, model: str | None = None, *, call=None) -> tuple[int, int]:
-    """The room_photo job (gpu lane): read each photo still missing a current read, once; a copy of a photo already
-    read (in this claim, or the same file in any claim) gets that answer. Returns (model reads, rows stored)."""
+def _read_batch(ps: list[dict], model: str, *, call=None, probe=None) -> list[tuple[dict, dict] | None]:
+    """The model reads of a few photos: one reader each, or (A on) the reader reads them all, then the second model
+    does; each model asks its existence questions while it holds the image. None where a photo could not be read."""
     from app.services import storage
 
+    imgs: list[bytes | None] = []
+    for p in ps:
+        try:
+            imgs.append(storage.abs_path(p["doc"].storage_path).read_bytes())
+        except Exception as e:  # noqa: BLE001 - one unreadable photo never stops the others
+            log.warning("room photo file unreadable for %s: %s", p["document_id"], e)
+            imgs.append(None)
+    if not paired():
+        out: list[tuple[dict, dict] | None] = []
+        for p, img in zip(ps, imgs):
+            try:
+                out.append(None if img is None else rp.read(img, model, call=call))
+            except Exception as e:  # noqa: BLE001
+                log.warning("room photo read failed for %s: %s", p["document_id"], e)
+                out.append(None)
+        return out
+    second = settings.model_room_photo_second
+    firsts: list[tuple | None] = []
+    for p, img in zip(ps, imgs):
+        try:
+            firsts.append(None if img is None else (*rp.read(img, model, call=call), pair.there(img, model, probe=probe)))
+        except Exception as e:  # noqa: BLE001
+            log.warning("room photo read failed for %s: %s", p["document_id"], e)
+            firsts.append(None)
+    providers.release(model)
+    out = []
+    for p, img, f in zip(ps, imgs, firsts):
+        if f is None:
+            out.append(None)
+            continue
+        a, ma, ta = f
+        try:
+            b, mb = pair.read_second(img, second, call=call)
+            tb = pair.there(img, second, probe=probe)
+        except Exception as e:  # noqa: BLE001
+            log.warning("room photo second read failed for %s: %s", p["document_id"], e)
+            out.append(None)
+            continue
+        out.append((pair.pair_content(a, b, ta, tb), pair.pair_meta(model, second, ma, mb)))
+    providers.release(second)
+    return out
+
+
+def read_missing(db: Session, claim_id: str, model: str | None = None, *, call=None, probe=None) -> tuple[int, int]:
+    """The room_photo job (gpu lane): read each photo still missing a current read, once; a copy of a photo already
+    read (in this claim, or the same file in any claim) gets that answer. Photos are read CHUNK at a time (with A on,
+    a chunk by one model, then by the other). Returns (model reads, rows stored)."""
     model = model or settings.model_room_photo
     claim = db.get(Claim, claim_id)
     if claim is None or mode() == "off":  # switched off after the job was queued
         return 0, 0
+    ident = identity(model)
     have = stored(db, claim_id, model)
     every = photo_list(db, _ledger(db, claim))
     todo = [p for p in every if p["document_id"] not in have]
     done = [p for p in every if p["document_id"] in have]
-    sha = rp.prompt_sha(model)
     db.commit()  # hold no write lock through a model call
     reads = n = 0
+
+    def keep(p: dict, o: AIOutput) -> None:
+        nonlocal n
+        db.commit()  # each read is kept, like a photo read
+        have[p["document_id"]] = o
+        done.append(p)
+        n += 1
+
+    def copy(p: dict) -> bool:
+        twin = _copy_of(p, done)
+        if twin is None or twin["document_id"] not in have:
+            return False
+        src = have[twin["document_id"]]
+        o = _store(db, claim_id, p, src.content, {**(src.model_metadata or {}), "reused_from": src.id},
+                   copy_of=twin["document_id"])
+        # before keep() commits: changed after it, the next query flushed it and held the write lock through the next
+        # chunk's model calls (5 Dec live: every checkpoint write waited 30 s and failed)
+        src.content = {**src.content, "also_in": sorted({*(src.content.get("also_in") or []), p["document_id"]})}
+        keep(p, o)
+        return True
+
+    def reuse(p: dict) -> bool:
+        if not p["sha256"]:
+            return False
+        prior = db.scalars(select(AIOutput).join(Document, AIOutput.document_id == Document.id)
+                           .where(Document.sha256 == p["sha256"], AIOutput.output_type == OUTPUT)
+                           .order_by(AIOutput.created_at.desc())).all()
+        o = next((o for o in prior if _current(o, ident)), None)
+        if o is None:
+            return False
+        keep(p, _store(db, claim_id, p, dict(o.content), {**(o.model_metadata or {}), "reused_from": o.id}))
+        return True
+
+    pending: list[dict] = []
+    waiting: list[dict] = []  # copies of a photo in the chunk being read: they take its answer after the chunk
+
+    def flush() -> None:
+        nonlocal reads
+        db.commit()  # hold no write lock through the chunk's model calls (checkpoints write from their own session)
+        for p, got in zip(pending, _read_batch(pending, model, call=call, probe=probe)):
+            if got is None:
+                continue
+            reads += 1
+            keep(p, _store(db, claim_id, p, *got))
+        pending.clear()
+        for p in waiting:
+            if not copy(p):
+                pending.append(p)  # its twin could not be read: it is read itself in the next chunk
+        waiting.clear()
+
     try:
         for p in todo:
-            twin = _copy_of(p, done)
-            if twin is not None and twin["document_id"] in have:
-                src = have[twin["document_id"]]
-                o = _store(db, claim_id, p, src.content, {**(src.model_metadata or {}), "reused_from": src.id},
-                           copy_of=twin["document_id"])
-                src.content = {**src.content, "also_in": sorted({*(src.content.get("also_in") or []), p["document_id"]})}
-            else:
-                prior = db.scalars(select(AIOutput).join(Document, AIOutput.document_id == Document.id)
-                                   .where(Document.sha256 == p["sha256"], AIOutput.output_type == OUTPUT)
-                                   .order_by(AIOutput.created_at.desc())).all() if p["sha256"] else []
-                reuse = next((o for o in prior if _current(o, model, sha)), None)
-                if reuse is not None:
-                    content, meta = dict(reuse.content), {**(reuse.model_metadata or {}), "reused_from": reuse.id}
-                else:
-                    try:
-                        content, meta = rp.read(storage.abs_path(p["doc"].storage_path).read_bytes(), model, call=call)
-                    except Exception as e:  # noqa: BLE001 - one unreadable photo never stops the others
-                        log.warning("room photo read failed for %s: %s", p["document_id"], e)
-                        continue
-                    reads += 1
-                o = _store(db, claim_id, p, content, meta)
-            db.commit()  # each read is kept, like a photo read
-            have[p["document_id"]] = o
-            done.append(p)
-            n += 1
+            if copy(p) or reuse(p):
+                continue
+            if _copy_of(p, pending) is not None:
+                waiting.append(p)
+                continue
+            pending.append(p)
+            if len(pending) >= CHUNK:
+                flush()
+        while pending or waiting:
+            flush()
     finally:
         providers.release(model)
     return reads, n
@@ -376,25 +482,24 @@ def _join(xs: list[str]) -> str:
     return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
 
 
-def notes(db: Session, claim: Claim, res: dict) -> dict:
-    """The photo reads for the Rooms tab: {"by_card": {card id: [note]}, "unplaced": [note], "read": n}. Each note says
-    what the photo seems to show, the room it was placed in and how; never a verdict."""
-    out: dict = {"by_card": {}, "unplaced": [], "read": 0}
+def placed(db: Session, claim: Claim, res: dict) -> list[dict]:
+    """Each photo with a current read, the room card it belongs to (None: no card), and its read as the photo paths
+    take it (the room as the documents give it now): [{"p", "o", "r", "card"}]."""
     if mode() == "off":
-        return out
+        return []
     have = stored(db, claim.id)
     if not have:
-        return out
-    led = res["ledger"]
+        return []
     by_report = {p["report"]: c["id"] for c in res["rooms"] for p in c.get("matched") or []}
-    by_key = {}
+    by_key: dict = {}
     for c in res["rooms"]:
         by_key.setdefault(c["name"].key, []).append(c["id"])
-    for p in photo_list(db, led):
+    cards = {c["id"] for c in res["rooms"]}
+    out = []
+    for p in photo_list(db, res["ledger"]):
         o = have.get(p["document_id"])
         if o is None:
             continue
-        out["read"] += 1
         r = {**o.content, "room": _room_view(p, (o.content or {}).get("room_type"))}  # the documents may have changed
         room: align.RoomName | None = p["room"]
         card = None
@@ -402,8 +507,34 @@ def notes(db: Session, claim: Claim, res: dict) -> dict:
             card = by_report.get(room.id) if p["side"] == "report" else None
             if card is None and len(by_key.get(room.key, [])) == 1:
                 card = by_key[room.key][0]
-            if card is None and p["side"] == "estimate" and room.id in {c["id"] for c in res["rooms"]}:
+            if card is None and p["side"] == "estimate" and room.id in cards:
                 card = room.id
+        out.append({"p": p, "o": o, "r": r, "card": card})
+    return out
+
+
+def sure_grade(reads: list[dict], surface: str) -> tuple[str | None, list[dict]]:
+    """Photo check A's grade of one surface in one room (condition_of, with A's double-check): the heaviest grade any
+    usable photo of the room gives it, where a light-at-most grade counts only when it is sure (both models sure the
+    surface is in the photo, room_photo_pair.sure). A heavier grade always counts, so it can only hold a flag back.
+    (None, []) when no photo can tell."""
+    graded = [(s["condition"], r) for r in reads if usable(r) and r.get("view") in ROOM_VIEWS
+              for s in r.get("surfaces") or [] if s["surface"] == surface and s["condition"] in rp.HEAVIER
+              and (s["condition"] not in pair.LIGHT_AT_MOST or pair.sure(s, (s.get("there") or {}).get("bar")))]
+    if not graded:
+        return None, []
+    worst = max(rp.HEAVIER[g] for g, _ in graded)
+    grade = next(g for g, i in rp.HEAVIER.items() if i == worst)
+    return grade, [r for g, r in graded if g == grade]
+
+
+def notes(db: Session, claim: Claim, res: dict) -> dict:
+    """The photo reads for the Rooms tab: {"by_card": {card id: [note]}, "unplaced": [note], "read": n}. Each note says
+    what the photo seems to show, the room it was placed in and how; never a verdict (a flag is live.py's)."""
+    out: dict = {"by_card": {}, "unplaced": [], "read": 0}
+    for x in placed(db, claim, res):
+        p, o, r, card = x["p"], x["o"], x["r"], x["card"]
+        out["read"] += 1
         note = {"document_id": p["document_id"], "output_id": o.id, "side": p["side"], "source": p["source"],
                 "room": r["room"], "view": r.get("view"), "view_label": VIEW_WORDS.get(r.get("view") or "", ""),
                 "text": note_text(r), "conflict": bool(r["room"]["conflict"]), "copy_of": r.get("copy_of"),

@@ -40,7 +40,7 @@ from app.models import (
     User,
 )
 from app.money import fmt
-from app.services import removal
+from app.services import removal, storage
 from app.services import settlement as stl
 from app.services.auth import require
 from app.services.rules import financial as fin_rules
@@ -138,7 +138,7 @@ def _files(db: Session, names: dict[str, str | None]) -> list[dict]:
             continue
         latest = (e.claim_id, kind) not in seen
         seen.add((e.claim_id, kind))
-        on_disk = bool(rel) and (settings.storage_dir / rel).is_file()
+        on_disk = bool(rel) and storage.exists(rel)  # in the folder, or (on Blob) in the container
         out.append({"claim_id": e.claim_id, "insured_name": names.get(e.claim_id), "kind": kind, "at": j(e.at), "by": e.actor_name,
                     "sha256": a.get("sha256"), "name": PurePosixPath(rel).name if rel else None, "latest": latest, "on_disk": on_disk,
                     "url": f"/api/claims/{e.claim_id}/{kind}" if latest and on_disk else None})
@@ -271,12 +271,16 @@ def _productivity(db: Session, claims: list[Claim]) -> dict:
                               for p in people.values()), key=lambda p: -p["actions"])}
 
 
-def build(db: Session) -> dict:
-    """The portfolio figures behind the Leadership tabs (settlement register, files, exceptions, AI quality, productivity)."""
+def build(db: Session, date_from: str | None = None, date_to: str | None = None) -> dict:
+    """The portfolio figures behind the Leadership tabs (settlement register, files, exceptions, AI quality, productivity).
+    A reporting period (ISO days, inclusive, on the day received) narrows the claims, as on the dashboard."""
+    from app.services.queues import in_period
     claims = db.scalars(select(Claim).where(Claim.removed_at.is_(None)).order_by(Claim.id)).all()  # removed claims are left out
+    if date_from or date_to:
+        claims = [c for c in claims if in_period(c, date_from, date_to)]
     users = {u.id: u for u in db.scalars(select(User))}
     names = {c.id: c.insured_name for c in claims}
-    return {"as_of": j(now()), "period": {"from": j(min((c.created_at for c in claims), default=None)), "to": j(now())},
+    return {"as_of": j(now()), "period": {"from": date_from or j(min((c.created_at for c in claims), default=None)), "to": date_to or j(now())},
             "currencies": sorted({c.currency or "USD" for c in claims}) or ["USD"], "ruleset": settings.ruleset,
             "portfolio": _portfolio(claims), "settlement": _settlement(db, claims, users), "files": _files(db, names),
             "exceptions": _exceptions(db, claims), "ai": _ai(db), "productivity": _productivity(db, claims)}

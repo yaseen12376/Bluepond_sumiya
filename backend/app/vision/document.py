@@ -133,8 +133,9 @@ def ocr_fix(text: str) -> str:
 
 
 # ---------------------------------------------------------------- row grouping
-def group_rows(items, w: float, h: float, page: int, start: int = 1) -> list[Line]:
-    """items: (x0,y0,x1,y1,text,score|None) in absolute coords -> visual rows."""
+def row_items(items) -> list[list]:
+    """items: (x0,y0,x1,y1,text,score|None, ...) -> the visual rows group_rows makes, top to bottom, each left to
+    right. Extra fields of an item ride along (vision/form.py passes a word index to know each row's words)."""
     items = sorted((i for i in items if i[4].strip()), key=lambda b: ((b[1] + b[3]) / 2, b[0]))
     rows: list[dict] = []
     for it in items:
@@ -150,14 +151,23 @@ def group_rows(items, w: float, h: float, page: int, start: int = 1) -> list[Lin
         else:
             target["items"].append(it)
             target["y0"], target["y1"] = min(target["y0"], it[1]), max(target["y1"], it[3])
+    return [sorted(row["items"], key=lambda b: b[0]) for row in sorted(rows, key=lambda r: r["y0"])]
+
+
+def wide_gap(prev, it) -> bool:
+    """Whether two neighbouring words of a row are in different cells: a gap wider than 1.6 characters of `prev`."""
+    cw = max((prev[2] - prev[0]) / max(len(prev[4]), 1), 1e-6)
+    return (it[0] - prev[2]) > 1.6 * cw
+
+
+def group_rows(items, w: float, h: float, page: int, start: int = 1) -> list[Line]:
+    """items: (x0,y0,x1,y1,text,score|None) in absolute coords -> visual rows."""
     lines = []
-    for n, row in enumerate(sorted(rows, key=lambda r: r["y0"]), start):
-        its = sorted(row["items"], key=lambda b: b[0])
+    for n, its in enumerate(row_items(items), start):
         parts, prev = [], None
         for it in its:
             if prev is not None:
-                cw = max((prev[2] - prev[0]) / max(len(prev[4]), 1), 1e-6)
-                parts.append(" | " if (it[0] - prev[2]) > 1.6 * cw else " ")
+                parts.append(" | " if wide_gap(prev, it) else " ")
             parts.append(it[4].strip())
             prev = it
         x0, y0 = min(i[0] for i in its), min(i[1] for i in its)

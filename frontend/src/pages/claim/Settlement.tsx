@@ -1532,6 +1532,7 @@ export default function Settlement() {
   return (
     <>
       <StageScreen
+        checks={{ claimId: c.id, stage: c.stages.find((s) => s.key === "settlement") }}
         title="Settlement & Closure"
         status={v.stage.status}
         lead={lead}
@@ -1539,7 +1540,7 @@ export default function Settlement() {
         needs={needs}
         needsCount={needsCount}
         progress={progress}
-        list={<ReviewList claimId={c.id} groups={groups} canAct={!v.locked && v.can.recommend} quick={quickOn(c.stages)} waiting={waiting} />}
+        list={<ReviewList dock claimId={c.id} groups={groups} canAct={!v.locked && v.can.recommend} quick={quickOn(c.stages)} waiting={waiting} />}
         allClear={
           v.locked
             ? null

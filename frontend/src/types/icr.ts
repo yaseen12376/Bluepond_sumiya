@@ -50,6 +50,11 @@ export interface IcrHeader {
   cause: string | null;
   date_of_loss: string | null;
   loss_location: string | null;
+  /** ICR-v2.2: where the loss location came from. "claim" = the FNOL gives none and the claim record's address is used;
+   * "not_taken" = the claim record's address is the one the FNOL prints in another box, so none is used. */
+  loss_location_from?: "fnol" | "claim" | "not_taken" | null;
+  /** The plain-words line shown under the loss location when it is not the FNOL's. */
+  loss_location_note?: string | null;
   policy_start: string | null;
   policy_end: string | null;
   deductible: { value: string; basis: string | null; refs: Ref[] } | null;

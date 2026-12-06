@@ -2,8 +2,26 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { Bot, ChevronRight, FileText, User } from "lucide-react";
 import type { AuditEventT } from "../../types/audit";
-import { dateTime, titleCase } from "../../format";
+import { ACTION_VERB, dateTime, titleCase } from "../../format";
 import { cx, Pill } from "../ui";
+
+// account events the claim wording does not cover (all pages, 5 Dec 2026: rows read "auth.login")
+const ACCOUNT: Record<string, string> = {
+  "auth.login": "Signed in",
+  "auth.login_failed": "Sign-in failed",
+  "auth.logout": "Signed out",
+  "user.super_admin_on": "Super admin switched on",
+  "user.super_admin_off": "Super admin switched off",
+  "claim.deleted": "Deleted the claim",
+  "claim.restored": "Restored the claim",
+};
+
+/** An event in words ("Signed off", "Uploaded"); its code stays beside it for anyone who searches by code. */
+function eventWords(action: string): string {
+  const w = ACCOUNT[action] ?? ACTION_VERB[action];
+  if (w) return (w.charAt(0).toUpperCase() + w.slice(1)).replace(/:$/, "");
+  return titleCase(action.split(".").pop()?.replace(/_/g, " ") ?? action);
+}
 
 const flat = (v: unknown): Record<string, string> => {
   if (v === null || v === undefined) return {};
@@ -122,7 +140,8 @@ export function EventTable({ items }: { items: AuditEventT[] }) {
               <span className="grid min-w-0 flex-1 gap-x-4 gap-y-0.5 sm:grid-cols-[8.5rem_minmax(0,1fr)_11rem]">
                 <span className="text-xs tabular-nums text-fg-3 sm:pt-0.5">{dateTime(e.at)}</span>
                 <span className="min-w-0">
-                  <span className="font-mono text-[13px] font-medium text-fg">{e.action}</span>
+                  <span className="text-[13.5px] font-medium text-fg">{eventWords(e.action)}</span>
+                  <span className="ml-2 font-mono text-[11px] text-fg-3">{e.action}</span>
                   {e.status && <Pill status={e.status} className="ml-2" />}
                   {e.reason && !isOpen && <span className="mt-0.5 block truncate text-xs text-fg-3">{e.reason}</span>}
                 </span>

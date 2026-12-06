@@ -2,11 +2,12 @@ import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { ArrowRight, Check, ChevronDown, Ellipsis, Hourglass, RotateCcw, X } from "lucide-react";
 import { ago, money, titleCase } from "../../format";
-import { useDisposition, useGroupDisposition } from "../../hooks";
+import { useDisposition, useDocs, useGroupDisposition } from "../../hooks";
 import { plainKey } from "../../navstate";
 import { prefersReducedMotion, vars } from "../motion";
-import type { FindingT } from "../../types";
-import { SourceButton } from "../Evidence";
+import type { FindingT, Ref } from "../../types";
+import { RefCrop } from "../Compare";
+import { SourceButton, useEvidence } from "../Evidence";
 import { DISPOSITIONS, DispositionDialog, OriginChip, quoted, type DispStatus } from "../review";
 import { TechRef } from "../TechRef";
 import { Button, Disclosure, Menu, Modal, ReasonModal, btnClass, cx, type MenuItemT } from "../ui";
@@ -55,6 +56,8 @@ const dialogFinding = (r: ReviewRowVM) => (r.finding ? { ...r.finding, title: ty
 type Ctx = {
   canAct: boolean;
   quick: boolean;
+  /** wide screens (5 Dec 2026): the selected row's sources and decisions sit in a panel beside the list, not under it */
+  docked: boolean;
   openKey: string | null;
   lit: string | null;
   folds: Record<string, boolean>;
@@ -74,6 +77,8 @@ export function ReviewList({
   waiting,
   empty,
   className,
+  guided,
+  dock,
 }: {
   claimId: string;
   groups: ReviewGroupVM[];
@@ -85,8 +90,16 @@ export function ReviewList({
   /** shown when there is no row and nothing waiting */
   empty?: ReactNode;
   className?: string;
+  /** Guided review (5 Dec 2026, the user's choice for Supporting): each group is a numbered problem in the page's order
+   *  (biggest first), one open at a time, with "Next problem". Rows, decisions and keys are the same as the calm list. */
+  guided?: boolean;
+  /** Claim pages (5 Dec 2026): on a wide screen the selected row's sources, proof and decisions sit in a sticky panel
+   *  beside the list (the first open row is selected), instead of opening under the row. Narrower screens are as before. */
+  dock?: boolean;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
+  const wide = useMedia("(min-width: 1280px)");
+  const docked = !!dock && wide;
   const [params] = useSearchParams();
   const { hash } = useLocation();
   const nav = useNavigate();
@@ -94,6 +107,8 @@ export function ReviewList({
   const [lit, setLit] = useState<string | null>(null);
   const [settled, setSettled] = useState<Record<string, RowDecision>>({});
   const [folds, setFolds] = useState<Record<string, boolean>>({});
+  // guided: the open problem (a group's key); null follows the first one with an open row, CLOSED shows none open
+  const [step, setStep] = useState<string | null>(null);
   const [ask, setAsk] = useState<{ row: ReviewRowVM; status: DispStatus; deduct?: boolean } | null>(null);
   const [groupAsk, setGroupAsk] = useState<{ group: ReviewGroupVM; status: "accepted" | "rejected"; ids: string[] } | null>(null);
   const disp = useDisposition(claimId);
@@ -119,6 +134,13 @@ export function ReviewList({
 
   const focusRow = (key: string | null | undefined) => {
     if (!key) return;
+    // docked: the row with the focus is the one the panel shows, so J and K carry the panel with them
+    if (docked) setOpenKey(key);
+    // guided: the row's problem opens first, so the row is drawn when the focus goes to it
+    if (guided) {
+      const gk = flat.find((x) => x.r.key === key)?.g.key;
+      if (gk) setStep(gk);
+    }
     requestAnimationFrame(() => {
       const el = listRef.current?.querySelector<HTMLElement>(`[data-rv-key="${CSS.escape(key)}"]`);
       el?.querySelector<HTMLElement>("[data-rv-main]")?.focus({ preventScroll: true });
@@ -160,10 +182,12 @@ export function ReviewList({
   const ctx: Ctx = {
     canAct,
     quick,
+    docked,
     openKey,
     lit,
     folds,
-    toggle: (key) => setOpenKey((o) => (o === key ? null : key)),
+    // docked, a click selects (the panel always shows a row); in place, a second click folds the row again
+    toggle: (key) => setOpenKey((o) => (docked ? key : o === key ? null : key)),
     accept: (r) => {
       if (r.own?.accept) {
         // a page's own decision: it folds only when it saves at once (a promise); one that opens a dialog stays put
@@ -268,12 +292,14 @@ export function ReviewList({
   const target = flat.find(({ r }) => (item && r.key === item) || (anchor && r.anchor === anchor));
   const targetKey = target?.r.key ?? null;
   const targetGroup = target && !target.r.open ? target.g.key : null;
+  const targetProblem = guided ? (target?.g.key ?? null) : null;
   const handled = useRef<string | null>(null);
   useEffect(() => {
     const id = `${targetKey}|${item}|${anchor}`;
     if (!targetKey || handled.current === id) return;
     handled.current = id;
     setOpenKey(targetKey);
+    if (targetProblem) setStep(targetProblem);
     if (targetGroup) setFolds((f) => ({ ...f, [targetGroup]: true }));
     setLit(targetKey);
     window.setTimeout(() => {
@@ -282,15 +308,63 @@ export function ReviewList({
       el?.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
     }, 120);
     window.setTimeout(() => setLit((l) => (l === targetKey ? null : l)), 2400);
-  }, [targetKey, targetGroup, item, anchor]);
+  }, [targetKey, targetGroup, targetProblem, item, anchor]);
+
+  // docked: the panel shows the selected row, the first open one until the person picks another
+  useEffect(() => {
+    if (!docked || (openKey && flat.some((x) => x.r.key === openKey))) return;
+    setOpenKey(openOrder[0] ?? null);
+  }, [docked, openKey, flat, openOrder]);
+  const picked = docked ? flat.find((x) => x.r.key === openKey) : undefined;
 
   if (!flat.length && !waiting?.length) return <>{empty}</>;
-  return (
-    <div ref={listRef} data-rv-list data-rv-has-open={openOrder.length > 0 || undefined} className={cx("@container space-y-6", className)}>
-      {shown.map((g, gi) => (
-        <ReviewGroup key={g.key} g={g} gi={gi} ctx={ctx} />
-      ))}
+  const body = (
+    <>
+      {guided ? (
+        <Problems
+          groups={shown}
+          step={step}
+          ctx={ctx}
+          onStep={(g) => {
+            setStep(g ? g.key : CLOSED);
+            if (!g) return;
+            // a problem of one item opens it: its proof is the next thing to read
+            const rows = g.rows.filter((r) => r.open);
+            if (rows.length === 1 || (docked && rows.length)) setOpenKey(rows[0].key);
+          }}
+          onNext={(g) => {
+            setStep(g.key);
+            const rows = g.rows.filter((r) => r.open);
+            if (rows.length === 1 || (docked && rows.length)) setOpenKey(rows[0].key);
+            requestAnimationFrame(() => {
+              const h = listRef.current?.querySelector<HTMLElement>(`[data-rv-head="${CSS.escape(g.key)}"]`);
+              h?.focus({ preventScroll: true });
+              h?.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+            });
+          }}
+        />
+      ) : (
+        shown.map((g, gi) => <ReviewGroup key={g.key} g={g} gi={gi} ctx={ctx} />)
+      )}
       {waiting && waiting.length > 0 && <WaitingOn items={waiting} />}
+    </>
+  );
+  return (
+    <div
+      ref={listRef}
+      data-rv-list
+      data-rv-docked={docked || undefined}
+      data-rv-has-open={openOrder.length > 0 || undefined}
+      className={cx(docked ? "grid grid-cols-[minmax(0,1fr)_minmax(400px,44%)] items-start gap-5" : "@container space-y-6", className)}
+    >
+      {docked ? (
+        <>
+          <div className="@container min-w-0 space-y-6">{body}</div>
+          <DockPanel hit={picked} ctx={ctx} claimId={claimId} />
+        </>
+      ) : (
+        body
+      )}
       <DispositionDialog
         claimId={claimId}
         finding={ask ? dialogFinding(ask.row) : NO_FINDING}
@@ -405,6 +479,177 @@ function ReviewGroup({ g, gi, ctx }: { g: ReviewGroupVM; gi: number; ctx: Ctx })
   );
 }
 
+/** guided: no problem open (the person folded the open one) */
+const CLOSED = "(none open)";
+const BADGE: Record<RowTone, string> = {
+  danger: "bg-danger-soft text-danger",
+  warn: "bg-warn-soft text-warn",
+  accent: "bg-accent-soft text-accent",
+  muted: "bg-surface-3 text-fg-2",
+};
+
+/** Guided review: every group is a numbered problem, in the page's order (biggest first), one open at a time. A problem
+ *  with nothing left open shows a check in place of its number and keeps its place, so the numbers never shift under
+ *  the person; "Next problem" goes to the next one still open (round to the first when it was the last). */
+function Problems({
+  groups,
+  step,
+  ctx,
+  onStep,
+  onNext,
+}: {
+  groups: ReviewGroupVM[];
+  step: string | null;
+  ctx: Ctx;
+  onStep: (g: ReviewGroupVM | null) => void;
+  onNext: (g: ReviewGroupVM) => void;
+}) {
+  const hasOpen = (g: ReviewGroupVM) => g.rows.some((r) => r.open);
+  const current = step === CLOSED ? null : step && groups.some((g) => g.key === step) ? step : (groups.find(hasOpen)?.key ?? null);
+  return (
+    <ol className="space-y-2">
+      {groups.map((g, i) => {
+        const at = g.key === current;
+        const next = groups.slice(i + 1).find(hasOpen) ?? groups.slice(0, i).find(hasOpen);
+        const n = next ? groups.indexOf(next) + 1 : 0;
+        return (
+          <Problem
+            key={g.key}
+            g={g}
+            n={i + 1}
+            current={at}
+            ctx={ctx}
+            next={next ? { n, back: n < i + 1 } : null}
+            onToggle={() => onStep(at ? null : g)}
+            onNext={() => next && onNext(next)}
+          />
+        );
+      })}
+    </ol>
+  );
+}
+
+function Problem({
+  g,
+  n,
+  current,
+  next,
+  ctx,
+  onToggle,
+  onNext,
+}: {
+  g: ReviewGroupVM;
+  n: number;
+  current: boolean;
+  next: { n: number; back: boolean } | null;
+  ctx: Ctx;
+  onToggle: () => void;
+  onNext: () => void;
+}) {
+  const open = g.rows.filter((r) => r.open);
+  const decided = g.rows.filter((r) => !r.open);
+  const ids = open.flatMap((r) => (r.finding ? [r.finding.id] : []));
+  const bulk = ctx.canAct && ctx.quick && !!g.bulk && ids.length >= 2 && ids.length === open.length;
+  const done = open.length === 0;
+  const body = `rv-problem-${g.key.replace(/[^w-]/g, "_")}`;
+  const amount = g.total && Number(g.total) !== 0 ? g.total : null;
+  return (
+    <li
+      className={cx("card reveal overflow-hidden transition-shadow duration-200", current && "ring-1 ring-line-2")}
+      style={vars({ "--i": Math.min(n - 1, 6) })}
+    >
+      <h3>
+        <button
+          type="button"
+          data-rv-head={g.key}
+          aria-expanded={current}
+          aria-controls={body}
+          onClick={onToggle}
+          className="grid w-full cursor-pointer grid-cols-[28px_minmax(0,1fr)_auto_16px] items-center gap-x-3 px-4 py-3 text-left outline-none transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+        >
+          <span
+            aria-hidden
+            className={cx(
+              "num grid size-7 place-items-center self-start rounded-full text-[12.5px] font-semibold transition-colors",
+              done ? "bg-ok-soft text-ok" : current ? BADGE[g.tone ?? "warn"] : "bg-surface-3 text-fg-2",
+            )}
+          >
+            {done ? <Check className="size-3.5" /> : n}
+          </span>
+          <span className="min-w-0">
+            <span className={cx("block text-[14.5px] leading-5 font-semibold tracking-[-0.005em]", done ? "text-fg-2" : "text-fg")}>
+              <span className="sr-only">{done ? "Decided: " : `Problem ${n}: `}</span>
+              {g.label}
+            </span>
+            <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-[18px] text-fg-3">
+              <span className="min-w-0">{done ? "All decided" : (g.fact ?? g.openLabel ?? `${open.length} open`)}</span>
+              {!done && g.chip}
+            </span>
+          </span>
+          {amount ? (
+            <span className={cx("num self-start pt-0.5 text-[14px] font-semibold whitespace-nowrap", done ? "text-fg-3" : "text-fg")}>
+              {money(amount, true)}
+            </span>
+          ) : (
+            <span />
+          )}
+          <ChevronDown aria-hidden className={cx("size-4 self-start mt-1 text-fg-3 transition-transform duration-200", current && "rotate-180")} />
+        </button>
+      </h3>
+      {current && (
+        <div id={body} className="anim-fade border-t border-line">
+          {(g.lead || g.shared || bulk) && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pt-3 pb-2 sm:pl-[56px]">
+              <div className="min-w-0 flex-1 basis-[280px] text-[13px] text-pretty text-fg-2">
+                {g.lead ? <PanelBoundary>{g.lead()}</PanelBoundary> : g.shared}
+              </div>
+              {bulk && (
+                <span className="flex items-center gap-1">
+                  <Button size="sm" variant="ghost" className="max-sm:h-11" onClick={() => ctx.askGroup(g, "accepted", ids)}>
+                    <Check className="size-3.5 text-ok" aria-hidden /> Accept all {ids.length}
+                  </Button>
+                  <Button size="sm" variant="ghost" className="max-sm:h-11" onClick={() => ctx.askGroup(g, "rejected", ids)}>
+                    <X className="size-3.5" aria-hidden /> Reject all
+                  </Button>
+                </span>
+              )}
+            </div>
+          )}
+          {open.length > 0 && (
+            <ul className="divide-y divide-line border-t border-line">
+              {open.map((r, i) => (
+                <ReviewRow key={r.key} r={r} i={i} ctx={ctx} />
+              ))}
+            </ul>
+          )}
+          {decided.length > 0 && (
+            <Disclosure
+              plain
+              title={`Decided (${decided.length})`}
+              open={ctx.folds[g.key] ?? done}
+              onOpenChange={(o) => ctx.setFold(g.key, o)}
+              className="border-t border-line px-3 py-1"
+            >
+              <ul className="divide-y divide-line">
+                {decided.map((r, i) => (
+                  <ReviewRow key={r.key} r={r} i={i} ctx={ctx} />
+                ))}
+              </ul>
+            </Disclosure>
+          )}
+          {next && (
+            <footer className="flex justify-end border-t border-line px-3 py-2">
+              <Button size="sm" variant={done ? "primary" : "ghost"} className="max-sm:h-11" onClick={onNext}>
+                {next.back ? `Back to problem ${next.n}` : "Next problem"} <ArrowRight className="size-3.5" aria-hidden />
+              </Button>
+            </footer>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
 function ReviewRow({ r, i, ctx }: { r: ReviewRowVM; i: number; ctx: Ctx }) {
   const open = ctx.openKey === r.key;
   const [seen, setSeen] = useState(open);
@@ -423,7 +668,7 @@ function ReviewRow({ r, i, ctx }: { r: ReviewRowVM; i: number; ctx: Ctx }) {
       data-lit={ctx.lit === r.key ? "" : undefined}
       aria-busy={busy || undefined}
       className={cx("rv-row reveal", busy && "opacity-60")}
-      style={vars({ "--i": Math.min(i, 8) })}
+      style={vars({ "--i": Math.min(i, 8), "--rv-tone": r.open ? TONE_VAR[r.tone] : "var(--t3)" })}
     >
       <div
         className={LINE}
@@ -449,8 +694,9 @@ function ReviewRow({ r, i, ctx }: { r: ReviewRowVM; i: number; ctx: Ctx }) {
           <button
             type="button"
             data-rv-main
-            aria-expanded={open}
-            aria-controls={panelId(r.key)}
+            aria-expanded={ctx.docked ? undefined : open}
+            aria-controls={ctx.docked ? undefined : panelId(r.key)}
+            aria-current={ctx.docked && open ? "true" : undefined}
             title={r.full}
             onClick={(e) => {
               e.stopPropagation();
@@ -499,14 +745,127 @@ function ReviewRow({ r, i, ctx }: { r: ReviewRowVM; i: number; ctx: Ctx }) {
             </button>
           )}
         </div>
-        {!r.go && <ChevronDown aria-hidden className="rv-chev size-4 text-fg-3 [grid-area:chev] @max-xl:mt-[6px] @max-xl:self-start" />}
+        {!r.go && !ctx.docked && <ChevronDown aria-hidden className="rv-chev size-4 text-fg-3 [grid-area:chev] @max-xl:mt-[6px] @max-xl:self-start" />}
       </div>
-      {!r.go && (
+      {!r.go && !ctx.docked && (
         <div id={panelId(r.key)} className="disclosure" data-open={open} inert={!open}>
           <div className="disclosure-inner">{seen && <RowPanel r={r} ctx={ctx} />}</div>
         </div>
       )}
     </li>
+  );
+}
+
+const TONE_VAR: Record<RowTone, string> = { danger: "var(--rd)", warn: "var(--am)", accent: "var(--ac)", muted: "var(--t3)" };
+
+/** Whether a media query matches, kept up to date. */
+function useMedia(query: string): boolean {
+  const [on, setOn] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia?.(query);
+    if (!mq) return;
+    const fn = () => setOn(mq.matches);
+    fn();
+    mq.addEventListener("change", fn);
+    return () => mq.removeEventListener("change", fn);
+  }, [query]);
+  return on;
+}
+
+/** Docked (wide screens, 5 Dec 2026): the selected row in a sticky panel beside the list. Its source pages first (two
+ *  documents side by side where the panel is wide enough), then the page's own proof, "How this was found", and the
+ *  labelled decisions pinned at the foot, so the person reads the evidence and decides without leaving the list. */
+function DockPanel({ hit, ctx, claimId }: { hit?: { r: ReviewRowVM; g: ReviewGroupVM }; ctx: Ctx; claimId: string }) {
+  if (!hit)
+    return (
+      <aside className="card sticky top-[72px] px-6 py-8 text-center text-[13px] text-pretty text-fg-3">
+        Nothing is left to decide here. Pick any row to see where it was read.
+      </aside>
+    );
+  const { r, g } = hit;
+  const why = r.open ? r.reason : r.decision ? decisionText(r.decision) : r.reason;
+  const amount = r.amount && Number(r.amount) !== 0 ? r.amount : null;
+  return (
+    <aside
+      key={r.key}
+      aria-label={`Sources and decision: ${labelOf(r)}`}
+      className="card anim-fade sticky top-[72px] flex max-h-[calc(100dvh-172px)] flex-col overflow-hidden"
+    >
+      <header className="border-b border-line px-5 pt-4 pb-3.5">
+        <p className="truncate text-[11.5px] leading-4 text-fg-3">{g.label}</p>
+        <div className="mt-1 flex items-start gap-4">
+          <h3 className="min-w-0 flex-1 text-[15px] leading-snug font-semibold tracking-[-0.01em] text-pretty text-fg">{r.full ?? r.name}</h3>
+          {amount && <span className={cx("num shrink-0 text-[15px] leading-snug font-semibold", r.open ? "text-fg" : "text-fg-3")}>{money(amount, true)}</span>}
+        </div>
+        {why && <p className="mt-1 text-[13px] leading-[18px] text-pretty text-fg-2">{why}</p>}
+      </header>
+      <div className="@container min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        {r.refs && r.refs.length > 0 && <SourcePages refs={r.refs} documentId={r.documentId ?? null} title={labelOf(r)} claimId={claimId} />}
+        {r.panel && <PanelBoundary>{r.panel()}</PanelBoundary>}
+        {r.how && (
+          <Disclosure plain title="How this was found" className="-ml-1">
+            <PanelBoundary>
+              <div className="space-y-2 text-[12.5px] text-pretty text-fg-2">{r.how()}</div>
+            </PanelBoundary>
+          </Disclosure>
+        )}
+      </div>
+      {ctx.canAct && r.open && (r.finding || r.own) && (
+        <footer className="border-t border-line bg-surface px-5 py-3">
+          <DecideBar r={r} ctx={ctx} />
+        </footer>
+      )}
+    </aside>
+  );
+}
+
+/** The pages a row was read from, cropped to the cited lines: one document, or two side by side where they disagree. A
+ *  third or later document is one link to the full viewer, which also opens from each page. */
+function SourcePages({ refs, documentId, title, claimId }: { refs: Ref[]; documentId: string | null; title: string; claimId: string }) {
+  const show = useEvidence();
+  const docs = useDocs(claimId);
+  const byDoc = new Map<string, Ref[]>();
+  for (const x of refs) {
+    const id = x.document_id || documentId;
+    if (id && x.page) byDoc.set(id, [...(byDoc.get(id) ?? []), x]);
+  }
+  const ids = [...byDoc.keys()];
+  if (!ids.length) return null;
+  const two = ids.slice(0, 2);
+  const name = (id: string) => docs.data?.find((d) => d.id === id)?.filename ?? "Document";
+  return (
+    <section aria-label="Source documents" className="space-y-2">
+      <h4 className="text-[12px] font-medium text-fg-3">{two.length > 1 ? "Two sources" : "Source"}</h4>
+      <div className={cx("grid gap-3", two.length > 1 && "@lg:grid-cols-2")}>
+        {two.map((id) => {
+          const rs = byDoc.get(id) ?? [];
+          const pages = [...new Set(rs.map((x) => x.page))].sort((a, b) => a - b);
+          return (
+            <figure key={id} className="min-w-0 space-y-1.5">
+              <figcaption className="flex items-center gap-2 text-[12px]">
+                <span className="min-w-0 truncate font-medium text-fg-2" title={name(id)}>
+                  {name(id)}
+                </span>
+                <span className="num shrink-0 text-fg-3">p.{pages.slice(0, 3).join(", ")}</span>
+                <button
+                  type="button"
+                  onClick={() => show({ refs: rs, documentId: id, title })}
+                  className="ml-auto shrink-0 rounded-md px-1.5 py-0.5 font-medium text-accent hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-accent"
+                >
+                  Open page
+                </button>
+              </figcaption>
+              <RefCrop refs={rs} documentId={id} label={name(id)} />
+            </figure>
+          );
+        })}
+      </div>
+      {ids.length > 2 && (
+        <button type="button" onClick={() => show({ refs, documentId, title })} className="text-[12px] font-medium text-accent hover:underline">
+          And {ids.length - 2} more document{ids.length > 3 ? "s" : ""}
+        </button>
+      )}
+    </section>
   );
 }
 

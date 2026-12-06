@@ -1426,6 +1426,7 @@ export default function Estimate() {
 
   return (
     <StageScreen
+      checks={{ claimId: c.id, stage: c.stages.find((s) => s.key === "estimate") }}
       title="Estimate"
       status={v.stage.status}
       lead={lead}
@@ -1439,7 +1440,7 @@ export default function Estimate() {
       needs={needs}
       needsCount={needsCount}
       progress={progress}
-      list={<ReviewList claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} />}
+      list={<ReviewList dock claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} />}
       allClear={done ? null : `Nothing here needs you. Every flag is decided and the totals match the lines.`}
       before={
         rv && rv.versions.length > 0 ? (

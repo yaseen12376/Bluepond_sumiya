@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import now
-from app.models import Claim, Decision, Document, Job
+from app.models import AIOutput, Claim, Decision, Document, Job
 from app.services import audit, facts
 from app.services.docs import pages_of
 from app.vision import fnol as vfnol
@@ -198,7 +198,9 @@ def validations(db: Session, claim: Claim) -> list[dict]:
             detail=f"{lt.title()} loss; cause '{cause}'" + ("" if consistent else " does not read like a " + lt + " loss."))
     addr = V(fn, "property_address")
     if not addr:
-        add("property_address", "Property address", "warning", detail="Property address not found on the FNOL.")
+        td = box_turned_down(fn.get("property_address"))  # form-v1: say why, and show where the turned-down answer is printed
+        add("property_address", "Property address", "warning", refs=[r for t in td for r in t["refs"]],
+            detail="Property address not found on the FNOL." + "".join(f" {not_taken_text(t)}" for t in td[:2]))
     else:
         zip_ok = bool(re.search(r"\b\d{5}(-\d{4})?\b", addr))
         same = not claim.property_address or g.same_value(addr, claim.property_address, "text")
@@ -289,7 +291,7 @@ def _days(a: date, b: date) -> int:
 # One consolidated module: FNOL against the policy, the SOV and the endorsements effective on the date of loss. Every
 # check writes a ledger row (pass included); a flag or review also becomes a finding with its source refs. Rules propose,
 # a person confirms the disposition (api/review.py POST /claims/{id}/disposition).
-ICR_RULE_VERSION = "ICR-v2.1"
+ICR_RULE_VERSION = "ICR-v2.2"  # v2.2 (5 Dec 2026): the loss location says where it came from (loss_location())
 CONFIG_VERSION = "icr-config-2026-11-29"  # bump when a constant below changes (stamped on every check and finding)
 TERM_START_INCLUSIVE = True  # a loss on the inception date is inside the term
 TERM_END_INCLUSIVE = True  # a loss on the expiry date is inside the term (the insurer may configure exclusive)
@@ -319,6 +321,75 @@ EXTENSION_WORDS = r"extend|extension|policy period|expiration date|expiry date|r
 
 def _fv(d: dict, k: str):
     return (d.get(k) or {}).get("value")
+
+
+# ---------------------------------------------------------------- where the loss location comes from (ICR-v2.2)
+def box_turned_down(f: dict | None) -> list[dict]:
+    """form-v1: the FNOL answers the box check did not take for a field left "not found" (a value printed in another
+    field's box, such as the insured's mailing address given as the loss location): [{value, box, refs}], each ref
+    with its document id. Empty when the field has a value (read, or corrected by a person). Outputs saved before
+    `check.rejected` was stored give the model's own text (raw_value) and the box named in the note."""
+    if not f or f.get("value") not in (None, ""):
+        return []
+    chk = f.get("check") or {}
+    doc = f.get("document_id")
+    out = [{"value": str(r["value"]), "box": r.get("box"),
+            "refs": [{**x, "document_id": x.get("document_id") or doc} for x in r.get("refs") or []]}
+           for r in chk.get("rejected") or [] if r.get("value")]
+    note = str(chk.get("note") or "")
+    if not out and note.startswith("Not taken") and f.get("raw_value"):
+        m = re.search(r"«([^»]+)»", note)
+        out = [{"value": str(f["raw_value"]), "box": m.group(1) if m else None, "refs": []}]
+    return out
+
+
+def not_taken_text(t: dict) -> str:
+    where = f"in the «{t['box']}» box" if t.get("box") else "in a box for something else"
+    return f"The FNOL's answer “{t['value']}” was not taken: it is printed {where}, not where the loss location is printed."
+
+
+def same_address(a: str | None, b: str | None) -> bool:
+    """One address printed twice: same number, street and unit (a unit or ZIP missing on one side still agrees), or the
+    same text."""
+    if not a or not b:
+        return False
+    return loc_match(addr_key(a), addr_key(b)) in ("full", "unit_unspecified") or g.same_value(a, b, "text")
+
+
+def claim_address_refs(db: Session, claim: Claim) -> list[dict]:
+    """Where intake read the claim record's address (prefill-v1), when the person kept it as read and nobody changed it
+    since: that reading's source refs. Empty for an address a person typed or changed."""
+    o = db.scalars(select(AIOutput).where(AIOutput.claim_id == claim.id, AIOutput.output_type == "intake_prefill",
+                                          AIOutput.key == "property_address").order_by(AIOutput.created_at.desc())).first()
+    c = (o.content or {}) if o is not None else {}
+    kept = " ".join(str(c.get("final_value") or "").lower().split()) == " ".join((claim.property_address or "").lower().split())
+    return facts.refs_of(o) if o is not None and c.get("outcome") == "accepted" and kept else []
+
+
+def loss_location(db: Session, claim: Claim, fn: dict) -> dict:
+    """The loss location the §8.2 checks match, and where it came from (ICR-v2.2, 5 Dec 2026):
+    - "fnol": the FNOL's loss location (as read, or as a person corrected it);
+    - "claim": the FNOL gives none, so the claim record's address is used, and the screen says so. Its refs are where
+      intake read it when the person kept it as read; none when it was typed;
+    - "not_taken": the FNOL gives none because the box check turned its answer down (form-v1), and the claim record
+      holds that same address (it was filled in from the same wrong box): it is not used, a person confirms;
+    - None: neither has one.
+    Returns {"value", "from", "note", "refs", "turned_down"}."""
+    f = fn.get("property_address")
+    v, td = _fv(fn, "property_address"), box_turned_down(f)
+    if v:
+        return {"value": v, "from": "fnol", "note": None, "refs": list((f or {}).get("refs") or []), "turned_down": td}
+    ca = (claim.property_address or "").strip()
+    if not ca:
+        return {"value": None, "from": None, "note": None, "refs": [], "turned_down": td}
+    hit = next((t for t in td if same_address(t["value"], ca)), None)
+    if hit is not None:
+        where = f"«{hit['box']}» box" if hit.get("box") else "box for something else"
+        return {"value": None, "from": "not_taken", "refs": hit["refs"], "turned_down": td,
+                "note": f"The claim record's address ({ca}) is the one the FNOL prints in its {where}, not where the loss "
+                        "happened. Confirm the loss location."}
+    return {"value": ca, "from": "claim", "note": "From the claim record, not the FNOL", "refs": claim_address_refs(db, claim),
+            "turned_down": td}
 
 
 # ---------------------------------------------------------------- insured name (§8.2)
@@ -486,7 +557,8 @@ def evaluate(db: Session, claim: Claim) -> dict:
     insured = _fv(fn, "insured_name") or claim.insured_name
     cause = _fv(fn, "cause_of_loss") or claim.cause_of_loss
     desc = _fv(fn, "loss_description") or claim.description
-    addr = _fv(fn, "property_address") or claim.property_address
+    lloc = loss_location(db, claim, fn)  # the FNOL's, else the claim record's (labelled), never a turned-down box
+    addr = lloc["value"]
     dol = g.parse_date(_fv(fn, "date_of_loss")) or claim.loss_date
     ps, pe = g.parse_date(_fv(pol, "period_start")), g.parse_date(_fv(pol, "period_end"))
     peril = peril_class(fn) or (claim.loss_type if claim.loss_type in PERIL_WORDS else None)
@@ -583,7 +655,9 @@ def evaluate(db: Session, claim: Claim) -> dict:
     # -- SOV location match, after endorsement additions / deletions effective on the date of loss
     fk = addr_key(addr)
     sov = sov_locations(db, claim.id)
-    srefs = list((fn.get("property_address") or {}).get("refs", []))
+    srefs = list(lloc["refs"])
+    via_claim = lloc["from"] == "claim"
+    src = "Claim record address (not on the FNOL)" if via_claim else "FNOL loss location"
     best, best_rank = None, -1
     for s_ in sov:
         m = loc_match(fk, addr_key(s_["address"]))
@@ -595,7 +669,13 @@ def evaluate(db: Session, claim: Claim) -> dict:
     dels = [e for e, _ in emat if e["kind"] == "delete" and e["effective_on_dol"] is not False]
     sl = "SOV location match"
     dol_txt = dol.isoformat() if dol else "?"
-    if not addr:
+    if lloc["from"] == "not_taken":
+        box = next((t["box"] for t in lloc["turned_down"] if t.get("box")), None)
+        add("ICR.sov_location", sl, "review", refs=srefs, reason=lloc["note"],
+            finding=("Loss location to confirm: the claim's address is printed in another FNOL box", "low"),
+            extra={"facts": [{"label": "Claim record address", "value": claim.property_address},
+                             {"label": "Printed on the FNOL in", "value": f"«{box}» box" if box else "a box for something else"}]})
+    elif not addr:
         add("ICR.sov_location", sl, "missing", refs=srefs, reason="No loss location was read from the FNOL.")
     elif not sov:
         has_docs = bool(facts.docs_of(db, claim.id, "sov"))
@@ -636,19 +716,26 @@ def evaluate(db: Session, claim: Claim) -> dict:
         out = "review" if m == "unit_unspecified" else "flag"
         add("ICR.sov_location", sl, out, value=addr, reference=s_["address"], refs=srefs + s_["refs"],
             reason=("Same building as a scheduled location, but the unit is missing on one side: " if m == "unit_unspecified" else
-                    "The building is scheduled but not this unit, and no endorsement adds it: ") + f"FNOL {addr}; SOV {s_['address']}.",
+                    "The building is scheduled but not this unit, and no endorsement adds it: ") + f"{'Claim record' if via_claim else 'FNOL'} {addr}; SOV {s_['address']}.",
             finding=finding_for(out, "Loss unit is not on the SOV" if out == "flag" else "Loss location matches the SOV only to the building"),
             extra={"ineligible_candidate": out == "flag",
-                   "facts": [{"label": "FNOL loss location", "value": addr}, {"label": "Closest SOV location", "value": s_["address"]}]})
+                   "facts": [{"label": src, "value": addr}, {"label": "Closest SOV location", "value": s_["address"]}]})
     else:
         incomplete = any(e["address"] is None and e["effective_on_dol"] is not False for e in ends)
         out = "review" if incomplete else "flag"
         add("ICR.sov_location", sl, out, value=addr, reference=f"{len(sov)} scheduled location(s)", refs=srefs,
             reason=("The location is not on the SOV, and an endorsement with no readable address may add it. Check the endorsement history."
-                    if incomplete else "The FNOL loss location is not on the statement of values and no endorsement adds it."),
+                    if incomplete else f"The {'claim record’s address' if via_claim else 'FNOL loss location'} is not on the "
+                                       "statement of values and no endorsement adds it."),
             finding=finding_for(out, "Loss location is not on the SOV"),
-            extra={"ineligible_candidate": out == "flag", "facts": [{"label": "FNOL loss location", "value": addr}] +
+            extra={"ineligible_candidate": out == "flag", "facts": [{"label": src, "value": addr}] +
                    [{"label": f"SOV location {s_['location_no'] or ''}".strip(), "value": s_["address"]} for s_ in sov[:6]]})
+    sc = next(c for c in checks if c["code"] == "ICR.sov_location")
+    sc["extra"]["loss_location_from"] = lloc["from"]
+    if via_claim and sc["outcome"] == "pass":  # matched on an address no FNOL gave: a person confirms it
+        sc["outcome"] = "review"
+        sc["reason"] = "The FNOL gives no loss location, so this match uses the claim record's address. Confirm it. " + sc["reason"]
+        sc["finding"] = ("Loss location matched with the claim record's address, not the FNOL", "low")
 
     # -- endorsement changes relevant to this location, peril or date (before / after)
     reported = cov.perils_in(" ".join(x for x in (cause, desc) if x))
@@ -734,11 +821,12 @@ def evaluate(db: Session, claim: Claim) -> dict:
     rf = lambda f: (f or {}).get("refs", [])  # noqa: E731
     header = {
         "claim_number": claim.id, "insured": insured, "cause": cause, "date_of_loss": dol and dol.isoformat(), "loss_location": addr,
+        "loss_location_from": lloc["from"], "loss_location_note": lloc["note"],
         "policy_start": ps and ps.isoformat(), "policy_end": pe and pe.isoformat(),
         "deductible": None if not dd or dd["value"] is None else {"value": dd["value"], "basis": dd["basis"], "refs": dd["refs"]},
         "participation": None if part_raw in (None, "") else {"value": part_raw, "percent": None if part is None else f"{part.normalize():f}", "refs": prefs},
         "refs": {"insured": rf(fn.get("insured_name")), "cause": rf(fn.get("cause_of_loss")), "date_of_loss": rf(fn.get("date_of_loss")),
-                 "loss_location": rf(fn.get("property_address")), "policy_start": rf(pol.get("period_start")), "policy_end": rf(pol.get("period_end"))},
+                 "loss_location": srefs, "policy_start": rf(pol.get("period_start")), "policy_end": rf(pol.get("period_end"))},
     }
     return {"checks": checks, "disposition": disp, "disposition_reason": reason[:290], "header": header, "has_facts": bool(fn or have_pol),
             "config": {"config_version": CONFIG_VERSION, "rule_version": ICR_RULE_VERSION, "term_start_inclusive": TERM_START_INCLUSIVE,

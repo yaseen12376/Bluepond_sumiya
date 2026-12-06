@@ -28,6 +28,18 @@ extraction model (PREFILL_MODEL, qwen3.5:9b) to read its fields from the page im
 every model job. Agreement with OCR clears the OCR mark; a different reading becomes an alternative; a field only
 the model found is filled and marked. Create Claim never waits for it.
 
+Form pages (prefill-v1.1, 5 Dec 2026; with FORM_CHECK on). The rules reader joins a printed row across box edges, so
+on CLM-90010's ACORD 1 notice it filled Property Address with "POLICE OR FIRE DEPARTMENT CONTACTED" (the next box's
+title, p1:L44 "LOCATION OF LOSS | POLICE OR FIRE DEPARTMENT CONTACTED"), the carrier with "NAIC CODE", the insured with
+"INSURED'S MAILING ADDRESS", the contact with "NAME:" and the contact phone with the agency's phone. On a text-layer
+form page (vision/form.py, form-v1's box model) a reading is not taken when the pieces of its line that hold it are a
+label of the form (a box's title, a "Label:", a field label, a heading) or a checkbox option (only a ticked option
+answers the loss type), or when form-v1's box check rules its box out (another party's box: AGENCY, REPORTED TO; a
+box for something else: MAILING ADDRESS). The next reading under the field's labels is used, else the field is left
+for the person. A loss address printed over a box's rows and its continuation boxes (STREET, then CITY, STATE, ZIP)
+is read whole; when no reading is left, the loss address is read from the form's own LOCATION OF LOSS box. Pages that
+are not forms read as before.
+
 Create Claim (file_claim): the staged files are filed as the claim's documents (intake.register, as an upload), and
 every value the reader produced is stored as an ai_output (output_type "intake_prefill") with its source refs and the
 reader's metadata. What the person did with it sets its review status: kept in the form = accepted; changed, cleared or
@@ -51,6 +63,7 @@ from pathlib import Path
 
 from app.config import settings
 from app.vision import fnol as vfnol
+from app.vision import form as vform
 from app.vision import grounding as g
 from app.vision import kv as kvmod
 from app.vision import labels as lab
@@ -61,7 +74,7 @@ from app.vision.schemas import TYPE_LABELS
 
 log = logging.getLogger("prefill")
 
-VERSION = "prefill-v1"
+VERSION = "prefill-v1.1"  # 5 Dec: form pages read box by box (FORM_CHECK)
 READ_PAGES = 6  # a PDF's first pages: where a notice, a declarations page or an estimate's header prints the claim
 EXTRA_PAGES = 4  # later pages that read as a loss notice (an FNOL inside a packet), read as well
 SCAN_LIMIT = 400  # pages whose text is looked at for those (text only, no rendering)
@@ -431,8 +444,115 @@ def _line_info(content: DocContent, ids: list[str]) -> tuple[str, float | None, 
     return " / ".join(ln.text for ln in ls), (round(min(confs), 3) if confs else None), bool(confs)
 
 
+def _not_a_value(f: vform.Form, s: vform.Seg, name: str) -> bool:
+    """A piece of a form page that cannot be field `name`'s value: a section heading, a checkbox option (only a ticked
+    option answers the loss type), or a label: one printed before any value in its ruled box (the box's title, or the
+    title's second line), a "Label:", or a field label of labels.py."""
+    if s.kind == "heading":
+        return True
+    if s.kind == "choice":
+        return name != "loss_type" or not s.text.lower().startswith("[x]")
+    if s.kind != "label":
+        return False
+    t = s.text.strip()
+    c = f.cells[s.cell]
+    title = c.ruled and not any(x.kind in ("value", "inline", "choice") and x.y1 <= s.y0 + 0.3 * s.h for x in c.segs)
+    return title or t.endswith(":") or lab.is_label(t)
+
+
+def _form_page(content: DocContent, line_id: str | None) -> vform.Form | None:
+    ln = content.line_map().get(line_id) if line_id else None
+    f = vform.read(content, ln.page) if ln is not None else None
+    return f if f is not None and f.is_form else None
+
+
+def _not_taken(content: DocContent, name: str, value, lines: list[str]) -> str | None:
+    """Why a reading on a text-layer form page is not the field's (None when it may stand, or the page is no form)."""
+    f = _form_page(content, lines[-1] if lines else None)
+    if f is None:
+        return None
+    segs = f.segs_for(lines[-1], str(value))
+    if segs and all(_not_a_value(f, s, name) for s in segs):
+        return f"“{segs[0].text}” is printed as a label of the form, not a value"
+    v = vform.check_value(content, name, value, lines)
+    if v is not None and v.outcome == "bad":
+        return f"printed in the «{v.label}» box" if v.label else (v.reason or "printed in another field's box")
+    return None
+
+
+_COUNTRY = re.compile(r"(?i)u\.?s\.?a?\.?|united states(?: of america)?")
+
+
+def _whole_address(content: DocContent, kv: kvmod.KV) -> kvmod.KV:
+    """A loss address read from one row of a ruled box (the STREET line) is read whole: the box's next value rows and
+    its untitled continuation boxes (CITY, STATE, ZIP under STREET), each judged the loss location's own box; at most
+    three rows, a country name left out."""
+    f = _form_page(content, kv.lines[-1])
+    if f is None:
+        return kv
+    segs = [s for s in f.segs_for(kv.lines[-1], kv.raw) if s.kind in ("value", "inline")]
+    if len(segs) != 1 or not f.cells[segs[0].cell].ruled:  # an unruled page is one open cell: its next rows are others
+        return kv
+    s0 = segs[0]
+    more = []
+    for ci in [s0.cell] + f._continuations(s0.cell):
+        for s in sorted(f.cells[ci].segs, key=lambda x: (x.row, x.x0)):
+            if s is s0 or s.kind not in ("value", "inline") or (ci == s0.cell and s.row <= s0.row):
+                continue
+            if vform.judge(kv.field, f.context(s)).outcome == "bad":
+                return kv
+            more.append(s)
+    first = kv.raw.split(":", 1)[1] if s0.kind == "inline" and ":" in kv.raw else kv.raw  # "STREET: 1840 ..."
+    texts = [first.strip(" ,")]
+    used = []
+    for s in more[:2]:
+        t = (s.text.split(":", 1)[1] if s.kind == "inline" and ":" in s.text else s.text).strip(" ,")
+        if t and not _COUNTRY.fullmatch(t):
+            texts.append(t)
+            used.append(s.line)
+    if not used:
+        return kv
+    lmap = content.line_map()
+    kv.value = kv.raw = ", ".join(texts)
+    kv.lines = list(dict.fromkeys(kv.lines + used))
+    boxes = [kv.bbox] + [lmap[i].bbox for i in used if i in lmap]
+    kv.bbox = [round(min(b[0] for b in boxes), 4), round(min(b[1] for b in boxes), 4),
+               round(max(b[2] for b in boxes), 4), round(max(b[3] for b in boxes), 4)]
+    return kv
+
+
+def _own_box(content: DocContent, name: str) -> kvmod.KV | None:
+    """The loss address printed in the form's own LOCATION OF LOSS box (form-v1.4's filled_own_box), when no reading
+    under the field's labels is left: the box's first value with a number in it, read whole. "Same as mailing address"
+    and a name printed in the box are left for the person."""
+    hit = vform.filled_own_box(content, name, [p.number for p in content.pages][:READ_PAGES])
+    if hit is None:
+        return None
+    page, label = hit
+    f = vform.read(content, page)
+    for s in f.segs:
+        if s.kind not in ("value", "inline"):
+            continue
+        v = vform.judge(name, f.context(s))
+        if v.outcome != "ok" or v.label != label:
+            continue
+        raw = (s.text.split(":", 1)[1] if s.kind == "inline" and ":" in s.text else s.text).strip()
+        if vform._SAME_AS.search(raw) or not re.search(r"\d", raw):
+            return None
+        ln = content.line_map()[s.line]
+        kv = kvmod.KV(name, raw, raw, lab.norm_label(label), "box", page, [s.line], [round(x, 4) for x in ln.bbox], s.box)
+        return _whole_address(content, kv)
+    return None
+
+
 def _kv_read(content: DocContent, name: str) -> dict | None:
-    kv = kvmod.read_field(content, "fnol", name)
+    keep = None
+    if settings.form_check:
+        def keep(c: kvmod.KV) -> bool:
+            return _not_taken(content, name, c.raw or c.value, c.lines) is None
+    kv = kvmod.read_field(content, "fnol", name, keep=keep)
+    if settings.form_check and name in vform.SPLIT:
+        kv = _whole_address(content, kv) if kv is not None else _own_box(content, name)
     if kv is None:
         return None
     text, conf, ocr = _line_info(content, kv.lines)
@@ -521,9 +641,10 @@ def _labelled(content: DocContent, labels: set[str], block: bool) -> dict | None
     return None
 
 
+# the suffix: "Company" before "Co", and a whole word ("Summit Ridge Insurance Company" was read as "... Insurance Co")
 INSURER = re.compile(r"\b((?:[A-Z][\w&.'’-]*\s+){0,5}?(?:[A-Z][\w&.'’-]*\s+)?(?:Insurance|Mutual|Assurance|Casualty|"
                      r"Indemnity|Underwriters|Insurers)(?:\s+(?:Insurance|Mutual|Assurance|Casualty))?"
-                     r"(?:\s+(?:Co\.?|Company|Corp\.?|Corporation|Group|Inc\.?|Ltd\.?|LLC|plc))?)")
+                     r"(?:\s+(?:Company|Corporation|Co\.?|Corp\.?|Group|Inc\.?|Ltd\.?|LLC|plc)(?!\w))?)")
 
 
 def _letterhead_carrier(content: DocContent) -> dict | None:
@@ -539,6 +660,8 @@ def _letterhead_carrier(content: DocContent) -> dict | None:
         name = m.group(1).strip(" -–,|")
         if len(name.split()) < 2 or name.lower().startswith(("first notice", "notice", "property loss")):
             continue
+        if settings.form_check and _not_taken(content, "carrier", name, [ln.id]):
+            continue  # on a form, an insurer-like name in the AGENCY box is the agency, not the carrier
         text, conf, ocr = _line_info(content, [ln.id])
         return {"value": name, "raw": name, "label": "letterhead", "how": "letterhead", "page": p.number,
                 "lines": [ln.id], "bbox": [round(v, 4) for v in ln.bbox], "value_box": None, "text": text, "conf": conf,
@@ -996,7 +1119,7 @@ def file_claim(db, claim, prefill: dict, body: dict, user) -> dict:
         used_model = m.get("origin") == "model" or any(a.get("model") for a in m["alternatives"]) or \
             bool(scan_meta.get(src["file"]) and src.get("ocr"))
         meta = {"provider": "rules", "reader": kvmod.VERSION, "labels": lab.VERSION, "prefill": VERSION,
-                "how": src.get("how"), "label": src.get("label"), "ocr": bool(src.get("ocr")), "model": None,
+                "form": vform.VERSION if settings.form_check else None, "how": src.get("how"), "label": src.get("label"), "ocr": bool(src.get("ocr")), "model": None,
                 "doc_type_guess": src.get("doc_type"), "type_method": "rules"}
         if used_model:
             meta.update(provider="rules + ollama", model=scan_meta.get(src["file"], {}).get("model") or SCAN_MODEL,

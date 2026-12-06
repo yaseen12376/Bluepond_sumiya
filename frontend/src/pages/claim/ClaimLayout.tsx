@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { Link, Outlet, useLocation, useNavigate, useOutletContext, useParams } from "react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -41,9 +41,9 @@ import {
   Menu,
   ReasonModal,
   Skeleton,
+  StatusText,
   Tabs,
   toast,
-  Verdict,
   type MenuItemT,
   type VerdictTone,
 } from "../../components/ui";
@@ -75,6 +75,49 @@ const STATUS_TONE: Record<string, VerdictTone> = {
 
 /** "Review Estimate Flags" → "Review estimate flags": the workflow's action names, in the app's sentence case. */
 const sentence = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
+
+/** The claim's facts in one strip, each under a quiet label, split by hairlines (claim pages, 5 Dec 2026, after the
+ *  reference board): the claim, the date of loss, the cause, the policy and where the loss is. Wide screens give the
+ *  address what is left and truncate it; phones set the facts two to a row. The Brief lists them in full. */
+function Facts({ c }: { c: ClaimDetail }) {
+  const cause = c.cause_of_loss || (c.loss_type ? sentence(titleCase(c.loss_type)) : null);
+  const items: { k: string; label: string; value: ReactNode; title?: string | null; grow?: boolean }[] = [
+    { k: "id", label: "Claim", value: <span className="mono-id">{c.id}</span> },
+    { k: "dol", label: "Date of loss", value: c.loss_date ? date(c.loss_date) : null },
+    { k: "cause", label: "Cause", value: cause, title: cause },
+    {
+      k: "policy",
+      label: "Policy",
+      value: c.policy_number ? (
+        <>
+          <span className="mono-id">{c.policy_number}</span>
+          {c.carrier && <span className="font-normal text-fg-3"> · {c.carrier}</span>}
+        </>
+      ) : null,
+      title: [c.policy_number, c.carrier].filter(Boolean).join(" · ") || null,
+    },
+    { k: "where", label: "Loss location", value: c.property_address, title: c.property_address, grow: true },
+  ];
+  return (
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-5 pb-4 sm:grid-cols-3 sm:px-6 lg:flex lg:gap-0">
+      {items.map((it, i) => (
+        <div
+          key={it.k}
+          className={cx(
+            "min-w-0",
+            i > 0 && "lg:border-l lg:border-line lg:pl-5",
+            it.grow ? "col-span-2 lg:flex-1" : "lg:max-w-[15rem] lg:shrink-0 lg:pr-5",
+          )}
+        >
+          <dt className="text-[11.5px] leading-4 text-fg-3">{it.label}</dt>
+          <dd className="mt-1 truncate text-[13.5px] leading-5 font-medium text-fg tabular" title={it.title ?? undefined}>
+            {it.value ?? <span className="font-normal text-fg-3">Not recorded</span>}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 // the Bottom line is written by a job of its own (services/insights.py); the jobs line names it
 JOB_LABEL.bottom_line ??= "Writing the Bottom line";
@@ -241,9 +284,6 @@ export default function ClaimLayout() {
   // workflow's next step only on Brief, Documents and Photos
   const hasNext = !canSubmit && tab !== "stage" && !!nextStepTo(c, path);
   const showUpload = canUpload && tab !== "documents";
-  const lossKind = c.loss_type ? sentence(titleCase(c.loss_type)) : null;
-  // the loss and the address ride after the id as one muted line that gives way first (the Brief lists them in full)
-  const facts = [lossKind, c.loss_date ? `Loss on ${date(c.loss_date)}` : null, c.property_address].filter(Boolean).join(" · ");
 
   const submit = async () => {
     setSubmitting(true);
@@ -319,23 +359,18 @@ export default function ClaimLayout() {
               <h1 className="max-w-full min-w-0 truncate font-display text-[21px] leading-[1.3] font-semibold tracking-[-0.025em] text-fg sm:text-[23px]">
                 {c.insured_name ?? "Insured not recorded"}
               </h1>
-              <Verdict tone={STATUS_TONE[c.status] ?? "neutral"}>{c.status_label}</Verdict>
-              {c.priority === "high" && <Verdict tone="danger">High priority</Verdict>}
-              {c.locked && (
-                <Verdict tone="neutral" icon={<Lock />}>
-                  Locked
-                </Verdict>
-              )}
-              {/* phones show the id alone, which sits beside the chips when it fits; wider, the line takes what is left */}
-              <p className="flex min-w-0 flex-1 basis-auto items-center gap-2 text-[13px] text-fg-3 md:basis-24" title={facts || undefined}>
-                <span className="mono-id shrink-0 text-fg-2">{c.id}</span>
-                {facts && (
-                  <span className="min-w-0 truncate max-md:hidden">
-                    <span aria-hidden>· </span>
-                    {facts}
+              {/* the claim's status as a dot and a word (5 Dec 2026): colour only where something is wrong */}
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <StatusText tone={STATUS_TONE[c.status] ?? "neutral"} status={c.status === "intake_processing" ? c.status : undefined}>
+                  {c.status_label}
+                </StatusText>
+                {c.priority === "high" && <StatusText tone="danger">High priority</StatusText>}
+                {c.locked && (
+                  <span className="inline-flex items-center gap-1 text-[12.5px] font-medium text-fg-2">
+                    <Lock className="size-3.5 text-fg-3" aria-hidden /> Locked
                   </span>
                 )}
-              </p>
+              </span>
             </div>
             {(canSubmit || hasNext || showUpload) && (
               <div
@@ -375,7 +410,8 @@ export default function ClaimLayout() {
               />
             </div>
           </div>
-          <div className="px-5 pb-3.5 sm:px-6">
+          <Facts c={c} />
+          <div className="border-t border-line px-5 sm:px-6">
             <StageTracker claim={c} />
           </div>
         </header>

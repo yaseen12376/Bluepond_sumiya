@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -42,7 +42,11 @@ CLOSED = ("closed", "settled")
 CATEGORY = {"quantity": "Quantity variance", "price": "Price variance", "duplicate": "Duplicate charge", "total": "Invoice total",
             "authenticity": "Authenticity signals", "comparison": "FNOL vs adjuster", "evidence": "Evidence gaps",
             "scope": "Scope vs photos", "coverage": "Coverage", "completeness": "Completeness", "validation": "Validation",
-            "reconciliation": "Estimate reconciliation", "payment": "Prior payments", "out_of_scope": "Out of scope"}
+            "reconciliation": "Estimate reconciliation", "payment": "Prior payments", "out_of_scope": "Out of scope",
+            # the rest in words too (5 Dec 2026: the dashboard ring read "Sol" and "Icr")
+            "sol": "Statement of loss", "icr": "Initial review", "letter": "Cover letter", "photos": "Photos",
+            "progression": "Damage progression", "reserve": "Reserves", "standards": "Standards", "experts": "Experts",
+            "expert_fee": "Expert fees", "legacy": "Earlier checks"}
 D0 = Decimal("0")
 
 
@@ -65,10 +69,14 @@ class Filters:
     loss_type: str | None = None
     q: str | None = None
     reopened: bool = False
+    # the reporting period (all pages, 5 Dec 2026): the day the claim was received, inclusive, ISO YYYY-MM-DD
+    date_from: str | None = None
+    date_to: str | None = None
 
     def active(self) -> dict:
         d = {"category": self.category, "adjuster": self.adjuster, "month": self.month, "stage": self.stage,
-             "loss_type": self.loss_type, "q": self.q, "reopened": "1" if self.reopened else None}
+             "loss_type": self.loss_type, "q": self.q, "reopened": "1" if self.reopened else None,
+             "from": self.date_from, "to": self.date_to}
         return {k: v for k, v in d.items() if v}
 
 
@@ -134,8 +142,26 @@ def _month(c: Claim) -> str:
     return c.created_at.strftime("%Y-%m")
 
 
+def day(value: str | None, name: str) -> str | None:
+    """A reporting-period bound as ISO YYYY-MM-DD, or None; ValueError (the endpoint's 400) for anything else."""
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(value.strip()).isoformat()
+    except ValueError:
+        raise ValueError(f"{name} must look like 2026-11-30") from None
+
+
+def in_period(c: Claim, date_from: str | None, date_to: str | None) -> bool:
+    """Whether the claim was received in the period (inclusive); either bound may be open."""
+    d = c.created_at.date().isoformat()
+    return (not date_from or d >= date_from) and (not date_to or d <= date_to)
+
+
 def matches(ctx: Ctx, c: Claim, f: Filters) -> bool:
     if f.month and _month(c) != f.month:
+        return False
+    if (f.date_from or f.date_to) and not in_period(c, f.date_from, f.date_to):
         return False
     if f.adjuster:
         a = f.adjuster.lower()

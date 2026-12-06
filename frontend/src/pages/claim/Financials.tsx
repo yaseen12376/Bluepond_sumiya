@@ -5,6 +5,7 @@ import {
   ArrowRight,
   Banknote,
   BadgeCheck,
+  ChevronDown,
   CircleCheck,
   CircleX,
   Copy,
@@ -15,7 +16,7 @@ import {
   Sigma,
 } from "lucide-react";
 import { api } from "../../api";
-import type { FindingT, FinFlagT, FinancialsViewT, InvoiceT, LeakGroupT, PaymentEvidenceT, ReconRowT } from "../../types";
+import type { FindingT, FinFlagT, FinancialsViewT, InvoiceT, LeakGroupT, MeasureT, PaymentEvidenceT, ReconRowT, VerdictT } from "../../types";
 import { CompareDrawer, PrintedMark } from "../../components/Compare";
 import { date, money, plural, todayIso } from "../../format";
 import { useRefreshClaim } from "../../hooks";
@@ -60,13 +61,13 @@ import { useClaim } from "./ClaimLayout";
 type Tab = "invoices" | "recon" | "summary" | "leakage" | "payments";
 const TABS: Tab[] = ["invoices", "recon", "summary", "leakage", "payments"];
 const TOTAL = { short: "Total mismatch", label: "Invoice total", tone: "red" as Tone, color: "#ef4444", icon: Sigma };
-/** The review groups' names, as the server gives them to open groups (api/settlement.py LEAK_GROUP). */
+/** The review groups' names: each a problem in plain words (guided review, 5 Dec 2026; the server's are LEAK_GROUP). */
 const LEAK_NAME: Record<string, string> = {
-  quantity: "Quantity above the estimate",
-  price: "Price above the estimate",
-  out_of_scope: "Not in the estimate",
-  duplicate: "Possible duplicates",
-  total: "Invoice totals that do not add up",
+  quantity: "More than the estimate allows",
+  price: "Priced above the estimate",
+  out_of_scope: "Charged but not in the estimate",
+  duplicate: "Possibly charged twice",
+  total: "Invoice total doesn't add up",
 };
 const qty = (v: string | null | undefined) => (v === null || v === undefined ? "—" : Number(v).toLocaleString("en-US", { maximumFractionDigits: 2 }));
 /** A deduction in accounting brackets, e.g. ($25,000.00). Display only. */
@@ -743,7 +744,13 @@ function flagRow(f: FinFlagT, onCompare: (f: FinFlagT) => void): ReviewRowVM {
     tone: f.category === "total" ? "danger" : "warn",
     name: f.category === "total" ? `Invoice ${f.invoice ?? ""}`.trim() : many ? `${plural(f.group!.lines, "charge")} on ${f.invoice ?? "one invoice"}` : chargeName(f),
     full: f.title,
-    reason: [f.category !== "total" && f.invoice && !many ? f.invoice : null, firstSentence(f.detail)].filter(Boolean).join(" · "),
+    reason: f.measure ? (
+      <OverBar m={f.measure} />
+    ) : f.category === "total" ? (
+      "Its lines against its printed total"
+    ) : (
+      [f.invoice && !many ? f.invoice : null, firstSentence(f.detail)].filter(Boolean).join(" · ")
+    ),
     amount: many ? f.group!.amount : f.amount,
     open: open(f),
     finding: fd ? rowFinding(fd, f.amount) : undefined,
@@ -773,10 +780,7 @@ function scopeRow(s: NonNullable<LeakGroupT["findings"]>[number], flags: FinFlag
     deduct: false, // as flagRow: the accept confirms the leakage
     panel: () => (
       <div className="space-y-2">
-        <p className="text-[13px] text-pretty text-fg-2">
-          One decision covers {n === 1 ? "it" : `all ${n}`}.
-          {s.unprinted_items > 0 && ` ${money(s.unprinted, true)} of it is the model's reading: not printed on the invoice.`}
-        </p>
+        <p className="text-[13px] text-pretty text-fg-2">One decision covers {n === 1 ? "it" : `all ${n}`}.</p>
         <ChargeList items={items} onCompare={onCompare} />
       </div>
     ),
@@ -786,17 +790,57 @@ function scopeRow(s: NonNullable<LeakGroupT["findings"]>[number], flags: FinFlag
 
 function ChargeList({ items, onCompare }: { items: FinFlagT[]; onCompare: (f: FinFlagT) => void }) {
   const [all, setAll] = useState(false);
-  const shown = all ? items : items.slice(0, SHOW);
+  const [unreadOpen, setUnreadOpen] = useState(false);
+  const priced = items.filter((f) => !f.unread);
+  const unread = items.filter((f) => f.unread);
+  const shown = all ? priced : priced.slice(0, SHOW);
+  return (
+    <div>
+      {priced.length > 0 && <ChargeRows items={shown} onCompare={onCompare} />}
+      {priced.length > SHOW && (
+        <button type="button" className="link mt-2 text-[12.5px]" onClick={() => setAll((x) => !x)}>
+          {all ? "Show fewer" : `Show all ${priced.length} charges`}
+        </button>
+      )}
+      {unread.length > 0 && (
+        <div className={cx(priced.length > 0 && "mt-3")}>
+          <button
+            type="button"
+            aria-expanded={unreadOpen}
+            onClick={() => setUnreadOpen((x) => !x)}
+            className="press inline-flex items-center gap-1.5 rounded-md text-left text-[12.5px] text-fg-3 hover:text-fg-2 max-md:hit-44"
+          >
+            <ChevronDown aria-hidden className={cx("size-3.5 transition-transform duration-200", unreadOpen && "rotate-180")} />
+            {plural(unread.length, "more charge")} with no amount read: they add nothing until checked on the invoice
+          </button>
+          {unreadOpen && (
+            <div className="anim-fade mt-2">
+              <ChargeRows items={unread} onCompare={onCompare} />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ChargeRows({ items, onCompare }: { items: FinFlagT[]; onCompare: (f: FinFlagT) => void }) {
   return (
     <div>
       <ul className="divide-y divide-line overflow-hidden rounded-xl bg-surface ring-1 ring-line">
-        {shown.map((f) => (
+        {items.map((f) => (
           <li key={flagKey(f)} className="flex items-center gap-2.5 px-3 py-2">
             <span className="min-w-0 flex-1 truncate text-[13px] text-fg" title={f.title}>
               {chargeName(f)}
             </span>
-            {f.amount_printed === false && <PrintedMark printed={false} compact className="max-sm:hidden" />}
-            <span className="num shrink-0 text-[13px] text-fg">{money(f.amount, true)}</span>
+            {f.unread ? (
+              <span className="shrink-0 text-[12.5px] text-fg-3">no amount read</span>
+            ) : (
+              <>
+                {f.amount_printed === false && <PrintedMark printed={false} compact className="max-sm:hidden" />}
+                <span className="num shrink-0 text-[13px] text-fg">{money(f.amount, true)}</span>
+              </>
+            )}
             {f.compare && (
               <button
                 type="button"
@@ -811,11 +855,6 @@ function ChargeList({ items, onCompare }: { items: FinFlagT[]; onCompare: (f: Fi
           </li>
         ))}
       </ul>
-      {items.length > SHOW && (
-        <button type="button" className="link mt-2 text-[12.5px]" onClick={() => setAll((x) => !x)}>
-          {all ? "Show fewer" : `Show all ${items.length} charges`}
-        </button>
-      )}
     </div>
   );
 }
@@ -883,7 +922,8 @@ function financialGroups(
   if (nd)
     for (const g of nd.groups) {
       const grp = groupOf(g.category, g.label, g.category === "total" ? null : g.amount);
-      if (g.unprinted_items > 0) grp.shared = `${grp.shared ?? ""}. ${money(g.unprinted, true)} of it is the model's reading: not printed on the invoice.`;
+      if (g.unprinted_items > 0) grp.chip = <ReadingChip n={g.unprinted_items} amount={g.unprinted} />;
+      grp.fact = leakFact(g.category, g.items.length, v.verdict, g.unread_items ?? 0);
       grp.rows.push(
         ...(g.category === "out_of_scope" && g.findings
           ? g.findings.map((s) => scopeRow(s, v.flags, onCompare))
@@ -915,7 +955,168 @@ function financialGroups(
       });
     other.get(key)!.rows.push(genericRow(f));
   }
-  return [pay, ...leak.values(), ...extra, ...other.values()];
+  // guided review: the blocker first (an invoice whose total does not add up can't be checked in full), then the
+  // leakage the server ordered largest first, then payments, the page's own groups and the other checks
+  const leaks = [...leak.values()];
+  for (const g of leaks)
+    if (g.key === "leak-total") {
+      g.tone = "danger";
+      g.chip = <span className="chip bg-danger-soft text-danger">Blocks checking</span>;
+      if (v.verdict?.blocked.length) g.lead = () => <TotalLead blocked={v.verdict!.blocked} />;
+      if (g.rows.filter((r) => r.open).length > 1) g.label = "Invoice totals don't add up";
+    } else if (g.key === "leak-quantity" || g.key === "leak-price") g.lead = () => <OverLegend label={v.estimate_label} />;
+  const openOf = (g: ReviewGroupVM) => g.rows.filter((r) => r.open).length;
+  pay.fact = `${plural(openOf(pay), "payment")} on file, not verified yet`;
+  for (const g of other.values()) g.fact = `${plural(openOf(g), "check")} to decide`;
+  return [...leaks.filter((g) => g.key === "leak-total"), ...leaks.filter((g) => g.key !== "leak-total"), pay, ...extra, ...other.values()];
+}
+
+/** A problem's few words under its title, from the server's counts and amounts (nothing added here). */
+function leakFact(category: string, n: number, verdict: VerdictT | undefined, unread = 0): string | undefined {
+  if (category === "total") {
+    const b = verdict?.blocked ?? [];
+    if (b.length > 1) return `${b.length} invoices: their lines don't add up to their totals`;
+    if (!b.length) return undefined;
+    const neg = b[0].gap.startsWith("-");
+    const gap = neg ? `Its lines come to ${money(b[0].gap.slice(1))} more than its total` : `${money(b[0].gap)} of its total is unexplained`;
+    return b[0].unread ? `${gap} · ${b[0].unread} of its ${b[0].lines} lines have no amount read` : gap;
+  }
+  if (category === "out_of_scope") {
+    const priced = n - unread; // counts of charges, not money
+    return [priced > 0 && `${plural(priced, "charge")} no estimate line matches`, unread > 0 && `${unread} more with no amount read`]
+      .filter(Boolean)
+      .join(" · ");
+  }
+  if (category === "quantity") return `${plural(n, "line")} billed above the estimate's quantity`;
+  if (category === "price") return `${plural(n, "line")} priced above the estimate`;
+  if (category === "duplicate") return `${plural(n, "charge")} that may be billed twice`;
+  return undefined;
+}
+
+/** Amounts the invoice does not print where their lines point: the model's reading, still counted, and marked. */
+function ReadingChip({ n, amount }: { n: number; amount: string }) {
+  return (
+    <span
+      className="chip bg-warn-soft text-warn"
+      title="Not printed on the invoice where its line points: the AI's reading. Still counted as potential leakage."
+    >
+      {n} not printed: AI's reading, {money(amount)}
+    </span>
+  );
+}
+
+/** An invoice whose lines do not add up to its printed total, the two figures side by side, and what to look at. */
+function TotalLead({ blocked }: { blocked: VerdictT["blocked"] }) {
+  return (
+    <div className="space-y-2.5">
+      {blocked.map((b) => (
+        <div key={b.document_id} className="grid max-w-[560px] grid-cols-2 overflow-hidden rounded-xl bg-surface ring-1 ring-line">
+          <div className="px-3.5 py-2.5">
+            <div className="text-[12px] text-fg-3">{blocked.length > 1 ? `Invoice ${b.invoice} says` : "Invoice says"}</div>
+            <div className="num text-[17px] font-semibold tracking-[-0.01em] text-fg">{money(b.total, true)}</div>
+          </div>
+          <div className="border-l border-line px-3.5 py-2.5">
+            <div className="text-[12px] text-fg-3">{b.lines === 1 ? "Its 1 line comes to" : `Its ${b.lines} lines add up to`}</div>
+            <div className="num text-[17px] font-semibold tracking-[-0.01em] text-danger">{money(b.lines_total, true)}</div>
+          </div>
+        </div>
+      ))}
+      <p className="text-[13px] text-pretty text-fg-2">
+        {blocked.length === 1 && blocked[0].unread
+          ? `${blocked[0].unread} of its ${blocked[0].lines} lines have no amount read, so they can't add up to the total yet. Check those amounts on the invoice.`
+          : "Open the invoice: either lines were missed when it was read, or its total bills more than its lines."}
+      </p>
+    </div>
+  );
+}
+
+/** What was billed against what the estimate allows: the grey part is what the estimate allows, the amber part the
+ *  extra (widths from the server's whole percent; nothing is added here). */
+function OverBar({ m }: { m: MeasureT }) {
+  const v = (x: string) => (m.money ? money(x, true) : `${qty(x)}${m.unit ? ` ${m.unit}` : ""}`);
+  const per = m.money && m.unit ? ` ${m.unit}` : "";
+  return (
+    <span className="inline-flex max-w-full items-center gap-2 align-middle">
+      <span aria-hidden className="anim-grow-x flex h-1.5 w-16 shrink-0 gap-px overflow-hidden rounded-full sm:w-20">
+        <span className="h-full rounded-l-full bg-fg-3/45" style={{ width: `${m.allowed_pct}%` }} />
+        <span className="h-full flex-1 rounded-r-full bg-warn" />
+      </span>
+      <span className="min-w-0 truncate">
+        billed <span className="num font-medium text-fg-2">{v(m.billed)}</span>
+        {per} · allowed <span className="num">{v(m.allowed)}</span>
+        {per}
+      </span>
+    </span>
+  );
+}
+
+function OverLegend({ label }: { label: string | null }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
+      <span>Each line against the estimate{label ? ` ${label}` : ""}.</span>
+      <span className="inline-flex items-center gap-1.5 text-fg-3">
+        <span aria-hidden className="h-1.5 w-3 rounded-full bg-fg-3/45" /> allowed
+      </span>
+      <span className="inline-flex items-center gap-1.5 text-fg-3">
+        <span aria-hidden className="h-1.5 w-3 rounded-full bg-warn" /> billed above it
+      </span>
+    </span>
+  );
+}
+
+/** The screen's answer in one line, what is at stake, and three bars: where the money stands (server amounts and
+ *  widths). Each bar opens the table behind it. */
+function Verdict({ verdict, problems, s, onTab }: { verdict: VerdictT; problems: number; s: FinancialsViewT["summary"]; onTab: (t: Tab) => void }) {
+  const blocked = verdict.blocked.length > 0;
+  const atStake = Number(s.invoiced.under_review) !== 0;
+  const confirmed = Number(s.invoiced.confirmed_leakage) !== 0;
+  const sub = problems
+    ? [plural(problems, "problem"), atStake && `${money(s.invoiced.under_review)} at stake, not savings until you confirm`].filter(Boolean).join(" · ")
+    : `Nothing left to decide${confirmed ? ` · ${money(s.invoiced.confirmed_leakage)} confirmed leakage` : ""}`;
+  const TO: Record<string, Tab> = { estimate: "summary", invoiced: "invoices", lines: "invoices" };
+  const FILL: Record<string, string> = { estimate: "bg-fg-3/45", invoiced: "bg-accent/75", lines: blocked ? "bg-danger" : "bg-accent/40" };
+  return (
+    <section aria-label="Where this stands" className="card reveal px-5 py-4 sm:px-6">
+      <div className="flex items-start gap-3">
+        <span
+          aria-hidden
+          className={cx("mt-[9px] size-2 shrink-0 rotate-45 rounded-[2px]", blocked ? "bg-danger" : problems ? "bg-warn" : "bg-ok")}
+        />
+        <div className="min-w-0">
+          <p className="text-[17px] leading-snug font-semibold tracking-[-0.012em] text-pretty text-fg">{verdict.headline}</p>
+          <p className="mt-0.5 text-[13.5px] text-pretty text-fg-2">{sub}</p>
+        </div>
+      </div>
+      {verdict.bars.length > 0 && (
+        <ul className="mt-3.5 space-y-0.5 sm:pl-5">
+          {verdict.bars.map((b, i) => {
+            const red = b.key === "lines" && blocked;
+            return (
+              <li key={b.key}>
+                <button
+                  type="button"
+                  onClick={() => onTab(TO[b.key])}
+                  title={b.key === "estimate" ? "Show the financial summary" : "Show every invoice, line by line"}
+                  className="press grid w-full grid-cols-[minmax(0,8.5rem)_minmax(0,1fr)_auto] items-center gap-x-3 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent sm:grid-cols-[minmax(0,10rem)_minmax(0,1fr)_auto]"
+                >
+                  <span className="truncate text-[13px] text-fg-2">{b.label}</span>
+                  <span className="h-2 overflow-hidden rounded-full bg-surface-3">
+                    <span
+                      className={cx("anim-grow-x block h-full rounded-full", FILL[b.key])}
+                      style={{ ...vars({ "--i": i }), width: `${Math.max(b.pct, 1)}%` }}
+                    />
+                  </span>
+                  <span className={cx("num text-right text-[14px] font-semibold whitespace-nowrap", red ? "text-danger" : "text-fg")}>
+                    {money(b.amount)}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
 }
 
 /* ---------- payments ---------- */
@@ -1205,13 +1406,18 @@ export default function Financials({
   // read it too) equals the list's open rows, one per finding; an older server leaves the rows' own count.
   const st = c.stages.find((x) => x.key === "supporting");
   const reads = readingsGroup(c.id, st);
-  const groups = [...financialGroups(v, onCompare, setVerify, extraGroups ?? [], exclude), ...(reads ? [reads] : [])];
+  const readN = (st?.readings ?? []).reduce((n, d) => n + d.n, 0);
+  // guided review (5 Dec 2026): a server with the verdict gets the numbered problems, biggest first
+  const verdict = v.verdict;
+  const readsG: ReviewGroupVM | null =
+    reads && verdict ? { ...reads, label: "AI readings to double-check", fact: `${readN} the AI wasn't sure of`, tone: "accent" } : reads;
+  const groups = [...financialGroups(v, onCompare, setVerify, extraGroups ?? [], exclude), ...(readsG ? [readsG] : [])];
+  const problems = groups.filter((g) => g.rows.some((r) => r.open)).length + (extraNeedsCount > 0 ? 1 : 0);
   const openKeys = new Set(groups.flatMap((g) => g.rows.filter((r) => r.open).map((r) => r.finding?.id ?? r.key)));
   const notices: WaitingVM[] = [...inputIssues.map((x) => ({ key: x.code, text: x.text })), ...(waiting ?? [])];
   const progress = stageProgress(c.stages, "supporting");
   const counted = !!progress && progress.total > 0;
   const openN = progress ? progress.open : openKeys.size;
-  const readN = (st?.readings ?? []).reduce((n, d) => n + d.n, 0);
   const todo = [openN - readN > 0 && `${plural(openN - readN, "item")} to decide`, readN > 0 && `${plural(readN, "reading")} to check`].filter(Boolean).join(" and ");
   const needsCount = openKeys.size + extraNeedsCount;
   const unprinted = nd && nd.unprinted_items > 0 ? ` (${money(nd.unprinted)} of it the model's reading: not printed on the invoice)` : "";
@@ -1232,18 +1438,29 @@ export default function Financials({
   return (
     <>
       <StageScreen
+        checks={{ claimId: c.id, stage: c.stages.find((s) => s.key === "supporting") }}
         title={title}
         status={v.stage.status}
-        lead={lead}
-        before={before}
+        lead={verdict ? undefined : lead}
+        before={
+          verdict ? (
+            <>
+              <Verdict verdict={verdict} problems={problems} s={s} onTab={openTab} />
+              {before}
+            </>
+          ) : (
+            before
+          )
+        }
+        needsTitle={verdict ? "Problems, biggest first" : undefined}
         after={after}
         needs={extraNeeds}
         needsCount={needsCount}
         progress={progress}
-        list={<ReviewList claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} waiting={notices} />}
+        list={<ReviewList dock claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} waiting={notices} guided={!!verdict} />}
         allClear={done ? null : "Nothing here needs you. Every variance is decided and every payment on file is verified."}
         figures={
-          <>
+          verdict ? undefined : <>
             <Figure
               i={0}
               label="Estimate RCV"

@@ -1,28 +1,38 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { FilePlus, Inbox, List, Search, X } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, FilePlus, Inbox, List, Search, X } from "lucide-react";
 import { useAuth } from "../auth";
 import { setListHref, setWorkList } from "../navstate";
-import { stageLabel } from "../stages";
+import { STAGES, stageLabel } from "../stages";
 import { titleCase } from "../format";
-import { useRetry, useWorkbench } from "../queries/workbench";
+import { useRetry, useWorkbench, WB_PAGE } from "../queries/workbench";
 import { FILTER_KEYS, type QueueKey } from "../types/workbench";
 import { WorkbenchTable } from "../components/WorkbenchTable";
-import { Button, Card, Empty, ErrorBox, errText, PageHeader, Skeleton, Tabs, toast, type TabDef } from "../components/ui";
+import { Button, cx, Empty, ErrorBox, errText, Figure, Figures, PageHeader, Skeleton, toast } from "../components/ui";
 import ClaimsList from "./ClaimsList";
 
-/** Workbench (PRD v2.1 §6): Proceeding, Needs Review, Ineligible / Hold, Processing Issues and My Queue. Filters are URL
- *  params, so a Leadership metric drills through to exactly the claims behind it. `?view=all` is the full claims list
+/** Workbench (PRD v2.1 §6) in the client's reference layout (all pages, 5 Dec 2026): the queue counts on top (All open,
+ *  Needs review, Ineligible / hold, Processing issues; Proceeding and My queue beside the table), one filter row
+ *  (search, audit stage, the days received, clear), the claims, and pages. Filters are URL params, so a dashboard figure
+ *  drills through to exactly the claims behind it, its reporting period included. `?view=all` is the full claims list
  *  (search, removed claims, restore). */
 
 const QUEUES: QueueKey[] = ["needs_review", "proceeding", "ineligible_hold", "processing_issues", "my_queue", "all"];
+const TOP: QueueKey[] = ["all", "needs_review", "ineligible_hold", "processing_issues"];
+const SIDE: QueueKey[] = ["proceeding", "my_queue"];
 const LABEL: Record<QueueKey, string> = {
-  needs_review: "Needs Review",
+  needs_review: "Needs review",
   proceeding: "Proceeding",
-  ineligible_hold: "Ineligible / Hold",
-  processing_issues: "Processing Issues",
-  my_queue: "My Queue",
-  all: "All open",
+  ineligible_hold: "Ineligible / hold",
+  processing_issues: "Processing issues",
+  my_queue: "My queue",
+  all: "All open claims",
+};
+const TILE_SUB: Partial<Record<QueueKey, string>> = {
+  all: "Not settled or closed",
+  needs_review: "A decision or document holds them",
+  ineligible_hold: "Nothing final until a person confirms",
+  processing_issues: "Technical, not a coverage decision",
 };
 const LEAD: Record<QueueKey, string> = {
   needs_review: "Claims where a reviewer decision, missing document or low-confidence read is holding things up.",
@@ -32,6 +42,8 @@ const LEAD: Record<QueueKey, string> = {
   my_queue: "Claims assigned to you.",
   all: "Every claim that is not settled or closed.",
 };
+// the filters with a control of their own; the rest (from a dashboard drill) show as removable chips
+const OWN = new Set(["q", "stage", "from", "to"]);
 
 function chipText(k: string, v: string): string {
   if (k === "category") return `Category: ${titleCase(v)}`;
@@ -41,6 +53,27 @@ function chipText(k: string, v: string): string {
   if (k === "loss_type") return `Loss: ${titleCase(v)}`;
   if (k === "reopened") return "Reopened";
   return `"${v}"`;
+}
+
+/** A filter field in the reference's style: a small label over its value, in one quiet box. */
+function FilterBox({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <div className={cx("min-w-0 rounded-[10px] bg-surface px-3 pt-1.5 pb-1 shadow-[var(--shadow-btn2)] focus-within:shadow-[var(--focus)]", className)}>
+      <div className="text-[11px] font-medium text-fg-3">{label}</div>
+      {children}
+    </div>
+  );
+}
+
+/** Page numbers: the first, the last, and the two either side of the current one. */
+function pageList(page: number, pages: number): (number | "…")[] {
+  const keep = new Set([1, pages, page - 1, page, page + 1].filter((n) => n >= 1 && n <= pages));
+  const out: (number | "…")[] = [];
+  [...keep].sort((a, b) => a - b).forEach((n, i, all) => {
+    if (i && n - all[i - 1] > 1) out.push("…");
+    out.push(n);
+  });
+  return out;
 }
 
 export default function Workbench() {
@@ -54,6 +87,7 @@ function Queues({ params, setParams }: { params: URLSearchParams; setParams: Ret
   const { can } = useAuth();
   const raw = params.get("queue") as QueueKey | null;
   const queue: QueueKey = raw && QUEUES.includes(raw) ? raw : "needs_review";
+  const page = Math.max(1, Number(params.get("page")) || 1);
   const filters = useMemo(() => {
     const o: Record<string, string> = {};
     FILTER_KEYS.forEach((k) => {
@@ -62,13 +96,15 @@ function Queues({ params, setParams }: { params: URLSearchParams; setParams: Ret
     });
     return o;
   }, [params]);
-  const q = useWorkbench(queue, filters);
+  const q = useWorkbench(queue, filters, page);
   const retry = useRetry();
   const [text, setText] = useState(filters.q ?? "");
 
+  /** Change filters (a new filter starts again from page 1). */
   const set = (patch: Record<string, string | null>) => {
     const n = new URLSearchParams(params);
     Object.entries(patch).forEach(([k, v]) => (v ? n.set(k, v) : n.delete(k)));
+    if (!("page" in patch)) n.delete("page");
     setParams(n, { replace: true });
   };
   useEffect(() => setText(filters.q ?? ""), [filters.q]);
@@ -86,13 +122,10 @@ function Queues({ params, setParams }: { params: URLSearchParams; setParams: Ret
     if (d) setWorkList([...new Set(d.rows.map((r) => r.claim_id))], LABEL[queue]);
   }, [d, queue]);
 
-  const tabs: TabDef<QueueKey>[] = QUEUES.map((k) => ({
-    key: k,
-    label: LABEL[k],
-    count: d?.counts[k],
-    tone: k === "processing_issues" && d?.counts[k] ? "red" : k === "needs_review" && d?.counts[k] ? "amber" : undefined,
-  }));
-  const chips = Object.entries(filters).filter(([k]) => k !== "q");
+  const chips = Object.entries(filters).filter(([k]) => !OWN.has(k));
+  const filtered = Object.keys(filters).length > 0;
+  const pages = d ? Math.max(1, Math.ceil(d.total / WB_PAGE)) : 1;
+  const first = (page - 1) * WB_PAGE + 1;
 
   const doRetry = (url: string) =>
     retry.mutate(url, {
@@ -101,10 +134,10 @@ function Queues({ params, setParams }: { params: URLSearchParams; setParams: Ret
     });
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <PageHeader
-        title="Workbench"
-        sub={LEAD[queue]}
+        title="Claims workbench"
+        sub="Every claim across the audit, by where it stands"
         actions={
           <>
             <Button variant="secondary" onClick={() => nav("/workbench?view=all")}>
@@ -118,56 +151,205 @@ function Queues({ params, setParams }: { params: URLSearchParams; setParams: Ret
           </>
         }
       />
-      <Tabs tabs={tabs} value={queue} onChange={(k) => set({ queue: k })} variant="underline" />
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="relative min-w-[200px] flex-1 sm:max-w-xs">
+
+      <Figures>
+        {TOP.map((k, i) => (
+          <Figure
+            key={k}
+            i={i}
+            label={k === "all" ? "All open" : LABEL[k]}
+            value={d?.counts[k] ?? 0}
+            sub={TILE_SUB[k]}
+            onClick={() => set({ queue: k })}
+            title={LEAD[k]}
+            className={cx("relative", queue === k && "bg-surface-2 after:absolute after:inset-x-0 after:bottom-0 after:h-[2px] after:bg-fg")}
+          />
+        ))}
+      </Figures>
+
+      <div className="grid gap-2.5 md:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1.35fr)_auto] md:items-stretch">
+        <label className="flex min-w-0 items-center gap-2.5 rounded-[10px] bg-surface px-3 shadow-[var(--shadow-btn2)] focus-within:shadow-[var(--focus)]">
           <span className="sr-only">Search the queue</span>
-          <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-fg-3" aria-hidden />
+          <Search className="size-4 shrink-0 text-fg-3" aria-hidden />
           <input
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="Claim, insured, policy"
-            className="h-9 w-full rounded-lg bg-surface pr-3 pl-8 text-sm shadow-[var(--shadow-btn2)] outline-none focus-visible:outline-2 focus-visible:outline-accent"
+            placeholder="Claim number, insured or policy"
+            className="h-11 w-full min-w-0 bg-transparent text-[13.5px] outline-none placeholder:text-fg-3"
           />
+          {text && (
+            <button type="button" onClick={() => setText("")} className="text-fg-3 hover:text-fg" title="Clear the search">
+              <X className="size-4" aria-hidden />
+            </button>
+          )}
         </label>
-        {chips.map(([k, v]) => (
-          <button
-            key={k}
-            type="button"
-            onClick={() => set({ [k]: null })}
-            title="Remove this filter"
-            className="press inline-flex h-8 items-center gap-1.5 rounded-full bg-accent-soft pr-2 pl-3 text-[12.5px] font-medium text-accent"
+        <FilterBox label="Audit stage" className="relative">
+          {/* drawn by us, not the browser (5 Dec: in the dark theme the native box and its white list looked out of place) */}
+          <ChevronDown aria-hidden className="pointer-events-none absolute right-3 bottom-[9px] size-4 text-fg-3" />
+          <select
+            value={filters.stage ?? ""}
+            onChange={(e) => set({ stage: e.target.value || null })}
+            className="h-6 w-full cursor-pointer appearance-none bg-transparent pr-6 text-[13.5px] text-fg outline-none"
+            aria-label="Audit stage"
           >
-            {chipText(k, v)}
-            <X className="size-3.5" aria-hidden />
-          </button>
-        ))}
-        {chips.length > 1 && (
-          <button type="button" className="link text-[12px]" onClick={() => setParams(new URLSearchParams({ queue }), { replace: true })}>
-            Clear filters
-          </button>
-        )}
+            <option value="">All stages</option>
+            {STAGES.map((s) => (
+              <option key={s.key} value={s.key}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+        </FilterBox>
+        <FilterBox label="Received">
+          <div className="flex items-center gap-1.5 text-[13px] text-fg">
+            <input
+              type="date"
+              aria-label="Received from"
+              value={filters.from ?? ""}
+              max={filters.to}
+              onChange={(e) => set({ from: e.target.value || null })}
+              className={cx("date-quiet h-6 w-full min-w-0 bg-transparent outline-none", !filters.from && "text-fg-3")}
+            />
+            <span aria-hidden className="text-fg-3">
+              –
+            </span>
+            <input
+              type="date"
+              aria-label="Received up to"
+              value={filters.to ?? ""}
+              min={filters.from}
+              onChange={(e) => set({ to: e.target.value || null })}
+              className={cx("date-quiet h-6 w-full min-w-0 bg-transparent outline-none", !filters.to && "text-fg-3")}
+            />
+          </div>
+        </FilterBox>
+        <button
+          type="button"
+          disabled={!filtered}
+          onClick={() => {
+            setText("");
+            setParams(new URLSearchParams({ queue }), { replace: true });
+          }}
+          className={cx(
+            "h-11 px-2 text-[13px] font-medium whitespace-nowrap text-accent hover:underline disabled:cursor-default disabled:text-fg-3 disabled:no-underline",
+            !filtered && "max-md:hidden",
+          )}
+        >
+          Clear filters
+        </button>
       </div>
-      <Card flush>
+
+      {chips.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {chips.map(([k, v]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => set({ [k]: null })}
+              title="Remove this filter"
+              className="press inline-flex h-8 items-center gap-1.5 rounded-full bg-accent-soft pr-2 pl-3 text-[12.5px] font-medium text-accent"
+            >
+              {chipText(k, v)}
+              <X className="size-3.5" aria-hidden />
+            </button>
+          ))}
+        </div>
+      )}
+
+      <section className="card overflow-hidden">
+        <header className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 px-5 pt-4 pb-3.5">
+          <div className="min-w-0">
+            <h2 className="text-[14.5px] font-semibold tracking-[-0.01em] text-fg">
+              {LABEL[queue]}
+              {d && <span className="num ml-2 font-normal text-fg-3">{d.total}</span>}
+            </h2>
+            <p className="mt-0.5 text-[12px] text-pretty text-fg-3">{LEAD[queue]}</p>
+          </div>
+          <nav aria-label="Other queues" className="flex items-center gap-1 text-[12.5px]">
+            {SIDE.map((k) => (
+              <button
+                key={k}
+                type="button"
+                aria-current={queue === k ? "true" : undefined}
+                onClick={() => set({ queue: k })}
+                className={cx(
+                  "rounded-md px-2.5 py-1 font-medium transition-colors",
+                  queue === k ? "bg-surface-3 text-fg" : "text-fg-3 hover:bg-surface-2 hover:text-fg",
+                )}
+              >
+                {LABEL[k]}
+                {d && <span className="num ml-1.5 text-fg-3">{d.counts[k]}</span>}
+              </button>
+            ))}
+          </nav>
+        </header>
         {q.isPending ? (
-          <div className="space-y-2 p-4">
-            {Array.from({ length: 5 }, (_, i) => (
+          <div className="space-y-2 border-t border-line p-4">
+            {Array.from({ length: 6 }, (_, i) => (
               <Skeleton key={i} className="h-11" />
             ))}
           </div>
         ) : !d ? (
           <ErrorBox error={q.error} />
         ) : d.rows.length ? (
-          <div className="page-enter" key={queue + qs}>
+          <div className="page-enter border-t border-line sm:border-t-0" key={queue + qs}>
             <WorkbenchTable rows={d.rows} queue={queue} onRetry={doRetry} retrying={retry.isPending} />
-            {d.total > d.rows.length && <div className="border-t border-line px-4 py-2.5 text-[12px] text-fg-3">Showing {d.rows.length} of {d.total}. Narrow it with a filter.</div>}
+            <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3 text-[12.5px] text-fg-3">
+              <span className="num">
+                Showing {first}–{first + d.rows.length - 1} of {d.total}
+              </span>
+              {pages > 1 && (
+                <nav aria-label="Pages" className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={page <= 1}
+                    onClick={() => set({ page: String(page - 1) })}
+                    className="grid size-8 place-items-center rounded-lg text-fg-2 hover:bg-surface-2 disabled:opacity-40"
+                    title="Previous page"
+                  >
+                    <ChevronLeft className="size-4" aria-hidden />
+                  </button>
+                  {pageList(page, pages).map((p, i) =>
+                    p === "…" ? (
+                      <span key={`gap-${i}`} className="px-1">
+                        …
+                      </span>
+                    ) : (
+                      <button
+                        key={p}
+                        type="button"
+                        aria-current={p === page ? "page" : undefined}
+                        onClick={() => set({ page: p === 1 ? null : String(p) })}
+                        className={cx(
+                          "num grid h-8 min-w-8 place-items-center rounded-lg px-2 font-medium",
+                          p === page ? "bg-fg text-surface" : "text-fg-2 hover:bg-surface-2",
+                        )}
+                      >
+                        {p}
+                      </button>
+                    ),
+                  )}
+                  <button
+                    type="button"
+                    disabled={page >= pages}
+                    onClick={() => set({ page: String(page + 1) })}
+                    className="grid size-8 place-items-center rounded-lg text-fg-2 hover:bg-surface-2 disabled:opacity-40"
+                    title="Next page"
+                  >
+                    <ChevronRight className="size-4" aria-hidden />
+                  </button>
+                </nav>
+              )}
+            </footer>
           </div>
         ) : (
-          <Empty icon={<Inbox />} title={chips.length || filters.q ? "No claims match these filters" : "Nothing in this queue"}>
-            {chips.length || filters.q ? "Remove a filter to see more." : "New items appear here as claims are processed."}
-          </Empty>
+          <div className="border-t border-line">
+            <Empty icon={<Inbox />} title={filtered ? "No claims match these filters" : "Nothing in this queue"}>
+              {filtered ? "Remove a filter to see more." : "New items appear here as claims are processed."}
+            </Empty>
+          </div>
         )}
-      </Card>
+      </section>
     </div>
   );
 }

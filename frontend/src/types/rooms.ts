@@ -178,5 +178,6 @@ export interface RoomsViewT {
     has_report?: boolean;
   };
   water: { category?: number | null };
-  photos: { state: string; estimate?: number; report?: number; read?: number; unplaced?: RoomPhotoNoteT[] };
+  /** `paired`: photo check A is on (ROOM_PHOTO=on with a second model), so a photo can raise ROOM.photo */
+  photos: { state: string; paired?: boolean; estimate?: number; report?: number; read?: number; unplaced?: RoomPhotoNoteT[] };
 }

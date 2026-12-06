@@ -7,6 +7,7 @@ _tmp = Path(tempfile.mkdtemp(prefix="pcr_test_"))
 os.environ["DATABASE_URL"] = f"sqlite:///{(_tmp / 'test.db').as_posix()}"
 os.environ["STORAGE_DIR"] = str(_tmp / "storage")  # keep test uploads out of backend/storage
 os.environ["RUN_JOBS"] = "off"
+os.environ["DB_MIRROR"] = "off"  # never a copy into the live Mongo, whatever backend/.env says (sandboxes too); test_mirror uses a fake
 os.environ["GPU_LOCK"] = "off"  # tests never take or wait on the machine-wide GPU lock (test_gpu_lock turns it on)
 os.environ["GPU_GUARD"] = "off"  # tests never read the card or close an app (test_gpu_guard turns it on, with fakes)
 os.environ["GPU_AUTOCLOSE"] = ""  # and nothing is ever on the close-automatically list unless a test sets it
@@ -26,3 +27,6 @@ if "pytest" in sys.modules:
     os.environ.update(PHOTO_PIPELINE="v3", PHOTO_CHECK="v3", PHOTO_QUICK_MODEL="", PHOTO_SECOND_MODEL="",
                       PHOTO_READ_SIDE="")
     os.environ["ROOMS"] = "off"  # rooms-v1 off whatever backend/.env says (test_rooms_checks turns it on per test)
+    # the room checks as held-out scored them, every code a flag: the go-live's notes-only codes (scope, overlap, the
+    # live default) and photo check A are test_rooms_live's, which sets them itself
+    os.environ.update(ROOMS_NOTES_ONLY="", ROOM_PHOTO="off", MODEL_ROOM_PHOTO_SECOND="")

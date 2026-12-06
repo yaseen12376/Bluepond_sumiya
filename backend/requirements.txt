@@ -22,3 +22,6 @@ psutil==7.1.3
 pywin32==312; sys_platform == "win32"  # Word reading copies of .docx files (DOCX_RENDERER=word)
 defusedxml==0.7.1
 pytest==9.1.1
+azure-storage-blob==12.31.1  # Track C: claim files in Azure Blob (Azurite locally), STORAGE_BACKEND=blob
+azure-core==1.41.0
+pymongo==4.20.2  # Track C step 2: a copy of the database in MongoDB (local MongoDB 8.0 / Azure DocumentDB), DB_MIRROR=mongo

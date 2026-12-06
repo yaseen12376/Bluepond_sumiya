@@ -16,13 +16,11 @@ the claim's number is never given out again (api/claims.create_claim)."""
 from __future__ import annotations
 
 import logging
-import shutil
 
 from fastapi import HTTPException
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.config import settings
 from app.db import now
 from app.models import (
     AIOutput,
@@ -41,7 +39,7 @@ from app.models import (
     Stage,
     User,
 )
-from app.services import audit
+from app.services import audit, storage
 from app.services.jobs import HELD, HELD_MSG, runner
 
 log = logging.getLogger(__name__)
@@ -157,21 +155,6 @@ def purge(db: Session, claim: Claim, user: User, reason: str | None = None) -> d
 
 def drop_files(rels: list[str]) -> int:
     """Delete a purged claim's files (paths relative to the storage folder) once its rows are committed. A path that
-    leaves the storage folder is skipped. Returns how many paths were removed."""
-    root = settings.storage_dir.resolve()
-    done = 0
-    for rel in rels:
-        p = (settings.storage_dir / rel).resolve()
-        if root not in p.parents:
-            continue
-        try:
-            if p.is_dir():
-                shutil.rmtree(p)
-            elif p.exists():
-                p.unlink()
-            else:
-                continue
-            done += 1
-        except OSError as e:  # a file held open elsewhere (Windows) stays behind; the rows are already gone
-            log.warning("Could not delete %s: %s", rel, e)
-    return done
+    leaves the storage folder is skipped. Returns how many paths were removed. On Blob they go from the container too
+    (storage.remove); a file held open elsewhere (Windows) stays behind, logged: the rows are already gone."""
+    return storage.remove(rels)

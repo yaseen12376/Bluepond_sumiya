@@ -10,6 +10,8 @@ export interface LeakSplit {
 
 export interface LeadershipT {
   as_of: string;
+  /** the reporting period the figures read (the day received, inclusive); both null for all claims */
+  period: { from: string | null; to: string | null };
   ruleset: string;
   currencies: string[];
   kpis: {

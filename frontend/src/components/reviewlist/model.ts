@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { titleCase } from "../../format";
-import type { FindingT, StageT } from "../../types";
+import type { FindingT, Ref, StageT } from "../../types";
 import { isOpenFinding, settlesFromEstimate } from "../review";
 
 /* Calm review (1 Dec 2026): every stage's review list is one column of one-line rows. A page builds these view models
@@ -71,6 +71,9 @@ export interface ReviewRowVM {
   decision?: RowDecision;
   /** the proof, drawn when the row first opens */
   panel?: () => ReactNode;
+  /** where the row was read: on a wide screen its pages sit in the sources panel beside the list (5 Dec 2026) */
+  refs?: Ref[] | null;
+  documentId?: string | null;
   /** rule ids, versions, origin, citations, model names: folded under the proof */
   how?: () => ReactNode;
   /** checked on another page (a document's readings): the row is a link there, with no decisions of its own */
@@ -93,6 +96,15 @@ export interface ReviewGroupVM {
   bulk?: boolean;
   /** what the header says instead of "n open" when a row holds several items ("179 to check") */
   openLabel?: string;
+  /* guided review (5 Dec 2026, ReviewList `guided`): each group is one numbered problem */
+  /** the problem in a few words, under its title ("$45,579 has no line behind it") */
+  fact?: ReactNode;
+  /** one short mark beside the amount ("Blocks checking", "14 are the AI's reading") */
+  chip?: ReactNode;
+  /** shown first when the problem is open, in place of `shared` (the comparison that makes the problem plain) */
+  lead?: () => ReactNode;
+  /** the number's colour while the problem is open: a blocker is "danger" */
+  tone?: RowTone;
 }
 
 /** A notice that is not a decision (a report not filed yet, an invoice waiting for an estimate): no buttons, no count. */
@@ -240,6 +252,7 @@ export function findingRow(f: FindingT, o: Partial<ReviewRowVM> = {}): ReviewRow
     reason,
     amount: f.amount,
     open,
+    refs: f.refs,
     finding: { id: f.id, title: f.title, status: f.status, amount: f.amount, category: f.category, code: f.code },
     deduct: LEAKAGE.has(f.category ?? "") && !!f.amount && settlesFromEstimate(f.code),
     decision: decisionOf(f),

@@ -259,6 +259,7 @@ def build_report(db: Session, claim: Claim, view: dict) -> Path:
         canvas.restoreState()
 
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    storage.keep(out)  # on Blob: written once here, uploaded
     return out
 
 
@@ -360,4 +361,5 @@ def build_pack(db: Session, claim: Claim, view: dict, report_path: Path) -> Path
         z.writestr("README.txt", f"Claim pack for {claim.id}, generated {now():%Y-%m-%d %H:%M} UTC under rule set "
                                  f"{settings.ruleset}.\nfinal_report.pdf is the closure report. audit_trail.csv is the append-only "
                                  "event log. Documents are the original uploads; their sha256 is in documents/manifest.csv.\n")
+    storage.keep(out)  # on Blob: written once here, uploaded
     return out

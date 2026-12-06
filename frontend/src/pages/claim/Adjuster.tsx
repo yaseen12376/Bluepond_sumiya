@@ -923,6 +923,7 @@ export default function Adjuster() {
   return (
     <>
     <StageScreen
+      checks={{ claimId: c.id, stage: c.stages.find((s) => s.key === "adjuster") }}
       title="Adjuster report"
       status={v.stage.status}
       lead={lead}
@@ -936,7 +937,7 @@ export default function Adjuster() {
       needs={needs}
       needsCount={needsCount}
       progress={v.report ? progress : null}
-      list={v.report ? <ReviewList claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} /> : undefined}
+      list={v.report ? <ReviewList dock claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} /> : undefined}
       allClear={done ? null : `Nothing here needs you. All ${plural(v.inventory.length, "item")} decided.`}
       figures={
         v.report && (

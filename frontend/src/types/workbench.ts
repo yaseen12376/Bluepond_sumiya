@@ -62,4 +62,5 @@ export interface WorkbenchT {
 }
 
 /** URL search params the Workbench understands (Leadership drill-through uses the same ones). */
-export const FILTER_KEYS = ["category", "adjuster", "month", "stage", "loss_type", "q", "reopened"] as const;
+/** `from`/`to`: the day received, as the dashboard's reporting period (5 Dec 2026). */
+export const FILTER_KEYS = ["category", "adjuster", "month", "stage", "loss_type", "q", "reopened", "from", "to"] as const;

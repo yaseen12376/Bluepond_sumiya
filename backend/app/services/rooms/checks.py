@@ -910,6 +910,9 @@ def for_claim(db, claim, sink=None) -> dict:
         led = lg.build(db, claim)
         res = evaluate(led, claim_id=claim.id, labels=report_labels(db, led.get("report_documents") or []))
         res["ledger"] = led
+        from app.services.rooms import live  # the go-live layer (5 Dec 2026): notes-only codes and photo check A
+
+        live.apply(db, claim, res)
         cache[claim.id] = res
     return cache[claim.id]
 

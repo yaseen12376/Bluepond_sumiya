@@ -36,6 +36,16 @@ CODE_AT_START = re.compile(r"\s*\(?([A-Za-z]{1,3}-?\d{1,4})\)?(?:\s*[-:|.)]\s*|\
 REFS_MAX = 24  # source refs kept on a finding that groups many charges
 
 
+def measure(billed: Decimal, allowed: Decimal, unit: str | None = None, money: bool = False) -> dict:
+    """What was billed against what the estimate allows, for the page's allowed-vs-billed bar (guided review, 5 Dec 2026):
+    both figures as printed values, and the allowed part's whole-percent share of what was billed (display only; the
+    browser draws widths from it and adds no money)."""
+    share = int(allowed * 100 / billed) if billed > 0 else 0
+    fmt = est.money if money else est.plain
+    return {"billed": fmt(billed), "allowed": fmt(allowed), "unit": unit or None, "money": money,
+            "allowed_pct": max(0, min(100, share))}
+
+
 def fval(f: dict, k: str) -> str | None:
     return (f.get(k) or {}).get("value")
 
@@ -421,6 +431,9 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
                 how = f"code, description or words{' or meaning' if tried else ''}"
                 flag("out_of_scope", inv, l, f"{item_name(l)}: not in the estimate",
                      f"No line of estimate {cur['label'] if cur else ''} matches this charge by {how}.", l["total"] or D0, l["refs"],
+                     # no total read on the line (a quantity, no price): it adds nothing, and the page says "no amount
+                     # read" rather than $0.00 (guided review, 5 Dec 2026)
+                     {"unread": True} if l["total"] is None else None,
                      compare={"left": side("Invoice", inv_label(inv), inv["document"].id, [l]),
                               "right": side("Estimate", est_label, est_doc, refs=[],
                                             note=f"No line matches this charge by {how}."),
@@ -456,7 +469,7 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
                 bp = printed_all(*[_pr(x, "total") for _, x in pairs])
                 flag("price", inv, l, f"{item_name(e)}: billed {usd(billed)}, the estimate allows {usd(e['total'])}",
                      f"Billed {usd(billed)} against {usd(e['total'])} for “{e['description']}”.", billed - e["total"],
-                     [r for _, x in pairs for r in x["refs"]] + e["refs"],
+                     [r for _, x in pairs for r in x["refs"]] + e["refs"], {"measure": measure(billed, e["total"], money=True)},
                      compare={"left": billed_side(pairs), "right": side("Estimate", est_label, est_doc, [e]),
                               "steps": [step("Billed", billed, printed=bp), step("Estimate allows", e["total"], "−", _pr(e, "total")),
                                         step("Above the estimate", billed - e["total"], "=", result=True)]},
@@ -473,7 +486,8 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
                 flag("quantity", inv, l, f"{item_name(e)}: billed {billed_q}, the estimate allows {allowed_q}",
                      f"Billed {est.plain(qty)} {e['unit']} against {est.plain(e['qty'])} {e['unit']} in estimate "
                      f"{cur['label']} at {usd(e['unit_price'])}.", (qty - e["qty"]) * e["unit_price"],
-                     [r for _, x in pairs for r in x["refs"]] + e["refs"], {"estimate_code": code},
+                     [r for _, x in pairs for r in x["refs"]] + e["refs"],
+                     {"estimate_code": code, "measure": measure(qty, e["qty"], unit)},
                      compare={"left": billed_side(pairs), "right": side("Estimate", est_label, est_doc, [e]),
                               "steps": [step("Billed", qty, printed=bq, unit=unit, qty=True),
                                         step("Estimate allows", e["qty"], "−", _pr(e, "qty"), unit=unit, qty=True),
@@ -490,7 +504,8 @@ def build(db: Session, claim: Claim, embed: str = "cached") -> dict:
                          f"{usd(e['unit_price'])}",
                          f"Billed {usd(l['unit_price'])} / {l['unit']} against {usd(e['unit_price'])} in estimate "
                          f"{cur['label']}, on {est.plain(q)} {e['unit']}.", (l["unit_price"] - e["unit_price"]) * q,
-                         l["refs"] + e["refs"], {"estimate_code": code},
+                         l["refs"] + e["refs"],
+                         {"estimate_code": code, "measure": measure(l["unit_price"], e["unit_price"], "a unit", money=True)},
                          compare={"left": side("Invoice", inv_label(inv), inv["document"].id, [l]),
                                   "right": side("Estimate", est_label, est_doc, [e]),
                                   "steps": [step("Billed a unit", l["unit_price"], printed=_pr(l, "unit_price")),
