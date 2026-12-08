@@ -81,9 +81,9 @@ export function periodText(p: Period): string {
 
 const TABS: TabDef<PeriodKey>[] = [
   { key: "all", label: "All" },
-  { key: "month", label: "Month", title: "Claims received this month" },
-  { key: "quarter", label: "Quarter", title: "Claims received this quarter" },
-  { key: "year", label: "Year", title: "Claims received this year" },
+  { key: "month", label: "Monthly", title: "Claims received this month" },
+  { key: "quarter", label: "Quarterly", title: "Claims received this quarter" },
+  { key: "year", label: "Yearly", title: "Claims received this year" },
   { key: "custom", label: "Custom", title: "Pick the days" },
 ];
 
@@ -118,6 +118,7 @@ export function PeriodSwitch({ period, onChange }: { period: Period; onChange: R
           />
         </div>
       )}
+      <span className="text-[12px] font-medium text-fg-3">Reporting Period</span>
       <Tabs tabs={TABS} value={period.key} onChange={(k) => onChange(k)} />
     </div>
   );

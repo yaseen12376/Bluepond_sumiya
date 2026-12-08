@@ -4299,3 +4299,246 @@ session was told at 13:53 to leave loss type alone until this entry says done.
   reopened or resolved by a rules run; a reviewer may want to undo that decision.
 - Open product question, not built: O&P charged on sales tax is allowed by some carriers and not others. The pass
   reason shows the tax is in the base; a separate review signal would be the carrier's rule, the user's call.
+
+### audit-ux-v1: the client's "Claim Audit System" prototype UX and wordings in our look — LIVE 06:44 7 Dec, story card waits on an admin sign-in (session 0cafc3a4; user: "i want this UX but with existing look ... i want file wordings ... preserve or add in the new photo section")
+- Choices (all the recommended ones, settled; memory `audit-ux-choices-7dec`): **5 stages like the file**, **Business
+  Segment picked by hand**, **full Rule Checks as corrections**, **photos: story card only**.
+- **Claim shell**: 5-step tracker (Initial Claim Review, Adjuster Report, Estimate Report, Invoices, Settlement). The
+  server keeps its 7 stage keys and sign-offs; Intake shows as the claim's Documents + Upload Documents; the Statement
+  of Loss sits inside step 5 (`components/SettlementViews.tsx`: a tab strip that moves between /sol and /settlement,
+  each still with its own review and sign-off). File wordings on the claim pages, Workbench, dashboard, Reports and
+  Audit Trail (Confirm discrepancy / Resolve — no issue / Request information / Waive with "Reviewer note (required to
+  waive)").
+- **Business Segment**: `claims.business_segment` (SMB / MMB / blank; added to an existing DB by `_add_missing_columns`),
+  set from the claim header ("Set segment"), on Create New Claim (`business_segment` in the POST, 422 on other values)
+  and shown as a Workbench column + filter; every set writes an audit row.
+- **Estimate > Rule Checks** (`?view=rules`, a category is `&rc=<code>`; the default view stays Review so old `?tab=`
+  links work): `app/api/rulechecks.py` + overlay table `rule_check_edits` (corrected_amount, values, comments, hidden).
+  Machine items = the estimate rules' findings; person items = `EST.manual` findings with `data.rule`/`data.item`.
+  Status = the finding's decision: Potential = accepted, Acceptable = rejected, Pending = open (Acceptable and Pending
+  need a reason). Leakage = 0 if Acceptable, else total − corrected if a corrected amount is set, else the finding's
+  amount, to the cent. **The estimate rules carry no leakage amount, so every machine item starts at $0.00** until a
+  reviewer sets a Corrected Amount or Leakage Identified. Delete = hide with a reason (restorable); a locked claim
+  answers 423. Endpoints: GET `/claims/{id}/rule-checks`, POST `/items`, PATCH `/items/{fid}`, POST `/status`,
+  POST `/items/{fid}/comments`, POST `/hide`; writes need `estimate.review`.
+- **Invoices**: two tabs, "Invoice-to-Invoice Review" (works without an estimate) and "Invoice vs Estimate Review"
+  (`?view=estimate`); the sign-off bar keeps the stage-wide progress.
+- **Settlement & Closure**: tiles (Latest SOL Amount, Approved Estimate (RCV), Applicable Deductible, Recoverable
+  Depreciation, Prior Payments, Settlement Letter Amount, **Net Settlement (recommended)**, Difference), "Calculation
+  Bridge", "Settlement Letter Intake", "Approval & Payment Status" with the 4 states, "Closure Controls" + "Close Claim";
+  the letter-vs-SOL table moved under details.
+- **Photos**: `PHOTO_CONTEXT` takes `off | story | on`; "story" returns the story card only (no per-photo document
+  quotes, no model job). Finding rows that cite a photo show a 32 px thumbnail (`/files/documents/{id}/thumb/1`).
+- Fixed in passing: `PhotoViewer` gave the image and its boxes layer the same React key (the doc id): a console error on
+  every 15 s poll, and React may drop or remount one of them. The boxes layer is now keyed `b-<id>`.
+- `scripts/sandbox.py --set KEY=VALUE` (repeatable, applied after conftest) previews a switch the test values hold off,
+  e.g. `--set PHOTO_CONTEXT=story`.
+- Differences from the file, on purpose:
+  | File | Ours | Why |
+  |---|---|---|
+  | Non-Recoverable Depreciation, Validated Invoice / Expense tiles | left out | the settlement calculation does not carry them |
+  | "Net Settlement (reconciled)" | **"Net Settlement (recommended)"** | it is the system's proposal until a person approves |
+  | Rule Checks leakage pre-filled | **$0.00 until a reviewer sets it** | the rules surface items; they compute no amount |
+  | "Generate Audit Pack" button | "Generate final report" kept | the Claim Audit Pack is made when the claim closes |
+  | Delete line item | hide with a reason, restorable | machine values are never removed |
+- Tests: `tests/test_rule_checks.py` (5), `tests/test_audit_ux.py` (+ segment at intake), story mode in
+  `tests/test_photo_context.py`. **Full suite 1404 passed, 6 skipped.** tsc clean.
+- Preview on sandbox `auditux` (scratch copy of the live DB at :8002, vite :5176), claim CLM-78500. Screenshots in
+  `.playwright-mcp/` (rc_list, rc_cat, rc_add, inv_tab1/2, set_top/mid/low2, photos_story, thumbs, intake_segment),
+  sent to the user 7 Dec. Sandbox writes stayed in `data/auditux`.
+- **LIVE 06:44 7 Dec** (user: "Yes, go live"): no other session working, queue empty (0 unfinished), GPU idle. Backups
+  `backend/data/backups/env-before-auditux-20261207-0644`, `static-before-auditux-20261207-0644`,
+  `app-before-auditux-20261207-0644.db` (integrity ok). `npm run build`: index-eSaMiz9E.js -> **index-Cht-Eq47.js**.
+  Old :8000 (PIDs 40844/41964, started by side session 125ba7c3) stopped; preview "claims-app" started **from this
+  session** (serverId 5bb30329), so it lives as long as this session: restart it elsewhere before archiving it.
+  Startup clean ("DB copy to Mongo on"), health 200, sign-in page 200, new build served. `rule_check_edits` table and
+  `claims.business_segment` column created on the live DB by start-up; no start-up jobs; open findings 141 (unchanged).
+  `mirror check` exit 0: 0 missing/changed/extra. Sandbox `auditux` and vite :5176 stopped.
+- **Story card not switched on yet:** `PHOTO_CONTEXT` is still "off" on live. Setting it on Admin > Modules needs an admin
+  sign-in, which only the user can do (no password is ever entered by Claude). Undo of the whole change = restore the
+  three backups and restart. Graph not updated.
+- **Tunnel UP again 10:37 7 Dec** (side session 125ba7c3, user: "port forward this link"): new quick tunnel
+  https://proposition-injuries-releases-policies.trycloudflare.com (`cloudflared tunnel --no-autoupdate --metrics
+  127.0.0.1:20241 --url http://127.0.0.1:8000`, background job of session 125ba7c3; log in its scratchpad,
+  cloudflared.log). Checked from outside: health 200, `/` 200 with build index-Cht-Eq47.js, `/api/claims` 401 signed
+  out. `curl http://127.0.0.1:20241/quicktunnel` prints the address. Archiving session 125ba7c3 stops the tunnel (not
+  :8000, which belongs to the audit-ux session). SUPERADMIN is still on in .env: set it off before the link is shared.
+
+### photo-checks-v2: photo vs documents (v2), reflection check v2, whole-item check v2 (SAM 3) — BUILT, NOT LIVE, 7 Dec (session 0cafc3a4; user: "DO research to make this feature more accurate and use the photo visual you showed me. i want this feature"; scope "All three", fresh set "New claims + 40 photos", GPU "Run it automatically")
+- Research: VQAScore (2404.01291, answer probabilities), retrieve-then-verify, POPE yes-bias (2305.10355), SAFER /
+  conformal abstention (2510.10193), Set-of-Mark (2310.11441), SAM 3 (2511.16719).
+- **Dev diagnosis** (`app/eval/pc2_dev.py`, 197 photo/statement pairs on 6 claims, labelled blind): 190 pairs came from
+  photos no document gives a room; repair lines read the same in every room, so v1's matches were guesses. Minor marks
+  fitted 3 times in 73; untied sentences that only name the damage were wrong 16 of 20; peeling paint beside untied
+  seal/paint lines 0 of 4.
+- **photo-context-v2** (`app/modules/photos/photo_context.py`, VERSION photo-context-v2): a text is tied when a document
+  ties it or, for a photo no document gives a room, when the photo model answers that room with p >= 0.9 (new GPU job
+  `app/modules/photos/context_check.py`, pcc-2: "which of the claim's rooms", two option orders averaged; queued by the
+  photo-context API when an answer is missing). Matches = tied + fits + moderate/severe. "You decide" = untied repair
+  line doing the work the damage needs (not for peeling). Minor spots: "Light mark, not matched". The room answer
+  never hides a text. Meaning match (bge-m3) no longer used. Dev replay (real code, scratch copies): Matches 5/5,
+  You decide 6/9 distinct texts, coverage 40/53 (by wording). Tests: `tests/test_photo_context.py` 24 passed. UI:
+  `PhotoContext.tsx` labels (You decide blue, Light mark), place source "the room the photo shows, by the photo model";
+  tsc clean; **not built** (`backend/static` unchanged).
+- Live server (no --reload) still runs v1 with PHOTO_CONTEXT=on (set by the user): **a restart of :8000 loads v2**
+  (and the old static build) before the fresh score.
+- Fresh set (`app/eval/pc2_fresh.py`): 40 Commons photos, 8 claims CLM-95101..95108 (writer and blind labeller, Sonnet).
+  Gold: 1691 pairs (110 yes; writer and labeller disagree on 31), water 39 photos (3 real standing water), whole-item 17.
+  Pre-registration `app/eval/pc2_prereg.py` (plan written before the fetch; freeze not yet written).
+- Whole-item v2 (`app/eval/scope_v2.py`): SAM 3 on CPU (~30 s a photo; 70 dev photos cached in
+  data/eval/scope_v2/sam.json). Dev fit (`python -m app.eval.scope_v2 score`, data/eval/scope_v2/fit.json): item whole
+  in frame (no frame edge), SAM damage share <= 0.1 -> "smaller": **23 of 23 right**, Wilson 0.857, no fits/unseen
+  flagged; a text that replaces a part only (PART_ONLY: "bowl only", "louver blades", "glass") is not checked. The
+  "larger" side never fires (0/24). Arm C on the fresh set is **reported only** (most fresh tests name surfaces).
+- Room question fix: answers are written only after every question (a flush held SQLite's lock, so every model call's
+  checkpoint waited ~30 s and failed; seen on the preview sandbox).
+- Full suite 1410 passed, 7 skipped (before the room-question write fix; photo tests 24 passed after it).
+- Preview sandbox `pc2prev` (launch config "pc2-preview", 127.0.0.1:8006, `--set PHOTO_CONTEXT=on --set
+  STORAGE_BACKEND=local`: without the second, a sandbox takes .env's blob store and would write the live container),
+  UI built into data/pc2prev/static. Claim CLM-78500: 2 match, 1 decide; one photo's room from the photo model
+  (flooded_basement.jpg -> "storage room" at 0.99: the model can only pick among the claim's rooms). Screenshots
+  `.playwright-mcp/pc2_preview_1..4*.jpg`, sent 7 Dec.
+- **Frozen 11:14:27 7 Dec** (`data/eval/prereg_pc2.json`; changed since plan, listed: pc2_fresh.py, pc2_prereg.py,
+  photo_context.py, bars, rules). Do not edit any CODE/DATA file of pc2_prereg until `pc2_fresh score` has run.
+  Filing started 11:15 (`python -m app.eval.pc2_fresh file` with DATABASE_URL/STORAGE_DIR under data/eval/pc2_fresh,
+  STORAGE_BACKEND=local, DB_MIRROR=off, PHOTO_CONTEXT=on, PHOTO_WATER_CHECK=on).
+- **Filing done 13:13** (taken over by session b425173b "Other session review" at the user's ask; 0cafc3a4 stood down,
+  its :8000, :8006 and filing kept running). 225 jobs; claims-v2 runs 4 photos per job and requeues itself for the rest
+  (5 claims got a second run: normal). Room question: 15 photos, 30 model calls.
+- **First score attempt 13:16 crashed before scoring** (SAM 3 load: "paging file is too small", os error 1455): C: had
+  0.2 GB free because Windows had grown pagefile.sys to 30 GB while Ollama still held qwen3-vl:4b-instruct (5.4 GB
+  commit, llama-server). Nothing was written (no scored.json, no results.json). `ollama stop qwen3-vl:4b-instruct`
+  freed it; the page file shrank, C: back to ~14.7 GB. Before a SAM 3 run: unload Ollama models first.
+- **Scored once, 13:29:17** (`data/eval/pc2_fresh/scored.json`, results in `results.json`):
+  - **A photo vs documents: FAILED.** Matches 4/5 scorable (0.80, Wilson 0.376; bar >= 20 rows, 0.90, 0.80) +
+    22 Matches that were the photo's own caption (not labelled, so not in gold) + 3 unjoined; You decide 6/21 (0.286,
+    bar 0.50); coverage 9/110 (0.082, bar 0.50). Fails on decide and coverage even if every own-caption match counted.
+    Post-hoc diagnosis (not pre-registered): 19 of 40 photos got no row; report sentences shown 1/47 true links,
+    estimate lines 8/63; wrong You-decide rows are roof/shingle/clean lines on exterior photos; room question right
+    5/15, and at p >= 0.9 (the tie cut) 2/4 (CLM-95101 p2/p4 "Exterior - Front Elevation" for side wall / upper
+    facade, so CLM-95101 p2 tied "R&R Window - double hung": the one wrong Match). Dev was Matches 5/5, decide 6/9,
+    coverage 40/53: the dev photos were interiors; most fresh photos are exteriors/outbuildings.
+  - **W reflection check v2: PASSED, thin.** Real water hidden 0 (bar 0); only 1 standing-water box on the fresh
+    photos (CLM-95104 p1, kept by close_up, right); gold had 3 real-water photos; kept_min 10 not reached, so the
+    9-in-10 bar was not gated.
+  - **C whole-item (reported only):** 6 of 17 tests in scope (all windows/glass, gold "large"), 1 call ("large",
+    right), 3 "between", 2 no call. Decides nothing; needs its own item set.
+  - The fresh set is now spent. A v3 needs a new never-seen set.
+- Live (13:35): module_settings PHOTO_CONTEXT=on (v1 code; the :8000 process predates v2), PHOTO_WATER_CHECK=off, both
+  set by U-SUPER 7 Dec ~09:23/09:28 IST. SUPERADMIN=on in .env. Go-live of anything here waits on the user's answer.
+- **Go-live 13:41 7 Dec** (user, for the reflection check v2: "Yes, turn it on"; photo vs documents: no choice yet, the
+  user asked for the stats and a test on real claims). Full suite 1410 passed, 7 skipped; tsc clean; no session working,
+  queue empty, GPU idle. Backups `backend/data/backups/env-before-watercheck-20261207-1341`,
+  `static-before-watercheck-20261207-1341`, `app-before-watercheck-20261207-1341.db` (integrity ok). `npm run build`:
+  index-Cht-Eq47.js -> **index-f9mkOscj.js**. Old :8000 (PIDs 25692/24952, from 0cafc3a4, 09:21) stopped; preview
+  "claims-app" started **from session b425173b** ("Other session review"): it lives as long as that session. Start-up
+  clean, health 200, new build served locally and through the tunnel (same link), open findings 141, no start-up jobs.
+  The restart loads photo-context **v2** for live (PHOTO_CONTEXT stays "on"), replacing v1's quotes.
+- **MongoDB had been down since ~10:01 7 Dec** (diagnostic.data stops then; the disk ran out ~10:15). Restarted 13:42
+  with `backend\scripts\mongo.cmd` in Terminal tab "MongoDB copy" of session b425173b (clean recovery); `mirror check`
+  exit 0: 6229 rows, 0 missing/changed/extra.
+- PHOTO_WATER_CHECK is still "off" in module_settings: the user flips "Reflection check" on Admin > Modules (admin
+  sign-in; Claude enters no password). Undo = restore the three backups and restart.
+- User's answers after the score (7 Dec, session b425173b): live quotes = **"Story card only"** (PHOTO_CONTEXT=story),
+  reflection check **on**; both still to be flipped by the user on Admin > Modules (21:05 module_settings still
+  PHOTO_CONTEXT=on, PHOTO_WATER_CHECK=off). The user asked for a test "on real claims instead of made up ones".
+
+## pcr: photo vs documents on REAL public claims (7 Dec, session b425173b)
+- Sources (user OK'd downloads 1-3; local testing only, never seeded/shipped/shared; README in
+  `backend/data/eval/real_claims/`): Brookings School tornado assessment (Springfield MA 2011, CLM-96101, original PDF,
+  27 photos cut by the app), Andersen v. Liberty Mutual court exhibit (FL 2024, CLM-96102, estimate pages 10-41 + 40 of
+  235 black-and-white scanned photos from 20 seeded pages, as files: the app's figure finder finds 0 photos on those
+  binarized scan pages), Helene homeowner claim (SC 2024, CLM-96103, 2 State Farm estimate PDFs + 27 gallery photos).
+- `backend/app/eval/pcr_real.py`: statements cut from the documents' own text (73 / 205 / 146), label tasks, brief
+  `data/eval/pcr/label_brief.md`, two blind Sonnet labellers per claim (`labels_a/`, `labels_b/`). Gold = both agree:
+  yes 60 / 10 / 23 (93), no 13,610, disagree 7, unsure 403; kappa 0.98 / 1.00 / 0.90. Andersen: ~31-35 of 40 scans
+  too degraded to judge damage.
+- **Frozen 21:04:13** (`data/eval/pcr/prereg.json`: 13 code files, 83 data files, 4 model digests, pc2's bars).
+  Decides: A on all three pooled (MATCH_BARS, SHOW_BARS), per claim and without Andersen reported beside it; W
+  reported only. Nothing goes live on this score by itself.
+- Filing started 21:04 in the background (guarded env `data/eval/pcr/app.db` + `storage/`, PHOTO_CONTEXT=on,
+  PHOTO_WATER_CHECK=on, other switches from .env, GPU lock held): log `data/eval/pcr/file.log`. Then
+  `python -m app.eval.pcr_real score` once, same env vars. If it was cut off: re-run `file` (skips filed claims and
+  resumes queued jobs), then score.
+- 21:07 C: fell 16 -> 2.6 GB free during the filing (page file grew to 29.4 GB; commit 43.6 of 45.4 GB: many apps open
+  + llama-server 6.1 GB + the filing 1.5 GB). Paused: filing killed, qwen3.5:4b unloaded -> 12 GB free. Resumed ~21:10
+  (`file` again; the runner re-queues the interrupted jobs) with a watcher that auto-pauses (kills the filing, unloads
+  models) under 5 GB free. Part 1 log: `data/eval/pcr/file_part1.log`.
+- 21:50 the monitoring session warned C: was at 4.4 GB (pagefile.sys 48 GB on disk, written 21:44). My watcher missed
+  it: `df -BG` rounds up. Paused 21:55: filing killed (the broad command-line match also killed the watcher shells),
+  qwen3.5:4b unloaded. Live :8000, tunnel, Ollama, Azurite and mongod all checked healthy. C: stays at about 4.6 GB:
+  the page file does not shrink before a reboot. Commit was 37.7 of 46 GB with nothing of the filing loaded.
+  **Filing state:** 126 jobs done, 103 queued (100 photo, 3 claims); the Helene extract job was interrupted and will be
+  re-queued when it resumes. Resume = the same `file` command; then `score` once. Waiting on the user's choice for
+  disk space (reboot / clean Temp, 11 GB / remove gemma4-12b-tuned + qwen3.5-9b-tuned, not in .env).
+- 22:23 the user freed space (no reboot): C: 84 GB free, pagefile.sys back to 31 GB; commit 42.2 of 45 GB. Freeze
+  verified unchanged; filing resumed 22:24 (part logs `file_part1.log`, `file_part2.log`; now `file.log`), watcher in MB,
+  stops only python.exe running `app.eval.pcr_real file`. Live module_settings still PHOTO_CONTEXT=on,
+  PHOTO_WATER_CHECK=off (the user's flip is pending).
+- **Filing done ~22:55** (340 jobs done, 0 failed; Helene's extract crashed once with a CUDA error, "llama-server
+  0xc0000409, shared object initialization failed", and passed on attempt 3). Room question: 30 + 40 + 0 photos.
+- **Scored once 7 Dec ~23:00** (`data/eval/pcr/scored.json`, `results.json`): **A FAILED on real claims.**
+  All three pooled: Matches 0 rows; You decide 1/6 right (0.17); coverage 1/93 gold-yes pairs shown (0.011). Without
+  Andersen, the same (1/6, 1/83). Per claim: Brookings 1 quote (Fits, right) on 33 photos; Andersen 0 quotes;
+  Helene 7 quotes (all You decide), 0 of 5 judged right (1 unjoined, 1 not in gold). W: 0 standing-water boxes,
+  though gold has 2 (Brookings p31_1 and p39_1, flooded basement): the reader missed both, so the check hid nothing.
+- Post-hoc diagnosis (not pre-registered; `scratchpad/pcr_diag.py`):
+  1. The photo reader finds little on real exterior photos: 41 damage spots on 100 photos (Brookings 23 on 33,
+     Andersen 0 on 40, Helene 18 on 27). Its parts are interior-first: no parapet, coping, rooftop unit, gutter,
+     soffit or fascia.
+  2. Helene: 112 estimate lines read, **0 placed in an area** (Xactimate headers such as "Roof" and "Right
+     Elevation" were not picked up), so nothing ties and every row is "You decide".
+  3. Andersen: black-and-white court scans give 0 spots (labellers could judge about 5 of 40).
+  Brookings report: 146 sentences read, 19 placed.
+- Conclusion: live should be PHOTO_CONTEXT=story (the user's choice); module_settings still says "on" until the
+  user flips it on Admin > Modules. A v3 would need exterior parts in the photo reader plus Xactimate area headers,
+  then a new never-seen real set (these three are spent).
+
+## photo-context v3: documents side + outdoor read, practice rounds (8 Dec, session b425173b) — BUILT, NOT LIVE, fresh set NOT frozen
+- Plan `C:\Users\asus\.claude\plans\peppy-splashing-rossum.md` (user: scope "Both", new claims "I search, you OK each",
+  unreadable "Mark them", "Same bars as before"). Two switches, read from env at call time, default off, pinned off in
+  `backend/tests/conftest.py`: `PHOTO_CONTEXT_V3` (documents side, `app/modules/photos/photo_context.py`) and
+  `PHOTO_EXTERIOR` (outdoor photo read, `app/vision/tasks/photo_v5.py`). Off = every v2 answer and every indoor prompt
+  byte-identical (tests). Shared code untouched (photo_claims words, facts.set_aside, est_side, align, descriptions).
+- Documents side: Xactimate area blocks and "CONTINUED -"/"Totals:" headings, a segment's pages, all estimate
+  versions, item text rebuilt from page lines, outside places keep their side, report sentences placed by outside
+  words. Added 8 Dec: storm words (blown out/off, displaced, lifted, hanging, crumbled, limbs down...) said of the
+  nearest part; inventory rows get their specific damage words (v2 never set them, so a row could fit only by work);
+  "Exterior" fits any side but only as "Fits, not confirmed (side not known)"; missing / broken / collapsed are one
+  family; "Damaged X" fits X only when a document ties the photo, never "Matches".
+- Outdoor read (PHOTO_EXTERIOR): outdoor parts with `part_detail`, outdoor damage guide, outdoor photos always fully
+  read. Prompt `out-2` (8 Dec: "a detached, lifted or displaced part is damaged") tied `out-1`; kept (`outdoor_prompt`
+  in the stored read). The 4B reader still called a lifted coping "a detached component, not damage".
+- Practice rounds (gold = two blind labellers; tool `app/eval/pc3_dev.py`, copies `backend/data/eval/pc3_dev/`):
+
+  | Round | Real claims (pcr): Matches | You decide right | Correct pairs shown | Made-up (pc2): Matches | You decide | Shown |
+  |---|---|---|---|---|---|---|
+  | v2 (before) | 0/0 | 1/6 | 1/93 | 4/5 | 6/21 | 9/110 |
+  | v3d documents | 0/0 | 7/16 | 7/93 | 7/8 | 4/14 | 10/110 |
+  | v3e + outdoor read | 0/0 | 5/11 | 7/93 | 9/10 | 6/18 | 13/110 |
+  | v3g + word rules | 2/2 | 10/18 | **13/93** | 11/12 | 8/23 | **17/110** |
+  | v3h + out-2 prompt | 3/3 | 10/21 | **13/93** | 10/11 | 8/19 | **17/110** |
+  Bars: Matches >= 20 rows at 90%, You decide >= 50%, shown >= 50%. Every round fails on "shown" (14-15%).
+- Where real pairs are lost (93): the photo reader marks nothing on the photo 40, only light damage 4, the text's words
+  do not fit the spot 19, not a damage description 5, place 4, other 8 (`scratchpad/funnel.py`). Ceiling with today's
+  reader: 49/93 even if every text rule were perfect.
+- Probe 8 Dec (nothing stored): `qwen3.5:9b` (already installed) as the outdoor reader on the 17 outdoor real photos
+  with gold pairs: photos with a moderate+ spot 6 -> 9 (Brookings p17_1, p20_1, p36_1 found; none lost); about 80 s a
+  read vs about 9 s for the 4B. Not wired in.
+- Regression: pytest 1441 passed, 6 skipped; `npx tsc --noEmit` clean; claims-v2 re-settled on the 59 statements
+  sitting on outdoor-read photos, before vs after: 0 new flags, 0 lost; rooms/money modules do not import the changed
+  files.
+- Fresh set (pc3 session): Bell, Mohun, Stewart (CLM-97101..97103), 180 photos, both blind labels complete, 245 gold
+  yes (139 are the sheets' own captions). `app/eval/pc3_fresh.py` now has `file` and `score` (perceptual-hash photo
+  map <= 12, outdoor vs indoor, unreadable, coverage without captions / absence statements reported only). Not frozen:
+  `python -m app.eval.pc3_prereg freeze`, then `file` in the guarded env (DATABASE_URL=sqlite:///.../data/eval/pc3/app.db,
+  STORAGE_DIR=.../data/eval/pc3/storage, STORAGE_BACKEND=local, DB_MIRROR=off, PHOTO_CONTEXT, PHOTO_CONTEXT_V3,
+  PHOTO_EXTERIOR, PHOTO_WATER_CHECK all on), then `score` once.
+- Waiting on the user: wire the 9B in as the outdoor reader and test it on practice first, or freeze and score now.
+  Live unchanged (PHOTO_CONTEXT should be "story": the user's flip on Admin > Modules is still pending).
+- **8 Dec 06:05 user: "No, score it now"** (v3 as it stands: 4B reader, out-2 prompt). **Frozen 06:06:08**
+  (`backend/data/eval/prereg_pc3.json`: 21 code files, 26 data files, 4 model digests). Do NOT edit any file in
+  `pc3_prereg.CODE` (photo_context.py, photo_v5.py, imagecheck.py, services/photos.py, modules/photos/__init__.py,
+  the eval files...) until the score is written, or the set is spent. Filing started 06:07 in the background (log
+  `backend/data/eval/pc3/file.log`; resume = the same `file` command, it skips filed claims), then `score` once with
+  the same env vars.

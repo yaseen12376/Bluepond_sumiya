@@ -50,6 +50,8 @@ export interface ClaimCard {
   current_stage: string | null;
   updated_at: string;
   created_at: string;
+  /** "SMB" or "MMB", picked by a person (7 Dec 2026); null until then. */
+  business_segment: "SMB" | "MMB" | null;
 }
 
 /** A removed claim in the Removed list (GET /api/claims/removed): kept with all its data, and restorable. */
@@ -132,6 +134,8 @@ export interface ClaimDetail extends ClaimCard {
   stages: StageT[];
   next_action: { stage: string | null; label: string; detail: string | null; kind: string };
   exposure: { amount: string | null; basis: string; refs: Ref[] };
+  /** Valid / Invalid / Failed / Processing (services/queues.audit_status), the same rule the Workbench uses. */
+  audit_status?: "valid" | "invalid" | "failed" | "processing";
   as_of: string;
   activity: AuditT[];
 }
@@ -1909,12 +1913,12 @@ export interface CtxQuoteT {
   score?: number;
   /** Where the text sits: it names this photo ("cited"), the photo's room ("same room"), the room the words fit best
    * ("best fit") or nowhere given ("claim"). Only "cited" and "same room" give a verdict. */
-  tier?: "cited" | "same room" | "best fit" | "claim";
+  tier?: "cited" | "same room" | "photo room" | "best fit" | "claim";
 }
 
 /** matches / fits_unconfirmed: a document ties the text to the photo or its room. maybe: a sentence from elsewhere in
  * the claim, shown for the reviewer to weigh, no verdict. photo_only: no text says it. */
-export type CtxLabel = "matches" | "fits_unconfirmed" | "maybe" | "photo_only";
+export type CtxLabel = "matches" | "fits_unconfirmed" | "maybe" | "light" | "photo_only";
 
 export interface CtxSpotT {
   observations: number[];
@@ -1948,7 +1952,7 @@ export interface CtxFactT {
 
 export interface PhotoCtxT {
   output_id: string;
-  place: { label: string | null; how: "cited" | "same room" | "best fit" | string | null };
+  place: { label: string | null; how: "cited" | "same room" | "best fit" | "seen" | string | null; p?: number | null };
   panels: { k: number; letter: string; name: string | null; group: string | null }[];
   status: "match" | "decide" | "none";
   rows: CtxRowT[];
@@ -1959,6 +1963,8 @@ export interface PhotoCtxT {
 
 export interface PhotoContextViewT {
   enabled: boolean;
+  /** "story" (PHOTO_CONTEXT=story, 7 Dec 2026): the story card only, nothing per photo; "on": the story and each photo. */
+  mode?: "story" | "on";
   version?: string;
   story?: { what: CtxFactT | null; when: CtxFactT | null; where: CtxFactT | null; cause: CtxFactT | null; quotes: CtxQuoteT[] };
   counts?: { match: number; decide: number; unphotographed: number };

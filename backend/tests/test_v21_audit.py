@@ -97,7 +97,7 @@ def test_checklist_workbook_and_snapshot(client):
     assert wb.sheetnames == ["Metadata", "Document Register", "Checklist", "Findings & Changes", "Calculation bridge"]
     ck = wb["Checklist"]
     texts = [str(c.value) for row in ck.iter_rows() for c in row if c.value is not None]
-    assert "Reported date of loss" in texts and any("Estimate Review" in t for t in texts)
+    assert "Reported date of loss" in texts and any("Estimate Report" in t for t in texts)
     assert "Passed" in texts and "Flagged" in texts and "Not applicable" in texts  # passes are included
     formula = next(c for row in ck.iter_rows() for c in row if c.value == "=1+1")
     assert formula.data_type == "s"

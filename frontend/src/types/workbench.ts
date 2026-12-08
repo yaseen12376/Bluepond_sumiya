@@ -29,6 +29,13 @@ export interface WbRow {
   updated_at: string;
   month: string;
   reopened: boolean;
+  business_segment: "SMB" | "MMB" | null;
+  audit_status: AuditKey;
+  /** The audit stage (one of the five steps) and its name. */
+  step: string;
+  step_label: string;
+  /** All claims: a failed claim's first file to process again. */
+  retry_url?: string | null;
   // needs review
   reason?: string;
   field?: string;
@@ -50,10 +57,16 @@ export interface WbRow {
   };
 }
 
+/** The claim's audit status in the client's prototype words (7 Dec 2026). */
+export type AuditKey = "valid" | "invalid" | "failed" | "processing";
+
 export interface WorkbenchT {
   queue: QueueKey;
   queues: { key: QueueKey; label: string }[];
   counts: Record<QueueKey, number>;
+  /** Every claim by audit status (closed ones too), under every filter but the status itself. */
+  audit_counts: Record<AuditKey | "all", number>;
+  steps: { key: string; label: string }[];
   filters: Record<string, string>;
   total: number;
   rows: WbRow[];
@@ -63,4 +76,21 @@ export interface WorkbenchT {
 
 /** URL search params the Workbench understands (Leadership drill-through uses the same ones). */
 /** `from`/`to`: the day received, as the dashboard's reporting period (5 Dec 2026). */
-export const FILTER_KEYS = ["category", "adjuster", "month", "stage", "loss_type", "q", "reopened", "from", "to"] as const;
+/** `segment`, `audit`, `step`, `dol_from`/`dol_to` (Date of Loss) and `sort`: the client's prototype (7 Dec 2026). */
+export const FILTER_KEYS = [
+  "category",
+  "adjuster",
+  "month",
+  "stage",
+  "loss_type",
+  "q",
+  "reopened",
+  "from",
+  "to",
+  "segment",
+  "audit",
+  "step",
+  "dol_from",
+  "dol_to",
+  "sort",
+] as const;

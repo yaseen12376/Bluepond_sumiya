@@ -11,15 +11,42 @@ export interface StageDef {
   perm: string;
 }
 
+// Names follow the client's "Claim Audit System" prototype (7 Dec 2026): Initial Claim Review, Adjuster Report,
+// Estimate Report, Invoices, Settlement.
 export const STAGES: readonly StageDef[] = [
   { key: "intake", label: "Claim Intake", short: "Intake", route: "documents", perm: "intake.review" },
-  { key: "initial_review", label: "Initial Claim Review", short: "Initial review", route: "initial-review", perm: "icr.review" },
-  { key: "adjuster", label: "Adjuster Findings", short: "Adjuster", route: "adjuster", perm: "adjuster.review" },
-  { key: "estimate", label: "Estimate Review & Reconciliation", short: "Estimate", route: "estimate", perm: "estimate.review" },
-  { key: "supporting", label: "Supporting Reports & Invoices", short: "Supporting", route: "supporting", perm: "financial.review" },
-  { key: "sol", label: "Statement of Loss", short: "SOL", route: "sol", perm: "sol.review" },
+  { key: "initial_review", label: "Initial Claim Review", short: "Initial Claim Review", route: "initial-review", perm: "icr.review" },
+  { key: "adjuster", label: "Adjuster Report", short: "Adjuster Report", route: "adjuster", perm: "adjuster.review" },
+  { key: "estimate", label: "Estimate Report", short: "Estimate Report", route: "estimate", perm: "estimate.review" },
+  { key: "supporting", label: "Invoices", short: "Invoices", route: "supporting", perm: "financial.review" },
+  { key: "sol", label: "Statement of Loss", short: "Statement of Loss", route: "sol", perm: "sol.review" },
   { key: "settlement", label: "Settlement & Closure", short: "Settlement", route: "settlement", perm: "settlement.recommend" },
 ];
+
+/** A step of the claim's stage bar. */
+export interface StepDef {
+  key: StageKey;
+  label: string;
+  /** The stages it shows, in order; each keeps its own items and sign-off. */
+  stages: readonly StageKey[];
+}
+
+/** The five steps the stage bar shows (7 Dec 2026, the client's prototype): intake is the claim's Documents tab and
+ *  Upload Documents, and the Statement of Loss is part of Settlement. The seven stages and their sign-offs are
+ *  unchanged underneath. */
+export const STEPS: readonly StepDef[] = [
+  { key: "initial_review", label: "Initial Claim Review", stages: ["initial_review"] },
+  { key: "adjuster", label: "Adjuster Report", stages: ["adjuster"] },
+  { key: "estimate", label: "Estimate Report", stages: ["estimate"] },
+  { key: "supporting", label: "Invoices", stages: ["supporting"] },
+  { key: "settlement", label: "Settlement", stages: ["sol", "settlement"] },
+];
+
+/** The step a stage shows under (intake: none). */
+export const stepOf = (key: string | null | undefined): StepDef | undefined => {
+  const k = normStage(key);
+  return STEPS.find((s) => (s.stages as readonly string[]).includes(k));
+};
 
 /** Keys that old data (audit rows, stored jobs) may still carry. */
 export const LEGACY_STAGE: Record<string, StageKey> = {

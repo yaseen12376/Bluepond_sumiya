@@ -92,4 +92,5 @@ def claim_card(db: Session, c: Claim, users: dict[str, User] | None = None) -> d
             "status": c.status, "status_label": STATUS_LABELS.get(c.status, c.status), "priority": c.priority,
             "assigned_to": owner.name if owner else None, "documents": n_docs, "open_exceptions": n_open,
             "items_to_review": n_rev, "current_stage": cur.key if cur else None, "updated_at": j(c.updated_at),
+            "business_segment": c.business_segment,
             "created_at": j(c.created_at)}

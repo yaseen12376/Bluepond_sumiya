@@ -1,6 +1,6 @@
 """Isolated copy of the app for UI checks and model runs, without touching the real database or the real password.
 
-    .venv/Scripts/python scripts/sandbox.py [--port 8002] [--fresh] [--name sandbox] [--seed-from <name>]
+    .venv/Scripts/python scripts/sandbox.py [--port 8002] [--fresh] [--name sandbox] [--seed-from <name>] [--set KEY=VALUE ...]
 
 - First run (or --fresh) copies data/app.db and storage/ into data/<name>/ (git-ignored; default name "sandbox").
   `--seed-from sandbox` copies another sandbox instead of the real database (keeps photos already processed there).
@@ -11,6 +11,8 @@
   with :8000).
 - OLLAMA_URL, GPU_LOCK and SCOPE_EMBED follow the launcher's environment, else backend/.env, as on :8000; the test values
   in conftest stay out. Launch with OLLAMA_URL=http://127.0.0.1:9 for a UI-only copy that never reaches the models.
+- `--set KEY=VALUE` (repeatable) starts the copy with a switch the test values would otherwise hold off, e.g.
+  `--set PHOTO_CONTEXT=story` to see a mode before it goes live. It stays "set where the server is started" there.
 - The GPU guard (app/services/gpu.py) runs as on any server, but closes no app unless GPU_AUTOCLOSE is set at launch.
 - If data/<name>/static/ holds a UI build (from frontend/: npx vite build --outDir ../backend/data/<name>/static), the sandbox
   serves that instead of backend/static, so a new UI can be checked while the real server keeps serving its own.
@@ -59,6 +61,10 @@ spec.loader.exec_module(importlib.util.module_from_spec(spec))  # sets the test-
 for k in SERVER:
     os.environ.pop(k, None)
 os.environ.update(launcher)  # GPU_AUTOCLOSE stays empty (closes no app) unless the launcher sets it
+for i, a in enumerate(sys.argv):
+    if a == "--set" and i + 1 < len(sys.argv) and "=" in sys.argv[i + 1]:
+        k, v = sys.argv[i + 1].split("=", 1)
+        os.environ[k.strip()] = v.strip()  # after conftest, so a preview can switch on what the tests keep off
 os.environ.update(DATABASE_URL=f"sqlite:///{(COPY / 'app.db').as_posix()}", STORAGE_DIR=str(COPY / "storage"),
                   RUN_JOBS="on", APP_SECRET=key.read_text().strip())
 if (COPY / "static" / "index.html").exists():

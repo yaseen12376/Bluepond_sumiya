@@ -28,6 +28,8 @@ import { InsightsDrawer, useInsights, useInsightSummary } from "../../components
 import { quickOn } from "../../components/reviewlist/model";
 import { JOB_LABEL, JobsBanner, useJobs } from "../../components/jobs";
 import { StageTracker } from "../../components/StageTracker";
+import { AuditStatusChip, auditStatusOf } from "../../components/AuditStatus";
+import { SegmentPicker } from "../../components/BusinessSegment";
 import { AddFiles, DropOverlay, useDropAnywhere } from "../../components/Dropzone";
 import {
   btnClass,
@@ -77,17 +79,18 @@ const STATUS_TONE: Record<string, VerdictTone> = {
 const sentence = (s: string) => s.charAt(0) + s.slice(1).toLowerCase();
 
 /** The claim's facts in one strip, each under a quiet label, split by hairlines (claim pages, 5 Dec 2026, after the
- *  reference board): the claim, the date of loss, the cause, the policy and where the loss is. Wide screens give the
+ *  reference board; the prototype's names, 7 Dec): the insured, the date and cause of loss, the policy and where the
+ *  loss is. Wide screens give the
  *  address what is left and truncate it; phones set the facts two to a row. The Brief lists them in full. */
 function Facts({ c }: { c: ClaimDetail }) {
   const cause = c.cause_of_loss || (c.loss_type ? sentence(titleCase(c.loss_type)) : null);
   const items: { k: string; label: string; value: ReactNode; title?: string | null; grow?: boolean }[] = [
-    { k: "id", label: "Claim", value: <span className="mono-id">{c.id}</span> },
-    { k: "dol", label: "Date of loss", value: c.loss_date ? date(c.loss_date) : null },
-    { k: "cause", label: "Cause", value: cause, title: cause },
+    { k: "insured", label: "Insured Name", value: c.insured_name, title: c.insured_name },
+    { k: "dol", label: "Date of Loss", value: c.loss_date ? date(c.loss_date) : null },
+    { k: "cause", label: "Cause of Loss", value: cause, title: cause },
     {
       k: "policy",
-      label: "Policy",
+      label: "Policy Number",
       value: c.policy_number ? (
         <>
           <span className="mono-id">{c.policy_number}</span>
@@ -96,7 +99,8 @@ function Facts({ c }: { c: ClaimDetail }) {
       ) : null,
       title: [c.policy_number, c.carrier].filter(Boolean).join(" · ") || null,
     },
-    { k: "where", label: "Loss location", value: c.property_address, title: c.property_address, grow: true },
+    { k: "where", label: "Loss Location", value: c.property_address, title: c.property_address, grow: true },
+    { k: "segment", label: "Business Segment", value: <SegmentPicker c={c} /> },
   ];
   return (
     <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-5 pb-4 sm:grid-cols-3 sm:px-6 lg:flex lg:gap-0">
@@ -356,11 +360,21 @@ export default function ClaimLayout() {
               truncate first; a long name truncates rather than pushing the menu off a phone. */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-3 px-5 pt-4 pb-3 sm:px-6">
             <div className="order-1 flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 sm:mr-4 sm:min-w-[min(100%,16rem)]">
+              <Link
+                to="/workbench"
+                aria-label="Back to the Claims Workbench"
+                title="Claims Workbench"
+                className="-ml-1.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-fg-2 hover:bg-surface-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                <ArrowLeft className="size-[18px]" aria-hidden />
+              </Link>
               <h1 className="max-w-full min-w-0 truncate font-display text-[21px] leading-[1.3] font-semibold tracking-[-0.025em] text-fg sm:text-[23px]">
-                {c.insured_name ?? "Insured not recorded"}
+                {c.id}
               </h1>
-              {/* the claim's status as a dot and a word (5 Dec 2026): colour only where something is wrong */}
+              {/* the prototype's audit status (Valid / Invalid / Failed / Processing), then the workflow status as a
+                  dot and a word (5 Dec 2026): colour only where something is wrong */}
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <AuditStatusChip status={auditStatusOf(c)} />
                 <StatusText tone={STATUS_TONE[c.status] ?? "neutral"} status={c.status === "intake_processing" ? c.status : undefined}>
                   {c.status_label}
                 </StatusText>
@@ -395,7 +409,7 @@ export default function ClaimLayout() {
                 {showUpload && (
                   <AddFiles onFiles={(f) => up.mutate(f)} loading={up.isPending} title="Choose files, or drop them anywhere on the claim">
                     {/* alone on its line, Upload keeps its word */}
-                    <span className={cx((canSubmit || hasNext) && "max-sm:sr-only")}>Upload</span>
+                    <span className={cx((canSubmit || hasNext) && "max-sm:sr-only")}>Upload Documents</span>
                   </AddFiles>
                 )}
               </div>
@@ -410,9 +424,11 @@ export default function ClaimLayout() {
               />
             </div>
           </div>
-          <Facts c={c} />
           <div className="border-t border-line px-5 sm:px-6">
             <StageTracker claim={c} />
+          </div>
+          <div className="border-t border-line pt-3.5">
+            <Facts c={c} />
           </div>
         </header>
 

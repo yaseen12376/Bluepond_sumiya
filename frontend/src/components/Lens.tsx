@@ -83,7 +83,7 @@ export function Lens({ req, claimId, onClose }: { req: EvidenceReq; claimId: str
       <aside
         role="dialog"
         aria-modal="true"
-        aria-label="Lens"
+        aria-label="Source Documents"
         data-state={p.state}
         className="ov-drawer absolute inset-y-0 right-0 flex w-full max-w-none flex-col overflow-hidden bg-surface shadow-[var(--shadow-pop)] sm:w-[90vw]"
       >
@@ -292,9 +292,14 @@ function LensBody({ req, claimId, onClose }: { req: EvidenceReq; claimId: string
         <div className="min-w-0">
           <h3 className="flex items-center gap-2 font-semibold text-fg">
             <ScanSearch className="size-4 shrink-0 text-accent" aria-hidden />
-            <span className="min-w-0 truncate">{req.title || "Source"}</span>
+            Source Documents
           </h3>
-          {subtitle && <div className="mt-0.5 truncate text-[13px] text-fg-3">{subtitle}</div>}
+          {req.title && (
+            <div className="mt-0.5 truncate text-[13.5px] text-fg-2" title={req.title}>
+              <span className={cx("font-semibold", req.verified ? "text-ok" : "text-danger")}>{req.verified ? "Verified" : "Finding"}:</span> {req.title}
+            </div>
+          )}
+          {subtitle && <div className="mt-0.5 truncate text-[12.5px] text-fg-3">{subtitle}</div>}
         </div>
         <IconButton title="Close (Esc)" onClick={onClose}>
           <X className="size-4" />
@@ -323,6 +328,19 @@ function LensBody({ req, claimId, onClose }: { req: EvidenceReq; claimId: string
                 <ToolBtn title="Next page" onClick={() => step(1)} disabled={at >= strip.length - 1}>
                   <ChevronRight className="size-4" />
                 </ToolBtn>
+              </span>
+            )}
+            {!isImage && refPages.length > 0 && (
+              <span className="px-1.5 text-xs text-[#aab1bf]">
+                Evidence on p.{refPages[0]}
+                {page !== refPages[0] && (
+                  <>
+                    {" · "}
+                    <button type="button" onClick={() => setPage(refPages[0])} className="font-medium text-[#9db8ff] hover:underline">
+                      Go to evidence
+                    </button>
+                  </>
+                )}
               </span>
             )}
             {isImage && strip.length > 1 && (

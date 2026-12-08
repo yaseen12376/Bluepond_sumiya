@@ -24,6 +24,7 @@ import { isTyping, prefersReducedMotion, useHotkey, vars } from "./motion";
 import { boxStyle, ProofChip, useEvidence } from "./Evidence";
 import { PhotoClaims } from "./PhotoClaims";
 import { PhotoContextRows } from "../modules/photos/PhotoContext";
+import { UnreadableNote, useUnreadable } from "../modules/photos/unreadable";
 import { Button, cx, Disclosure, Empty, KV, Notice, Pill, ReasonModal, Spinner, Verdict } from "./ui";
 
 /* ---------- what a photo shows, as the rules see it ---------- */
@@ -336,6 +337,8 @@ export function PhotoViewer({
       select(n.document_id);
     },
   );
+  // unreadable-v1 (PHOTO_UNREADABLE): a black-and-white scan or a blank image says why nothing was found on it
+  const unreadable = useUnreadable(photo);
 
   if (!photo) return <Empty icon={<Camera className="size-6" />} title="No photos yet">Upload damage photos on the Documents tab.</Empty>;
 
@@ -549,7 +552,7 @@ export function PhotoViewer({
                   </svg>
                 )}
                 {showBoxes && loaded === photo.image && size.w > 0 && drawn.length > 0 && (
-                  <svg key={photo.document_id} className={cx("absolute inset-0 size-full overflow-visible", rejected && "opacity-45")} viewBox={`0 0 ${size.w} ${size.h}`}>
+                  <svg key={`b-${photo.document_id}`} className={cx("absolute inset-0 size-full overflow-visible", rejected && "opacity-45")} viewBox={`0 0 ${size.w} ${size.h}`}>
                     {drawn.map(([i, o], j) => {
                       if (!o.bbox || o.bbox.length < 4) return null;
                       const [x0, y0, x1, y1] = o.bbox;
@@ -691,7 +694,15 @@ export function PhotoViewer({
       <aside className="v-panel card flex min-w-0 flex-col divide-y divide-line overflow-hidden" aria-label="This photo">
         <div className="px-5 pt-4 pb-4">
           <div className="flex min-h-[24px] items-center gap-2">
-            {analyzing ? <Verdict tone="neutral">Being read</Verdict> : <GroupVerdict p={photo} className="shrink-0" />}
+            {analyzing ? (
+              <Verdict tone="neutral">Being read</Verdict>
+            ) : unreadable && shownGroup(photo) === "context" ? (
+              <Verdict tone="warn" className="shrink-0">
+                Too degraded to read
+              </Verdict>
+            ) : (
+              <GroupVerdict p={photo} className="shrink-0" />
+            )}
             {photo.area && (
               <span className="min-w-0 truncate text-[12.5px] text-fg-2" title={titleCase(photo.area)}>
                 {titleCase(photo.area)}
@@ -729,6 +740,7 @@ export function PhotoViewer({
               )}
             </>
           )}
+          {unreadable && <UnreadableNote why={unreadable} className="mt-3" />}
         </div>
 
         {canReview && photo.output_id && a && (

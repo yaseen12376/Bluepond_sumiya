@@ -78,15 +78,51 @@ const OUTCOME_WORD: Record<string, string> = {
   processing_issues: "Processing issues",
 };
 
-/** Where the open claims stand, by Workbench queue. */
-export function AuditOutcome({ rows }: { rows: LeadershipT["review_mix"] }) {
+/** Audit Outcome in the client's prototype words (7 Dec 2026): every claim in the period is audited without leakage,
+ *  audited with leakage (a reviewer confirmed it with an adjustment: potential leakage is not savings), or a pending
+ *  audit. An older server without `outcome` gets the open claims by Workbench queue. */
+export function AuditOutcome({ rows, outcome }: { rows: LeadershipT["review_mix"]; outcome?: LeadershipT["outcome"] }) {
   const [active, setActive] = useState<string | null>(null);
+  if (outcome) {
+    const parts = [
+      { key: "without", label: "Claims Without Leakage", value: outcome.without, color: "var(--gn)", to: outcome.drill_audited },
+      { key: "with", label: "Claims With Leakage", value: outcome.with, color: "var(--ac)", to: outcome.drill_audited },
+      { key: "pending", label: "Pending Audits", value: outcome.pending, color: "var(--am)", to: outcome.drill_pending },
+    ];
+    const all = parts.reduce((s, p) => s + p.value, 0);
+    const osegs: Seg[] = parts.map((p) => ({ key: p.key, label: p.label, value: p.value, color: p.color }));
+    return (
+      <Panel title="Audit Outcome" sub="Share of claims by audit outcome in the period · leakage counts once a reviewer confirms it">
+        <div className="mt-4 flex flex-1 flex-col items-center gap-5 sm:flex-row">
+          <Donut segs={osegs} size={132} stroke={13} active={active} onActive={setActive}>
+            <div>
+              <div className="num text-[26px] leading-none font-semibold tracking-[-0.02em] text-fg">{all}</div>
+              <div className="mt-1 text-[11px] text-fg-3">Total Claims</div>
+            </div>
+          </Donut>
+          <ul className="w-full min-w-0 flex-1">
+            {parts.map((p, i) => (
+              <LegendRow
+                key={p.key}
+                seg={osegs[i]}
+                figure={p.value}
+                share={all ? `${((p.value / all) * 100).toFixed(1)}%` : "—"}
+                to={p.to}
+                active={!active || active === p.key}
+                onActive={setActive}
+              />
+            ))}
+          </ul>
+        </div>
+      </Panel>
+    );
+  }
   const sorted = [...rows].sort((a, b) => OUTCOME_ORDER.indexOf(a.queue) - OUTCOME_ORDER.indexOf(b.queue));
   const total = sorted.reduce((s, r) => s + r.count, 0);
   const segs: Seg[] = sorted.map((r) => ({ key: r.queue, label: OUTCOME_WORD[r.queue] ?? r.label, value: r.count, color: OUTCOME_COLOR[r.queue] ?? "var(--ac)" }));
   const overlap = sorted.some((r) => r.queue === "processing_issues" && r.count > 0);
   return (
-    <Panel title="Audit outcome" sub={overlap ? "Open claims by queue · a processing issue can also sit in another queue" : "Open claims by where they stand"}>
+    <Panel title="Audit Outcome" sub={overlap ? "Open claims by queue · a processing issue can also sit in another queue" : "Open claims by where they stand"}>
       <div className="mt-4 flex flex-1 flex-col items-center gap-5 sm:flex-row">
         <Donut segs={segs} size={132} stroke={13} active={active} onActive={setActive}>
           <div>
@@ -133,7 +169,7 @@ export function CategoryRing({ rows, total, onAll }: { rows: LeadershipT["by_cat
   ];
   return (
     <Panel
-      title="Leakage by category"
+      title="Leakage by Category"
       sub="Potential, biggest first · not savings until confirmed"
       action={
         rows.length > 0 && (
@@ -148,7 +184,7 @@ export function CategoryRing({ rows, total, onAll }: { rows: LeadershipT["by_cat
           <Donut segs={segs} size={132} stroke={13} active={active} onActive={setActive}>
             <div>
               <div className="num text-[19px] leading-none font-semibold tracking-[-0.02em] text-fg">{compact(total)}</div>
-              <div className="mt-1 text-[11px] text-fg-3">potential</div>
+              <div className="mt-1 text-[11px] text-fg-3">Potential Leakage</div>
             </div>
           </Donut>
           <ul className="w-full min-w-0 flex-1">
@@ -177,7 +213,8 @@ export function CategoryRing({ rows, total, onAll }: { rows: LeadershipT["by_cat
   );
 }
 
-/** Claims received each month: a line with its points, each one opening that month's claims. */
+/** Audit Performance Trend (the client's prototype, 7 Dec 2026): Claims Received each month and, of those, Claims
+ *  Audited (nothing left open for a person); each month opens its claims. */
 export function ClaimsReceived({ rows }: { rows: LeadershipT["trend"] }) {
   const nav = useNavigate();
   const mounted = useMounted();
@@ -196,8 +233,28 @@ export function ClaimsReceived({ rows }: { rows: LeadershipT["trend"] }) {
   const line = pts.map(([a, b]) => `${a},${b}`).join(" ");
   const area = pts.length > 1 ? `M${pts[0][0]} ${H - pad.b} L${line.replaceAll(" ", " L")} L${pts[pts.length - 1][0]} ${H - pad.b} Z` : "";
   const total = rows.reduce((s, r) => s + r.claims, 0);
+  const hasAud = rows.some((r) => r.audited !== undefined);
+  const apts = rows.map((r, i) => [x(i), y(r.audited ?? 0)] as const);
+  const aline = apts.map(([a, b]) => `${a},${b}`).join(" ");
+  const swatch = (c: string, t: string) => (
+    <span className="inline-flex items-center gap-1.5">
+      <i aria-hidden className="inline-block h-[3px] w-4 rounded-full" style={{ background: c }} />
+      {t}
+    </span>
+  );
   return (
-    <Panel title="Claims received" sub={`By month received · ${plural(total, "claim")}`}>
+    <Panel
+      title="Audit Performance Trend"
+      sub={`By month received · ${plural(total, "claim")}`}
+      action={
+        hasAud && (
+          <div className="flex shrink-0 flex-wrap items-center gap-3 text-[11.5px] font-medium text-fg-3">
+            {swatch("var(--ac)", "Claims Received")}
+            {swatch("var(--gn)", "Claims Audited")}
+          </div>
+        )
+      }
+    >
       {rows.length ? (
         <svg viewBox={`0 0 ${W} ${H}`} className="mt-3 h-auto w-full overflow-visible" role="img" aria-label={rows.map((r) => `${label(r.month)}: ${r.claims}`).join(", ")}>
           {[0, 0.5, 1].map((t) => (
@@ -218,6 +275,20 @@ export function ClaimsReceived({ rows }: { rows: LeadershipT["trend"] }) {
               style={{ transition: "stroke-dashoffset 900ms var(--ease-expressive)" }}
             />
           )}
+          {hasAud && apts.length > 1 && (
+            <polyline
+              points={aline}
+              fill="none"
+              stroke="var(--gn)"
+              strokeWidth={2}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              pathLength={1}
+              strokeDasharray={1}
+              strokeDashoffset={mounted ? 0 : 1}
+              style={{ transition: "stroke-dashoffset 900ms var(--ease-expressive) 150ms" }}
+            />
+          )}
           {rows.map((r, i) => {
             const [px, py] = pts[i];
             const on = hover === r.month;
@@ -235,7 +306,7 @@ export function ClaimsReceived({ rows }: { rows: LeadershipT["trend"] }) {
                 onFocus={() => setHover(r.month)}
                 onBlur={() => setHover(null)}
               >
-                <title>{`${label(r.month)}: ${plural(r.claims, "claim")} · ${money(r.identified)} potential`}</title>
+                <title>{`${label(r.month)}: ${plural(r.claims, "claim")} received${hasAud ? `, ${r.audited ?? 0} audited` : ""} · ${money(r.identified)} potential`}</title>
                 <rect x={px - 24} y={0} width={48} height={H} fill="transparent" />
                 {on && <line x1={px} x2={px} y1={pad.t - 6} y2={H - pad.b} stroke="var(--bd2)" />}
                 <circle
@@ -250,6 +321,24 @@ export function ClaimsReceived({ rows }: { rows: LeadershipT["trend"] }) {
                 <text x={px} y={py - 11} textAnchor="middle" fontSize={11} fontWeight={on ? 600 : 500} fill="var(--tx)" className="num">
                   {r.claims}
                 </text>
+                {hasAud && (
+                  <>
+                    <circle
+                      cx={apts[i][0]}
+                      cy={apts[i][1]}
+                      r={on ? 4.5 : 3.25}
+                      fill="var(--gn)"
+                      stroke="var(--sf)"
+                      strokeWidth={2}
+                      style={{ transition: "r 150ms var(--ease-snap), opacity 400ms", opacity: mounted ? 1 : 0, transitionDelay: `${360 + i * 60}ms` }}
+                    />
+                    {apts[i][1] - py > 14 && apts[i][1] + 16 < H - 20 && (
+                      <text x={px} y={apts[i][1] + 16} textAnchor="middle" fontSize={11} fontWeight={on ? 600 : 500} fill="var(--gn)" className="num">
+                        {r.audited ?? 0}
+                      </text>
+                    )}
+                  </>
+                )}
                 <text x={px} y={H - 7} textAnchor="middle" fontSize={10.5} fill={on ? "var(--tx)" : "var(--t3)"}>
                   {label(r.month)}
                 </text>
@@ -269,16 +358,16 @@ export function LeakageStatus({ l }: { l: LeadershipT["leakage"] }) {
   const mounted = useMounted();
   const top = Math.max(1, n(l.identified));
   const bars = [
-    { k: "identified", label: "Identified (potential)", v: l.identified, c: "color-mix(in oklab, var(--ac) 58%, var(--tx))", to: l.drill },
+    { k: "identified", label: "Potential Leakage", v: l.identified, c: "color-mix(in oklab, var(--ac) 58%, var(--tx))", to: l.drill },
     { k: "review", label: "Under review", v: l.under_review, c: "var(--am)", to: l.drill_review },
-    { k: "addressed", label: "Confirmed with an adjustment", v: l.addressed, c: "var(--gn)" },
+    { k: "addressed", label: "Validated Leakage", v: l.addressed, c: "var(--gn)" },
     ...(n(l.accepted_no_adjustment) ? [{ k: "kept", label: "Accepted, no adjustment", v: l.accepted_no_adjustment, c: "var(--ac)" }] : []),
     { k: "dismissed", label: "Dismissed", v: l.dismissed, c: "var(--t3)", muted: true },
   ];
   const pct = n(l.identified) ? Math.round((n(l.addressed) / n(l.identified)) * 100) : 0;
   return (
     <Panel
-      title="Leakage status"
+      title="Financial Leakage Status"
       sub={`Not savings until a reviewer confirms it · ${pct}% confirmed so far`}
       action={
         <Link to={l.drill_review} className="inline-flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-fg-3 hover:text-fg">

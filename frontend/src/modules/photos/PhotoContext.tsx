@@ -6,10 +6,11 @@ import type { CtxFactT, CtxLabel, CtxQuoteT, CtxRowT, PhotoContextViewT, PhotoCt
 import { ProofChip } from "../../components/Evidence";
 import { cx, Pill, type Tone } from "../../components/ui";
 
-/* photo-context-v1 (6 Dec 2026): the Photos tab read as one picture. First the story the documents tell (what, when,
+/* photo-context-v2 (7 Dec 2026): the Photos tab read as one picture. First the story the documents tell (what, when,
  * where, the cause as they state it, word for word with the page), then per photo what the AI sees beside what the
- * documents say about that spot. Labels are decided by code from the photo reading and the documents' words; photo
- * readings describe visible damage only, never cause, coverage or safety. */
+ * documents say about that spot. Labels are decided by code from the photo reading, the documents' words and, for a
+ * photo no document gives a room, the photo model's sure room answer; photo readings describe visible damage only,
+ * never cause, coverage or safety. */
 
 export function usePhotoContext(claimId: string) {
   return useQuery({
@@ -22,7 +23,8 @@ export function usePhotoContext(claimId: string) {
 const LABEL: Record<CtxLabel, { tone: Tone; icon: ReactNode }> = {
   matches: { tone: "green", icon: <Check className="size-3" strokeWidth={2.5} aria-hidden /> },
   fits_unconfirmed: { tone: "amber", icon: <CircleDashed className="size-3" aria-hidden /> },
-  maybe: { tone: "slate", icon: <HelpCircle className="size-3" aria-hidden /> },
+  maybe: { tone: "blue", icon: <HelpCircle className="size-3" aria-hidden /> },
+  light: { tone: "slate", icon: <Minus className="size-3" aria-hidden /> },
   photo_only: { tone: "slate", icon: <Minus className="size-3" aria-hidden /> },
 };
 
@@ -37,7 +39,8 @@ const sourceLabel = (q: { doc_type_label?: string | null; document?: string | nu
 
 /** Why this text was put beside the spot, in a reviewer's words. */
 function why(q: CtxQuoteT): string | null {
-  const where = q.tier === "cited" ? "names this photo" : q.tier === "same room" ? "same room" : "room not given";
+  const where =
+    q.tier === "cited" ? "names this photo" : q.tier === "same room" ? "same room" : q.tier === "photo room" ? "the room the photo shows" : "another or no room";
   if (q.how === "work") return `repair line, ${where}`;
   if (q.how === "meaning") return `similar wording, ${where}`;
   return where;
@@ -136,18 +139,20 @@ export function StoryCard({ ctx, onPick }: { ctx: PhotoContextViewT; onPick: (do
         )}
         {!facts && !s.quotes.length && <p className="mt-2 text-[13.5px] text-fg-2">The documents read so far do not say what happened.</p>}
       </div>
-      <div className="grid grid-cols-1 gap-2 border-t border-line bg-surface px-5 py-3.5 sm:grid-cols-3">
-        <Count n={counts.match} one="photo matches the texts" many="photos match the texts" tone="var(--ok, #0d7a4e)" onClick={() => first("match") && onPick(first("match")!)} />
-        <Count n={counts.decide} one="photo for you to decide" many="photos for you to decide" tone="#b7791f" onClick={() => first("decide") && onPick(first("decide")!)} />
-        <Count
-          n={counts.unphotographed}
-          one="thing said in a document, no photo"
-          many="things said in a document, no photo"
-          tone="var(--fg2)"
-          pressed={missing}
-          onClick={() => setMissing(!missing)}
-        />
-      </div>
+      {ctx.counts && (
+        <div className="grid grid-cols-1 gap-2 border-t border-line bg-surface px-5 py-3.5 sm:grid-cols-3">
+          <Count n={counts.match} one="photo matches the texts" many="photos match the texts" tone="var(--ok, #0d7a4e)" onClick={() => first("match") && onPick(first("match")!)} />
+          <Count n={counts.decide} one="photo for you to decide" many="photos for you to decide" tone="#b7791f" onClick={() => first("decide") && onPick(first("decide")!)} />
+          <Count
+            n={counts.unphotographed}
+            one="thing said in a document, no photo"
+            many="things said in a document, no photo"
+            tone="var(--fg2)"
+            pressed={missing}
+            onClick={() => setMissing(!missing)}
+          />
+        </div>
+      )}
       {missing && (ctx.unphotographed?.length ?? 0) > 0 && (
         <ul className="anim-fade divide-y divide-line border-t border-line">
           {ctx.unphotographed!.map((q) => (
@@ -170,6 +175,7 @@ export function StoryCard({ ctx, onPick }: { ctx: PhotoContextViewT; onPick: (do
 const PLACE_HOW: Record<string, string> = {
   cited: "a document names this photo",
   "best fit": "the documents' words fit this room best",
+  seen: "the room the photo shows, by the photo model",
 };
 
 function Row({ row, multi, onSpot, onZoom }: { row: CtxRowT; multi: boolean; onSpot: (i: number | null) => void; onZoom: (i: number) => void }) {
@@ -208,8 +214,16 @@ function Row({ row, multi, onSpot, onZoom }: { row: CtxRowT; multi: boolean; onS
           {l.icon}
           {row.label_text}
         </Pill>
-        {lead ? <Quote q={lead} /> : <p className="text-[12.5px] text-fg-3">No document names this damage on this part in the photo's room.</p>}
-        {row.label === "maybe" && <p className="text-[11.5px] text-fg-3">No document ties this text to the photo's room: you decide if it is the same spot.</p>}
+        {lead ? (
+          <Quote q={lead} />
+        ) : (
+          <p className="text-[12.5px] text-fg-3">
+            {row.label === "light"
+              ? "A light mark: light marks rarely match a document's text, so none is put beside it."
+              : "No document names this damage on this part in the photo's room."}
+          </p>
+        )}
+        {row.label === "maybe" && <p className="text-[11.5px] text-fg-3">A repair line for this damage, but no document ties it to this photo's room: you decide if it is the same spot.</p>}
         {rest.length > 0 && (
           <>
             <button

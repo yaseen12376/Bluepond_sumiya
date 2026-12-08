@@ -1,4 +1,4 @@
-"""Photo context (photo-context-v1, 6 Dec 2026): the Photos tab, simple and in context.
+"""Photo context (photo-context-v2, 7 Dec 2026): the Photos tab, simple and in context.
 
 The user (6 Dec): "the photo section should be simple: the photo, what the AI said the damage is, and matching text
 damage from the document fetched intelligently and contextually, so it is easy for the reviewer to understand the whole
@@ -12,21 +12,29 @@ picture first to get context, then match them according to text from same or dif
   estimate reader, else the room heading printed above the line); damage-inventory rows; and captions that describe
   something ("jpg jpg" describes nothing).
 - For each damaged spot of a photo (a box of its photo reading), the statements about the same surface and the same
-  kind of damage: by words (a damage word of the same family, or the work a document does for that damage: soot ->
-  clean, seal/prime; char -> R&R; water -> drying, extraction ...) or by meaning (bge-m3 cosine >= MEANING, the user's
-  settled bar; cached vectors only on a page view, the photo_context job computes the missing ones on the CPU). The
-  texts that cite the photo come first, then the texts about the photo's room, then the rest of the claim.
-- The match label is the code's, from the photo reading, never a model's, and only where a document ties the text to
-  the photo or its room (its caption, a photo-log line naming its file, the same room): "matches" (the close-up check
-  confirmed the spot, or a reviewer accepted the photo), "fits_unconfirmed" (it could not). A sentence from elsewhere
-  in the claim is "maybe" (shown for the reviewer to weigh, no verdict); "photo_only" when no text says it. Held out
-  6 Dec (CLM-90009, blind judge): broad words ("water damage"), "-free" and "found nothing" negations, repair lines
-  from another room and report sentences linked by figure number ("Images 5-8") were wrong far more often than right,
-  so none of them makes a match. Photo readings describe visible damage only: nothing here concludes cause, coverage
-  or safety.
+  kind of damage: by words (a damage word of the same family) or by the work a document does for that damage (soot ->
+  clean, seal/prime; char -> R&R; water -> drying, extraction ...).
 
-PHOTO_CONTEXT=on turns it on (read at call time: off by default, and pinned off in tests). The job stores each result
-as an ai_outputs row (output_type photo_context) with the quoted texts as its source_refs."""
+v2's labels (dev, app/eval/pc2_dev.py: 197 photo/statement pairs on 6 claims, labelled blind before any rule was
+tried; the rule picked there is scored once on a never-seen set, app/eval/pc2_fresh.py):
+- A text is tied to the photo when a document ties it (the text names the photo; the same room as a room the documents
+  give the photo) or, for a photo no document gives a room, when the photo model answers that room with p >= ROOM_SURE
+  (context_check.py: "which of the claim's rooms is this?", two option orders averaged). On dev the documents gave a
+  room to 7 of 197 pairs; the answer, lifted only at 0.9 or more, tied 3 more right ones and no wrong one. It never
+  hides a text: as a hider it hid 5 right and 5 wrong.
+- "matches" (or "fits_unconfirmed" when the close-up check did not confirm the spot): a tied text that fits a spot of
+  moderate or severe damage. Dev: 9 of 9 right.
+- "maybe", shown as "You decide": an untied repair line or inventory row doing the work this damage needs, except
+  for peeling paint (TIED_ONLY: its seal-and-paint lines are every room's finishing work). Dev replay: 6 of 9 distinct
+  texts right. An untied sentence that only names the damage is not shown (16 of 20 such pairs were wrong), nor is a
+  match by meaning alone (bge-m3 added nothing the words did not).
+- "light": a minor spot is not matched (minor marks fitted 3 times in 73): the photo reading still shows it.
+- "photo_only": no document text fits the spot.
+Photo readings describe visible damage only: nothing here concludes cause, coverage or safety.
+
+PHOTO_CONTEXT=on turns it on, =story shows the story card only (read at call time: off by default, and pinned off in
+tests). The job stores each result as an ai_outputs row (output_type photo_context) with the quoted texts as its
+source_refs."""
 from __future__ import annotations
 
 import hashlib
@@ -45,30 +53,68 @@ from app.services import descriptions as ds
 from app.services import evidence as ev
 from app.services import facts
 from app.services import photos as photo_svc
+from app.modules.photos import context_check as cc
 from app.services.jobs import LANES, enqueue, handler
 from app.vision import photo_claims as pc
 from app.vision.schemas import DOC_LABELS
 
 log = logging.getLogger("photo_context")
 
-VERSION = "photo-context-v1"
+VERSION = "photo-context-v2"
 OUTPUT = "photo_context"
 JOB = "photo_context"
 LANES.setdefault(JOB, "cpu")  # rules and CPU vectors only: never the GPU lane
-MEANING = 0.80  # bge-m3 cosine a match by meaning must reach (the user's settled bar, 24 Nov)
+MEANING = 0.80  # bge-m3 cosine (v1's match by meaning; v2 does not use it: it added nothing on dev)
+ROOM_SURE = 0.9  # the photo model's room answer ties a text only at this probability or more (dev: no wrong lift)
+MIN_SEVERITY = 2  # photos.SEVERITY: moderate or severe; minor marks are not matched
+# Damage whose repair lines are every room's finishing work: "Seal/prime then paint the walls and ceiling" beside peeling
+# paint says nothing of this photo unless a document ties it (dev 7 Dec: 0 of 4 untied such lines right; the same lines
+# beside soot, where a stain-blocking sealer is the repair, 4 of 4)
+TIED_ONLY = {"delamination_peeling"}
 MAX_QUOTE = 240
 QUOTES = 3  # per spot: the best first, the rest folded
 STORY_QUOTES = 3
 LETTERS = "ABCDEFGHIJKL"
 TEXT_TYPES = ("adjuster_report", "engineering_report", "fnol", "correspondence", "other", "supporting_report",
               "statement_of_loss")
-LABELS = {"matches": "Matches", "fits_unconfirmed": "Fits, not confirmed close up",
-          "maybe": "Possibly, room not given", "photo_only": "No document ties a text to it"}
+LABELS = {"matches": "Matches", "fits_unconfirmed": "Fits, not confirmed close up", "maybe": "You decide",
+          "light": "Light mark, not matched", "photo_only": "No document text fits it"}
+
+
+def mode() -> str:
+    """PHOTO_CONTEXT (backend/.env or Admin > Modules), read at call time: "off"; "story", the story card only (what
+    happened, from the documents: rules only, no per-photo quotes and no job; the client's prototype choice, 7 Dec
+    2026, while the quotes wait for a fresh never-seen test); or "on", the story and each photo beside the documents."""
+    v = os.environ.get("PHOTO_CONTEXT", "off").strip().lower()
+    return "story" if v == "story" else "on" if v in ("on", "1", "true", "yes") else "off"
 
 
 def on() -> bool:
-    """PHOTO_CONTEXT=on (backend/.env), read at call time."""
-    return os.environ.get("PHOTO_CONTEXT", "off").strip().lower() in ("on", "1", "true", "yes")
+    """The per-photo part (quotes, labels, the job): PHOTO_CONTEXT=on only."""
+    return mode() == "on"
+
+
+def v3() -> bool:
+    """PHOTO_CONTEXT_V3 (photo-context v3, 8 Dec 2026), read at call time; off until it passes a never-seen set of real
+    claims. v2 failed on three real public claims (7 Dec, app/eval/pcr_real.py): estimates split into segments lost
+    their pages, Xactimate area blocks ("Roof", "Rear Elevation") were never read as places, item rows stored without
+    a description were dropped, and nothing outside a building had a place. v3 reads those (documents only: the money
+    rules, rooms-v1 and the photo readings are untouched)."""
+    return os.environ.get("PHOTO_CONTEXT_V3", "off").strip().lower() in ("on", "1", "true", "yes")
+
+
+VERSION_V3 = "photo-context-v3"
+
+
+def version() -> str:
+    return VERSION_V3 if v3() else VERSION
+
+
+def story_only(db: Session, claim_id: str) -> dict:
+    """PHOTO_CONTEXT=story: the story card's facts and quotes, nothing per photo (GET /claims/{id}/photo-context)."""
+    r = read(db, claim_id)
+    return {"enabled": True, "mode": "story", "version": version(),
+            "story": {k: v for k, v in r.story.items() if k != "place_words"}}
 
 
 # ---------------------------------------------------------------- words (own map; services/terms.py may replace it)
@@ -138,11 +184,50 @@ def work_of(text: str) -> set[str]:
     return out
 
 
+# v3: outside building parts, photo-context's own words. photo_claims.COMPONENT_WORDS is shared with descriptions and
+# claims-v1, so it stays as it is: there a soffit is a ceiling, which a photo of the eaves never shows.
+EXTRA_PARTS = [(re.compile(r"\b(?:" + rx + r")\b", re.I), frozenset(ps)) for rx, ps in [
+    (r"trusse?s?|rafters?|sheathing|decking|ridge (?:caps?|vents?)|hip (?:caps?|/ ?ridge)|drip edges?|roofing felt|"
+     r"felt paper|underlayment|starter (?:course|strip)s?|asphalt starter|tarps?|tarping|valley metal|pipe jacks?|"
+     r"roof jacks?|roof vents?|bird stops?|cant strips?|nailer boards?|turbines?", {"roof"}),
+    (r"parapets?|coping|chimneys?|flues?|flue caps?", {"roof", "exterior"}),
+    (r"soffits?|fascia|corbels?|trim boards?|eaves?|gable ends?", {"exterior"}),
+    (r"rooftop units?|rtus?|condensing units?|a/?c units?|compressors?", {"hvac"}),
+    (r"garage doors?|storm doors?|overhead doors?", {"door"}),
+    (r"fences?|fencing|guard ?rails?|porch(?:es)?|patio|deck guard", {"exterior"}),
+]]
+SOFFIT = re.compile(r"\b(?:soffits?|fascia|eaves?)\b", re.I)
+CEILING_WORD = re.compile(r"\b(?:ceilings?|ceiling tiles?|drop ceiling)\b", re.I)
+
+
+def extra_parts(text: str) -> set[str]:
+    return {p for rx, ps in EXTRA_PARTS if rx.search(text or "") for p in ps}
+
+
+# v3: wind, storm and fire words (photo-context's own; the damage types are photo_v5's OUT_TYPE_GUIDE ones).
+STORM_WORDS = [(re.compile(r"\b(?:" + rx + r")\b", re.I), dts) for rx, dts in [
+    (r"blown (?:out|in)|burn(?:ed|t) out", ("broken_shattered", "missing_material")),
+    (r"blown (?:off|away)|ripped (?:off|away|out|open)|torn (?:away|loose|open)|stripped (?:off|away)|dislodged|"
+     r"displaced|uplifted|lifted|pulled (?:off|out|away|loose)|peeled (?:back|off|away)", ("missing_material",)),
+    (r"hanging (?:down|loose|off)|crumbl(?:ed|ing|es)?|toppled|knocked (?:down|over)|blown (?:down|over)",
+     ("sagging_collapse",)),
+    (r"bent|dent(?:s|ed)?|crumpled|creased", ("swelling_warping",)),
+    (r"(?:limbs?|branch(?:es)?|trees?) (?:down|fell|fallen|on (?:the )?(?:roof|house|building|structure))|"
+     r"fallen (?:trees?|limbs?|branch(?:es)?)", ("debris",)),
+]]
+
+
 def parts_of(text: str) -> set[str]:
-    """The photo parts a text names; drywall on its own is the wall (as photo_claims has it)."""
+    """The photo parts a text names; drywall on its own is the wall (as photo_claims has it). v3 adds outside parts
+    (EXTRA_PARTS) and reads a soffit as the exterior, not a ceiling."""
     hits = pc._hits(pc._COMP, text or "")
     parts = {h[2] for h in hits if h[2] != pc.MATERIAL}
-    return parts or ({"wall"} if hits else set())
+    parts = parts or ({"wall"} if hits else set())
+    if v3():
+        if SOFFIT.search(text or "") and not CEILING_WORD.search(text or ""):
+            parts.discard("ceiling")
+        parts |= extra_parts(text)
+    return parts
 
 
 def damage_of(text: str) -> tuple[set[str], set[str]]:
@@ -153,9 +238,40 @@ def damage_of(text: str) -> tuple[set[str], set[str]]:
     return yes, no
 
 
+# v3: places outside a building. Their side words are the place ("Rear Elevation" is not "Front Elevation"), where
+# v2's GENERIC strips them from a room's name ("1st floor rear office" -> "office").
+SIDES = {"north", "south", "east", "west", "front", "rear", "back", "left", "right"}
+OUTSIDE_PLACE = re.compile(r"\b(?:roof(?:s|ing| framing| deck)?|rooftop|elevations?|exterior|fa[cç]ades?|gutters?|"
+                           r"downspouts?|fences?|fencing|porch(?:es)?|decks?|patio|chimneys?|parapets?|soffits?|fascia|"
+                           r"siding|detached garage|carport|driveway|yard|landscap\w*|outside|exterior walls?)\b", re.I)
+
+
+def is_outside(label: str | None) -> bool:
+    """A place outside the building's rooms (v3): a roof, an elevation, the exterior, a fence or a porch."""
+    return bool(label) and bool(OUTSIDE_PLACE.search(label or ""))
+
+
 def place_tokens(label: str | None) -> frozenset[str]:
     words = re.findall(r"[a-z][a-z']+|\d+", (label or "").lower().replace("_", " "))
-    return frozenset(w.rstrip("s") if len(w) > 4 and w.endswith("s") else w for w in words if w not in GENERIC)
+    keep = (GENERIC - SIDES - {"exterior", "back", "front", "rear"}) if v3() and is_outside(label) else GENERIC
+    return frozenset(w.rstrip("s") if len(w) > 4 and w.endswith("s") else w for w in words if w not in keep)
+
+
+OUTSIDE_ANY = {"exterior", "outside", "building", "house", "home", "structure", "dwelling", "wall", "elevation"}
+
+
+def outside_any(label: str | None) -> bool:
+    """v3: an outside place that names no side or part ("Exterior", "Exterior walls", "Elevations")."""
+    return is_outside(label) and not (place_tokens(label) - OUTSIDE_ANY)
+
+
+def place_key(label: str | None) -> str:
+    """One key per place as printed ("Kitchen", "the kitchen area" -> "kitchen")."""
+    return " ".join(sorted(place_tokens(label)))
+
+
+def _sides(tokens) -> set[str]:
+    return {"rear" if w == "back" else w for w in tokens if w in SIDES}
 
 
 def same_place(a: str | None, b: str | None) -> bool:
@@ -163,7 +279,15 @@ def same_place(a: str | None, b: str | None) -> bool:
         return False
     if ds.area_key(a) == ds.area_key(b):
         return True
-    return bool(place_tokens(a) & place_tokens(b))
+    ta, tb = place_tokens(a), place_tokens(b)
+    if v3() and (is_outside(a) or is_outside(b)):
+        if is_outside(a) != is_outside(b):
+            return False  # the roof is not the attic room below it
+        sa, sb = _sides(ta), _sides(tb)
+        if sa and sb and not sa & sb:
+            return False  # front and rear elevations
+        return bool((ta - SIDES) & (tb - SIDES)) or (bool(sa & sb) and not (ta - SIDES) and not (tb - SIDES))
+    return bool(ta & tb)
 
 
 def clip(text: str, at: int | None = None, limit: int = MAX_QUOTE) -> str:
@@ -211,6 +335,7 @@ class Statement:
     order: int = 0
     names_photos: set[str] = field(default_factory=set)  # photo documents it names by file name (a photo log)
     specific: set[str] = field(default_factory=set)  # damage kinds a specific word names ("stained"; not "water damage")
+    core: str = ""  # v3: an estimate item's description alone (its notes left out), to drop a recap's repeat of it
 
     @property
     def key(self) -> str:
@@ -233,6 +358,9 @@ class Statement:
         t = text if text is not None else self.text
         ms, nxt = ds.sentence_mentions(t, {"kind": "report", "document_id": self.document_id, "doc_type": self.doc_type},
                                        ctx)
+        new3 = v3()
+        if new3:
+            had = (set(self.pairs), set(self.not_pairs), set(self.parts))
         for m in ms:
             for d in m.damage:
                 (self.pairs if m.present else self.not_pairs).add((m.component, d))
@@ -242,11 +370,63 @@ class Statement:
                 self.damage.update(m.damage)
             else:
                 self.negated.update(m.damage)
+        if new3:
+            self.storm_words(t)
+            self._outside_words(t, *had)
         self.parts |= parts_of(ds._mask(t, ds.areas_in(t)))
         self.work |= work_of(t)
         bare = FREE_OF.sub(" ", t)  # "water spot- and streak- free" says there is none
         self.specific |= {d for rx, dts in SPECIFIC_WORDS if rx.search(bare) for d in dts}
         return nxt, ms
+
+    def _outside_words(self, t: str, pairs0: set, not_pairs0: set, parts0: set) -> None:
+        """v3, on what this sentence added: a soffit, fascia or eave named without a ceiling is the exterior; a damage
+        word said of no part, in a sentence whose only parts are outside ones ("coping displaced at the parapet"), is
+        said of those."""
+        soffit = bool(SOFFIT.search(t)) and not CEILING_WORD.search(t)
+        extra = extra_parts(t)
+        only_outside = extra and not ({c for c, _ in (self.pairs | self.not_pairs) - pairs0 - not_pairs0 if c}
+                                      - {"ceiling"} - extra)
+
+        def fix(new: set) -> set:
+            out = set()
+            for c, d in new:
+                if c == "ceiling" and soffit:
+                    c = "exterior"
+                if c is None and only_outside:
+                    out |= {(p, d) for p in extra}
+                    continue
+                out.add((c, d))
+            return out
+
+        self.pairs = pairs0 | fix(self.pairs - pairs0)
+        self.not_pairs = not_pairs0 | fix(self.not_pairs - not_pairs0)
+        if soffit and "ceiling" not in parts0:
+            self.parts.discard("ceiling")
+            self.parts.add("exterior")
+        self.parts |= extra
+
+    def storm_words(self, t: str) -> None:
+        """v3: wind, storm and fire words photo_claims has no entry for ("windows blown out", "coping displaced",
+        "limbs down on the roof"), each said of the part named nearest to it in the sentence (none near: not said)."""
+        found = [(a, b, {v}) for a, b, v in pc._hits(pc._COMP, t) if v != pc.MATERIAL]
+        found += [(m.start(), m.end(), set(ps)) for rx, ps in EXTRA_PARTS for m in rx.finditer(t)]
+        if not found:
+            return
+        for rx, dts in STORM_WORDS:
+            for m in rx.finditer(t):
+                dist, ps = min(((min(abs(m.start() - b), abs(a - m.end())), ps) for a, b, ps in found),
+                               key=lambda x: x[0])
+                if dist > 60:
+                    continue
+                no = pc._negated(t, m.start())
+                for p in ps:
+                    for d in dts:
+                        (self.not_pairs if no else self.pairs).add((p, d))
+                (self.negated if no else self.damage).update(dts)
+                self.parts |= ps
+                if not no:
+                    self.specific |= set(dts)
 
 
 _ROW_NO = re.compile(r"^\s*\d{1,4}[.)]\s+")
@@ -254,14 +434,79 @@ _CONTINUED = re.compile(r"(?i)^\s*continued\s*[-–—:]\s*(.+?)\s*$")
 _SUBROOM = re.compile(r"(?i)^\s*sub-?room\s*:\s*(.+?)\s*(?:\(\d+\))?\s*$")
 
 
-def _heading_rooms(pages: dict[tuple[str, int], list[dict]]) -> dict[tuple[str, int, str], str]:
+# v3: an area block's name. Xactimate prints an area as its name on a line of its own, then its measurements ("Front
+# Elevation" / "0.00 SF Walls | 0.00 SF Ceiling ...", "House Roof" / "3,975.99 Surface Area") or straight away the
+# column header ("Roof Framing" / "QUANTITY | UNIT PRICE ..."), with no "Height:" line. Not a title, a total or an
+# address line.
+_NOT_AREA = re.compile(r"(?i)\b(?:estimate|summary|details?|description|page|claim|policy|insured|coverage|recap|"
+                       r"totals?|line items?|grand|continued|options?|notes?|adjusters?|insurance|suite|llc|inc|ltd|"
+                       r"company|explanation|benefits?|payment|contents|breakdown|categor(?:y|ies)|minimums?)\b|\d{4,}")
+# a measurement line ("3,695.54 Exterior Wall Area | 745.85 Exterior Perimeter of"): the short line under it is its
+# wrapped end ("Walls"), not an area's name
+_MEASURE = re.compile(r"\d[\d,]*\.\d{2}\s+(?:(?:sf|lf|sy)\s+)?(?:[a-z.&]+\s+){0,2}(?:area|perimeter|walls?|ceiling|floor|"
+                      r"squares|length)\b(?:\s+of)?", re.I)
+# the end of the line items ("Line Item Totals: 40-P833-5X21"): what follows is a summary of them. A "Summary for
+# Dwelling" or a recap may also come first, before the areas, so only this line marks the recap pages.
+_LINE_TOTALS = re.compile(r"(?i)^\s*line item totals?\s*:")
+# the end of the areas: a file's line item totals, its grand total, its trade summary or recap
+_AREAS_END = re.compile(r"(?i)^\s*(?:line item totals?|grand totals?|trade summary|recap\b|summary for\b|estimate recap)")
+
+
+def _area_head(texts: list[str], i: int) -> bool:
+    from app.services.rules import estimate as est
+    from app.modules.rooms import est_side
+
+    t = texts[i]
+    if (not 0 < len(t) <= 40 or "|" in t or ":" in t or not t[:1].isalpha() or est_side._MONEY.search(t)
+            or _ROW_NO.match(t) or _NOT_AREA.search(t) or est.colhdr(t) or est.DIMS.search(t)):
+        return False
+    prev = texts[i - 1] if i > 0 else ""
+    if est.DIMS.search(prev) or _MEASURE.search(prev):
+        return False
+    k = i + 1
+    if k < len(texts) and texts[k] == t:  # printed twice: the block's title and its sketch's label
+        k += 1
+    nxt = texts[k] if k < len(texts) else ""
+    return bool(est.colhdr(nxt) or est.DIMS.search(nxt))
+
+
+def _after_areas(pages: dict[int, list[dict]]) -> set[str]:
+    """v3: the line ids printed after an estimate's areas end ("Line Item Totals: ...", then its coverage summary,
+    recaps, trade summary and time-and-material lists): every item there repeats or breaks down an area's line."""
+    out: set[str] = set()
+    ended = False
+    for n in sorted(pages):
+        for ln in pages[n]:
+            if not ended and _LINE_TOTALS.match((ln.get("text") or "").strip()):
+                ended = True
+            if ended and ln.get("id"):
+                out.add(ln["id"])
+    return out
+
+
+def _heading_rooms(pages: dict[tuple[str, int], list[dict]], v3_rules: bool = False) -> dict[tuple[str, int, str], str]:
     """{(document, page, line id): the room printed above it} for estimate pages: "CONTINUED - Bridal Shop Floor",
-    "Fitting Room | Height: 10'", carried on across pages in page order."""
+    "Fitting Room | Height: 10'", carried on across pages in page order.
+
+    `v3_rules` (photo-context v3) also reads an area block's name (_area_head), closes the area at its own total
+    ("Total: Roof Framing", not only a room's "Totals:"), and gives the lines printed before an area's name is known
+    (a block that starts with its column header) the name its next "CONTINUED - Roof" or "Totals: Roof" prints, on
+    that page or the one before."""
     out: dict[tuple[str, int, str], str] = {}
     from app.modules.rooms import est_side
+    from app.services.rules import estimate as est
 
     for did in sorted({d for d, _ in pages}):
         current = None
+        pending: list[tuple[int, str]] = []  # (page, line id) with no area yet (v3)
+
+        def fill(name: str, n: int) -> None:
+            if 0 < len(name) <= 48 and not _NOT_AREA.search(name):
+                for pn, lid in pending:
+                    if pn >= n - 1:
+                        out[(did, pn, lid)] = name
+            pending.clear()
+
         for n in sorted(p for d, p in pages if d == did):
             lines = pages[(did, n)]
             texts = [(ln.get("text") or "").strip() for ln in lines]
@@ -270,16 +515,38 @@ def _heading_rooms(pages: dict[tuple[str, int], list[dict]]) -> dict[tuple[str, 
                 m = _CONTINUED.match(t)
                 nxt = texts[i + 1] if i + 1 < len(texts) else ""
                 if m and len(m.group(1)) <= 48:
+                    if v3_rules and current is None:
+                        fill(m.group(1), n)
                     current = m.group(1)
                 elif (re.match(r"(?i)^\s*(?:ceiling\s+)?height\s*:", nxt) and 0 < len(t) <= 40
                       and not _SUBROOM.match(t) and not est_side._MONEY.search(t)):
                     current = t
+                elif v3_rules and _AREAS_END.match(t):
+                    current = None
+                    pending.clear()
+                    continue
+                elif v3_rules and _area_head(texts, i):
+                    current = t
+                    pending.clear()
                 elif est_side.TOTALS_NAME.match(t) and not est_side.SINGLE_TOTAL.match(t):
+                    if v3_rules and current is None:
+                        fill((est_side.TOTALS_NAME.match(re.sub(r"\s*\|\s*", "  ", t)).group("name") or "").strip(), n)
                     out[(did, n, ln.get("id"))] = current
                     current = None
+                    pending.clear()
+                    continue
+                elif v3_rules and est.TOTALS.match(t):
+                    name = re.sub(r"(?i)^.*?totals?\s*:\s*", "", t.split("|")[0]).strip()
+                    if current and name.lower() == current.lower():  # "Total: Roof Framing" closes Roof Framing
+                        out[(did, n, ln.get("id"))] = current
+                        current = None
+                    pending.clear()
                     continue
                 if ln.get("id") and current:
                     out[(did, n, ln["id"])] = current
+                elif v3_rules and ln.get("id"):
+                    pending.append((n, ln["id"]))
+                    del pending[:-60]
     return out
 
 
@@ -320,6 +587,8 @@ def _estimate_statements(db: Session, claim: Claim, docs: dict[str, Document]) -
     from app.modules.rooms import est_side
     from app.services.rules import estimate as est
 
+    if v3():
+        return _estimate_statements_v3(db, claim, docs)
     out: list[Statement] = []
     v = est.current_version(db, claim)
     if v is None:
@@ -360,6 +629,183 @@ def _ops(line: dict) -> set[str]:
                                     "haul"}}
 
 
+# ---------------------------------------------------------------- v3: every estimate, its pages and its printed items
+_ITEM = re.compile(r"^\s*(?:\*\s*)?(\d{1,4})\.\s+(?=\S)(.*)$")
+_UNITS = r"(?:SF|LF|EA|SQ|HR|SY|CF|DA|WK|MO|CY|LS|RM|GL|TN|PR|BF|DY|MH|SH|SFW|SFC|SFF)"
+_QTY_CELL = re.compile(r"\|\s*-?[\d,]+\.\d{2}\s*" + _UNITS + r"\b", re.I)
+_QTY_LINE = re.compile(r"^\s*-?[\d,]+\.\d{2}\s*" + _UNITS + r"\b", re.I)
+_NOTE = re.compile(r"^\s*\*\*\s*(.+?)\s*\*\*\s*$")
+_ITEM_JUNK = re.compile(r"(?i)^\s*(?:avg\.|note\s*:|includes\s*:|component\b|options\s*:|auto calculated|bundle rounding|"
+                        r"date\s*:|page\s*:|hip/valley/starter|condition\b|\*\*\s*(?:revisions? by|end of revisions))")
+
+
+def _norm_text(t: str | None) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()
+
+
+def _text_items(pages: dict[int, list[dict]]) -> list[dict]:
+    """The numbered items an estimate prints, read from its page text (v3): "1. R&R Truss - 6/12 slope" over its
+    quantity line "95.00 LF | 11.39 | ..." and its bold note "**Replace 4 trusses**" (a State Farm/Xactimate print),
+    or "23. R&R Flashing - pipe jack - lead | 4.00 EA | ..." with its wrapped words on the next short lines (a public
+    adjuster's print). An item needs its quantity and unit: a numbered paragraph of a code note is not one.
+    [{page, ids, desc, notes, bbox, number}]"""
+    from app.services.rules import estimate as est
+
+    flat = [(n, ln) for n in sorted(pages) for ln in pages[n] if ln.get("id")]
+    texts = [(ln.get("text") or "").strip() for _, ln in flat]
+    out: list[dict] = []
+    i = 0
+    while i < len(flat):
+        m = _ITEM.match(texts[i])
+        if not m:
+            i += 1
+            continue
+        n, ln = flat[i]
+        num, rest = m.group(1), m.group(2)
+        used = [ln]
+        notes: list[str] = []
+        if "|" in rest:  # one line: description | quantity | ...
+            if not _QTY_CELL.search("|" + rest.split("|", 1)[1]):
+                i += 1
+                continue
+            desc = rest.split("|")[0].strip()
+            j = i + 1
+            while j < len(flat) and j <= i + 2:
+                t2 = texts[j]
+                if (not t2 or "|" in t2 or ":" in t2 or _ITEM.match(t2) or len(t2) > 45 or t2.upper() == t2
+                        or _ITEM_JUNK.match(t2) or est.colhdr(t2) or _area_head(texts, j)):
+                    break
+                desc += " " + t2
+                used.append(flat[j][1])
+                j += 1
+        else:  # the description, then its quantity line
+            desc, j, found = rest.strip(), i + 1, False
+            while j < len(flat) and j <= i + 4:
+                t2 = texts[j]
+                if _QTY_LINE.match(t2):
+                    found = True
+                    break
+                if not t2 or _ITEM.match(t2) or "|" in t2 or est.colhdr(t2) or _ITEM_JUNK.match(t2):
+                    break
+                desc += " " + t2
+                used.append(flat[j][1])
+                j += 1
+            if not found:
+                i += 1
+                continue
+            used.append(flat[j][1])
+            j += 1
+            while j < len(flat) and len(notes) < 2:
+                t2 = texts[j]
+                if t2.lower().startswith("avg."):
+                    j += 1
+                    continue
+                nm = _NOTE.match(t2)
+                if not nm or _ITEM_JUNK.match(t2) or len(nm.group(1).split()) < 2:
+                    break  # "**Floor**" is the next items' surface, not this item's note
+                notes.append(nm.group(1))
+                used.append(flat[j][1])
+                j += 1
+        desc = " ".join(desc.split()).rstrip(" -")
+        if re.search(r"[A-Za-z]{3}", desc):
+            out.append({"page": n, "ids": [x["id"] for x in used], "desc": desc, "notes": notes, "number": num,
+                        "bbox": ev._union([x.get("bbox") for x in used if x.get("bbox")])})
+        i = max(j, i + 1)
+    return out
+
+
+V3_OPS = {"replace": "replace", "install": "replace", "remove": "remove", "repair": "repair", "clean": "clean",
+          "paint": "paint", "seal": "seal"}
+
+
+def _item_statement(it: dict, did: str, doc_type: str, place: str | None) -> Statement:
+    from app.modules.rooms import est_side
+    from app.services import billing
+
+    text = it["desc"] + "".join(f" — {x}" for x in it["notes"])
+    st = Statement("estimate_line", did, doc_type, it["page"], text[:600], it["ids"], it["bbox"], place,
+                   "heading above" if place else None, label=it["number"], core=_norm_text(it["desc"]))
+    st.read_words()
+    b = billing.bills_for(est_side.for_items(it["desc"]))
+    if not st.parts:  # billing's item parts only when the words name none ("gutter guard/screen" is not a window)
+        st.parts |= {c for c in b["components"] if c in pc.COMPONENT_LABEL}
+    _, fams = est_side.op_family(b["work"])
+    st.work = {V3_OPS[f] for f in fams if f in V3_OPS} | (st.work & {"dry", "extract", "treat", "haul"}) or st.work
+    return st
+
+
+def _estimate_statements_v3(db: Session, claim: Claim, docs: dict[str, Document]) -> list[Statement]:
+    """v3: the lines of every estimate (not only the one the money checks run on: a revised estimate and the original
+    both say what was damaged), each estimate's pages found through its file when it is a segment of one, the area
+    blocks read as places, and the items the extraction left without a description read from the printed page.
+    A line printed again on a recap page without its area is dropped when the same words stand under an area."""
+    from app.modules.rooms import est_side
+    from app.services.rules import estimate as est
+
+    out: list[Statement] = []
+    for v0 in reversed(est.versions(db, claim)):
+        v = est.effective(db, claim.id, v0)
+        doc = v["document"]
+        if doc.is_segment:
+            owner, lo, hi = doc.parent_id, doc.page_from, doc.page_to or doc.page_from
+        else:
+            owner, lo, hi = doc.id, None, None
+        raw = _pages(db, {owner})
+        mine = {n: ls for (d, n), ls in raw.items() if d == owner and (lo is None or lo <= n <= hi)}
+        pages = {(owner, n): ls for n, ls in mine.items()}
+        if owner != doc.id:  # a segment's rows cite its own id with the file's page numbers
+            pages.update({(doc.id, n): ls for n, ls in mine.items()})
+        e = est_side.read(v, mine)
+        heads = _heading_rooms(pages, v3_rules=True)
+        recap = _after_areas(mine)
+        dtype = doc.effective_type or "estimate"
+        covered: set[str] = set()
+        for l in e.get("lines") or []:
+            if l.get("excluded"):
+                continue
+            refs = l.get("refs") or []
+            text, ids, page, did = _printed(pages, refs)
+            if ids and all(i in recap for i in ids):
+                covered.update(ids)
+                continue
+            text = text or (l.get("description") or "").strip()
+            if not text:
+                continue
+            did = did or doc.id
+            room = l.get("room")
+            place, how = (room.label, "estimate room") if room is not None else (None, None)
+            if place is None:
+                place = next((heads.get((did, page, i)) for i in ids if heads.get((did, page, i))), None)
+                how = "heading above" if place else None
+            d = docs.get(did)
+            st = Statement("estimate_line", did, d.effective_type if d else dtype, page, text[:600], ids,
+                           ev._union([r.get("bbox") for r in refs]), place, how, output_id=l.get("output_id"),
+                           label=str(l.get("code") or "") or None, core=_norm_text(l.get("description") or text))
+            st.read_words()
+            st.parts |= {q for x in (l.get("surfaces") or []) for q in [ITEM_PART.get(x, x)] if q in pc.COMPONENT_LABEL}
+            if not st.parts:  # billing's item parts only when the words name none
+                st.parts |= {c for c in ((l.get("bills") or {}).get("components") or []) if c in pc.COMPONENT_LABEL}
+            ops = {V3_OPS[o] for o in (l.get("ops") or []) if o in V3_OPS} | _ops(l)
+            st.work = ops or st.work
+            covered.update(ids)
+            out.append(st)
+        for it in _text_items(mine):
+            if it["ids"][0] in covered or it["ids"][0] in recap:
+                continue  # the extraction read this item, or a recap repeats it
+            place = heads.get((owner, it["page"], it["ids"][0]))
+            out.append(_item_statement(it, doc.id, dtype, place))
+    placed = {s.core for s in out if s.place and s.core}
+    seen: set[tuple] = set()
+    kept: list[Statement] = []
+    for s in out:
+        k = (s.core or _norm_text(s.text), place_key(s.place) if s.place else "")
+        if k in seen or (not s.place and s.core and s.core in placed):
+            continue
+        seen.add(k)
+        kept.append(s)
+    return kept
+
+
 def page_text(lines: list[dict]) -> tuple[str, list[tuple[int, int, dict]]]:
     """evidence._page_text, except that a table row (a line with cells) starts a statement of its own: the rows of a
     photo log ("2 | ceiling_sheetrock_peeling.jpg | Operatory ceiling, paint peeling") are one statement each, not one
@@ -378,6 +824,26 @@ def page_text(lines: list[dict]) -> tuple[str, list[tuple[int, int, dict]]]:
         spans.append((len(out), len(out) + len(t), ln))
         out += t
     return out, spans
+
+
+# v3: the outside place a sentence or caption names when descriptions.areas_in finds no room (it knows rooms, not a
+# roof or an elevation): first a side of the building, then the roof, the exterior walls, a fence, a porch or deck
+_SIDE_PLACE = re.compile(r"\b(north|south|east|west|front|rear|back|left|right)(?:ern)?(?:[- ]facing)?\s+(?:side\s+)?"
+                         r"(?:elevations?|exteriors?|fa[cç]ades?|exterior walls?)\b", re.I)
+_OUTSIDE_SENT = [(re.compile(r"\b(?:roofs?|rooftops?|roof decks?|roofing|parapets?|chimneys?|coping|shingles?|"
+                             r"skylights?)\b", re.I), "Roof"),
+                 (re.compile(r"\b(?:exterior|fa[cç]ades?|siding|soffits?|fascia|gutters?|downspouts?|eaves?|stucco|"
+                             r"brick veneer|exterior walls?)\b", re.I), "Exterior"),
+                 (re.compile(r"\b(?:fences?|fencing)\b", re.I), "Fence"),
+                 (re.compile(r"\b(?:porch(?:es)?|patio|decks?)\b", re.I), "Porch or deck")]
+
+
+def outside_place(text: str) -> str | None:
+    m = _SIDE_PLACE.search(text or "")
+    if m:
+        side = "rear" if m.group(1).lower() == "back" else m.group(1).lower()
+        return f"{side.title()} Elevation"
+    return next((label for rx, label in _OUTSIDE_SENT if rx.search(text or "")), None)
 
 
 _LEAD = re.compile(r"^\s*(?:description|narrative|remarks?|comments?|notes?|details?|summary|loss description|"
@@ -421,6 +887,9 @@ def _report_statements(db: Session, claim_id: str, docs: dict[str, Document], ta
                 st.bbox = ev._union([ln.get("bbox") for ln in used])
                 st.place = area[1] if area else None
                 st.place_how = ("own" if own else "sentence before") if area else None
+                if st.place is None and v3():
+                    st.place = outside_place(sent)
+                    st.place_how = "outside words" if st.place else None
                 out.append(st)
     return out
 
@@ -454,6 +923,9 @@ def _inventory_statements(db: Session, claim_id: str, docs, table_lines: set, pa
             (st.damage if m.present else st.negated).update(m.damage)
         st.parts |= parts_of(str(v.get("component") or ""))
         st.work |= work_of(text)
+        if v3():  # v2 never gave a row its specific words, so a row could fit a spot only by its work
+            st.specific |= {d for rx, dts in SPECIFIC_WORDS if rx.search(FREE_OF.sub(" ", text)) for d in dts}
+            st.storm_words(text)
         out.append(st)
     return out
 
@@ -479,7 +951,7 @@ def _stamp(db: Session, claim_id: str) -> tuple:
 
 
 def read(db: Session, claim_id: str) -> Read:
-    stamp = _stamp(db, claim_id)
+    stamp = _stamp(db, claim_id) + (v3(),)  # a switch flipped on Admin > Modules reads the claim again
     hit = _CACHE.get(claim_id)
     if hit and hit[0] == stamp:
         return hit[1]
@@ -510,6 +982,8 @@ def read(db: Session, claim_id: str) -> Read:
                 hits = ds.areas_in(t.text)
                 if hits:
                     st.place, st.place_how = hits[0][3], "own"
+                elif v3() and outside_place(t.text):
+                    st.place, st.place_how = outside_place(t.text), "outside words"
                 if st.parts or st.damage or st.negated or hits or _says_something(t.text):  # "jpg jpg" is nothing
                     statements.append(st)
                     keys.add(st.key)
@@ -696,6 +1170,34 @@ class Spot:
     check: str | None
     words: str
     text: str
+    part_detail: str | None = None  # v3: the outdoor read's part (PHOTO_EXTERIOR): gutter, siding, soffit_fascia ...
+
+
+# v3: the outdoor parts a text names, as the outdoor read names them (photo_v5.OUT_PARTS). A text naming some of them
+# fits a spot of one of those only; a text naming none (a bare "R&R exterior") is not held to it.
+DETAIL_WORDS = [(re.compile(r"\b(?:" + rx + r")", re.I), d) for rx, d in [
+    (r"shingles?\b|tiles?\b|roofing\b|roof covering|membrane|metal roof|felt\b|underlayment|ridge|starter|"
+     r"roof panels?", "roof_covering"),
+    (r"sheathing|decking|trusse?s?\b|rafters?|roof framing|plywood", "roof_structure"),
+    (r"parapets?|coping", "parapet_coping"),
+    (r"chimneys?|chase\b|flues?\b", "chimney"),
+    (r"gutters?|downspouts?|leaders?\b", "gutter"),
+    (r"siding|cladding|stucco|brick|masonry|veneer|exterior walls?|block walls?|eifs\b", "siding"),
+    (r"soffits?|fascia|eaves?\b", "soffit_fascia"),
+    (r"trim\b|trim boards?|corbels?|shutters?", "trim"),
+    (r"fences?|fencing|gates?\b", "fence"),
+    (r"decks?\b|porch(?:es)?|balcon(?:y|ies)|railings?|guard ?rails?|handrails?|steps\b", "deck_porch"),
+    (r"condens\w*|rooftop units?|rtus?\b|a/c\b|air[- ]condition\w*|compressors?", "rooftop_unit"),
+    (r"windows?|glass|glazing|panes?\b|(?<!guard/)(?<!guard )screens?\b", "window"),
+    (r"garage doors?|overhead doors?", "garage_door"),
+    (r"(?<!garage )(?<!overhead )doors?\b", "door"),
+]]
+# details one photo of the outside can show together: a hole through the shingles shows the decking; a fascia is trim
+DETAIL_GROUP = {"roof_covering": "roof", "roof_structure": "roof", "soffit_fascia": "eave", "trim": "eave"}
+
+
+def details_of(text: str) -> set[str]:
+    return {DETAIL_GROUP.get(d, d) for rx, d in DETAIL_WORDS if rx.search(text or "")}
 
 
 def spots_of(content: dict, review_status: str, gone: set[int]) -> list[Spot]:
@@ -717,12 +1219,23 @@ def spots_of(content: dict, review_status: str, gone: set[int]) -> list[Spot]:
                 s.severity = o.get("severity")
             continue
         out[k] = Spot([i], o.get("panel"), o["component"], o["damage_type"], o.get("severity"), o.get("check"),
-                      spot_words(o), spot_text(o))
+                      spot_words(o), spot_text(o), o.get("part_detail") if o.get("part_detail") != "other" else None)
     return list(out.values())
 
 
-TIER = {"cited": 3, "same room": 2, "best fit": 2, "claim": 1}
-TIED = ("cited", "same room")  # a document ties the text to the photo or its room
+STRUCTURAL = {"missing_material", "broken_shattered", "sagging_collapse"}  # v3: storm words share them ("blown out")
+GENERIC_DAMAGE = re.compile(r"\b(?:damaged?|destroyed|ruined|impacted)\b", re.I)
+TIER = {"cited": 3, "same room": 2, "photo room": 2, "outside": 1.8, "best fit": 1.5, "claim": 1}
+TIED = ("cited", "same room", "photo room", "outside")  # a document, or the photo model's sure room answer, ties the text
+# v3: "outside", a photo the reader saw from outside (its quick look's scene) beside a text about an outside place.
+# Which side or which roof is not known, so it is never "matches": at most "Fits, not confirmed (side not known)".
+SIDE_UNKNOWN = "Fits, not confirmed (side not known)"
+# a photo log row or a figure's caption printed in a report ("Photo 4: Exterior - Upper Facade ...", "5 Exterior -
+# Window Wall ...", "Figure 10: ..."): it describes its own photo
+PHOTO_LOG = re.compile(r"^\s*(?:(?:photo(?:graph)?s?|images?|fig(?:ure)?s?\.?|pic(?:ture)?s?)\s*(?:no\.?\s*)?#?\s*\d+|"
+                       r"\d{1,3}\s+[A-Z][a-z]+(?:\s+[A-Za-z]+)?\s+-\s)", re.I)
+# outside parts one repair line names on its own (a roof, a window, a door); the "exterior" is many parts in one
+OUTSIDE_WORK_PARTS = {"roof", "window", "door"}
 
 
 def _fits(sp: Spot, s: Statement, cited: bool = False) -> str | None:
@@ -740,15 +1253,30 @@ def _fits(sp: Spot, s: Statement, cited: bool = False) -> str | None:
     if (s.kind in ("estimate_line", "inventory") and sp.component in s.parts and not said
             and s.work & WORK_FOR.get(sp.damage, set())):
         return "work"
+    if (v3() and s.kind in ("report", "caption") and sp.component in s.parts and GENERIC_DAMAGE.search(s.text)
+            and not any(c == sp.component for c, _ in s.pairs | s.not_pairs)):
+        return "part"  # v3: "Damaged roof coping": this part is damaged, in no specific word
     return None
 
 
-def _tier(s: Statement, cited: set[str], place: str | None, place_how: str | None, photo: str | None = None) -> str | None:
+def _tier(s: Statement, cited: set[str], place: str | None, place_how: str | None, photo: str | None = None,
+          inside: bool = False) -> str | None:
     if s.key in cited:
         return "cited"
     if s.names_photos and photo not in s.names_photos:
         return None  # a photo log line about another photo
+    if v3() and (s.kind == "caption" or (s.kind == "report" and PHOTO_LOG.match(s.text))):
+        return None  # v3: a figure's caption or photo log row speaks for its own photo ("Photo 4: Exterior - ...")
+    if place_how == "scene":  # v3: no document gives the photo a place; the reader saw it outside
+        return "outside" if s.place and is_outside(s.place) else None if s.place else "claim"
+    if (inside or place_how == "inside") and s.place and is_outside(s.place):
+        return None  # v3: a room the reader saw inside is not the roof (whatever room fits best)
+    if (v3() and place and s.place and (outside_any(place) or outside_any(s.place)) and is_outside(place)
+            and is_outside(s.place) and place_key(place) != place_key(s.place)):
+        return "outside"  # v3: "the exterior" is every side of it, and no document says which one this is
     if place:
+        if place_how == "seen":  # the photo model's room: the same printed place only, and it never hides a text
+            return "photo room" if s.place and place_key(s.place) == place_key(place) else "claim"
         if s.place and same_place(s.place, place):
             return "best fit" if place_how == "best fit" else "same room"
         if s.place and place_how != "best fit":
@@ -757,40 +1285,55 @@ def _tier(s: Statement, cited: set[str], place: str | None, place_how: str | Non
 
 
 def match_photo(content: dict, review_status: str, gone: set[int], statements: list[Statement], cited: set[str],
-                place: str | None, place_how: str | None, vec=None, photo: str | None = None) -> list[dict]:
-    """The rows of one photo: one per damaged spot with the statements that say it, best first, and one per damage a
-    text citing the photo names that the reading did not mark."""
+                place: str | None, place_how: str | None, vec=None, photo: str | None = None,
+                inside: bool = False) -> list[dict]:
+    """The rows of one photo: one per damaged spot with the statements that say it, best first (v2's labels: the
+    module docstring). `vec` is v1's and unused. Each row's "near" holds every text that fits the spot, shown or not,
+    so no text a photo may show is listed as unphotographed."""
     accepted = review_status in ("accepted", "corrected")
-    spots = spots_of(content, review_status, gone)
     rows = []
     pool = [s for s in statements if s.describes or s.key in cited]
-    vpool = vec.pool([s.text for s in pool]) if vec else None
-    for sp in spots:
-        cands = []
+    for sp in spots_of(content, review_status, gone):
+        strong = photo_svc.SEVERITY.get(sp.severity or "", 0) >= MIN_SEVERITY
+        tied, open_, near = [], [], set()
         for s in pool:
-            tier = _tier(s, cited, place, place_how, photo)
+            tier = _tier(s, cited, place, place_how, photo, inside)
             if tier is None:
                 continue
             how = _fits(sp, s, tier == "cited")
-            # held out 6 Dec: "says it is not there" read negations too loosely ("inspected for corrosion and found
-            # nothing" counted as corrosion), and a repair line from another or no named room fitted 4 times in 39
-            if how is None or how == "not" or (how == "work" and tier not in ("cited", "same room")):
+            if how not in ("words", "work", "part"):
                 continue
-            score = (TIER[tier] * 10 + (3 if how == "words" else 2) + (0.5 if s.kind != "estimate_line" else 0)
+            if how == "part" and tier not in TIED:
+                continue  # v3: a part said damaged, with no document tying it to the photo, is any photo of it
+            agrees = None  # v3, the outdoor read: does the text name the spot's outdoor part (None: not known)
+            if sp.part_detail:
+                said = details_of(s.text)
+                agrees = (DETAIL_GROUP.get(sp.part_detail, sp.part_detail) in said) if said else None
+                if agrees is False:
+                    continue  # a gutter line is not about torn siding
+            near.add(s.key)
+            if tier == "outside" and how in ("work", "part") and sp.component not in OUTSIDE_WORK_PARTS and not agrees:
+                continue  # v3: "exterior" is the gutters, the siding, the soffit and the chimney: work alone is a guess
+            score = (TIER[tier] * 10 + {"words": 3, "work": 2}.get(how, 1) + (0.5 if s.kind != "estimate_line" else 0)
                      - (5 if PRE_EXISTING.search(s.text) else 0))
-            cands.append((score, s, how, None, tier))
-        if vec and vpool is not None and vec.has(sp.text):
-            got = {id(c[1]) for c in cands}
-            sims = vpool.m @ vec.vec[ds_clean(sp.text)] if vpool.m is not None else []
-            for j, sim in zip(vpool.idx, sims):
-                s = pool[j]
-                if id(s) in got or float(sim) < MEANING:
-                    continue
-                tier = _tier(s, cited, place, place_how, photo)
-                if tier not in ("cited", "same room"):  # unproven (it added no quote on the held-out claims)
-                    continue
-                cands.append((TIER[tier] * 10 + 2.5 - (5 if PRE_EXISTING.search(s.text) else 0), s, "meaning",
-                              round(float(sim), 3), tier))
+            if tier in TIED:
+                tied.append((score, s, how, None, tier))
+            elif how == "work" and sp.damage not in TIED_ONLY:  # an untied text that only names it: 16 of 20 wrong
+                open_.append((score, s, how, None, tier))
+        confirmed = sp.check in (None, "kept") or accepted
+        side_unknown = False
+        if not strong:
+            label, cands = "light", []
+        elif any(c[4] != "outside" for c in tied):
+            cands = [c for c in tied if c[4] != "outside"]
+            sure = confirmed and any(c[2] != "part" for c in cands)  # v3: "damaged", alone, never matches
+            label = "matches" if sure else "fits_unconfirmed"
+        elif tied:
+            label, cands, side_unknown = "fits_unconfirmed", tied, True
+        elif open_:
+            label, cands = "maybe", open_
+        else:
+            label, cands = "photo_only", []
         cands.sort(key=lambda c: (-c[0], c[1].order))
         picked, texts = [], set()
         for c in cands:
@@ -800,22 +1343,61 @@ def match_photo(content: dict, review_status: str, gone: set[int], statements: l
             picked.append(c)
             if len(picked) >= QUOTES:
                 break
-        confirmed = sp.check in (None, "kept") or accepted
-        # a verdict only where a document ties the text to this photo or its room (a caption, a photo-log line, the
-        # same room); a sentence from elsewhere in the claim is shown for the reviewer to weigh, without one (held out
-        # 6 Dec: 13 of 19 such sentences were about the spot, short of the 9 in 10 a verdict needs)
-        picked.sort(key=lambda c: (c[4] not in TIED, -c[0], c[1].order))
-        tied = any(c[4] in TIED for c in picked)
-        label = ("matches" if confirmed else "fits_unconfirmed") if tied else "maybe" if picked else "photo_only"
         rows.append({"spot": {"observations": sp.idx, "panel": sp.panel, "component": sp.component,
                               "damage": sp.damage, "severity": sp.severity, "check": sp.check, "words": sp.words,
                               "confirmed": confirmed},
                      "quotes": [{"statement": c[1], "how": c[2], "score": c[3], "tier": c[4]} for c in picked],
-                     "label": label})
+                     "label": label, "near": near, **({"side_unknown": True} if side_unknown else {})})
     # No "not seen in the photo" rows: held out 6 Dec, 4 of 90 were right (negations read as damage, and report
     # sentences citing "Images 5-8" linked to the wrong photos). A text that names the photo is shown as it is
     # (build's "named"), without a verdict.
     return rows
+
+
+def sure_room(rec: dict | None) -> tuple[str, float] | None:
+    """The room the photo model gave the photo with p >= ROOM_SURE (never "cannot tell"), from its stored answer."""
+    rooms = (rec or {}).get("rooms") or {}
+    if not rooms:
+        return None
+    k, v = max(rooms.items(), key=lambda kv: kv[1])
+    return (k, float(v)) if k != cc.CANT and v >= ROOM_SURE else None
+
+
+def _photo_outputs(db: Session, claim_id: str) -> dict[str, AIOutput]:
+    return {o.document_id: o for o in db.scalars(select(AIOutput).where(
+        AIOutput.claim_id == claim_id, AIOutput.output_type == "image_observation", AIOutput.review_status != "superseded"))}
+
+
+def _documented_place(db: Session, doc: Document, r: Read) -> tuple[str | None, str | None]:
+    """The room the documents give a photo: rooms-v1's room_photo reading, else a text citing it that names a place.
+    v3: a citing text whose only place is an outside word ("roof covering burned away") says the photo is outside, not
+    which roof or wall: (None, "outside") unless it names a side ("North Elevation")."""
+    place, how = _room_of(db, doc)
+    outside = False
+    if place is None:
+        for s in r.statements:
+            if s.key in r.links.get(doc.id, set()) and s.place:
+                if v3() and s.place_how == "outside words" and not _SIDE_PLACE.search(s.place):
+                    outside = True
+                    continue
+                return s.place, "cited"
+    return (place, how) if place is not None or not outside else (None, "outside")
+
+
+def wanted_checks(db: Session, claim_id: str) -> dict[str, dict]:
+    """{photo document id: {"options": [...]}}: the room question for each photo no document gives a room, over the
+    rooms the claim's texts name (context_check.room_options), when there are two or more."""
+    r = read(db, claim_id)
+    docs = {d.id: d for d in db.scalars(select(Document).where(Document.claim_id == claim_id, Document.kind == "image"))}
+    known, todo = [], []
+    for did in _photo_outputs(db, claim_id):
+        d = docs.get(did)
+        if d is None or d.effective_type != "photo":
+            continue
+        place, _ = _documented_place(db, d, r)
+        (known.append(place) if place else todo.append(did))
+    opts = cc.room_options([s.place for s in r.statements if s.place and s.describes] + known)
+    return {did: {"options": opts} for did in todo} if len(opts) >= 2 else {}
 
 
 def _family(d: str) -> set[str]:
@@ -824,6 +1406,8 @@ def _family(d: str) -> set[str]:
     for _, dtypes in pc.DAMAGE_WORDS:
         if d in dtypes and len(dtypes) <= 2:
             fam |= set(dtypes)
+    if v3() and d in STRUCTURAL:
+        fam |= STRUCTURAL
     return fam
 
 
@@ -868,13 +1452,13 @@ def build(db: Session, claim_id: str, *, compute: bool = False) -> dict:
     r = read(db, claim_id)
     names = {d.id: d.filename for d in db.scalars(select(Document).where(Document.claim_id == claim_id))}
     docs = {d.id: d for d in db.scalars(select(Document).where(Document.claim_id == claim_id, Document.kind == "image"))}
-    outs = {o.document_id: o for o in db.scalars(select(AIOutput).where(
-        AIOutput.claim_id == claim_id, AIOutput.output_type == "image_observation", AIOutput.review_status != "superseded"))}
+    outs = _photo_outputs(db, claim_id)
     gone = photo_svc.dismissed(db, [o.id for o in outs.values()])
-    vec = _vectors(db, r, outs, compute)
+    checks = cc.stored(db, claim_id)
     words = r.story.get("place_words") or []
     photos: dict[str, dict] = {}
     used: set[str] = set()
+    near: set[str] = set()
     for did, o in outs.items():
         d = docs.get(did)
         if d is None or d.effective_type != "photo":
@@ -882,39 +1466,48 @@ def build(db: Session, claim_id: str, *, compute: bool = False) -> dict:
         c = o.content or {}
         g = gone.get(o.id, set())
         cited = r.links.get(did, set())
-        place, how = _room_of(db, d)
+        place, how = _documented_place(db, d, r)
+        p_room = None
         if place is None:
-            for s in r.statements:
-                if s.key in cited and s.place:
-                    place, how = s.place, "cited"
-                    break
+            seen = sure_room(checks.get(did))
+            if seen:
+                place, how, p_room = seen[0], "seen", round(seen[1], 3)
         named, said = [], set()
         for s in sorted((s for s in r.statements if s.key in cited), key=lambda s: (s.kind != "caption", s.order)):
             if s.text.lower() not in said:  # a caption printed twice is named once
                 said.add(s.text.lower())
                 named.append(s)
-        if place is None and not named:
+        scene = c.get("scene") if v3() else None
+        if place is None and (scene == "exterior" or how == "outside"):
+            how = "scene"  # v3: outside texts only, never "matches"
+        elif place is None and not named:
             place = _best_fit(c, o.review_status, g, r.statements, words)
-            how = "best fit" if place else None
-        rows = match_photo(c, o.review_status, g, r.statements, cited, place, how, vec, did)
+            how = "best fit" if place else "inside" if scene == "room" else None
+        elif place is None and scene == "room":
+            how = "inside"
+        rows = match_photo(c, o.review_status, g, r.statements, cited, place, how, None, did, inside=scene == "room")
         for row in rows:
+            near |= row["near"]
             for q in row["quotes"]:
                 used.add(q["statement"].key)
         labels = [row["label"] for row in rows]
         status = ("decide" if any(x in ("fits_unconfirmed", "maybe") for x in labels)
                   else "match" if "matches" in labels else "none")
-        photos[did] = {"output_id": o.id, "place": {"label": place, "how": how}, "panels": list(_panels(c).values()),
+        photos[did] = {"output_id": o.id, "place": {"label": place, "how": how, "p": p_room},
+                       "panels": list(_panels(c).values()),
                        "status": status, "rows": [_row_view(x, names, _panels(c)) for x in rows],
                        "named": [quote_view(s, names) for s in named[:2]],
                        "cited": len(cited)}
     told = {q["key"] for q in r.story.get("quotes") or []}
-    missing = _unphotographed(r.statements, used, told, names)
+    missing = _unphotographed(r.statements, used | near, told, names)
     counts = {"match": sum(p["status"] == "match" for p in photos.values()),
               "decide": sum(p["status"] == "decide" for p in photos.values()),
               "unphotographed": len(missing)}
-    return {"enabled": True, "version": VERSION, "story": {k: v for k, v in r.story.items() if k != "place_words"},
+    return {"enabled": True, "mode": "on", "version": version(), "story": {k: v for k, v in r.story.items() if k != "place_words"},
             "counts": counts, "unphotographed": missing[:40], "photos": photos,
-            "meaning": vec.info() if vec is not None else {"threshold": MEANING, "mode": "off"},
+            "meaning": {"threshold": MEANING, "mode": "off", "why": "v2 matches by words and work only"},
+            "room_check": {"sure": ROOM_SURE, "asked": len(checks),
+                           "seen": sum(1 for p in photos.values() if p["place"]["how"] == "seen")},
             "stats": {"statements": len(r.statements), "read_seconds": r.seconds,
                       "seconds": round(time.time() - t0, 3)}}
 
@@ -926,7 +1519,8 @@ def _row_view(row: dict, names: dict[str, str], panels: dict[int, dict]) -> dict
         sp = {**sp, "letter": p["letter"] if p else None,
               "part_label": pc.COMPONENT_LABEL.get(sp["component"], sp["component"]),
               "damage_label": pc.DAMAGE_LABEL.get(sp["damage"], sp["damage"])}
-    return {"spot": sp, "label": row["label"], "label_text": LABELS[row["label"]], "says": row.get("says"),
+    return {"spot": sp, "label": row["label"], "label_text": SIDE_UNKNOWN if row.get("side_unknown") else LABELS[row["label"]],
+            "says": row.get("says"),
             "quotes": [{**quote_view(q["statement"], names, focus=(row.get("spot") or {}).get("component")),
                         "how": q["how"], "score": q["score"], "tier": q["tier"]} for q in row["quotes"]]}
 
@@ -995,15 +1589,15 @@ def current(db: Session, claim_id: str) -> AIOutput | None:
 
 
 def needs_job(db: Session, claim_id: str, res: dict) -> bool:
-    """The stored result (ai_outputs) is missing, from another version, or no longer what the screen shows, or a
-    text still has no vector. Not again within 10 minutes of a failed run."""
+    """The stored result (ai_outputs) is missing, from another version, or no longer what the screen shows. Not again
+    within 10 minutes of a failed run."""
     from datetime import timedelta
 
     from app.db import now
 
     last = current(db, claim_id)
     c = (last.content or {}) if last is not None else {}
-    if c.get("version") == VERSION and c.get("counts") == res.get("counts") and not missing_vectors(db, claim_id):
+    if c.get("version") == version() and c.get("counts") == res.get("counts"):
         return False
     failed = db.scalars(select(Job).where(Job.claim_id == claim_id, Job.kind == JOB, Job.status == "failed")
                         .order_by(Job.id.desc())).first()
@@ -1041,10 +1635,10 @@ def context_job(db: Session, job: Job) -> None:
                         refs.append(ref)
     from app.db import new_id
 
-    meaning = res.get("meaning") or {}
+    rc = res.get("room_check") or {}
     db.add(AIOutput(id=new_id("AIO"), claim_id=job.claim_id, stage_key="adjuster", document_id=None,
-                    output_type=OUTPUT, key=f"{OUTPUT}:{VERSION}",
-                    content={"version": VERSION, "counts": res["counts"],
+                    output_type=OUTPUT, key=f"{OUTPUT}:{version()}",
+                    content={"version": version(), "counts": res["counts"],
                              "photos": {k: {"status": v["status"], "place": v["place"],
                                             "rows": [{"spot": (x["spot"] or {}).get("observations"), "label": x["label"],
                                                       "quotes": [{"key": q["key"], "how": q["how"], "score": q["score"],
@@ -1052,10 +1646,10 @@ def context_job(db: Session, job: Job) -> None:
                                                      for x in v["rows"]]}
                                         for k, v in res["photos"].items()}},
                     source_refs=refs, confidence=None, needs_review=False,
-                    model_metadata={"provider": "ollama", "model": meaning.get("model"), "threshold": MEANING,
-                                    "embed": meaning, "version": VERSION}))
+                    model_metadata={"provider": "rules", "version": version(), "room_sure": ROOM_SURE,
+                                    "min_severity": MIN_SEVERITY, "room_check": rc,
+                                    "room_model": cc.VERSION}))
     audit.record(db, "photo.context_built", claim_id=job.claim_id, entity="claim", entity_id=job.claim_id,
-                 after={"version": VERSION, **res["counts"], "vectors": meaning.get("with_vector"),
-                        "computed": meaning.get("computed")}, actor="photo_context", model=meaning.get("model"))
+                 after={"version": version(), **res["counts"], "rooms_seen": rc.get("seen")}, actor="photo_context")
     job.message = (f"{res['counts']['match']} photos match the texts, {res['counts']['decide']} to decide; "
-                   f"{meaning.get('computed') or 0} new vectors")[:300]
+                   f"{rc.get('seen') or 0} rooms from the photo model")[:300]

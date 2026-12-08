@@ -1,13 +1,15 @@
 import type { ReactNode } from "react";
-import { CircleCheck } from "lucide-react";
+import { CircleCheck, ClipboardCheck, FileText, TriangleAlert } from "lucide-react";
 import { prefersReducedMotion, vars } from "./motion";
 import type { StageT } from "../types";
 import { ChecklistHead, VerifiedChecks } from "./StageChecks";
 import { cx, Disclosure, Figures, StatusText } from "./ui";
 
-/* One stage of a claim, laid out the same way on every stage page (v2, "show what matters, with proof"):
- *   the stage and its answer in one line → Needs you (open items only) → at most four figures → All details (today's
- *   tables and tabs, folded) → the sign-off bar.
+/* One stage of a claim, laid out the same way on every stage page (v2, "show what matters, with proof"; the client's
+ * "Claim Audit System" prototype, 7 Dec 2026):
+ *   the stage's overview strip ("Estimate Report Overview": its answer in one line) → its figures → one review card:
+ *   "Flagged Findings (n)" (the items a person decides) and "Verified Checks (n)" (passed, folded) → All details
+ *   (today's tables and tabs, folded) → the sign-off bar.
  * A passed check is one line, not a card; model names, versions and timings live in the details. */
 
 /** A figure's value as "12 / 14", the total set quieter. */
@@ -105,19 +107,29 @@ export function StageScreen({
   bar,
   list,
   progress,
-  needsTitle = "Flagged findings",
+  needsTitle = "Flagged Findings",
+  reviewTitle,
   checks,
+  views,
+  replace,
 }: {
-  /** Claim pages (5 Dec 2026): the stage's rules checks. Its header counts the checks passed beside the open and decided
-   *  items, and the passed ones fold under the list as "N verified checks". */
+  /** The stage's own views under the overview strip (the prototype's "Rule Checks | Review" on the Estimate Report). */
+  views?: ReactNode;
+  /** When set, shown instead of everything between the overview strip and the bar (another view of the stage). */
+  replace?: ReactNode;
+  /** Claim pages (5 Dec 2026): the stage's rules checks. The review card counts them beside the open and decided items,
+   *  and the passed ones fold under the findings as "Verified Checks (n)". */
   checks?: { claimId: string; stage?: StageT };
-  /** Calm review (1 Dec 2026): the stage's review list (components/reviewlist). With it, the figures come first, under
-   *  the title, and "Needs you" is a heading over the list's own group cards; `needs` (if any) is a card above it. */
+  /** Calm review (1 Dec 2026): the stage's review list (components/reviewlist), inside "Flagged Findings"; `needs` (if
+   *  any) is a card above it. */
   list?: ReactNode;
   /** The server's count for this stage (the tracker and the sign-off bar read the same). */
   progress?: { open: number; decided: number; total: number } | null;
-  /** The list's heading ("Problems, biggest first" over a guided list). */
+  /** The findings box's heading (the prototype's "Flagged Findings"); its count follows. */
   needsTitle?: ReactNode;
+  /** The review card's heading ("Initial Claim Review", "Adjuster Report – Review"); default: none, the box alone. */
+  reviewTitle?: ReactNode;
+  /** The overview strip's title (the prototype's "Claim Overview", "Estimate Report Overview"). */
   title: ReactNode;
   status?: string | null;
   /** The stage's answer in one line, with the decision it needs. */
@@ -136,76 +148,88 @@ export function StageScreen({
   detailsSummary?: ReactNode;
   detailsOpen?: boolean;
   onDetailsOpen?: (open: boolean) => void;
-  /** Anything that must sit above Needs you (a hero, a lock notice). */
+  /** Anything that must sit above the review card (a hero, a lock notice). */
   before?: ReactNode;
-  /** Shown right after Needs you, before the figures (the settlement's approval chain). */
+  /** Shown right after the review card (the settlement's approval chain). */
   after?: ReactNode;
   bar?: ReactNode;
 }) {
+  const open = progress?.open ?? needsCount;
+  const decided = progress?.decided ?? 0;
+  const passed = checks?.stage?.checks?.pass ?? 0;
+  const flagged = Math.max(open + decided, needsCount);
+  const allChecks = flagged + passed;
   return (
-    <div className="space-y-5">
-      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <h2 className="text-[19px] leading-tight font-semibold tracking-[-0.015em] text-fg">{title}</h2>
-            {status && <StatusText status={status} />}
-          </div>
-          {lead && <p className="mt-1 max-w-[86ch] text-[14.5px] leading-snug text-pretty text-fg-2">{lead}</p>}
+    <div className="space-y-4">
+      {/* the overview strip (the prototype's "… Overview"): the stage, its answer, and what you can do here */}
+      <header className="reveal flex flex-wrap items-stretch gap-x-4 gap-y-2.5 rounded-[14px] bg-surface-2 px-4 py-3 shadow-[inset_0_0_0_1px_var(--bd)]">
+        <div className="flex min-w-[12rem] items-center gap-2.5 sm:border-r sm:border-line sm:pr-4">
+          <FileText className="size-6 shrink-0 text-accent" strokeWidth={1.7} aria-hidden />
+          <h2 className="text-[17px] leading-tight font-semibold tracking-[-0.015em] text-fg">{title}</h2>
+          {status && <StatusText status={status} />}
         </div>
-        {aside && <div className="flex flex-wrap items-center gap-2">{aside}</div>}
+        {lead && <p className="min-w-0 flex-1 basis-[22rem] self-center text-[14px] leading-snug text-pretty text-fg-2">{lead}</p>}
+        {aside && <div className="flex flex-wrap items-center gap-2 self-center">{aside}</div>}
       </header>
 
-      {list !== undefined && figures && <Figures cols={figureCols}>{figures}</Figures>}
+      {views}
 
-      {before}
+      {replace ?? (
+        <>
+          {figures && <Figures cols={figureCols}>{figures}</Figures>}
 
-      {list !== undefined ? (
-        <section aria-labelledby="needs-you" className="space-y-3">
-          {needsCount > 0 ? (
-            <ChecklistHead
-              title={needsTitle}
-              open={progress?.open ?? needsCount}
-              decided={progress?.decided ?? 0}
-              passed={checks?.stage?.checks?.pass ?? 0}
-            />
-          ) : allClear === null ? null : (
-            <p className="reveal flex items-center gap-2 rounded-xl bg-surface px-4 py-3 text-[13.5px] text-fg-2 shadow-[var(--shadow-card)]">
-              <CircleCheck className="size-4 shrink-0 text-ok" aria-hidden /> <span className="min-w-0">{allClear ?? "Nothing here needs you."}</span>
-            </p>
+          {before}
+
+          <section aria-labelledby="needs-you" className="card reveal space-y-3 p-3 sm:p-4">
+            {reviewTitle && (
+              <h2 className="flex flex-wrap items-center gap-2.5 px-1 pt-0.5 text-[18px] leading-tight font-semibold tracking-[-0.015em] text-fg">
+                <ClipboardCheck className="size-5 shrink-0 text-accent" strokeWidth={1.8} aria-hidden />
+                {reviewTitle}
+                {allChecks > 0 && (
+                  <span className="num rounded-full bg-accent-soft px-2.5 py-0.5 text-[12.5px] font-semibold text-accent">{allChecks} Checks</span>
+                )}
+              </h2>
+            )}
+            {flagged > 0 ? (
+              <div className="space-y-2.5 rounded-xl bg-danger-soft/50 p-2 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--rd)_18%,transparent)] sm:p-2.5">
+                <ChecklistHead title={<FlaggedTitle title={needsTitle} n={flagged} />} open={open} decided={decided} passed={passed} />
+                {needs && <div className="card reveal divide-y divide-line overflow-hidden [&>ul]:divide-y [&>ul]:divide-line">{needs}</div>}
+                {list}
+              </div>
+            ) : allClear === null ? null : (
+              <p className="reveal flex items-center gap-2 rounded-xl bg-surface-2 px-4 py-3 text-[13.5px] text-fg-2">
+                <CircleCheck className="size-4 shrink-0 text-ok" aria-hidden /> <span className="min-w-0">{allClear ?? "Nothing here needs you."}</span>
+              </p>
+            )}
+            {flagged === 0 && list}
+            {checks && <VerifiedChecks claimId={checks.claimId} stage={checks.stage} />}
+          </section>
+
+          {after}
+
+          {details && (
+            <div id="all-details" className="scroll-mt-4 border-t border-line pt-1">
+              <Disclosure plain title="All details" summary={detailsSummary} open={detailsOpen} onOpenChange={onDetailsOpen}>
+                <div className="space-y-4 pt-2">{details}</div>
+              </Disclosure>
+            </div>
           )}
-          {needs && <div className="card reveal divide-y divide-line overflow-hidden [&>ul]:divide-y [&>ul]:divide-line">{needs}</div>}
-          {list}
-          {checks && <VerifiedChecks claimId={checks.claimId} stage={checks.stage} />}
-        </section>
-      ) : needsCount > 0 ? (
-        <section aria-labelledby="needs-you" className="card reveal overflow-hidden">
-          <header className="flex items-baseline gap-2 border-b border-line px-5 py-3 sm:px-6">
-            <h3 id="needs-you" className="text-[14px] font-semibold text-fg">
-              Needs you
-            </h3>
-            <span className="num text-[12.5px] text-fg-3">{needsCount}</span>
-          </header>
-          <div className="divide-y divide-line [&>ul]:divide-y [&>ul]:divide-line">{needs}</div>
-        </section>
-      ) : allClear === null ? null : (
-        <p className="reveal flex items-center gap-2 rounded-xl bg-surface px-4 py-3 text-[13.5px] text-fg-2 shadow-[var(--shadow-card)]">
-          <CircleCheck className="size-4 shrink-0 text-ok" aria-hidden /> <span className="min-w-0">{allClear ?? "Nothing here needs you."}</span>
-        </p>
-      )}
-
-      {after}
-
-      {list === undefined && figures && <Figures cols={figureCols}>{figures}</Figures>}
-
-      {details && (
-        <div id="all-details" className="scroll-mt-4 border-t border-line pt-1">
-          <Disclosure plain title="All details" summary={detailsSummary} open={detailsOpen} onOpenChange={onDetailsOpen}>
-            <div className="space-y-4 pt-2">{details}</div>
-          </Disclosure>
-        </div>
+        </>
       )}
 
       {bar}
     </div>
+  );
+}
+
+/** "⚠ Flagged Findings (3)": the prototype's heading for the items a person decides. */
+function FlaggedTitle({ title, n }: { title: ReactNode; n: number }) {
+  return (
+    <span className="flex items-center gap-2">
+      <TriangleAlert className="size-[18px] shrink-0 text-danger" strokeWidth={2} aria-hidden />
+      <span>
+        {title} <span className="num">({n})</span>
+      </span>
+    </span>
   );
 }

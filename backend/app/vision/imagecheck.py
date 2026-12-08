@@ -50,15 +50,76 @@ def metadata(data: bytes) -> dict:
             "width": img.width, "height": img.height, "has_exif": bool(tags)}
 
 
+# unreadable-v1 (7 Dec 2026, photo-context v3 step 4). A photo printed in a court filing is often a binarized scan: every
+# pixel pure black or pure white on white paper, so stains, colour and how bad the damage is are gone (Andersen: 40 of
+# 40 photos of the pcr set, 235 of 235 of the whole filing). Three traits together, measured on those 275 scans and
+# the 2,368 ordinary photos of the repo (pcr Brookings and Helene, seed photo sets, pc2 sets):
+# - no colour: binarized scans measure 0.0 (mean of max-min over the RGB channels); 91 ordinary photos are grey too,
+# - pure black or white (within PURE of 0 or 255): scans >= 71% of pixels; grey ordinary photos with paper-white <= 41%,
+# - pure white (the paper): scans >= 30%; grey ordinary photos that are >= 50% pure black or white <= 9% (dark scenes),
+# - the few grey pixels left sit on a black-white border (only resizing and JPEG made them): scans >= 55% of the grey
+#   pixels; 5 floor plans scanned in grey and filed as photos (Brookings, pcr) <= 5%, their lines being dark grey.
+# The limits sit mid-gap: 0 ordinary photos and 0 plans flagged. Blank: one flat tone (>= 98% within 10 of the median).
+UNREADABLE_VERSION = "unreadable-v1"
+PURE = 16  # a grey value within this of 0 or 255 is pure black or pure white
+GREY_COLOUR = 3.0  # at most this much colour ...
+BW_SHARE = 0.60  # ... at least this share of pixels pure black or white ...
+WHITE_SHARE = 0.20  # ... at least this share pure white ...
+EDGE_SHARE = 0.30  # ... and at least this share of the grey pixels on a black-white border: a black-and-white scan
+EDGE_REACH = 5  # px (square) around a grey pixel searched for pure black and pure white, on the 1024 px copy
+EDGE_MIN_GREY = 0.002  # fewer grey pixels than this share: nothing but black and white, the border test passes
+BLANK_BAND = 10  # within this of the median grey value ...
+BLANK_SHARE = 0.98  # ... at least this share of pixels: blank (one flat tone, nothing to read)
+SCAN, BLANK = "black-and-white scan", "blank"
+
+
+def colour(img: Image.Image) -> float:
+    """How coloured the image is: the mean, over the pixels of a small copy, of max - min of the RGB channels (0 for
+    pure greys)."""
+    small = img.copy()
+    small.thumbnail((256, 256))
+    rgb = np.asarray(small.convert("RGB")).astype(np.int16)
+    return float((rgb.max(axis=2) - rgb.min(axis=2)).mean())
+
+
+def _on_border(a: np.ndarray) -> float:
+    """Share of the grey pixels (neither pure black nor pure white) with both a pure black and a pure white pixel within
+    EDGE_REACH: high when the picture was cut to two tones, low for a drawing or page scanned in grey."""
+    blk, wht = a < PURE, a >= 256 - PURE
+    grey = ~(blk | wht)
+    n = int(grey.sum())
+    if n < EDGE_MIN_GREY * a.size:
+        return 1.0
+    k = np.ones((EDGE_REACH, EDGE_REACH), np.uint8)
+    near_b, near_w = cv2.dilate(blk.astype(np.uint8), k) > 0, cv2.dilate(wht.astype(np.uint8), k) > 0
+    return float((grey & near_b & near_w).sum() / n)
+
+
+def readability(a: np.ndarray, tint: float) -> dict:
+    """bw_pct, white_pct, colour, edge_pct and unreadable ("black-and-white scan", "blank" or None) of a greyscale image
+    array and its colour. A measurement for the photo card's note (PHOTO_UNREADABLE), never a finding about the claim."""
+    hist = np.bincount(a.ravel(), minlength=256) / max(a.size, 1)
+    black, white = float(hist[:PURE].sum()), float(hist[256 - PURE:].sum())
+    mid = int(np.searchsorted(np.cumsum(hist), 0.5))
+    flat = float(hist[max(mid - BLANK_BAND, 0):mid + BLANK_BAND + 1].sum())
+    two_tone = tint <= GREY_COLOUR and black + white >= BW_SHARE and white >= WHITE_SHARE
+    edge = _on_border(a) if two_tone else None  # only measured where it decides
+    return {"bw_pct": round((black + white) * 100, 1), "white_pct": round(white * 100, 1), "colour": round(tint, 1),
+            "edge_pct": None if edge is None else round(edge * 100, 1),
+            "unreadable": BLANK if flat >= BLANK_SHARE else SCAN if two_tone and edge >= EDGE_SHARE else None}
+
+
 def quality(data: bytes) -> dict:
-    img = ImageOps.exif_transpose(Image.open(io.BytesIO(data))).convert("L")
+    src = ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
+    img = src.convert("L")
     img.thumbnail((1024, 1024))
     a = np.asarray(img)
     blur = float(cv2.Laplacian(a, cv2.CV_64F).var())
     return {"blur_var": round(blur, 1), "brightness": round(float(a.mean()), 1),
             "dark_pct": round(float((a < 20).mean() * 100), 1), "bright_pct": round(float((a > 235).mean() * 100), 1),
             # bool(): numpy comparisons return numpy.bool_, which a JSON column cannot store
-            "blurry": bool(blur < 60), "too_dark": bool(a.mean() < 50), "overexposed": bool((a > 235).mean() > 0.35)}
+            "blurry": bool(blur < 60), "too_dark": bool(a.mean() < 50), "overexposed": bool((a > 235).mean() > 0.35),
+            **readability(a, colour(src))}
 
 
 def phash(data: bytes) -> str:

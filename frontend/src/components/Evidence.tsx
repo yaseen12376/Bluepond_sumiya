@@ -8,6 +8,8 @@ export interface EvidenceReq {
   refs: Ref[];
   documentId?: string | null;
   title?: string;
+  /** A passed check rather than a finding: the header reads "Verified:" instead of "Finding:" (7 Dec 2026). */
+  verified?: boolean;
   /** The value or amount the item states, shown over the page. */
   value?: string | null;
   /** One line on what the item says (an insight's evidence line). */

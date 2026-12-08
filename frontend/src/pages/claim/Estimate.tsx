@@ -52,6 +52,7 @@ import { EstimateHeader } from "../../components/estimate/EstimateHeader";
 import { Breakdown, isUnsure, ProofLine, UnsureLines } from "../../components/estimate/Breakdown";
 import { itemName, lineNo, lineTitle } from "../../components/estimate/names";
 import { RuleLedger } from "../../components/estimate/RuleResults";
+import { RuleChecks } from "../../components/estimate/RuleChecks";
 import { RoomsTab } from "../../modules/rooms/RoomsTab";
 import { useEstimateReview, useSaveEstimateChanges } from "../../queries/estimate";
 import { useRooms } from "../../modules/rooms/queries";
@@ -1165,6 +1166,8 @@ export default function Estimate() {
   const canStage = useCanStage("estimate");
   const [params, setParams] = useSearchParams();
   const tab = (TABS.includes(params.get("tab") as Tab) ? params.get("tab") : "lines") as Tab;
+  // the prototype's two views of the Estimate Report: Review (default, every older link lands here) and Rule Checks
+  const view = params.get("view") === "rules" ? "rules" : "review";
   const [lit, setLit] = useState<string | null>(null);
   const [detailsOpen, setDetailsOpen] = useState(() => params.has("tab"));
   const q = useQuery({
@@ -1427,7 +1430,25 @@ export default function Estimate() {
   return (
     <StageScreen
       checks={{ claimId: c.id, stage: c.stages.find((s) => s.key === "estimate") }}
-      title="Estimate"
+      title="Estimate Report Overview"
+      reviewTitle="Review"
+      views={
+        <Tabs<"rules" | "review">
+          value={view}
+          onChange={(k) => set({ view: k === "review" ? null : k, rc: null })}
+          tabs={[
+            { key: "rules", label: "Rule Checks" },
+            { key: "review", label: "Review" },
+          ]}
+        />
+      }
+      replace={
+        view === "rules" ? (
+          <section className="card reveal overflow-hidden">
+            <RuleChecks claimId={c.id} canAct={canAct} cat={params.get("rc")} onCat={(k) => set({ rc: k })} />
+          </section>
+        ) : undefined
+      }
       status={v.stage.status}
       lead={lead}
       aside={

@@ -125,13 +125,13 @@ def test_both_sides_and_the_fallback(planted):
     assert door["cant_show"].startswith("A photo shows only what is in frame") and v["D-04"]["cant_show"] is None
     fee = v["D-05"]
     assert [s["label"] for s in fee["compare"]["steps"]] == ["Invoice", "Fee in the report", "Difference"]
-    assert fee["finding"]["amount"] == "1200.00" and fee["stage_label"] == "Adjuster Findings"
-    assert (v["D-06"]["stage_label"], v["D-06"]["stage_route"]) == ("Estimate Review & Reconciliation", "estimate")
+    assert fee["finding"]["amount"] == "1200.00" and fee["stage_label"] == "Adjuster Report"
+    assert (v["D-06"]["stage_label"], v["D-06"]["stage_route"]) == ("Estimate Report", "estimate")
     # an older row has no sides: the card answers with the finding's title and keeps its refs and ledger data
     old = v["D-07"]
     assert (old["compare"], old["answer"], old["topic"]) == (None, "Planted ADJ.rpt.date_of_loss", "Planted ADJ.rpt.date_of_loss")
     assert old["finding"]["refs"] == [{"document_id": "DOC-OLD", "page": 1}] and old["finding"]["data"]["submitted"] == "3 May"
-    assert (old["stage"], old["stage_label"], old["stage_route"]) == ("adjuster", "Adjuster Findings", "adjuster")
+    assert (old["stage"], old["stage_label"], old["stage_route"]) == ("adjuster", "Adjuster Report", "adjuster")
 
 
 def test_the_brief_card_of_a_discrepancy_opens_it_on_supporting(planted):

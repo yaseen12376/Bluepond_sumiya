@@ -1,10 +1,11 @@
 import { Link, useNavigate } from "react-router";
-import { ChevronRight, RotateCw } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, RotateCw } from "lucide-react";
 import type { QueueKey, WbRow } from "../types/workbench";
 import { ago, date, money } from "../format";
 import { LossType } from "./ClaimTable";
 import { vars } from "./motion";
-import { Button, cx, StatusText, statusTone, type VerdictTone } from "./ui";
+import { AUDIT_WORD, AuditStatusChip } from "./AuditStatus";
+import { Button, cx, Pill, StatusText, statusTone, type Tone, type VerdictTone } from "./ui";
 
 /* Workbench table (PRD v2.1 §6.3) in the client's reference layout (all pages, 5 Dec 2026): Claim, Insured, Date of loss,
  * Stage and Status read left to right like the reference, then what this queue adds (the reason a claim waits, its issue
@@ -212,6 +213,155 @@ export function WorkbenchTable({ rows, queue, onRetry, retrying }: { rows: WbRow
                 <td className="num text-right align-middle font-medium whitespace-nowrap text-fg">{money(r.amount)}</td>
                 <td className="text-right align-middle">
                   <ActionLink r={r} onRetry={onRetry} busy={retrying} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+/* All claims in the client's prototype columns (7 Dec 2026): Claim Number, Insured Name, Date of Loss, Business Segment,
+ * Audit Stage and Claim Status, each sortable, then the row's one action: reprocess a failed claim, a spinner while one
+ * is read, else open it. Below 640 px each claim is a card. */
+
+/** A column header that sorts: first click A→Z, then Z→A, then the queue's own order. */
+function SortTh({ k, label, sort, onSort, className }: { k: string; label: string; sort?: string; onSort: (s: string | null) => void; className?: string }) {
+  const dir = sort === k ? "asc" : sort === `-${k}` ? "desc" : null;
+  const Icon = dir === "asc" ? ArrowUp : dir === "desc" ? ArrowDown : ArrowUpDown;
+  return (
+    <th className={className} aria-sort={dir === "asc" ? "ascending" : dir === "desc" ? "descending" : "none"}>
+      <button
+        type="button"
+        onClick={() => onSort(dir === null ? k : dir === "asc" ? `-${k}` : null)}
+        className="inline-flex items-center gap-1 whitespace-nowrap hover:text-fg"
+        title={`Sort by ${label}`}
+      >
+        {label}
+        <Icon className={cx("size-3.5", !dir && "opacity-40")} aria-hidden />
+      </button>
+    </th>
+  );
+}
+
+/** The prototype's stage chips: Initial Claim Review as "ICR", each stage its own tone. */
+const STEP_TONE: Record<string, Tone> = { initial_review: "slate", adjuster: "blue", estimate: "amber", supporting: "slate", settlement: "green" };
+
+function Segment({ v }: { v: WbRow["business_segment"] }) {
+  return v ? <Pill tone="indigo">{v}</Pill> : <span className="text-[12.5px] text-fg-3">Not set</span>;
+}
+
+function RowAction({ r, onRetry, busy }: { r: WbRow; onRetry?: (url: string) => void; busy?: boolean }) {
+  if (r.audit_status === "failed" && r.retry_url && onRetry)
+    return (
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => onRetry(r.retry_url!)}
+        title="Reprocess claim"
+        aria-label={`Reprocess ${r.claim_id}`}
+        className="ml-auto grid size-8 place-items-center rounded-lg text-warn hover:bg-surface-2 disabled:opacity-50"
+      >
+        <RotateCw className={cx("size-4", busy && "animate-spin")} aria-hidden />
+      </button>
+    );
+  if (r.audit_status === "processing")
+    return (
+      <span title="Documents are being read" className="ml-auto grid size-8 place-items-center text-violet-600 dark:text-violet-300">
+        <RotateCw className="size-4 animate-spin [animation-duration:2s]" aria-hidden />
+      </span>
+    );
+  return (
+    <Link to={`/claims/${r.claim_id}`} aria-label={`Open ${r.claim_id}`} className="ml-auto grid size-8 place-items-center rounded-lg text-fg-3 hover:bg-surface-2 hover:text-fg">
+      <ChevronRight className="size-4 transition-transform group-hover:translate-x-0.5" aria-hidden />
+    </Link>
+  );
+}
+
+export function AllClaimsTable({
+  rows,
+  sort,
+  onSort,
+  onRetry,
+  retrying,
+}: {
+  rows: WbRow[];
+  sort?: string;
+  onSort: (s: string | null) => void;
+  onRetry?: (url: string) => void;
+  retrying?: boolean;
+}) {
+  const nav = useNavigate();
+  return (
+    <>
+      <ul className="divide-y divide-line sm:hidden">
+        {rows.map((r, i) => (
+          <li key={r.claim_id} className="reveal px-4 py-3.5" style={vars({ "--i": Math.min(i, 8) })}>
+            <div className="flex items-center justify-between gap-3">
+              <WbClaim r={r} />
+              <AuditStatusChip status={AUDIT_WORD[r.audit_status]} />
+            </div>
+            <div className="mt-0.5 truncate text-[13.5px] font-medium text-fg">{r.insured_name ?? "Insured not recorded"}</div>
+            <div className="mt-0.5 truncate text-[12px] text-fg-3">
+              Date of Loss {date(r.loss_date)} · {r.step_label}
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-3">
+              <Segment v={r.business_segment} />
+              <RowAction r={r} onRetry={onRetry} busy={retrying} />
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden overflow-x-auto sm:block">
+        <table className="tbl tbl-hover tbl-wb">
+          <thead>
+            <tr>
+              <SortTh k="claim" label="Claim Number" sort={sort} onSort={onSort} />
+              <SortTh k="insured" label="Insured Name" sort={sort} onSort={onSort} />
+              <SortTh k="dol" label="Date of Loss" sort={sort} onSort={onSort} />
+              <SortTh k="segment" label="Business Segment" sort={sort} onSort={onSort} />
+              <SortTh k="stage" label="Audit Stage" sort={sort} onSort={onSort} />
+              <SortTh k="status" label="Claim Status" sort={sort} onSort={onSort} />
+              <th className="text-right">
+                <span className="sr-only">Open or reprocess</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr
+                key={r.claim_id}
+                className="group cursor-pointer"
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest("a,button,input")) return;
+                  nav(`/claims/${r.claim_id}`);
+                }}
+              >
+                <td className="align-middle">
+                  <WbClaim r={r} />
+                </td>
+                <td className="align-middle">
+                  <div className="flex max-w-[15rem] items-center gap-2.5">
+                    <LossType value={r.loss_type} compact />
+                    <span className="truncate font-medium text-fg">{r.insured_name ?? "—"}</span>
+                  </div>
+                </td>
+                <td className="num align-middle text-[13px] whitespace-nowrap text-fg-2">{date(r.loss_date)}</td>
+                <td className="align-middle">
+                  <Segment v={r.business_segment} />
+                </td>
+                <td className="align-middle">
+                  <span title={r.step_label}>
+                    <Pill tone={STEP_TONE[r.step] ?? "slate"}>{r.step === "initial_review" ? "ICR" : r.step_label}</Pill>
+                  </span>
+                </td>
+                <td className="align-middle">
+                  <AuditStatusChip status={AUDIT_WORD[r.audit_status]} />
+                </td>
+                <td className="text-right align-middle">
+                  <RowAction r={r} onRetry={onRetry} busy={retrying} />
                 </td>
               </tr>
             ))}

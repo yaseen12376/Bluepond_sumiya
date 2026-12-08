@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Minus } from "lucide-react";
+import { Check, CircleCheck, Minus } from "lucide-react";
 import { api } from "../api";
 import type { StageCheckT, StageChecksT, StageT } from "../types";
 import { ProofChip } from "./Evidence";
@@ -9,7 +9,7 @@ import { cx, Disclosure, ErrorBox, Skeleton } from "./ui";
 
 /* Claim pages (5 Dec 2026, after the reference board): a stage reads as a checklist. Its header counts what waits for a
  * person, what a person decided and what the rules passed, with one thin bar split the same way; the flagged findings
- * follow (the review list), and the checks that passed fold under them as "N verified checks · Nothing to do". Every
+ * follow (the review list), and the checks that passed fold under them as "Verified Checks (N)" (the client's prototype). Every
  * count is the server's: the stage's open and decided items (workflow.stage_counts) and its rules checks by outcome. */
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -113,8 +113,19 @@ export function VerifiedChecks({ claimId, stage }: { claimId: string; stage?: St
       plain
       open={open}
       onOpenChange={setOpen}
-      className="border-t border-line pt-1"
-      title={passed ? `${plural(passed, "verified check")}` : `${plural(unable, "check")} could not run`}
+      className="rounded-xl bg-surface-2 px-3 shadow-[inset_0_0_0_1px_var(--bd)]"
+      title={
+        <span className="flex items-center gap-2">
+          <CircleCheck className="size-[18px] shrink-0 text-ok" strokeWidth={2} aria-hidden />
+          {passed ? (
+            <span>
+              Verified Checks <span className="num">({passed})</span>
+            </span>
+          ) : (
+            `${plural(unable, "check")} could not run`
+          )}
+        </span>
+      }
       summary={passed ? `Nothing to do${unable ? ` · ${unable} could not run` : ""}` : "Nothing to decide"}
     >
       {q.isPending ? (

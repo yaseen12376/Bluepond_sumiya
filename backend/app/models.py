@@ -20,9 +20,9 @@ ROLES = {  # PRD v2.1 §4: exactly two interactive roles (+ the testing super ad
 LEGACY_ROLE = {"claims_manager": "leadership", "claims_handler": "adjuster", "claims_adjuster": "adjuster",
                "claims_examiner": "adjuster", "finance_reviewer": "adjuster", "administrator": None, "auditor": None}
 SUPER = "super_admin"
-STAGES = [  # (key, label) - PRD v2.1 §5: the 7 claim modules
-    ("intake", "Claim Intake"), ("initial_review", "Initial Claim Review"), ("adjuster", "Adjuster Findings"),
-    ("estimate", "Estimate Review & Reconciliation"), ("supporting", "Supporting Reports & Invoices"),
+STAGES = [  # (key, label) - PRD v2.1 §5: the 7 claim modules; names from the client's prototype (7 Dec 2026)
+    ("intake", "Claim Intake"), ("initial_review", "Initial Claim Review"), ("adjuster", "Adjuster Report"),
+    ("estimate", "Estimate Report"), ("supporting", "Invoices"),
     ("sol", "Statement of Loss"), ("settlement", "Settlement & Closure"),
 ]
 # v1 stage keys still on audit rows (append-only) and migrated data -> the v2.1 module that absorbed them
@@ -92,6 +92,9 @@ class Claim(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
     closed_at: Mapped[datetime | None] = mapped_column(DateTime)
     locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Business Segment (the client's prototype, 7 Dec 2026): "SMB" or "MMB", picked by a person, blank until then;
+    # changed only through PATCH /api/claims/{id}, which writes an audit row
+    business_segment: Mapped[str | None] = mapped_column(String(8))
     # "Remove claim" (services/removal.py): hidden from every list and its steps held; nothing deleted, restorable
     removed_at: Mapped[datetime | None] = mapped_column(DateTime)
     removed_by: Mapped[str | None] = mapped_column(String(40))  # users.id; None when the system removed it
@@ -539,3 +542,22 @@ class ModuleSetting(Base):
     value: Mapped[str] = mapped_column(String(40))
     updated_by: Mapped[str | None] = mapped_column(String(40))
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=now)
+
+
+class RuleCheckEdit(Base):
+    """Rule Checks (the client's prototype, 7 Dec 2026): a person's layer over one flagged line item of an estimate rule
+    (a finding): the Corrected Amount, corrected values shown in the table, comments, and "Delete" as hidden with a
+    reason. The finding, the estimate's machine values and the rules' results are never changed here; every change
+    writes an audit row (rulecheck.*)."""
+    __tablename__ = "rule_check_edits"
+    finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id"), primary_key=True)
+    claim_id: Mapped[str] = mapped_column(ForeignKey("claims.id"), index=True)
+    corrected_amount: Mapped[Decimal | None] = mapped_column(Money)
+    # the values a person corrected in the table ({"rcv": "12.00", "page": 3, "description": ...}); None keeps the item's own
+    values: Mapped[dict | None] = mapped_column(JSON)
+    comments: Mapped[list | None] = mapped_column(JSON)  # [{"text", "by", "user_id", "at"}], add-only
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime)
+    hidden_by: Mapped[str | None] = mapped_column(String(40))
+    hidden_reason: Mapped[str | None] = mapped_column(String(300))
+    updated_by: Mapped[str | None] = mapped_column(String(40))
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)

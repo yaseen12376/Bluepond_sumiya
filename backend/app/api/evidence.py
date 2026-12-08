@@ -213,15 +213,21 @@ def damage_descriptions(claim_id: str, db: Session = Depends(get_db), user: User
 
 @router.get("/claims/{claim_id}/photo-context")
 def photo_context(claim_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """The Photos tab's story card and, per photo, what the AI sees beside what the documents say (photo-context-v1,
-    services/photo_context.py). {"enabled": false} while PHOTO_CONTEXT is off: the screen keeps today's layout."""
+    """The Photos tab's story card and, per photo, what the AI sees beside what the documents say (photo-context-v2,
+    modules/photos/photo_context.py). {"enabled": false} while PHOTO_CONTEXT is off: the screen keeps today's layout."""
     get_claim(db, claim_id)
-    if not pcx.on():
+    m = pcx.mode()
+    if m == "off":
         return {"enabled": False}
+    if m == "story":  # the story card only (7 Dec 2026): nothing per photo, no job
+        return j(pcx.story_only(db, claim_id))
     res = pcx.build(db, claim_id)
     if pcx.needs_job(db, claim_id, res):
         pcx.queue(db, claim_id)
         db.commit()
+    if pcx.cc.missing(pcx.wanted_checks(db, claim_id), pcx.cc.stored(db, claim_id)):  # the room question (GPU)
+        if pcx.cc.queue(db, claim_id) is not None:
+            db.commit()
     busy = db.scalars(select(Job).where(Job.claim_id == claim_id, Job.kind == pcx.JOB,
                                         Job.status.in_(("queued", "running")))).first()
     last = pcx.current(db, claim_id)

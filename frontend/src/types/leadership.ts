@@ -24,7 +24,10 @@ export interface LeadershipT {
   };
   leakage: LeakSplit & { note: string; drill: string; drill_review: string };
   by_category: (LeakSplit & { category: string; label: string; open_findings: number; drill: string })[];
-  trend: { month: string; claims: number; identified: string; addressed: string; drill: string }[];
+  /** `audited`: claims received that month with nothing open (Valid), the prototype's "Claims Audited" (7 Dec 2026). */
+  trend: { month: string; claims: number; identified: string; addressed: string; audited?: number; drill: string }[];
+  /** Audit Outcome (7 Dec 2026): audited claims with and without reviewer-confirmed leakage, and pending audits. */
+  outcome?: { without: number; with: number; pending: number; drill_audited: string; drill_pending: string };
   review_mix: { queue: string; label: string; count: number; drill: string }[];
   by_adjuster: {
     id: string | null;

@@ -116,7 +116,15 @@ def build_summary(db: Session, date_from: str | None = None, date_to: str | None
     for m in sorted(months)[-12:]:
         s = split([f for c in months[m] for f in ctx.findings.get(c.id, [])])
         trend.append({"month": m, "claims": len(months[m]), "identified": s["identified"], "addressed": s["addressed"],
-                      "drill": dr("all", month=m)})
+                      "audited": sum(ctx.audit.get(c.id) == "valid" for c in months[m]), "drill": dr("all", month=m)})
+
+    # Audit Outcome (the client's prototype, 7 Dec 2026): an audited claim has nothing open for a person (Valid); it is
+    # "with leakage" only when a reviewer confirmed leakage on it with a settlement adjustment (potential leakage is not
+    # savings); every other claim is still a pending audit
+    audited = [c for c in live if ctx.audit.get(c.id) == "valid"]
+    with_leak = sum(any(addressed(f) for f in ctx.findings.get(c.id, [])) for c in audited)
+    outcome = {"without": len(audited) - with_leak, "with": with_leak, "pending": len(live) - len(audited),
+               "drill_audited": dr("all", audit="valid"), "drill_pending": dr("all", audit="invalid")}
 
     adjusters = []
     for key, name, username in [*((u.id, u.name, u.username) for u in ctx.users.values() if u.role == "adjuster"), (None, "Unassigned", "unassigned")]:
@@ -161,7 +169,7 @@ def build_summary(db: Session, date_from: str | None = None, date_to: str | None
         },
         "leakage": {**allsplit, "note": "Identified is the potential amount flagged on findings, not savings. Addressed is what a reviewer accepted "
                                         "with a settlement adjustment.", "drill": dr("all"), "drill_review": dr("needs_review")},
-        "by_category": by_category, "trend": trend,
+        "by_category": by_category, "trend": trend, "outcome": outcome,
         "review_mix": [{"queue": k, "label": lbl, "count": counts[k], "drill": dr(k)} for k, lbl in queues.QUEUES if k != "my_queue"],
         "by_adjuster": adjusters,
         "cycle": {"closed_claims": len(closed_days), "median_days_to_close": _median(closed_days),

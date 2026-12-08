@@ -23,7 +23,7 @@ export function useGoTargets(): GoTarget[] {
   const out: GoTarget[] = [
   ];
   if (can("portfolio.view")) out.push({ key: "l", label: "Leadership Dashboard", to: "/leadership" });
-  out.push({ key: "w", label: "Workbench", to: listHref() });
+  out.push({ key: "w", label: "Claims Workbench", to: listHref() });
   if (can("claim.create")) out.push({ key: "i", label: "Claim Intake", to: "/intake" });
   out.push({ key: "t", label: "Audit Trail", to: "/audit" });
   if (can("admin.manage")) out.push({ key: "a", label: "Admin", to: "/admin" });

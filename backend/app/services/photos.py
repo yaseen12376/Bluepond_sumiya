@@ -302,3 +302,50 @@ def photo_job(db: Session, job: Job, doc: Document, data: bytes, ctx: dict) -> N
     from app.services import claims_check
 
     claims_check.queue(db, doc.claim_id)  # claims-v2 (PHOTO_CHECK=v5): the statements of the texts about the photo
+
+
+# ---------------------------------------------------------------- unreadable-v1 (PHOTO_UNREADABLE)
+READABILITY = ("bw_pct", "white_pct", "colour", "edge_pct", "unreadable")
+
+
+def mark_unreadable(db: Session, claim_id: str | None = None, redo: bool = False) -> dict:
+    """Measure imagecheck.readability for the photos filed before unreadable-v1 (intake measures every new one), into
+    meta.quality beside the other quality measurements. Photos already measured are skipped, so a second run does
+    nothing; redo measures them again (after a change of the rule). No model and no machine output touched; one audit
+    row per run. The caller commits. {"measured", "unreadable", "missing" (no file to measure)}.
+        .venv/Scripts/python -m app.services.photos unreadable [CLAIM_ID] [--redo]"""
+    from app.services import audit, storage
+
+    q = select(Document).where(Document.kind == "image")
+    if claim_id:
+        q = q.where(Document.claim_id == claim_id)
+    out = {"measured": 0, "unreadable": 0, "missing": 0}
+    for d in db.scalars(q.order_by(Document.id)):
+        qual = (d.meta or {}).get("quality") or {}
+        if ("unreadable" in qual and not redo) or not d.storage_path:
+            continue
+        p = storage.abs_path(d.storage_path)
+        if not p.exists():
+            out["missing"] += 1
+            continue
+        got = imagecheck.quality(p.read_bytes())
+        d.meta = {**(d.meta or {}), "quality": {**qual, **{k: got[k] for k in READABILITY}}}  # a new dict: JSON change seen
+        out["measured"] += 1
+        out["unreadable"] += bool(got["unreadable"])
+    if out["measured"]:
+        audit.record(db, "photos.readability_measured", claim_id=claim_id, entity="claim" if claim_id else None,
+                     entity_id=claim_id, after={**out, "redo": redo}, rule_version=imagecheck.UNREADABLE_VERSION)
+    return out
+
+
+if __name__ == "__main__":
+    import sys
+
+    from app.db import SessionLocal
+
+    args = [a for a in sys.argv[1:] if a != "--redo"]
+    if not args or args[0] != "unreadable":
+        sys.exit("usage: python -m app.services.photos unreadable [CLAIM_ID] [--redo]")
+    with SessionLocal() as s:
+        print(json.dumps(mark_unreadable(s, args[1] if len(args) > 1 else None, redo="--redo" in sys.argv)))
+        s.commit()

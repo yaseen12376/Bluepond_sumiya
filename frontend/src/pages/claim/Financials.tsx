@@ -1362,7 +1362,12 @@ export default function Financials({
   waiting,
   exclude,
   loading,
+  split,
 }: {
+  /** The client's prototype (7 Dec 2026, the Invoices stage): the review in two views, "Invoice-to-Invoice Review"
+   *  (works without an estimate: totals, duplicates, payments, expert invoices, discrepancies, other checks) and
+   *  "Invoice vs Estimate Review" (each charge against the estimate). The sign-off bar keeps the stage's whole count. */
+  split?: boolean;
   title?: string;
   before?: ReactNode;
   after?: ReactNode;
@@ -1442,15 +1447,30 @@ export default function Financials({
   const verdict = v.verdict;
   const readsG: ReviewGroupVM | null =
     reads && verdict ? { ...reads, label: "AI readings to double-check", fact: `${readN} the AI wasn't sure of`, tone: "accent" } : reads;
-  const groups = [...financialGroups(v, onCompare, setVerify, extraGroups ?? [], exclude), ...(readsG ? [readsG] : [])];
-  const problems = groups.filter((g) => g.rows.some((r) => r.open)).length + (extraNeedsCount > 0 ? 1 : 0);
+  const allGroups = [...financialGroups(v, onCompare, setVerify, extraGroups ?? [], exclude), ...(readsG ? [readsG] : [])];
+  // the prototype's two views: a charge against the estimate (quantity, price, not in it) or everything else
+  const view = split && params.get("view") === "estimate" ? "estimate" : "invoices";
+  const vsEstimate = (g: ReviewGroupVM) => g.key.startsWith("leak-") && g.key !== "leak-total" && g.key !== "leak-duplicate";
+  const openRows = (gs: ReviewGroupVM[]) => new Set(gs.flatMap((g) => g.rows.filter((r) => r.open).map((r) => r.finding?.id ?? r.key))).size;
+  const estGroups = allGroups.filter(vsEstimate);
+  const invGroups = allGroups.filter((g) => !vsEstimate(g));
+  const groups = !split ? allGroups : view === "estimate" ? estGroups : invGroups;
+  const viewExtra = !split || view === "invoices" ? extraNeedsCount : 0;
+  const viewProgress = split
+    ? (() => {
+        const o = openRows(groups) + viewExtra;
+        const d = new Set(groups.flatMap((g) => g.rows.filter((r) => !r.open).map((r) => r.finding?.id ?? r.key))).size;
+        return { open: o, decided: d, total: o + d };
+      })()
+    : null;
+  const problems = allGroups.filter((g) => g.rows.some((r) => r.open)).length + (extraNeedsCount > 0 ? 1 : 0);
   const openKeys = new Set(groups.flatMap((g) => g.rows.filter((r) => r.open).map((r) => r.finding?.id ?? r.key)));
   const notices: WaitingVM[] = [...inputIssues.map((x) => ({ key: x.code, text: x.text })), ...(waiting ?? [])];
   const progress = stageProgress(c.stages, "supporting");
   const counted = !!progress && progress.total > 0;
   const openN = progress ? progress.open : openKeys.size;
   const todo = [openN - readN > 0 && `${plural(openN - readN, "item")} to decide`, readN > 0 && `${plural(readN, "reading")} to check`].filter(Boolean).join(" and ");
-  const needsCount = openKeys.size + extraNeedsCount;
+  const needsCount = openKeys.size + viewExtra;
   const unprinted = nd && nd.unprinted_items > 0 ? ` (${money(nd.unprinted)} of it the model's reading: not printed on the invoice)` : "";
 
   const lead = !v.invoices.length
@@ -1471,6 +1491,42 @@ export default function Financials({
       <StageScreen
         checks={{ claimId: c.id, stage: c.stages.find((s) => s.key === "supporting") }}
         title={title}
+        reviewTitle={
+          !split ? (
+            "Invoice Review"
+          ) : view === "estimate" ? (
+            <>
+              Invoice vs Estimate Review
+              <span className="text-[13px] font-normal text-fg-3">{v.estimate_label ? `Estimate ${v.estimate_label} as the reference` : "Waits for an estimate"}</span>
+            </>
+          ) : (
+            <>
+              Invoice-to-Invoice Review <span className="text-[13px] font-normal text-fg-3">Works without an estimate</span>
+            </>
+          )
+        }
+        views={
+          split ? (
+            <Tabs<"invoices" | "estimate">
+              value={view}
+              onChange={(k) =>
+                setParams(
+                  (p) => {
+                    const n = new URLSearchParams(p);
+                    if (k === "estimate") n.set("view", k);
+                    else n.delete("view");
+                    return n;
+                  },
+                  { replace: true },
+                )
+              }
+              tabs={[
+                { key: "invoices", label: "Invoice-to-Invoice Review", count: openRows(invGroups) + extraNeedsCount || undefined },
+                { key: "estimate", label: "Invoice vs Estimate Review", count: openRows(estGroups) || undefined },
+              ]}
+            />
+          ) : undefined
+        }
         status={v.stage.status}
         lead={verdict ? undefined : lead}
         before={
@@ -1483,11 +1539,10 @@ export default function Financials({
             before
           )
         }
-        needsTitle={verdict ? "Problems, biggest first" : undefined}
         after={after}
-        needs={extraNeeds}
+        needs={view === "invoices" ? extraNeeds : undefined}
         needsCount={needsCount}
-        progress={progress}
+        progress={viewProgress ?? progress}
         list={<ReviewList dock claimId={c.id} groups={groups} canAct={canAct} quick={quickOn(c.stages)} waiting={notices} guided={!!verdict} />}
         allClear={done ? null : "Nothing here needs you. Every variance is decided and every payment on file is verified."}
         figures={

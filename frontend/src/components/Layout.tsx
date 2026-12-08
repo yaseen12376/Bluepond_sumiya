@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import {
   BriefcaseBusiness,
   ClipboardList,
+  FileChartColumn,
   LayoutDashboard,
   ChevronRight,
   Ellipsis,
@@ -39,7 +40,8 @@ export { BRAND, Logo } from "./Logo";
 
 const NAV: { to: string; label: string; icon: LucideIcon; perm?: string; badge?: boolean; end?: boolean }[] = [
   { to: "/leadership", label: "Leadership Dashboard", icon: LayoutDashboard, perm: "portfolio.view" },
-  { to: "/workbench", label: "Workbench", icon: BriefcaseBusiness, badge: true },
+  { to: "/workbench", label: "Claims Workbench", icon: BriefcaseBusiness, badge: true },
+  { to: "/reports", label: "Reports", icon: FileChartColumn, perm: "portfolio.view" },
   { to: "/intake", label: "Claim Intake", icon: FilePlus2, perm: "claim.create" },
   { to: "/audit", label: "Audit Trail", icon: ClipboardList },
   { to: "/admin", label: "Admin", icon: Settings, perm: "admin.manage" },
@@ -177,7 +179,8 @@ function Sidebar({
 function title(path: string): string {
   if (path.startsWith("/leadership")) return "Leadership Dashboard";
   if (path.startsWith("/intake")) return "Claim Intake";
-  if (path.startsWith("/workbench")) return "Workbench";
+  if (path.startsWith("/workbench")) return "Claims Workbench";
+  if (path.startsWith("/reports")) return "Reports";
   if (path.startsWith("/audit")) return "Audit Trail";
   if (path.startsWith("/admin")) return "Admin";
   return "";
@@ -192,10 +195,10 @@ function Crumbs({ path }: { path: string }) {
     <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5 text-[14px]">
       <Link
         to={back}
-        title={back === "/workbench" ? "Workbench" : "Back to the claims list, with your filters"}
+        title={back === "/workbench" ? "Claims Workbench" : "Back to the claims list, with your filters"}
         className="shrink-0 rounded text-fg-3 hover:text-fg focus-visible:outline-2 focus-visible:outline-accent"
       >
-        Workbench
+        Claims Workbench
       </Link>
       <ChevronRight className="size-3.5 shrink-0 text-fg-3" aria-hidden />
       {/* never squeezed out: on a tablet the header's other items gave it no room at all (27 Nov) */}

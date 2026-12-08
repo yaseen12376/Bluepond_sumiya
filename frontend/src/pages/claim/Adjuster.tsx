@@ -924,7 +924,8 @@ export default function Adjuster() {
     <>
     <StageScreen
       checks={{ claimId: c.id, stage: c.stages.find((s) => s.key === "adjuster") }}
-      title="Adjuster report"
+      title="Adjuster Report Overview"
+      reviewTitle="Adjuster Report – Review"
       status={v.stage.status}
       lead={lead}
       aside={

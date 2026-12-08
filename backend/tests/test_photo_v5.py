@@ -818,36 +818,37 @@ def _water_run(model, boxes, checks, **kw) -> dict:
                                **{"water_check": True, **kw})
 
 
-def test_a_reflection_is_dropped_and_withheld_and_the_group_is_settled_again(model, probes):
+def test_a_reflection_reading_makes_the_box_unsure_and_never_hides_it(model, probes):
     """CLM-90011 p.4: a lamp's reflection on a glossy floor was read as standing water and the close-up check confirmed
-    it. The water check reads the close-up as a reflection: the box is withheld with its reason, settle() re-decides."""
+    it. v2 (7 Dec 2026): the water check reads the close-up as a reflection and the box becomes unsure, still shown,
+    for a person to decide (v1 withheld it, and on 30 Nov that hid real water too)."""
     probes.script = lambda n: REFLECT
     r = _water_run(model, [_box(*_FLOOR)], KEPT_WATER)
-    assert r["observations"] == []
-    (w,) = r["withheld"]
-    assert w["damage_type"] == "standing_water" and w["reason"] == v5.WATER_REASON
-    assert w["reason"] == "the close-up looks like light reflected by a dry surface, not water"
-    assert w["water_check"]["p"]["reflection"] == 0.9 and w["water_check"]["verdict"] == "dropped"
-    assert w["close_up"] == {"damage": ["standing_water"], "clean": "no"}  # the close-up's own answers stay
-    assert r["group"] == "look" and r["review"] is True and r["is_damage_photo"] is False  # the quick look saw damage
-    assert r["verdict"] == "Needs a look: the quick look and the full read saw damage that the close-up check did not confirm."
+    (o,) = r["observations"]
+    assert r["withheld"] == []
+    assert o["damage_type"] == "standing_water" and o["check"] == "unsure" and o["checked_by"] == "water_check"
+    assert o["water_check"]["p"]["reflection"] == 0.9 and o["water_check"]["verdict"] == "unsure"
+    assert o["agreement"] == v5.WATER_DOUBT_TEXT and "you decide" in o["agreement"]
+    assert r["group"] == "look" and r["review"] is True and r["is_damage_photo"] is False
+    assert r["verdict"] == "Needs a look: standing water on the floor that the close-up check could not confirm."
     assert [c["step"] for c in r["checks"]] == ["quick_look", "full_read", "close_up", "water_check"]
-    assert r["checks"][-1]["answer"] == "1 water area checked: dropped 1"
+    assert r["checks"][-1]["answer"] == "1 water area checked: unsure 1"
     assert r["meta"]["water_check"] is True
     assert [c["step"] for c in r["meta"]["calls"]].count("water_check") == 2  # one call per order per box
     assert [c["task"] for c in probes] == ["water_check", "water_check"] and all(c["model"] == QWEN for c in probes)
 
 
-def test_a_dropped_water_box_leaves_the_other_kept_box_to_decide_the_group(model, probes):
+def test_a_reflection_reading_keeps_both_boxes_shown(model, probes):
     probes.script = lambda n: REFLECT
     model.answers = {"photo_quick": [dict(_GLOSSY)],
                      "photo_read": [_read([_box(*_FLOOR), _box("cracking", "wall", (500, 100, 900, 400))])],
                      "photo_check": [{"c1_damage": ["standing_water"], "c1_clean": "no", "c2_damage": ["cracking"],
                                       "c2_clean": "no"}]}
     r = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="", water_check=True)
-    assert [o["damage_type"] for o in r["observations"]] == ["cracking"] and "water_check" not in r["observations"][0]
-    assert [w["damage_type"] for w in r["withheld"]] == ["standing_water"]
-    assert r["group"] == "damage" and r["verdict"] == "Visible damage: cracking on the wall."
+    assert [(o["damage_type"], o["check"]) for o in r["observations"]] == [("standing_water", "unsure"),
+                                                                           ("cracking", "kept")]
+    assert r["withheld"] == [] and "water_check" not in r["observations"][1]
+    assert r["group"] == "look"  # the unsure water box asks a person to look
     assert len(probes) == 2  # the cracking box was never asked about
 
 
@@ -875,26 +876,22 @@ def test_a_doubtful_kept_box_becomes_unsure_and_the_photo_goes_to_a_look(model, 
     r = _water_run(model, [_box(*_FLOOR)], KEPT_WATER)
     (o,) = r["observations"]
     assert o["check"] == "unsure" and o["checked_by"] == "water_check" and o["confidence"] == 0.5
-    assert o["agreement"] == "seen in the full read; the close-up may show a reflection, not water"
+    assert o["agreement"] == v5.WATER_DOUBT_TEXT
     assert r["withheld"] == [] and r["group"] == "look" and r["review"] is True and r["is_damage_photo"] is False
     assert r["verdict"] == "Needs a look: standing water on the floor that the close-up check could not confirm."
     assert r["checks"][-1]["answer"] == "1 water area checked: unsure 1"
 
 
-def test_the_water_check_never_upgrades_an_unsure_box(model, probes):
+def test_the_water_check_never_upgrades_or_hides_an_unsure_box(model, probes):
     unsure = {"c1_damage": ["unclear"], "c1_clean": "unclear"}
-    for answer in (PUDDLE, WET, MIXED):  # whatever it reads, an unsure box stays unsure
+    for answer in (PUDDLE, WET, MIXED, REFLECT):  # an unsure box is not asked: it stays unsure and shown
         probes.clear()
         probes.script = lambda n, a=answer: a
         r = _water_run(model, [_box(*_FLOOR)], unsure)
         (o,) = r["observations"]
         assert o["check"] == "unsure" and o["checked_by"] == "close_up" and o["confidence"] == 0.5
         assert o["agreement"] == "seen in the full read, not confirmed close up"
-        assert r["group"] == "look" and len(probes) == 2
-    probes.clear()
-    probes.script = lambda n: REFLECT  # a clear reflection may still remove it
-    r = _water_run(model, [_box(*_FLOOR)], unsure)
-    assert r["observations"] == [] and r["withheld"][0]["reason"] == v5.WATER_REASON
+        assert r["group"] == "look" and len(probes) == 0 and r["withheld"] == []
     # a box the close-up check dropped is not asked about at all
     probes.clear()
     r = _water_run(model, [_box(*_FLOOR)], {"c1_damage": ["none"], "c1_clean": "yes"})
@@ -912,9 +909,10 @@ def test_boxes_that_are_not_standing_water_are_left_alone(model, probes):
                                       "c3_damage": ["standing_water"], "c3_clean": "no"}]}
     r = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="", water_check=True)
     assert [(o["damage_type"], o["check"]) for o in r["observations"]] == [("water_staining", "kept"),
-                                                                           ("wet_saturated_material", "kept")]
-    assert all("water_check" not in o for o in r["observations"])
-    assert [w["damage_type"] for w in r["withheld"]] == ["standing_water"] and len(probes) == 2
+                                                                           ("wet_saturated_material", "kept"),
+                                                                           ("standing_water", "unsure")]
+    assert all("water_check" not in o for o in r["observations"][:2])
+    assert r["withheld"] == [] and len(probes) == 2
     assert v5.WATER_TYPES == ("standing_water",)
     probes.clear()  # no standing_water box at all: no probe, no step
     model.answers = {"photo_quick": [{"subject": "ceiling", "scene": "close_up", "damage_visible": "yes"}],
@@ -952,8 +950,8 @@ def test_an_averaged_answer_cancels_a_liking_for_one_letter(model, probes):
     r = _water_run(model, [_box(*_FLOOR)], KEPT_WATER)
     (o,) = r["observations"]
     assert o["water_check"]["p"]["reflection"] == 0.47 and o["water_check"]["p"]["puddle"] == 0.465
-    assert o["check"] == "unsure" and o["checked_by"] == "water_check"  # doubt, no drop: 0.47 < 0.6
-    assert v5.water_verdict("kept", o["water_check"]["orders"][0]["p"]) == "dropped"  # the first order alone would drop
+    assert o["check"] == "unsure" and o["checked_by"] == "water_check"  # 0.47 >= 0.4: doubt (v2 never drops)
+    assert v5.water_verdict("kept", o["water_check"]["orders"][0]["p"]) == "unsure"  # the first order alone: doubt too
 
 
 def test_the_water_question_is_about_the_crop_only(model, probes):
@@ -984,13 +982,12 @@ def test_an_unreadable_probe_never_removes_anything(model, probes, monkeypatch):
 
 
 def test_the_thresholds_are_the_codes_bars():
-    assert (v5.WATER_DROP, v5.WATER_DOUBT) == (0.6, 0.4)
+    assert v5.WATER_DOUBT == 0.4 and not hasattr(v5, "WATER_DROP")  # v2: nothing is dropped
     p = lambda r, w=0.0, pu=0.0: {"reflection": r, "wet": w, "puddle": pu, "cannot_tell": 0.0}  # noqa: E731
-    assert v5.water_verdict("kept", p(0.6)) == "dropped" and v5.water_verdict("unsure", p(0.6)) == "dropped"
-    assert v5.water_verdict("kept", p(0.6, 0.35, 0.3)) == "unsure"  # >= 0.6 but not above wet + puddle: doubt only
-    assert v5.water_verdict("kept", p(0.4)) == "unsure" and v5.water_verdict("kept", p(0.39)) is None
-    assert v5.water_verdict("unsure", p(0.5)) is None and v5.water_verdict("unsure", p(0.0)) is None  # never upgraded
-    assert v5.water_verdict("dropped", p(1.0)) is None  # only kept or unsure boxes are looked at
+    assert v5.water_verdict("kept", p(1.0)) == "unsure" and v5.water_verdict("kept", p(0.4)) == "unsure"
+    assert v5.water_verdict("kept", p(0.39)) is None and v5.water_verdict("kept", p(0.0, 0.0, 1.0)) is None
+    assert v5.water_verdict("unsure", p(1.0)) is None and v5.water_verdict("unsure", p(0.0)) is None  # never upgraded
+    assert v5.water_verdict("dropped", p(1.0)) is None  # only kept boxes are looked at
 
 
 def test_the_switch_in_settings_turns_the_check_on_and_off(model, probes, monkeypatch):
@@ -1003,7 +1000,7 @@ def test_the_switch_in_settings_turns_the_check_on_and_off(model, probes, monkey
     monkeypatch.setattr(settings, "photo_water_check", True)
     model.answers = {"photo_quick": [dict(_GLOSSY)], "photo_read": [_read([_box(*_FLOOR)])], "photo_check": [KEPT_WATER]}
     on = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="")
-    assert len(probes) == 2 and on["meta"]["water_check"] is True and on["observations"] == []
+    assert len(probes) == 2 and on["meta"]["water_check"] is True and on["observations"][0]["check"] == "unsure"
     probes.clear()
     model.answers = {"photo_quick": [dict(_GLOSSY)], "photo_read": [_read([_box(*_FLOOR)])], "photo_check": [KEPT_WATER]}
     forced_off = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="", water_check=False)
@@ -1016,7 +1013,7 @@ def test_the_second_look_boxes_go_through_the_water_check_too(model, probes):
                      "photo_read2": [_read([_box(*_FLOOR)], subject="a glossy floor")], "photo_check": [KEPT_WATER]}
     r = v5.analyze_photo_v5(_jpeg(), read_model=QWEN, quick_model=QWEN, second_model="", water_check=True)
     assert [c["step"] for c in r["checks"]] == ["quick_look", "full_read", "second_look", "close_up", "water_check"]
-    assert r["observations"] == [] and r["withheld"][0]["reason"] == v5.WATER_REASON and len(probes) == 2
+    assert r["observations"][0]["check"] == "unsure" and r["withheld"] == [] and len(probes) == 2
     assert r["group"] == "look"
 
 
@@ -1250,17 +1247,17 @@ def test_the_panel_switch_in_settings_turns_the_step_on_and_off(model, split, mo
     assert split.calls == 0 and "panels" not in off["meta"] and len(model) == 1  # the parameter wins
 
 
-def test_the_water_check_runs_on_each_panel_and_its_drops_keep_their_panel(model, probes, split):
+def test_the_water_check_runs_on_each_panel_and_its_doubts_keep_their_panel(model, probes, split):
     probes.script = lambda n: REFLECT
     floor = _task("yes", _read([_box(*_FLOOR)], subject="a glossy floor"), KEPT_WATER, subject="a glossy floor", scene="room")
     r = _panel_run(model, BLUE_UNIT, floor, water_check=True)
-    assert r["observations"] == [] and r["meta"]["water_check"] is True
-    (w,) = r["withheld"]
-    assert w["panel"] == 2 and w["panel_rect"] == [0.5, 0.0, 1.0, 1.0] and w["reason"] == v5.WATER_REASON
+    assert r["withheld"] == [] and r["meta"]["water_check"] is True
+    (w,) = [o for o in r["observations"] if o["damage_type"] == "standing_water"]
+    assert w["check"] == "unsure" and w["panel"] == 2 and w["panel_rect"] == [0.5, 0.0, 1.0, 1.0]
     assert w["bbox"] == [0.6, 0.5, 0.85, 0.9] and w["box_raw"] == [200, 500, 700, 900]
-    assert r["group"] == "look" and r["verdict"].startswith("Needs a look: right photo: the quick look and the full read saw")
+    assert r["group"] == "look" and r["verdict"].startswith("Needs a look: right photo:")
     assert [c["panel"] for c in r["meta"]["calls"] if c["step"] == "water_check"] == [2, 2]
-    assert r["checks"][-1]["answer"] == "right photo: 1 water area checked: dropped 1"
+    assert r["checks"][-1]["answer"] == "right photo: 1 water area checked: unsure 1"
 
 
 def test_panel_names_and_ocr_rows_follow_where_the_panels_are():

@@ -23,6 +23,7 @@ import { Dropzone, uploadKind, type UploadKind } from "../components/Dropzone";
 import { BulkPanel, EmailPanel, KindIcon } from "../components/intake";
 import { CheckConfirm, fileNote, FillField, ReadingPill, SourceView, useAutoFill, type PrefillFiled } from "../components/AutoFill";
 import { vars } from "../components/motion";
+import { SEGMENTS } from "../components/BusinessSegment";
 import { ActionBar, Button, Card, cx, ErrorBox, Modal, PageHeader, Pill, Tabs, toast } from "../components/ui";
 
 const LOSS_TYPES = ["Water Damage", "Fire", "Wind / Hail", "Theft / Vandalism", "Mold", "Other"];
@@ -42,6 +43,8 @@ type Form = {
   property_type: string;
   carrier: string;
   priority: "low" | "normal" | "high";
+  /** the client's prototype (7 Dec 2026): SMB or MMB, picked by a person, never read from the documents */
+  business_segment: "" | "SMB" | "MMB";
   description: string;
   contact_name: string;
   contact_phone: string;
@@ -106,6 +109,7 @@ const EMPTY: Form = {
   property_type: "Commercial",
   carrier: "",
   priority: "normal",
+  business_segment: "",
   description: "",
   contact_name: "",
   contact_phone: "",
@@ -301,6 +305,7 @@ export default function Intake() {
         description: form.description.trim() || null,
         reported_amount: form.reported_amount.trim() ? cleanAmount(form.reported_amount) : null,
         priority: form.priority,
+        business_segment: form.business_segment || null,
         contact,
         prefill, // the reading's token and what was done with each value: stored as ai_outputs with their sources
       });
@@ -428,7 +433,18 @@ export default function Intake() {
               >
                 <input {...input("reported_amount", { inputMode: "decimal", placeholder: "185,000.00" })} />
               </FillField>
-              <div className="sm:col-span-2">
+              <div>
+                <label className="label" htmlFor="f-business_segment">
+                  Business Segment
+                </label>
+                <select {...input("business_segment")} title="Picked by a person; it is in the audit trail">
+                  <option value="">Not set</option>
+                  {SEGMENTS.map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
                 <span className="label">Priority</span>
                 <div className="inline-flex rounded-lg bg-slate-100 p-1 ring-1 ring-slate-200/60" role="radiogroup" aria-label="Priority">
                   {(["low", "normal", "high"] as const).map((p) => (

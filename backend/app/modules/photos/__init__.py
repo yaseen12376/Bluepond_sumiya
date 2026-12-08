@@ -14,12 +14,19 @@ MODULE = Module(
              "photo log, as a suggestion the reviewer accepts or not.", proof="passed",
              note="Held-out photos: 42 of 43 suggestions right."),
         Part("PHOTO_CONTEXT", "Story first, photo beside the documents", "The Photos tab opens with what happened, from the "
-             "documents, then puts what the AI sees in each photo beside what the documents say.", proof="trial",
-             note="New. First fresh score: 11% of quotes right; the fixes since were tuned on that set, so not proven."),
+             "documents; \"on\" also puts what the AI sees in each photo beside what the documents say. \"story\" shows the "
+             "story card only.", choices=("off", "story", "on"), proof="trial",
+             note="The story is rules only. The per-photo quotes: first fresh score 11% right; the fixes since were tuned on "
+                  "that set, so not proven. Keep them off (\"story\") until a fresh never-seen test passes."),
         Part("PHOTO_SCOPE", "Whole-item check", "A text that replaces a whole item is checked against how much of the item "
              "the photos show damaged.", attr="photo_scope", proof="failed", note="Failed its held-out check. Keep off."),
-        Part("PHOTO_WATER_CHECK", "Reflection check", "A close-up check that can only drop a standing-water box it reads as a "
-             "reflection.", attr="photo_water_check", proof="failed",
-             note="Failed its check: it called real water a reflection. Keep off."),
+        Part("PHOTO_WATER_CHECK", "Reflection check", "A close-up check that marks a standing-water box \"may be a "
+             "reflection: you decide\" when it looks like a shine. It never hides a box.", attr="photo_water_check",
+             proof="trial", note="v2 (7 Dec): never hides water (v1 called real water a reflection and hid it). Waits for "
+                                  "the fresh photo test before it is called proven."),
+        Part("PHOTO_UNREADABLE", "Mark unreadable photos", "A photo that is a black-and-white scan (every pixel pure black "
+             "or white, as court filings print them) or blank says \"Too degraded to read\" instead of \"no damage\".",
+             proof="trial", note="unreadable-v1 (7 Dec): 275 of 275 Andersen court scans marked, 0 of 2,368 ordinary photos. "
+                                  "Measured at intake either way; this switch only shows it. Limits set on those same photos."),
     ),
 )

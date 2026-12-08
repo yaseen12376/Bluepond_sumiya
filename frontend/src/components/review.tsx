@@ -685,15 +685,15 @@ export function OriginChip({ origin, version }: { origin: string; version?: stri
 export type DispStatus = "accepted" | "rejected" | "under_review" | "waived" | "unable_to_verify" | "not_applicable" | "open";
 export const DISPOSITIONS: Record<DispStatus, { label: string; icon: ReactNode; text: (amount: boolean) => string; confirm: string }> = {
   accepted: {
-    label: "Accept",
-    confirm: "Accept",
+    label: "Confirm discrepancy",
+    confirm: "Confirm discrepancy",
     icon: <Check className="size-3.5 text-ok" />,
     text: (amount) =>
       amount
-        ? "Accepts the finding. Nothing is deducted unless you also apply it as a settlement adjustment."
-        : "Accepts that the finding is correct.",
+        ? "Confirms the discrepancy. Nothing is deducted unless you also apply it as a settlement adjustment."
+        : "Confirms that the discrepancy is real.",
   },
-  rejected: { label: "Reject", confirm: "Reject", icon: <CircleX className="size-3.5" />, text: () => "Records that this is not an issue." },
+  rejected: { label: "Resolve — no issue", confirm: "Resolve — no issue", icon: <CircleX className="size-3.5" />, text: () => "Records that this is not an issue." },
   under_review: {
     label: "Request information",
     confirm: "Request information",
@@ -801,21 +801,21 @@ export function DispositionDialog({
   return (
     <ReasonModal
       open={!!status}
-      title={deducting ? `Accept and deduct: ${finding.title}` : `${d?.label ?? ""}: ${finding.title}`}
+      title={deducting ? `Confirm and deduct: ${finding.title}` : `${d?.label ?? ""}: ${finding.title}`}
       description={
         deducting
           ? room
             ? `${finding.amount ? `${money(finding.amount, true)} is what the flagged lines put at stake, not a saving: the lighter work still costs something. ` : ""}Type the amount to deduct and say how you worked it out. It becomes a settlement adjustment; reopen the item to take it back.`
             : "The amount becomes a settlement adjustment: it is deducted from this claim's settlement. Reopen the item to take it back. A reason is needed only if you change the amount."
           : room && accepting
-            ? "Accepts the room flag. Nothing is deducted: its amount is what is at stake, not a saving. To deduct, use Accept and deduct on the Rooms tab and type the amount."
+            ? "Confirms the room flag. Nothing is deducted: its amount is what is at stake, not a saving. To deduct, use Confirm and deduct on the Rooms tab and type the amount."
             : d?.text(!!finding.amount)
       }
       valueLabel={withAmount ? (deducting ? "Amount to deduct" : "Amount") : undefined}
       initialValue={room ? "" : (finding.amount ?? "")}
       checkbox={adjustable ? { label: "Apply as settlement adjustment", hint: "Without this, accepting records the finding but deducts nothing." } : undefined}
       suggestions={deducting ? [] : reasonChips(finding, status)}
-      confirmLabel={deducting ? "Accept and deduct" : d?.confirm}
+      confirmLabel={deducting ? "Confirm and deduct" : d?.confirm}
       confirmVariant="primary"
       reasonRequired={(room && deducting) || !(quick && accepting)}
       busy={disp.isPending}

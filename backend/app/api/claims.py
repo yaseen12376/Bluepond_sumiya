@@ -2,16 +2,17 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.common import STATUS_LABELS, claim_card, exposure, get_claim, j
 from app.db import get_db, new_id, now
 from app.models import FINDING_STATUSES, LEGACY_FINDING_STATUS, OPEN_FINDING, STAGES, AIOutput, AuditEvent, Claim, Finding, Job, RuleCheck, User, stage_key
-from app.services import audit, removal, workflow
+from app.services import audit, queues, removal, workflow
 from app.services.auth import STAGE_PERM, can, current_user, require
 from app.services.jobs import runner
 
@@ -124,6 +125,7 @@ class ClaimIn(BaseModel):
     reported_amount: Decimal | None = None
     contact: dict | None = None
     priority: str = "normal"
+    business_segment: Literal["SMB", "MMB"] | None = None  # picked by a person (7 Dec 2026)
     # Create New Claim read the dropped files first (services/prefill.py): {token, fields: {form field: {filled,
     # opened, confirmed}}}. The staged files are filed and the readings stored; it is never a claim column.
     prefill: dict | None = None
@@ -188,6 +190,7 @@ def get_claim_detail(claim_id: str, db: Session = Depends(get_db), user: User = 
     activity = db.scalars(select(AuditEvent).where(AuditEvent.claim_id == claim_id).order_by(AuditEvent.id.desc()).limit(40)).all()
     return {**card, "property_type": c.property_type, "cause_of_loss": c.cause_of_loss, "description": c.description,
             "contact": c.contact, "status_reason": c.status_reason, "locked": c.locked, "stages": stages,
+            "audit_status": queues.audit_status(c, counts, bool(queues.failures(db, {c.id}).get(c.id))),
             "next_action": workflow.next_action(db, c), "exposure": exposure(db, c), "as_of": j(now()),
             "activity": [audit_view(a) for a in activity]}
 
@@ -259,7 +262,10 @@ def patch_claim(claim_id: str, body: ClaimPatch, db: Session = Depends(get_db), 
     bad = set(body.changes) - EDITABLE
     if bad:
         raise HTTPException(400, f"Not editable: {', '.join(bad)}")
-    parsed = ClaimIn(**{k: v for k, v in body.changes.items()}).model_dump(include=set(body.changes))
+    try:  # a value of the wrong kind is the caller's mistake (422), not a server error
+        parsed = ClaimIn(**{k: v for k, v in body.changes.items()}).model_dump(include=set(body.changes))
+    except ValidationError as e:
+        raise HTTPException(422, "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())) from None
     before = {k: j(getattr(c, k)) for k in parsed}
     for k, v in parsed.items():
         setattr(c, k, v)

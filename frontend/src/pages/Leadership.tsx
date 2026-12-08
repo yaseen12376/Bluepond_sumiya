@@ -50,15 +50,16 @@ function Dashboard() {
 
   const header = (
     <PageHeader
-      title="Leadership dashboard"
+      title="Leadership Dashboard"
       sub={
-        d ? (
-          <>
-            {periodText(period)} · {d.currencies.join(", ")} · as of {dateTime(d.as_of)} UTC · Business Income not included
-          </>
-        ) : (
-          "Loading the portfolio"
-        )
+        <>
+          Overall claim audit performance, financial impact and audit health
+          {d && (
+            <span className="mt-0.5 block text-[12px] text-fg-3">
+              {periodText(period)} · {d.currencies.join(", ")} · as of {dateTime(d.as_of)} UTC · Business Income not included
+            </span>
+          )}
+        </>
       }
       actions={
         <>
@@ -107,10 +108,10 @@ function Dashboard() {
       {header}
 
       <Figures>
-        <Figure i={0} label="Total claims" value={k.claims.value} sub={`${k.claims.open} open · ${k.claims.closed} closed`} onClick={() => nav(k.claims.drill)} title="Open these claims in the Workbench" />
+        <Figure i={0} label="Total Claims" value={k.claims.value} sub={`${k.claims.open} open · ${k.claims.closed} closed`} onClick={() => nav(k.claims.drill)} title="Open these claims in the Workbench" />
         <Figure
           i={1}
-          label="Potential leakage"
+          label="Potential Leakage"
           value={<Amount value={money(l.identified)} />}
           sub={`${plural(l.counts.findings, "finding")} · not savings yet`}
           onClick={() => nav(l.drill)}
@@ -118,14 +119,14 @@ function Dashboard() {
         />
         <Figure
           i={2}
-          label="Needs review"
+          label="Pending Claims"
           value={k.needs_review.value}
           sub={k.needs_review.overdue ? <span className="text-warn">{k.needs_review.overdue} past the {d.cycle.review_sla_days}-day turnaround</span> : "None overdue"}
           onClick={() => nav(k.needs_review.drill)}
         />
         <Figure
           i={3}
-          label="Confirmed leakage"
+          label="Validated Leakage"
           value={<Amount value={money(l.addressed)} />}
           sub={pct ? `${pct}% of potential, accepted with an adjustment` : "Accepted with an adjustment"}
           onClick={() => nav(l.drill)}
@@ -133,7 +134,7 @@ function Dashboard() {
       </Figures>
 
       <div className="grid gap-5 lg:grid-cols-2">
-        <AuditOutcome rows={d.review_mix} />
+        <AuditOutcome rows={d.review_mix} outcome={d.outcome} />
         <CategoryRing rows={d.by_category} total={l.identified} onAll={() => setTab("categories", true)} />
         <ClaimsReceived rows={d.trend} />
         <LeakageStatus l={l} />

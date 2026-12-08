@@ -67,6 +67,8 @@ type Ctx = {
   ask: (r: ReviewRowVM, status: DispStatus, deduct?: boolean) => void;
   askGroup: (g: ReviewGroupVM, status: "accepted" | "rejected", ids: string[]) => void;
   setFold: (group: string, open: boolean) => void;
+  /** the claim's photos (document ids): a finding citing one shows its thumbnail on the row (7 Dec 2026) */
+  photos: Set<string>;
 };
 
 export function ReviewList({
@@ -98,6 +100,8 @@ export function ReviewList({
   dock?: boolean;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
+  const docList = useDocs(claimId);
+  const photoIds = useMemo(() => new Set((docList.data ?? []).filter((d) => d.doc_type === "photo").map((d) => d.id)), [docList.data]);
   const wide = useMedia("(min-width: 1280px)");
   const docked = !!dock && wide;
   const [params] = useSearchParams();
@@ -182,6 +186,7 @@ export function ReviewList({
   const ctx: Ctx = {
     canAct,
     quick,
+    photos: photoIds,
     docked,
     openKey,
     lit,
@@ -194,7 +199,7 @@ export function ReviewList({
         const saving = r.own.accept();
         if (!saving) return;
         moveOn(r.key);
-        settle([r.key], { label: r.own.acceptedLabel ?? "Accepted", by: "you", at: new Date().toISOString() });
+        settle([r.key], { label: r.own.acceptedLabel ?? "Confirmed", by: "you", at: new Date().toISOString() });
         saving.catch(() => unsettle([r.key]));
         return;
       }
@@ -444,10 +449,10 @@ function ReviewGroup({ g, gi, ctx }: { g: ReviewGroupVM; gi: number; ctx: Ctx })
         {bulk && (
           <span className="ml-auto flex items-center gap-1 max-sm:order-last max-sm:-ml-2">
             <Button size="sm" variant="ghost" className="max-sm:h-11" onClick={() => ctx.askGroup(g, "accepted", ids)}>
-              <Check className="size-3.5 text-ok" aria-hidden /> Accept all {ids.length}
+              <Check className="size-3.5 text-ok" aria-hidden /> Confirm all {ids.length}
             </Button>
             <Button size="sm" variant="ghost" className="max-sm:h-11" onClick={() => ctx.askGroup(g, "rejected", ids)}>
-              <X className="size-3.5" aria-hidden /> Reject all
+              <X className="size-3.5" aria-hidden /> Resolve all
             </Button>
           </span>
         )}
@@ -606,10 +611,10 @@ function Problem({
               {bulk && (
                 <span className="flex items-center gap-1">
                   <Button size="sm" variant="ghost" className="max-sm:h-11" onClick={() => ctx.askGroup(g, "accepted", ids)}>
-                    <Check className="size-3.5 text-ok" aria-hidden /> Accept all {ids.length}
+                    <Check className="size-3.5 text-ok" aria-hidden /> Confirm all {ids.length}
                   </Button>
                   <Button size="sm" variant="ghost" className="max-sm:h-11" onClick={() => ctx.askGroup(g, "rejected", ids)}>
-                    <X className="size-3.5" aria-hidden /> Reject all
+                    <X className="size-3.5" aria-hidden /> Resolve all
                   </Button>
                 </span>
               )}
@@ -658,7 +663,16 @@ function ReviewRow({ r, i, ctx }: { r: ReviewRowVM; i: number; ctx: Ctx }) {
   const nav = useNavigate();
   const why = r.open ? r.reason : r.decision ? decisionText(r.decision) : r.reason;
   const nameCls = cx("min-w-0 py-1 text-left text-[14px] leading-5 font-medium outline-none [grid-area:name] @xl:max-w-[46ch]", r.open ? "text-fg" : "text-fg-2");
-  const name = <span className="block @max-xl:line-clamp-2 @xl:truncate">{r.name}</span>;
+  // the client's prototype (7 Dec 2026): a finding about a photo shows the photo beside its name
+  const photo = (r.refs ?? []).find((x) => ctx.photos.has(x.document_id))?.document_id ?? (r.documentId && ctx.photos.has(r.documentId) ? r.documentId : null);
+  const name = photo ? (
+    <span className="flex min-w-0 items-center gap-2.5">
+      <img src={`/files/documents/${photo}/thumb/1`} alt="" loading="lazy" className="size-8 shrink-0 rounded-md object-cover ring-1 ring-line" />
+      <span className="block min-w-0 @max-xl:line-clamp-2 @xl:truncate">{r.name}</span>
+    </span>
+  ) : (
+    <span className="block @max-xl:line-clamp-2 @xl:truncate">{r.name}</span>
+  );
   return (
     <li
       data-rv-key={r.key}
@@ -875,11 +889,11 @@ function Quick({ r, ctx, disabled }: { r: ReviewRowVM; ctx: Ctx; disabled: boole
   if (r.finding) {
     if (r.finding.status === "open")
       items.push({ id: "info", label: "Request information…", icon: DISPOSITIONS.under_review.icon, onSelect: () => ctx.ask(r, "under_review") });
-    if (r.deduct) items.push({ id: "deduct", label: "Accept and deduct…", icon: <Check className="size-3.5 text-ok" />, onSelect: () => ctx.ask(r, "accepted", true) });
+    if (r.deduct) items.push({ id: "deduct", label: "Confirm and deduct…", icon: <Check className="size-3.5 text-ok" />, onSelect: () => ctx.ask(r, "accepted", true) });
     for (const s of MORE) items.push({ id: s, label: `${DISPOSITIONS[s].label}…`, icon: DISPOSITIONS[s].icon, onSelect: () => ctx.ask(r, s) });
   }
   for (const m of r.own?.more ?? []) items.push({ id: m.id, label: m.label, onSelect: m.onSelect });
-  const accept = r.own ? r.own.acceptLabel ?? "Accept" : `Accept${ctx.quick ? "" : "…"}`;
+  const accept = r.own ? r.own.acceptLabel ?? "Confirm discrepancy" : `Confirm discrepancy${ctx.quick ? "" : "…"}`;
   return (
     <>
       {(r.finding || r.own?.accept) && (
@@ -899,8 +913,8 @@ function Quick({ r, ctx, disabled }: { r: ReviewRowVM; ctx: Ctx; disabled: boole
           type="button"
           className={cx(QBTN, "hover:bg-danger-soft hover:text-danger")}
           disabled={disabled || r.own?.busy}
-          title={`${r.own?.rejectLabel ?? "Reject…"} (R)`}
-          aria-label={`${r.own?.rejectLabel ?? "Reject"}: ${label}`}
+          title={`${r.own?.rejectLabel ?? "Resolve — no issue…"} (R)`}
+          aria-label={`${r.own?.rejectLabel ?? "Resolve — no issue"}: ${label}`}
           onClick={() => ctx.reject(r)}
         >
           <X aria-hidden />
@@ -939,17 +953,17 @@ function DecideBar({ r, ctx }: { r: ReviewRowVM; ctx: Ctx }) {
     <div className="flex flex-wrap items-center gap-1.5">
       {(r.finding || r.own?.accept) && (
         <Button size="sm" variant="secondary" className={tap} disabled={busy} onClick={() => ctx.accept(r)}>
-          <Check className="size-3.5 text-ok" aria-hidden /> {r.own?.acceptLabel ?? (ctx.quick ? "Accept" : "Accept…")}
+          <Check className="size-3.5 text-ok" aria-hidden /> {r.own?.acceptLabel ?? (ctx.quick ? "Confirm discrepancy" : "Confirm discrepancy…")}
         </Button>
       )}
       {r.deduct && r.finding && (
         <Button size="sm" variant="ghost" className={tap} disabled={busy} onClick={() => ctx.ask(r, "accepted", true)}>
-          Accept and deduct…
+          Confirm and deduct…
         </Button>
       )}
       {(r.finding || r.own?.reject) && (
         <Button size="sm" variant="ghost" className={tap} disabled={busy} onClick={() => ctx.reject(r)}>
-          <X className="size-3.5" aria-hidden /> {r.own?.rejectLabel ?? "Reject…"}
+          <X className="size-3.5" aria-hidden /> {r.own?.rejectLabel ?? "Resolve — no issue…"}
         </Button>
       )}
       {r.own?.more?.map((m) => (
@@ -1025,7 +1039,7 @@ function GroupDecide({
       <Modal
         open={ask?.status === "accepted"}
         onClose={onClose}
-        title={`Accept all ${n}: ${label}`}
+        title={`Confirm all ${n}: ${label}`}
         footer={
           <>
             <Button variant="secondary" onClick={onClose}>
@@ -1049,15 +1063,15 @@ function GroupDecide({
               {ask.group.totalNote ? ` ${ask.group.totalNote}` : ""}.
             </p>
           )}
-          {rows.some((r) => r.deduct) && <p>Nothing is deducted from the settlement. To deduct an amount, open the item and choose Accept and deduct.</p>}
+          {rows.some((r) => r.deduct) && <p>Nothing is deducted from the settlement. To deduct an amount, open the item and choose Confirm and deduct.</p>}
           {error ? <p className="text-danger">{error instanceof Error ? error.message : String(error)}</p> : null}
         </div>
       </Modal>
       <ReasonModal
         open={ask?.status === "rejected"}
-        title={`Reject all ${n}: ${label}`}
+        title={`Resolve all ${n}: ${label}`}
         description={`One reason for all ${n}. Each item is recorded in the audit trail with it.`}
-        confirmLabel={`Reject ${n}`}
+        confirmLabel={`Resolve ${n}`}
         busy={busy}
         error={ask?.status === "rejected" ? error : null}
         onClose={onClose}

@@ -131,6 +131,22 @@
       ],
       "port": 8005,
       "url": "http://127.0.0.1:8005"
+    },
+    {
+      "name": "pc2-preview",
+      "runtimeExecutable": "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\backend\\.venv\\Scripts\\python.exe",
+      "runtimeArgs": [
+        "C:\\Users\\asus\\Desktop\\repos\\projects(freelance type)\\sumaiya_proj\\backend\\scripts\\sandbox.py",
+        "--port",
+        "8006",
+        "--name",
+        "pc2prev",
+        "--set",
+        "PHOTO_CONTEXT=on",
+        "--set",
+        "STORAGE_BACKEND=local"
+      ],
+      "port": 8006
     }
   ],
   "autoVerify": false

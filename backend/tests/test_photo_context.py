@@ -1,12 +1,13 @@
-"""photo-context-v1 (6 Dec 2026): the Photos tab's story card and, per photo, what the AI sees beside what the documents
-say. Rules only here (SCOPE_EMBED is off in tests): no model runs."""
+"""photo-context-v2 (7 Dec 2026): the Photos tab's story card and, per photo, what the AI sees beside what the documents
+say, with the photo model's room answer (context_check) as a tie. Rules only here: no model runs."""
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.db import SessionLocal, new_id
 from app.models import AIOutput, AuditEvent, Job
+from app.modules.photos import context_check as cc
 from app.modules.photos import photo_context as px
 from tests.test_api_contract import client, login  # noqa: F401  (module-scoped app fixture)
 from tests.test_build2 import _doc
@@ -64,9 +65,26 @@ def test_the_switch_is_off_by_default_and_the_api_says_so(client, ctx_claim, mon
 
 def test_the_switch_is_read_at_call_time(monkeypatch):
     monkeypatch.setenv("PHOTO_CONTEXT", "on")
-    assert px.on() is True
+    assert px.on() is True and px.mode() == "on"
     monkeypatch.setenv("PHOTO_CONTEXT", "off")
-    assert px.on() is False
+    assert px.on() is False and px.mode() == "off"
+    monkeypatch.setenv("PHOTO_CONTEXT", "story")
+    assert px.on() is False and px.mode() == "story"  # the per-photo part stays off
+
+
+def test_story_mode_gives_the_story_card_only(client, ctx_claim, monkeypatch):  # noqa: F811
+    """The client's prototype choice (7 Dec 2026): the story card, no quotes beside the photos and no job."""
+    monkeypatch.setenv("PHOTO_CONTEXT", "story")
+    cid, _ = ctx_claim
+    login(client, "sam")
+    with SessionLocal() as db:
+        before = db.scalar(select(func.count()).select_from(Job).where(Job.claim_id == cid, Job.kind == px.JOB))
+    r = client.get(f"/api/claims/{cid}/photo-context").json()
+    assert r["enabled"] is True and r["mode"] == "story"
+    assert set(r) == {"enabled", "mode", "version", "story"}  # nothing per photo
+    assert any("supply pipe burst" in q["text"] for q in r["story"]["quotes"]) and all(q["refs"] for q in r["story"]["quotes"])
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(Job).where(Job.claim_id == cid, Job.kind == px.JOB)) == before
 
 
 # ---------------------------------------------------------------- text helpers
@@ -98,8 +116,8 @@ def test_a_sentence_pairs_each_damage_with_its_own_part():
     assert px._fits(wall_stain, s) is None  # the wall is swollen, not stained
 
 
-def _spot(part, damage, check="kept"):
-    return px.Spot([0], None, part, damage, "moderate", check, "", "")
+def _spot(part, damage, check="kept", severity="moderate"):
+    return px.Spot([0], None, part, damage, severity, check, "", "")
 
 
 def _said(text, kind="report"):
@@ -132,24 +150,84 @@ def test_a_page_heading_is_not_a_caption_that_names_the_photo():
     assert px._says_something("Water pooling on top of the car") is True
 
 
-def test_a_sentence_from_elsewhere_in_the_claim_gets_no_verdict():
+def test_a_sentence_from_elsewhere_that_only_names_the_damage_is_not_shown():
+    """Dev 7 Dec: an untied sentence that only names the damage was wrong 16 times in 20."""
     s = _said("Holes drilled in ceiling for drying.")
     s.order = 0
     content = {"observations": [_obs("ceiling", "missing_material")]}
     (row,) = px.match_photo(content, "unreviewed", set(), [s], set(), None, None)
-    assert row["label"] == "maybe" and px.LABELS["maybe"] == "Possibly, room not given"
+    assert row["label"] == "photo_only" and row["quotes"] == [] and s.key in row["near"]
     (row,) = px.match_photo(content, "unreviewed", set(), [s], {s.key}, None, None)  # a text naming the photo
     assert row["label"] == "matches"
 
 
-def test_a_repair_line_from_no_named_room_is_not_shown():
-    line = _said("R&R Vinyl tile", kind="estimate_line")
-    line.work = {"replace", "remove"}
-    line.parts = {"floor"}
-    line.order = 0
+def _line(text, work, parts, order=0, place=None):
+    line = _said(text, kind="estimate_line")
+    line.work, line.parts, line.order, line.place = set(work), set(parts), order, place
+    return line
+
+
+def test_a_repair_line_from_no_named_room_is_yours_to_decide():
+    """Dev 7 Dec: untied repair lines doing the work the damage needs were right 33 times in 51: shown, no verdict."""
+    line = _line("R&R Vinyl tile", {"replace", "remove"}, {"floor"})
     content = {"observations": [_obs("floor", "burn_char")]}
     (row,) = px.match_photo(content, "unreviewed", set(), [line], set(), None, None)
-    assert row["label"] == "photo_only" and row["quotes"] == []
+    assert row["label"] == "maybe" and px.LABELS["maybe"] == "You decide"
+    assert [q["statement"].key for q in row["quotes"]] == [line.key]
+
+
+def test_peeling_paint_takes_a_repair_line_only_when_a_document_ties_it():
+    """Seal-and-paint lines are every room's finishing work (dev 7 Dec: 0 of 4 untied ones right beside peeling)."""
+    line = _line("Seal/prime (1 coat) then paint (2 coats) the ceiling", {"seal", "paint"}, {"ceiling"}, place="Kitchen")
+    content = {"observations": [_obs("ceiling", "delamination_peeling")]}
+    (row,) = px.match_photo(content, "unreviewed", set(), [line], set(), None, None)
+    assert row["label"] == "photo_only" and line.key in row["near"]
+    (row,) = px.match_photo(content, "unreviewed", set(), [line], set(), "Kitchen", "same room")
+    assert row["label"] == "matches"
+    soot = {"observations": [_obs("ceiling", "soot_smoke_staining")]}
+    (row,) = px.match_photo(soot, "unreviewed", set(), [line], set(), None, None)
+    assert row["label"] == "maybe"
+
+
+def test_a_light_mark_is_not_matched_and_not_called_unphotographed():
+    """Dev 7 Dec: minor marks fitted the text 3 times in 73."""
+    s = _said("The kitchen ceiling has brown water staining over the sink.")
+    s.order, s.place = 0, "Kitchen"
+    o = {**_obs("ceiling", "water_staining"), "severity": "minor"}
+    (row,) = px.match_photo({"observations": [o]}, "unreviewed", set(), [s], {s.key}, "Kitchen", "cited")
+    assert row["label"] == "light" and row["quotes"] == [] and s.key in row["near"]
+    assert px._unphotographed([s], row["near"], set(), {}) == []
+
+
+def test_the_photo_models_sure_room_ties_a_text_of_that_room():
+    line = _line("Seal the ceiling (1 coat)", {"seal"}, {"ceiling"}, place="Kitchen")
+    content = {"observations": [_obs("ceiling", "water_staining")]}
+    (row,) = px.match_photo(content, "unreviewed", set(), [line], set(), "Kitchen", "seen")
+    assert row["label"] == "matches" and row["quotes"][0]["tier"] == "photo room"
+    (row,) = px.match_photo(content, "unreviewed", set(), [line], set(), None, None)  # no room answer: yours to decide
+    assert row["label"] == "maybe"
+
+
+def test_the_room_answer_never_hides_a_text_of_another_room():
+    """Dev 7 Dec: as a hider the room answer hid 5 right texts and 5 wrong ones."""
+    line = _line("Seal the ceiling (1 coat)", {"seal"}, {"ceiling"}, place="Hallway")
+    content = {"observations": [_obs("ceiling", "water_staining")]}
+    (row,) = px.match_photo(content, "unreviewed", set(), [line], set(), "Kitchen", "seen")
+    assert row["label"] == "maybe" and row["quotes"][0]["tier"] == "claim"
+
+
+def test_only_a_sure_room_answer_counts():
+    assert px.sure_room({"rooms": {"Kitchen": 0.93, "Hallway": 0.05, cc.CANT: 0.02}}) == ("Kitchen", 0.93)
+    assert px.sure_room({"rooms": {"Kitchen": 0.7, "Hallway": 0.28, cc.CANT: 0.02}}) is None
+    assert px.sure_room({"rooms": {"Kitchen": 0.02, cc.CANT: 0.98}}) is None
+    assert px.sure_room(None) is None
+
+
+def test_the_room_question_is_asked_again_only_for_new_options():
+    want = {"P1": {"options": ["Kitchen", "Hallway"]}, "P2": {"options": ["Kitchen", "Hallway"]}}
+    have = {"P1": {"options": ["Kitchen", "Hallway"], "rooms": {"Kitchen": 0.9}}, "P2": {"options": ["Kitchen"]}}
+    assert cc.missing(want, have) == {"P2": {"options": ["Kitchen", "Hallway"]}}
+    assert cc.missing({"P3": {"options": ["Kitchen"]}}, {}) == {}  # one room: nothing to ask
 
 
 def test_a_report_line_about_work_done_is_not_damage_to_photograph():
@@ -215,8 +293,44 @@ def test_the_job_stores_the_result_with_its_sources_and_an_audit_row(client, ctx
         db.commit()
         out = px.current(db, cid)
         assert out is not None and out.content["version"] == px.VERSION and out.source_refs
-        assert out.model_metadata["threshold"] == px.MEANING
+        assert out.model_metadata["room_sure"] == px.ROOM_SURE and out.model_metadata["version"] == px.VERSION
         assert db.scalars(select(AuditEvent).where(AuditEvent.claim_id == cid,
                                                    AuditEvent.action == "photo.context_built")).first() is not None
     again = client.get(f"/api/claims/{cid}/photo-context").json()
     assert again["job"] is None and again["output_id"] == out.id  # up to date: no new job
+
+
+def test_photos_without_a_documented_room_get_the_room_question(client, ctx_claim, monkeypatch, tmp_path):  # noqa: F811
+    """The bath photo has no text giving its room; the kitchen photo is named in the photo log (its room is cited)."""
+    monkeypatch.setenv("PHOTO_CONTEXT", "on")
+    cid, ids = ctx_claim
+    with SessionLocal() as db:
+        want = px.wanted_checks(db, cid)
+    assert set(want) == {ids["bath"]}
+    opts = want[ids["bath"]]["options"]
+    assert len(opts) >= 2 and any("itchen" in o for o in opts) and any("allway" in o for o in opts)
+
+    login(client, "sam")
+    client.get(f"/api/claims/{cid}/photo-context")
+    with SessionLocal() as db:
+        job = db.scalars(select(Job).where(Job.claim_id == cid, Job.kind == cc.JOB, Job.status == "queued")).one()
+        # the model's answer, stood in: "Hallway" at 0.95
+        hall = next(o for o in opts if "allway" in o)
+        monkeypatch.setattr(cc, "ask_rooms", lambda data, options, model=None: {
+            **{o: 0.0 for o in options}, hall: 0.95, cc.CANT: 0.05})
+        monkeypatch.setattr(cc, "image_data", lambda raw: raw)
+        f = tmp_path / "bath.jpg"
+        f.write_bytes(b"img")
+        from app.services import storage
+        monkeypatch.setattr(storage, "abs_path", lambda p: f)
+        cc.check_job(db, job)
+        job.status = "done"
+        db.commit()
+        assert cc.stored(db, cid)[ids["bath"]]["rooms"][hall] == 0.95
+        assert db.scalars(select(AuditEvent).where(AuditEvent.claim_id == cid,
+                                                   AuditEvent.action == "photo.context_checked")).first() is not None
+        assert cc.missing(px.wanted_checks(db, cid), cc.stored(db, cid)) == {}  # nothing left to ask
+    r = client.get(f"/api/claims/{cid}/photo-context").json()
+    bath = r["photos"][ids["bath"]]
+    assert bath["place"] == {"label": hall, "how": "seen", "p": 0.95}
+    assert [x["label"] for x in bath["rows"]] == ["photo_only"]  # still no hallway text about a cracked wall

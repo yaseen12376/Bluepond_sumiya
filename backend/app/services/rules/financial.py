@@ -1045,7 +1045,7 @@ def run(db: Session, claim_id: str, sink) -> None:
             sink.check("supporting", f"FIN.expert_fee[{did}]", f"{n}: expert invoice against the stated fee", "review",
                        value=e["amount"], reference=e["fee"], refs=e["refs"] + (e["expert_refs"] or []),
                        reason=f"{e['vendor']} bills {usd(e['amount'])}; the adjuster report states {usd(e['fee'])}. "
-                              "Raised once, under Adjuster Findings (expert fee vs invoice).")
+                              "Raised once, under Adjuster Report (expert fee vs invoice).")
         elif e["status"] == "match":
             sink.check("supporting", f"FIN.expert_fee[{did}]", f"{n}: expert invoice matches the stated fee", "pass",
                        value=e["amount"], reference=e["fee"], refs=e["refs"])

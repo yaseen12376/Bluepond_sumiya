@@ -24,7 +24,7 @@ export default function AuditTrail() {
     <div className="space-y-4">
       <PageHeader
         title="Audit Trail"
-        sub="Every recorded action across claims: who did it, what changed, and why"
+        sub="Every reviewer decision, waiver, approval and system event"
         actions={
           can("audit.export") && (
             <a

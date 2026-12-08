@@ -712,7 +712,8 @@ export default function InitialReview() {
     <>
     <StageScreen
       checks={{ claimId: c.id, stage: c.stages.find((s) => s.key === "initial_review") }}
-      title="Initial claim review"
+      title="Claim Overview"
+      reviewTitle="Initial Claim Review"
       status={d.stage.status}
       lead={lead}
       aside={

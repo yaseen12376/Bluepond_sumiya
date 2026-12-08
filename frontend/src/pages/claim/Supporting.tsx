@@ -163,7 +163,7 @@ export default function Supporting() {
 
   return (
     <Financials
-      title="Supporting reports & invoices"
+      title="Invoices Overview"
       after={
         <>
           {discDone}
@@ -177,6 +177,7 @@ export default function Supporting() {
       exclude={shownHere}
       // one skeleton until all three answers are in, so cards and counts do not jump in one after another
       loading={q.isPending || dq.isPending}
+      split
     />
   );
 }

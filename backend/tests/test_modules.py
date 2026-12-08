@@ -59,7 +59,7 @@ def test_every_switch_belongs_to_one_module():
             assert p.default in p.choices and p.off == p.choices[0]
             assert p.attr is None or hasattr(settings, p.attr), p.key
     # switches that failed their checks say so
-    assert registry.PARTS["PHOTO_WATER_CHECK"][1].proof == "failed" and registry.PARTS["PHOTO_SCOPE"][1].proof == "failed"
+    assert registry.PARTS["PHOTO_WATER_CHECK"][1].proof == "trial" and registry.PARTS["PHOTO_SCOPE"][1].proof == "failed"
 
 
 def test_the_order_server_then_module_off_then_admin_then_env_then_default(free, monkeypatch):

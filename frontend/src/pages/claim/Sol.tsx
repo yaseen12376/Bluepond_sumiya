@@ -10,6 +10,7 @@ import { Amount, Card, cx, ErrorBox, Figure, Pill, Skeleton } from "../../compon
 import { useSolView } from "../../queries/settlement";
 import type { BridgeRowT, SolVersionT } from "../../types/settlement";
 import { useClaim } from "./ClaimLayout";
+import { SettlementViews } from "../../components/SettlementViews";
 
 /** Stage 6, Statement of Loss (PRD v2.1 §13). The latest version is reconciled line by line to the app's own figures. */
 
@@ -146,6 +147,8 @@ export default function Sol() {
     <StageScreen
       checks={{ claimId: c.id, stage: c.stages.find((s) => s.key === "sol") }}
       title="Statement of Loss"
+      reviewTitle="Statement of Loss – Review"
+      views={<SettlementViews c={c} here="sol" />}
       status={v.stage.status}
       lead={lead}
       needsCount={needsCount}

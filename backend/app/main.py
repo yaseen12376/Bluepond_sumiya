@@ -13,6 +13,7 @@ from app.api import adjuster, audit, estimate, intake, leadership, sol, standard
 from app.api import discrepancies  # disc-v1: the Supporting page's discrepancies to decide (1 Dec 2026)
 from app.api import rooms  # rooms-v1: the Estimate > Rooms tab (2 Dec 2026; ROOMS, off by default)
 from app.api import modules as modules_api  # modules-v1: Admin > Modules (6 Dec 2026)
+from app.api import rulechecks  # Estimate > Rule Checks (the client's prototype, 7 Dec 2026)
 from app.compress import JSONGzip
 from app.config import settings
 from app.db import init_db
@@ -110,7 +111,7 @@ app.add_middleware(JSONGzip)  # JSON only, when the browser accepts gzip (app/co
 for r in (auth.router, claims.router, documents.router, review.router, stages.router, settlement.router, reports.router,
           system.router, evidence.router, brief.router, intake.router, workbench.router, leadership.router,
           audit.router, adjuster.router, estimate.router, sol.router, standards.router, discrepancies.router, rooms.router,
-          modules_api.router):
+          modules_api.router, rulechecks.router):
     app.include_router(r)
 
 

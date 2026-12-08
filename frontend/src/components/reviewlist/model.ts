@@ -209,10 +209,10 @@ export function nameOf(title: string, detail?: string | null): { name: string; r
 }
 
 const DECIDED: Record<string, string> = {
-  accepted: "Accepted",
-  confirmed: "Accepted",
-  rejected: "Rejected",
-  dismissed: "Rejected",
+  accepted: "Confirmed",
+  confirmed: "Confirmed",
+  rejected: "Resolved",
+  dismissed: "Resolved",
   resolved: "Resolved",
   waived: "Waived",
   unable_to_verify: "Unable to verify",

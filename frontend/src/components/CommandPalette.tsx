@@ -216,7 +216,7 @@ export function CommandPalette({ open, onClose, onShortcuts }: { open: boolean; 
     if (can("portfolio.view"))
       out.push({ id: "g-lead", group: "go", label: "Leadership Dashboard", icon: <LayoutDashboard />, keys: ["G", "L"], text: "leadership dashboard portfolio reports analytics exceptions productivity", suggest: true, run: go("/leadership") });
     out.push(
-      { id: "g-claims", group: "go", label: "Workbench", icon: <BriefcaseBusiness />, keys: ["G", "W"], text: "workbench claims list", suggest: true, run: go(listHref()) },
+      { id: "g-claims", group: "go", label: "Claims Workbench", icon: <BriefcaseBusiness />, keys: ["G", "W"], text: "workbench claims list", suggest: true, run: go(listHref()) },
       { id: "g-needs", group: "go", label: "Claims that need someone", icon: <TriangleAlert />, text: "claims need needs you attention exceptions review", suggest: true, run: go("/workbench?attention=1") },
     );
     if (can("claim.create"))

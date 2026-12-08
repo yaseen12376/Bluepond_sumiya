@@ -10,6 +10,7 @@ import Login from "./pages/Login";
 const Leadership = lazy(() => import("./pages/Leadership"));
 const Workbench = lazy(() => import("./pages/Workbench"));
 const AuditTrail = lazy(() => import("./pages/AuditTrail"));
+const ReportsList = lazy(() => import("./pages/ReportsList"));
 const Intake = lazy(() => import("./pages/Intake"));
 const Placeholder = lazy(() => import("./pages/Placeholder"));
 const Admin = lazy(() => import("./pages/Admin"));
@@ -47,10 +48,11 @@ function StageRedirect({ to }: { to: string }) {
   return <Navigate to={{ pathname: `/claims/${id}/${to}`, search }} replace />;
 }
 
-/** /reports is gone: its content lives on the Leadership Dashboard. */
-function ReportsRedirect() {
+/** Reports (7 Dec 2026, the client's prototype): the audit reports and claim audit packs, for those who see the
+ *  portfolio; anyone else goes to their landing page. */
+function ReportsRoute() {
   const { can } = useAuth();
-  return <Navigate to={landingPath(can)} replace />;
+  return can("portfolio.view") ? <ReportsList /> : <Navigate to={landingPath(can)} replace />;
 }
 
 export default function App() {
@@ -80,7 +82,7 @@ export default function App() {
             <Route path="sol" element={<Sol />} />
             <Route path="settlement" element={<Settlement />} />
           </Route>
-          <Route path="reports" element={<ReportsRedirect />} />
+          <Route path="reports" element={<ReportsRoute />} />
           <Route path="admin" element={<Admin />} />
           <Route path="*" element={<Placeholder title="Page not found" notFound />} />
         </Route>

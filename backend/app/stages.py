@@ -34,8 +34,8 @@ OPTIONAL_NOTE = {"supporting": "No supporting reports or invoices received yet",
 REVIEW_STAGES = ["initial_review", "adjuster", "estimate", "supporting", "sol"]
 GATES = {"settlement": REVIEW_STAGES}
 ACTIONS = {"intake": "Submit Claim Intake", "initial_review": "Complete Initial Claim Review",
-           "adjuster": "Review Adjuster Findings", "estimate": "Review Estimate Exceptions",
-           "supporting": "Review Supporting Reports & Invoices", "sol": "Reconcile the Statement of Loss",
+           "adjuster": "Review the Adjuster Report", "estimate": "Review the Estimate Report",
+           "supporting": "Review the Invoices", "sol": "Reconcile the Statement of Loss",
            "settlement": "Complete Settlement & Closure"}
 ACTIONS.update({old: ACTIONS[new] for old, new in LEGACY_STAGE.items()})
 # URL segment of each module's screen (frontend src/stages.ts mirrors this)

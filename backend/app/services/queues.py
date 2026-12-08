@@ -17,7 +17,7 @@ Money is a Decimal string; the strip carries no clauses or extracted fields (PRD
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -72,11 +72,18 @@ class Filters:
     # the reporting period (all pages, 5 Dec 2026): the day the claim was received, inclusive, ISO YYYY-MM-DD
     date_from: str | None = None
     date_to: str | None = None
+    # the client's prototype (7 Dec 2026): Business Segment, Valid / Invalid / Failed, the five audit stages, Date of Loss
+    segment: str | None = None  # "SMB", "MMB" or "none" (not picked yet)
+    audit: str | None = None  # one of AUDIT
+    step: str | None = None  # one of STEPS
+    dol_from: str | None = None
+    dol_to: str | None = None
 
     def active(self) -> dict:
         d = {"category": self.category, "adjuster": self.adjuster, "month": self.month, "stage": self.stage,
              "loss_type": self.loss_type, "q": self.q, "reopened": "1" if self.reopened else None,
-             "from": self.date_from, "to": self.date_to}
+             "from": self.date_from, "to": self.date_to, "segment": self.segment, "audit": self.audit, "step": self.step,
+             "dol_from": self.dol_from, "dol_to": self.dol_to}
         return {k: v for k, v in d.items() if v}
 
 
@@ -89,6 +96,7 @@ class Ctx:
     reviews: dict[str, list[AIOutput]] = field(default_factory=lambda: defaultdict(list))  # AI reads waiting for a person
     failures: dict[str, list[dict]] = field(default_factory=lambda: defaultdict(list))
     reopened: set[str] = field(default_factory=set)
+    audit: dict[str, str] = field(default_factory=dict)  # claim id -> audit status (AUDIT)
 
 
 def load(db: Session) -> Ctx:
@@ -102,9 +110,23 @@ def load(db: Session) -> Ctx:
     for o in db.scalars(select(AIOutput).where(AIOutput.needs_review.is_(True), AIOutput.review_status == "unreviewed")):
         if o.claim_id in ids:
             ctx.reviews[o.claim_id].append(o)
-    docs = {d.id: d for d in db.scalars(select(Document)) if d.claim_id in ids}
+    ctx.failures.update(failures(db, ids))
+    for e in db.scalars(select(AuditEvent).where(AuditEvent.action.in_(("claim.reopened", "stage.reopened")))):
+        if e.claim_id in ids:
+            ctx.reopened.add(e.claim_id)
+    for c in claims:
+        ctx.audit[c.id] = audit_status(c, workflow.stage_counts(db, c.id), bool(ctx.failures.get(c.id)))
+    return ctx
+
+
+def failures(db: Session, ids: set[str]) -> dict[str, list[dict]]:
+    """The claims' processing issues: failed runs nobody replaced and files that could not be read, newest first."""
+    out: dict[str, list[dict]] = defaultdict(list)
+    if not ids:
+        return out
+    docs = {d.id: d for d in db.scalars(select(Document).where(Document.claim_id.in_(ids)))}
     seen: set[str] = set()
-    jobs = [x for x in db.scalars(select(Job).order_by(Job.id)) if x.claim_id in ids]
+    jobs = db.scalars(select(Job).where(Job.claim_id.in_(ids)).order_by(Job.id)).all()
     for jb in reversed(jobs):  # newest first
         if jb.status != "failed":
             continue
@@ -116,16 +138,43 @@ def load(db: Session) -> Ctx:
             continue  # a later run replaced it
         if d:
             seen.add(d.id)
-        ctx.failures[jb.claim_id].append({"document_id": d.id if d else None, "filename": d.filename if d else None, "job_kind": jb.kind,
-                                          "error": (jb.message or jb.error or "Processing failed")[:200], "at": j(jb.finished_at or jb.created_at)})
+        out[jb.claim_id].append({"document_id": d.id if d else None, "filename": d.filename if d else None, "job_kind": jb.kind,
+                                 "error": (jb.message or jb.error or "Processing failed")[:200], "at": j(jb.finished_at or jb.created_at)})
     for d in docs.values():
         if d.status == "failed" and d.id not in seen:
-            ctx.failures[d.claim_id].append({"document_id": d.id, "filename": d.filename, "job_kind": "ingest",
-                                             "error": (d.status_detail or "The file could not be read")[:200], "at": j(d.uploaded_at)})
-    for e in db.scalars(select(AuditEvent).where(AuditEvent.action.in_(("claim.reopened", "stage.reopened")))):
-        if e.claim_id in ids:
-            ctx.reopened.add(e.claim_id)
-    return ctx
+            out[d.claim_id].append({"document_id": d.id, "filename": d.filename, "job_kind": "ingest",
+                                    "error": (d.status_detail or "The file could not be read")[:200], "at": j(d.uploaded_at)})
+    return out
+
+
+AUDIT = ("valid", "invalid", "failed", "processing")
+# the five audit stages of the client's prototype (7 Dec 2026) and the stages each shows; a claim with every stage done
+# counts under Settlement
+STEPS: dict[str, tuple[str, ...]] = {"initial_review": ("intake", "initial_review"), "adjuster": ("adjuster",),
+                                     "estimate": ("estimate",), "supporting": ("supporting",), "settlement": ("sol", "settlement")}
+STEP_LABELS = {"initial_review": "Initial Claim Review", "adjuster": "Adjuster Report", "estimate": "Estimate Report",
+               "supporting": "Invoices", "settlement": "Settlement"}
+
+
+def audit_status(c: Claim, counts: dict, failed: bool) -> str:
+    """The claim's audit status in the client's prototype words (7 Dec 2026), one rule for the Workbench and the claim
+    page: "processing" while its documents are being read; "failed" when a file or a step could not be processed (the
+    Processing issues queue); "invalid" while anything waits for a person (an AI reading to check or a flagged finding:
+    the stage bar's own count); "valid" when nothing is open. "Invalid" means open findings, never a judgement on the
+    insured: findings are prompts for review."""
+    if c.status == "intake_processing":
+        return "processing"
+    if failed or c.disposition == "processing_failed" or any(s.status == "failed" for s in c.stages):
+        return "failed"
+    if any(n.open for n in counts.values()):
+        return "invalid"
+    return "valid"
+
+
+def step_of(c: Claim) -> str:
+    """The audit stage a claim is at: the step holding its first stage not yet done (all done: Settlement)."""
+    cur = norm_stage(workflow_stage(c)) if workflow_stage(c) else None
+    return next((k for k, stages in STEPS.items() if cur in stages), "settlement")
 
 
 def _open(ctx: Ctx, cid: str) -> list[Finding]:
@@ -179,6 +228,16 @@ def matches(ctx: Ctx, c: Claim, f: Filters) -> bool:
         return False
     if f.reopened and c.id not in ctx.reopened:
         return False
+    if f.segment and (c.business_segment or "none") != f.segment:
+        return False
+    if f.audit and ctx.audit.get(c.id) != f.audit:
+        return False
+    if f.step and step_of(c) != f.step:
+        return False
+    if f.dol_from or f.dol_to:
+        d = c.loss_date.isoformat() if c.loss_date else None
+        if not d or (f.dol_from and d < f.dol_from) or (f.dol_to and d > f.dol_to):
+            return False
     if f.q:
         t = f.q.lower()
         if not any(t in (v or "").lower() for v in (c.id, c.insured_name, c.policy_number, c.property_address, c.loss_type)):
@@ -222,7 +281,8 @@ def strip(ctx: Ctx, c: Claim) -> dict:
             "flags": len(_open(ctx, c.id)), "reviews": len(ctx.reviews.get(c.id, [])),
             "amount": j(c.reported_amount), "currency": c.currency or "USD", "priority": c.priority,
             "owner": owner.name if owner else None, "updated_at": j(c.updated_at), "month": _month(c),
-            "reopened": c.id in ctx.reopened}
+            "reopened": c.id in ctx.reopened, "business_segment": c.business_segment,
+            "audit_status": ctx.audit.get(c.id, "valid"), "step": step_of(c), "step_label": STEP_LABELS[step_of(c)]}
 
 
 def _next(db: Session, c: Claim, stage_key: str | None = None) -> dict:
@@ -285,11 +345,36 @@ def rows_for(db: Session, ctx: Ctx, queue: str, f: Filters, user: User | None) -
             out.append({**base, "reason": na["label"], "next_action": na})
         elif queue == "proceeding":
             out.append({**base, "next_action": _next(db, c)})
-        else:
-            out.append(base)
+        else:  # every claim: a failed one carries its first file to retry (the prototype's "Reprocess claim")
+            doc = next((x["document_id"] for x in ctx.failures.get(c.id, []) if x["document_id"]), None)
+            out.append({**base, "retry_url": f"/api/documents/{doc}/reprocess" if doc else None})
     if queue in ("needs_review", "my_queue"):
         out.sort(key=lambda r: (not r.get("overdue"), -(r["flags"] * 10 + r["reviews"])))
     return out
+
+
+def audit_counts(ctx: Ctx, f: Filters) -> dict[str, int]:
+    """The Workbench tiles: every claim (closed ones too) by audit status, under every filter but the status itself."""
+    g = replace(f, audit=None)
+    n = {"all": 0, **{k: 0 for k in AUDIT}}
+    for c in ctx.claims:
+        if matches(ctx, c, g):
+            n["all"] += 1
+            n[ctx.audit.get(c.id, "valid")] += 1
+    return n
+
+
+SORTS = {"claim": lambda r: r["claim_id"], "insured": lambda r: (r["insured_name"] or "").lower(),
+         "dol": lambda r: r["loss_date"] or "", "segment": lambda r: r["business_segment"] or "~",
+         "stage": lambda r: list(STEPS).index(r["step"]), "status": lambda r: AUDIT.index(r["audit_status"])}
+
+
+def sort_rows(rows: list[dict], sort: str | None) -> list[dict]:
+    """A column sort ("dol", "-dol"); unknown keys leave the queue's own order."""
+    key = (sort or "").lstrip("-")
+    if key not in SORTS:
+        return rows
+    return sorted(rows, key=SORTS[key], reverse=(sort or "").startswith("-"))
 
 
 def counts(ctx: Ctx, f: Filters, user: User | None) -> dict[str, int]:

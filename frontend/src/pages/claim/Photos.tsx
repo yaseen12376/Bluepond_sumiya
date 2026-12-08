@@ -10,6 +10,7 @@ import { titleCase } from "../../format";
 import { stageRoute, stageShort } from "../../stages";
 import { countedBoxes, PhotoViewer, sevColor, shownGroup, worstSeverity, type ShownGroup } from "../../components/PhotoViewer";
 import { StoryCard, usePhotoContext } from "../../modules/photos/PhotoContext";
+import { unreadableOf, unreadableTitle, useUnreadable, useUnreadableOn } from "../../modules/photos/unreadable";
 import { useCanStage } from "../../components/StageControls";
 import { Skeleton, vars } from "../../components/motion";
 import { breakable, btnClass, Button, cx, Disclosure, Empty, ErrorBox, Modal, Spinner, Tabs } from "../../components/ui";
@@ -29,6 +30,9 @@ const areaOf = (p: PhotoT) => (p.area || p.analysis?.area || "").trim().toLowerC
 interface Grouped {
   areas: [string, PhotoT[]][];
   look: PhotoT[];
+  /** unreadable-v1 (PHOTO_UNREADABLE on): photos with no damage found that are black-and-white scans or blank, so
+   *  "no damage" would say more than anyone can see. A photo with damage marked on it stays with the damage. */
+  unreadable: PhotoT[];
   context: PhotoT[];
   reading: PhotoT[];
   failed: PhotoT[];
@@ -36,9 +40,12 @@ interface Grouped {
   order: PhotoT[];
 }
 
-function group(list: PhotoT[]): Grouped {
-  const by: Record<ShownGroup, PhotoT[]> = { damage: [], look: [], context: [], reading: [], failed: [] };
-  for (const p of list) by[shownGroup(p)].push(p);
+function group(list: PhotoT[], unreadableOn = false): Grouped {
+  const by: Record<ShownGroup | "unreadable", PhotoT[]> = { damage: [], look: [], unreadable: [], context: [], reading: [], failed: [] };
+  for (const p of list) {
+    const s = shownGroup(p);
+    by[s === "context" && unreadableOn && unreadableOf(p) ? "unreadable" : s].push(p);
+  }
   const at = new Map<string, PhotoT[]>();
   for (const p of by.damage) {
     const k = areaOf(p);
@@ -49,10 +56,11 @@ function group(list: PhotoT[]): Grouped {
   return {
     areas,
     look: by.look,
+    unreadable: by.unreadable,
     context: by.context,
     reading: by.reading,
     failed: by.failed,
-    order: [...areas.flatMap(([, ps]) => ps), ...by.look, ...by.context, ...by.reading, ...by.failed],
+    order: [...areas.flatMap(([, ps]) => ps), ...by.look, ...by.unreadable, ...by.context, ...by.reading, ...by.failed],
   };
 }
 
@@ -73,6 +81,7 @@ function counts(g: Grouped): [number, string, string][] {
   return [
     [g.areas.reduce((n, [, ps]) => n + ps.length, 0), "shows damage", "show damage"],
     [g.look.length, "needs a look", "need a look"],
+    [g.unreadable.length, "is too degraded to read", "are too degraded to read"],
     [g.context.length, "shows no damage", "show no damage"],
     [g.reading.length, "is still being read", "are still being read"],
     [g.failed.length, "could not be read", "could not be read"],
@@ -98,13 +107,14 @@ function Thumb({ p, on, onPick }: { p: PhotoT; on: boolean; onPick: () => void }
   const ok = p.review_status === "accepted" || p.review_status === "corrected";
   const busy = !p.analysis && (p.status === "processing" || p.status === "uploaded");
   const label = p.analysis?.subject || p.filename;
+  const why = useUnreadable(p);
   return (
     <button
       type="button"
       onClick={onPick}
       aria-current={on || undefined}
-      aria-label={`${label}${sev ? `, ${sev} damage` : ""}${ok ? ", reviewed" : ""}`}
-      title={p.analysis?.subject ? `${p.analysis.subject} · ${p.filename}` : p.filename}
+      aria-label={`${label}${sev ? `, ${sev} damage` : ""}${why ? `, ${unreadableTitle(why).toLowerCase()}` : ""}${ok ? ", reviewed" : ""}`}
+      title={[p.analysis?.subject, p.filename, why && unreadableTitle(why)].filter(Boolean).join(" · ")}
       className={cx(
         "press relative h-16 w-[88px] shrink-0 overflow-hidden rounded-[8px] bg-surface-3 transition-[box-shadow,opacity] duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
         on ? "shadow-[0_0_0_2px_var(--sf),0_0_0_4px_var(--ac)]" : "shadow-[inset_0_0_0_1px_rgb(16_24_40/0.08)] hover:shadow-[0_0_0_2px_var(--sf),0_0_0_3.5px_var(--bd2)]",
@@ -115,6 +125,11 @@ function Thumb({ p, on, onPick }: { p: PhotoT; on: boolean; onPick: () => void }
       {p.source && (
         <span aria-hidden className="absolute bottom-1 left-1 rounded-[4px] bg-[rgb(14_17_23/0.72)] px-1 text-[10px] leading-[15px] font-medium text-[#f3f5f8]">
           p.{p.source.page}
+        </span>
+      )}
+      {why && (
+        <span aria-hidden className="absolute top-1 right-1 rounded-[4px] bg-[rgb(14_17_23/0.72)] px-1 text-[10px] leading-[15px] font-medium text-[#f3f5f8]">
+          {why === "blank" ? "Blank" : "B&W"}
         </span>
       )}
       {ok && (
@@ -191,6 +206,20 @@ function Groups({ g, selected, onPick, canReview, claimId }: { g: Grouped; selec
       {g.look.length > 0 && (
         <Group i={i++} title="Needs a look" count={g.look.length} hint="the checks did not agree, so a person decides">
           {thumbs(g.look)}
+        </Group>
+      )}
+      {g.unreadable.length > 0 && (
+        <Group
+          i={i++}
+          title="Too degraded to read"
+          count={g.unreadable.length}
+          hint={
+            g.unreadable.every((p) => unreadableOf(p) === "black-and-white scan")
+              ? "black-and-white scans: ask for the original photos"
+              : "black-and-white scans or blank images: ask for the originals"
+          }
+        >
+          {thumbs(g.unreadable)}
         </Group>
       )}
       {g.reading.length > 0 && (
@@ -411,7 +440,8 @@ function PhotosView({ switcher }: { switcher: ReactNode }) {
   const wantsAll = params.get("all") === "1" || !!fromFile || (!!selected && !tied.some((p) => p.document_id === selected));
   const showAllPhotos = wantsAll;
   const list = showAllPhotos ? inFile : tied;
-  const g = group(list);
+  const unreadableOn = useUnreadableOn();
+  const g = group(list, unreadableOn);
   const setAll = (on: boolean) =>
     setParams(
       (p) => {
@@ -558,7 +588,7 @@ function PhotosView({ switcher }: { switcher: ReactNode }) {
             canReview={canReview}
             selected={selected}
             onSelect={pick}
-            contexts={ctx ? (ctx.photos ?? {}) : undefined}
+            contexts={ctx && ctx.mode !== "story" ? (ctx.photos ?? {}) : undefined}
             below={showAllPhotos ? <Groups g={g} selected={selected ?? g.order[0]?.document_id ?? null} onPick={pick} canReview={canReview} claimId={c.id} /> : undefined}
           />
         </>

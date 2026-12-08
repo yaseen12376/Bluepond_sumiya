@@ -26,11 +26,14 @@ Steps; the code decides, never the model:
    undamaged?). keep = a damage type seen and "clean" answered no; drop = none seen and "clean" answered yes;
    anything else is unsure.
 5. Second opinion, for unsure boxes only (PHOTO_SECOND_MODEL): the same questions to another model.
-5b. Water check (30 Nov 2026, PHOTO_WATER_CHECK, off by default): a kept or unsure standing_water box gets a 4-option
-   multiple-choice question about its close-up (a reflection on a dry glossy surface, a wet sheen, a puddle, cannot
-   tell), asked in two option orders and averaged. CLM-90011 p.4: a lamp's reflection on a glossy floor was read as
-   standing water, and the close-up check confirmed it. The code decides (WATER_DROP, WATER_DOUBT) and the check can
-   only drop a box or make a kept one unsure, never keep or upgrade one.
+5b. Water check (PHOTO_WATER_CHECK, off by default): a kept standing_water box gets a 4-option multiple-choice
+   question about its close-up (a reflection on a dry glossy surface, a wet sheen, a puddle, cannot tell), asked in two
+   option orders and averaged. CLM-90011 p.4: a lamp's reflection on a glossy floor was read as standing water, and the
+   close-up check confirmed it. v2 (7 Dec 2026) never hides a box: on 30 Nov the close-up said "reflection" (>= 0.96)
+   for every floor crop, the flooded storage room's real water too, and single-image research agrees that one photo
+   cannot reliably tell water from a shine (ECCV 2018 water-hazard work: hand-made cues are ill-posed; the reliable cue
+   is motion across frames). So a kept box the close-up reads as a reflection (WATER_DOUBT) becomes unsure: shown, with
+   "may be a reflection", for a person to decide. An unsure box stays unsure; the check never keeps, upgrades or drops.
 6. Settle (settle): damage = at least one kept box; look = an unsure box, steps that disagree (the quick look saw
    damage that the full read or the close-up check did not confirm), or a caption that does not match a damage photo (the full read says no, or says partly while none of the damage the caption names is of
    a family a kept box shows: caption_mismatch); context = no damage. Dropped boxes go to `withheld` with the reason:
@@ -47,7 +50,9 @@ The confidence shown comes from the steps agreeing ("seen in the full read, conf
 model's rating of itself. Photo text describes visible damage only: never cause, coverage or safety."""
 from __future__ import annotations
 
+import copy
 import io
+import os
 import re
 import time
 from pathlib import Path
@@ -82,7 +87,6 @@ SECOND_SIDE = 1280  # the second look's long side: faint stains show at 1280 px 
 PART_LABEL = {**pc.COMPONENT_LABEL, "elevator": "elevator", "appliance": "appliance", "furniture": "furniture"}
 # Water check (step 5b): the damage types it looks at, and the two bars the code holds the averaged answers to
 WATER_TYPES = ("standing_water",)
-WATER_DROP = 0.6   # a box is dropped when p(reflection) is at least this and beats p(wet) + p(puddle)
 WATER_DOUBT = 0.4  # a kept box becomes unsure when p(reflection) is at least this
 WATER_MEANINGS = {"reflection": "light reflected by a dry, glossy or polished surface (the surface itself is dry)",
                   "wet": "a wet sheen (the surface itself is wet)",
@@ -92,7 +96,7 @@ WATER_MEANINGS = {"reflection": "light reflected by a dry, glossy or polished su
 WATER_ORDERS = (("reflection", "wet", "puddle", "cannot_tell"), ("puddle", "reflection", "wet", "cannot_tell"))
 WATER_LETTERS = ("A", "B", "C", "D")
 WATER_REASON = "the close-up looks like light reflected by a dry surface, not water"
-WATER_DOUBT_TEXT = "seen in the full read; the close-up may show a reflection, not water"
+WATER_DOUBT_TEXT = "seen in the full read; the close-up may show light reflected by a shiny floor, not water: you decide"
 
 SYSTEM = """You look at photos from an insurance claim file for a claim examiner. Many of these photos show no damage
 at all: building fronts, hallways, elevators, lobbies, signs, panels, labels, documents and rooms in good condition.
@@ -128,6 +132,72 @@ QUICK_PROMPT = ("Look at this photo. In a few words, what does it show (subject)
                 "only when every surface you can see looks intact. " + NOT_DAMAGE)
 TYPES_TEXT = "Damage types: " + ", ".join(DAMAGE_TYPES) + "."
 PARTS_TEXT = "Part names: " + ", ".join(COMPONENTS_V5) + "."
+
+# ---------------------------------------------------------------- the outdoor read (photo-context v3, 8 Dec 2026)
+# On three real public claims (7 Dec, app/eval/pcr_real.py) the read above, written for rooms, found 41 spots on 100
+# photos, most of them outside: a torn soffit read as a sagging roof, a chimney cap as rust on "exterior", siding torn
+# off as a missing wall. Research on training-free damage reads (arXiv 2509.01895: structured prompts tied to named
+# damage indicators; INS-MMBench, arXiv 2406.09105: VLMs fail on property for want of domain words) says: name the
+# outdoor parts and what damage to each looks like. With PHOTO_EXTERIOR=on, a photo the quick look sees outside gets
+# this read instead; every indoor photo keeps the read above unchanged. The stored component stays one of
+# COMPONENTS_V5 (claims-v2's COMPAT and every reader of it unchanged); part_detail carries the outdoor part.
+OUT_PARTS = {"roof_covering": "roof", "roof_structure": "roof", "parapet_coping": "roof", "chimney": "roof",
+             "gutter": "exterior", "siding": "exterior", "soffit_fascia": "exterior", "trim": "exterior",
+             "fence": "exterior", "deck_porch": "exterior", "rooftop_unit": "hvac", "window": "window", "door": "door",
+             "garage_door": "door", "other": None}
+OUT_LABEL = {"roof_covering": "roof covering", "roof_structure": "roof decking or framing",
+             "parapet_coping": "parapet or coping", "chimney": "chimney", "gutter": "gutter", "siding": "wall siding",
+             "soffit_fascia": "soffit or fascia", "trim": "outside trim", "fence": "fence", "deck_porch": "deck or porch",
+             "rooftop_unit": "outdoor unit", "window": "window", "door": "door", "garage_door": "garage door"}
+OUT_PART_TEXT = ("part_detail, the outdoor part, with the component to give it in brackets: roof_covering = shingles, "
+                 "tiles, metal roof panels or a roof membrane (roof); roof_structure = roof decking or sheathing, rafters "
+                 "or trusses (roof); parapet_coping = a parapet wall along a flat roof's edge, or its coping stones or "
+                 "metal cap (roof); chimney = a chimney, its chase, cap or flue cap (roof); gutter = gutters and "
+                 "downspouts (exterior); siding = the outside face of a wall: siding boards, cladding, stucco, brick or "
+                 "block (exterior); soffit_fascia = the underside of the eaves (soffit) or the board along the roof edge "
+                 "(fascia) (exterior); trim = outside trim, corbels or shutters (exterior); fence = a fence or gate "
+                 "(exterior); deck_porch = a deck, porch, balcony, railing or outside steps (exterior); rooftop_unit = "
+                 "an air-conditioning or other unit on the roof or beside the building (hvac); window = a window, its "
+                 "glass, frame or screen (window); door = an outside door or storm door (door); garage_door = a garage "
+                 "door (door); other = any other part (give the closest component).")
+OUT_TYPE_GUIDE = ("A part that is detached, lifted, peeled back, hanging or knocked out of place is damaged, even when it "
+                  "still lies close by. Damage types outside: missing_material = shingles, tiles, siding boards, soffit "
+                  "panels, flashing, metal roof edge or coping that are gone, torn, lifted or displaced from where they "
+                  "were fixed, exposing what is under them; cracking = cracked tiles, stucco, masonry or glass; "
+                  "broken_shattered = broken glass or a broken part; sagging_collapse = a roof, gutter, eave, fence or "
+                  "porch that sags, hangs down or has fallen; swelling_warping = boards or panels bent, buckled or "
+                  "pulled away from the wall; rust_corrosion = rust; burn_char = charred material; soot_smoke_staining = "
+                  "soot on a wall or roof edge; water_staining = marks left by water running down a wall or soffit; "
+                  "possible_microbial_growth = possible mould; debris = fallen building material (roofing, metal sheets, "
+                  "coping, bricks, insulation) lying on the roof or on the ground by the building (mark the part it "
+                  "came from when you can tell, else siding), or a fallen tree or limbs lying on the building (mark the "
+                  "part they lie on); delamination_peeling = paint peeling from "
+                  "wood, metal or stucco.")
+OUT_NOT_DAMAGE = ("Outside, these are not damage either: a tarp (a temporary cover), moss, lichen or algae streaks, "
+                  "normal weathering and faded paint, roof granule patterns, shadows of trees or wires, plants, snow, "
+                  "ladders, tools, vehicles and people, and trees, limbs or yard waste lying on the ground away from "
+                  "the building.")
+OUT_VERSION = "out-2"  # out-1 (8 Dec dev): read a lifted coping as "a detached component, not damage"
+OUT_SEVERITY = ("Grade severity by how much of the part is damaged, not by how much of the photo it fills: a few "
+                "shingles torn off a roof seen from far away is moderate; a roof section with its decking exposed, or a "
+                "hole, is severe; a small dent or a hairline crack is minor.")
+OUT_SUBJECT = re.compile(r"\b(?:roofs?|rooftop|shingles?|fa[c\u00e7]ades?|siding|gutters?|downspouts?|chimneys?|soffits?|"
+                         r"fascia|eaves?|parapets?|coping|exterior|outside|fences?|porch|deck|garage door)\b", re.I)
+PHOTO_V5_OUT_SCHEMA = copy.deepcopy(PHOTO_V5_SCHEMA)
+_items = PHOTO_V5_OUT_SCHEMA["properties"]["observations"]["items"]
+_items["properties"]["part_detail"] = {"type": "string", "enum": list(OUT_PARTS)}
+_items["required"] = ["component", "part_detail", *[k for k in _items["required"] if k != "component"]]
+
+
+def exterior_on() -> bool:
+    """PHOTO_EXTERIOR (photo-context v3), read at call time: off until it passes its fresh test."""
+    return os.environ.get("PHOTO_EXTERIOR", "off").strip().lower() in ("on", "1", "true", "yes")
+
+
+def outdoor_scene(quick: dict | None) -> bool:
+    """The quick look saw the photo outside: an exterior scene, or a close-up of an outdoor part ("torn shingles")."""
+    q = quick or {}
+    return q.get("scene") == "exterior" or (q.get("scene") == "close_up" and bool(OUT_SUBJECT.search(q.get("subject") or "")))
 DAMAGE_RX = re.compile(r"\b(?:" + "|".join(p for p, _ in pc.DAMAGE_WORDS) + r")\b", re.I)
 # damage type -> family: a caption and a photo agree on the damage when they share a family (also app.eval.triage's
 # wrong-type score)
@@ -234,7 +304,7 @@ FIRST_LEAD = ("Read this photo for the claim examiner. First, damage_visible: is
               "empty list is normal and correct. ")
 
 
-def read_prompt(fmt: dict, ctx_text: str, captioned: bool, second: bool = False) -> str:
+def read_prompt(fmt: dict, ctx_text: str, captioned: bool, second: bool = False, outdoor: bool = False) -> str:
     box = f"{FORMAT_TEXT[fmt['order']]} {'in pixels' if fmt['scale'] == 'pixels' else 'normalised to 0-1000'}"
     areas = ("each distinct area of visible damage, even small or faint, once (at most 6). Every area you mark is "
              "checked close up afterwards; give an empty list only if every surface you can see looks intact"
@@ -249,29 +319,38 @@ def read_prompt(fmt: dict, ctx_text: str, captioned: bool, second: bool = False)
                "differs; "
                if captioned else "caption_match none and caption_note empty (there is no caption); ") +
             f"area (the room or area, if it can be seen) and image_quality. Then observations: {areas}. Two entries "
-            "must differ in location or in damage type. For each give component, damage_type, severity (minor, moderate or severe, from the visible extent "
+            "must differ in location or in damage type. For each give component, "
+            + ("part_detail, " if outdoor else "") +
+            "damage_type, severity (minor, moderate or severe, from the visible extent "
             "only), description (one short sentence of what is visible), box_2d = a tight box around the damaged area "
-            f"as {box}, and {CONFIDENCE_WORDS} {NOT_DAMAGE} {TYPE_GUIDE} {PARTS_TEXT} Last: summary, one or two "
+            f"as {box}, and {CONFIDENCE_WORDS} {NOT_DAMAGE} "
+            + (f"{OUT_NOT_DAMAGE} {OUT_TYPE_GUIDE} {OUT_SEVERITY} {OUT_PART_TEXT} {PARTS_TEXT}" if outdoor
+               else f"{TYPE_GUIDE} {PARTS_TEXT}") +
+            " Last: summary, one or two "
             "sentences of visible facts, and limitations: what cannot be judged from this photo, each said once.")
 
 
 def full_read(image: bytes, model: str | None = None, max_side: int = 1024, context: dict | None = None,
-              printed=None, second: bool = False) -> tuple[dict, dict]:
-    """Step 3 (or 3b, the second look, with `second`): the read that marks the areas of damage."""
+              printed=None, second: bool = False, outdoor: bool = False) -> tuple[dict, dict]:
+    """Step 3 (or 3b, the second look, with `second`): the read that marks the areas of damage. `outdoor`: the
+    outdoor read (PHOTO_EXTERIOR), each area with its part_detail; its component follows the part_detail."""
     model = model or settings.model_photo
     data, w, h = image_for_model(image, max_side)
     fmt = box_format(model)
     ctx_text = context_text(context, printed)
     captioned = has_caption(context)
-    out, meta = provider.chat_json(model=model, system=SYSTEM, prompt=read_prompt(fmt, ctx_text, captioned, second),
-                                   schema=PHOTO_V5_SCHEMA, images=[data], task="photo_read2" if second else "photo_read",
-                                   num_predict=READ_PREDICT)
+    out, meta = provider.chat_json(model=model, system=SYSTEM,
+                                   prompt=read_prompt(fmt, ctx_text, captioned, second, outdoor),
+                                   schema=PHOTO_V5_OUT_SCHEMA if outdoor else PHOTO_V5_SCHEMA, images=[data],
+                                   task="photo_read2" if second else "photo_read", num_predict=READ_PREDICT)
     flags: list[str] = []
     obs = []
     for o in out.get("observations") or []:
         if o.get("damage_type") not in DAMAGE_TYPES:
             continue
-        obs.append({"component": o.get("component") if o.get("component") in COMPONENTS_V5 else "other",
+        detail = o.get("part_detail") if outdoor and o.get("part_detail") in OUT_PARTS else None
+        comp = OUT_PARTS.get(detail or "") or (o.get("component") if o.get("component") in COMPONENTS_V5 else "other")
+        obs.append({"component": comp, **({"part_detail": detail} if outdoor else {}),
                     "damage_type": o.get("damage_type"), "severity": o.get("severity"),
                     "description": _scrub(o.get("description", ""), flags), "bbox": _to_norm(o.get("box_2d"), fmt, w, h),
                     "box_raw": o.get("box_2d"), "model_confidence": o.get("confidence"),
@@ -286,7 +365,7 @@ def full_read(image: bytes, model: str | None = None, max_side: int = 1024, cont
          "limitations": _once(out.get("limitations") or []), "guardrail_flags": flags,
          "context_text": ctx_text}
     meta.update({"prompt_version": V5, "step": "second_look" if second else "full_read", "box_format": fmt,
-                 "sent_size": [w, h], "context_sent": bool(ctx_text)})
+                 "sent_size": [w, h], "context_sent": bool(ctx_text), **({"outdoor": True} if outdoor else {})})
     return r, meta
 
 
@@ -321,14 +400,15 @@ def crop_box(img: Image.Image, bbox, margin: float = CROP_MARGIN, min_px: int = 
     return buf.getvalue()
 
 
-def check_prompt(parts: list[str]) -> str:
+def check_prompt(parts: list[str], outdoor: bool = False) -> str:
     n = len(parts)
     qs = "\n".join(f"c{i}_damage: What condition does the {p} in image {i} show? List up to 3 damage types from the "
                    f"allowed values, or none, or unclear.\nc{i}_clean: Is the {p} in image {i} clean and undamaged? "
                    "(yes / no / unclear)" for i, p in enumerate(parts, 1))
     return (f"You get {n} close-up {'crop' if n == 1 else 'crops'} cut from one photo, in order (image 1"
             + (f" to image {n}" if n > 1 else "") + "). Answer the questions about each from what you can see in it; "
-            f"answer unclear when the close-up does not show it. {NOT_DAMAGE} {TYPES_TEXT}\n{qs}")
+            f"answer unclear when the close-up does not show it. {NOT_DAMAGE} "
+            + (f"{OUT_NOT_DAMAGE} " if outdoor else "") + f"{TYPES_TEXT}\n{qs}")
 
 
 def check_boxes(image: bytes, boxes: list[dict], model: str | None = None) -> tuple[list[dict], dict]:
@@ -336,8 +416,10 @@ def check_boxes(image: bytes, boxes: list[dict], model: str | None = None) -> tu
     model = model or settings.model_photo
     img = open_image(image)
     crops = [crop_box(img, b.get("bbox")) for b in boxes]
-    parts = [PART_LABEL.get(b.get("component") or "", "surface") for b in boxes]
-    out, meta = provider.chat_json(model=model, system=SYSTEM, prompt=check_prompt(parts),
+    parts = [OUT_LABEL.get(b.get("part_detail") or "") or PART_LABEL.get(b.get("component") or "", "surface")
+             for b in boxes]
+    outdoor = any("part_detail" in b for b in boxes)  # the outdoor read's boxes (PHOTO_EXTERIOR)
+    out, meta = provider.chat_json(model=model, system=SYSTEM, prompt=check_prompt(parts, outdoor),
                                    schema=photo_check_schema(len(boxes)), images=crops, task="photo_check",
                                    num_predict=30 + CHECK_TOKENS * len(boxes))
     answers = []
@@ -392,18 +474,12 @@ def water_lookalike(image: bytes, boxes: list[dict], model: str | None = None, c
 
 
 def water_verdict(check: str, p: dict) -> str | None:
-    """What the water check does to a standing-water box (code, not a model): "dropped" when the close-up reads as a
-    reflection (p(reflection) at least WATER_DROP and above p(wet) + p(puddle)); "unsure" when a kept box's p(reflection)
-    is at least WATER_DOUBT; else None, the box unchanged. Only removes or downgrades: an unsure box never becomes
-    kept."""
-    r, w, pu = p.get("reflection", 0.0), p.get("wet", 0.0), p.get("puddle", 0.0)
-    if check not in ("kept", "unsure"):
+    """What the water check does to a standing-water box (code, not a model): "unsure" when a kept box's close-up reads
+    as a reflection (p(reflection) at least WATER_DOUBT); else None, the box unchanged. v2 (7 Dec 2026): never "dropped"
+    (a reflection reading hid real water on 30 Nov); an unsure box stays unsure, never kept."""
+    if check != "kept":
         return None
-    if r >= WATER_DROP and r > w + pu:
-        return "dropped"
-    if check == "kept" and r >= WATER_DOUBT:
-        return "unsure"
-    return None
+    return "unsure" if p.get("reflection", 0.0) >= WATER_DOUBT else None
 
 
 def verify(image: bytes, boxes: list[dict], read_model: str, second_model: str | None, checks: list[dict],
@@ -430,7 +506,7 @@ def verify(image: bytes, boxes: list[dict], read_model: str, second_model: str |
                 o.update(check=v, checked_by="second")
         checks.append({"step": "second_opinion", "model": second_model, "answer": _count_text(unsure),
                        "seconds": round(time.time() - t0, 1)})
-    water = [o for o in boxes if water_check and o.get("damage_type") in WATER_TYPES and o.get("check") in ("kept", "unsure")]
+    water = [o for o in boxes if water_check and o.get("damage_type") in WATER_TYPES and o.get("check") == "kept"]
     if water:
         t0 = time.time()
         for o, res in zip(water, water_lookalike(image, water, read_model, calls)):
@@ -439,7 +515,7 @@ def verify(image: bytes, boxes: list[dict], read_model: str, second_model: str |
             res["verdict"] = v or "unchanged"
             if v:
                 o.update(check=v, checked_by="water_check")
-        n = {k: sum(1 for o in water if o["water_check"]["verdict"] == k) for k in ("dropped", "unsure", "unchanged")}
+        n = {k: sum(1 for o in water if o["water_check"]["verdict"] == k) for k in ("unsure", "unchanged")}
         checks.append({"step": "water_check", "model": read_model,
                        "answer": f"{len(water)} water area{'' if len(water) == 1 else 's'} checked: " +
                                  ", ".join(f"{k} {v}" for k, v in n.items() if v),
@@ -570,10 +646,13 @@ def _analyze_one(image: bytes, context: dict | None, printed, quick_model: str |
     calls.append(_call(meta))
     flags += quick["guardrail_flags"]
     named = names_damage(context)
+    # PHOTO_EXTERIOR: a photo seen outside gets the outdoor read, even when the quick look said no (that "no" is
+    # measured on dev before it may skip one: the quick look's answer is stored either way)
+    outdoor = exterior_on() and outdoor_scene(quick)
     read = None
-    if quick["damage_visible"] != "no" or named:
+    if quick["damage_visible"] != "no" or named or outdoor:
         t0 = time.time()
-        read, meta = full_read(image, read_model, read_side, context, printed)
+        read, meta = full_read(image, read_model, read_side, context, printed, outdoor=outdoor)
         n = len(read["observations"])
         checks.append({"step": "full_read", "model": read_model,
                        "answer": f"damage visible: {read['damage_visible']}; {n} area{'' if n == 1 else 's'} marked",
@@ -586,7 +665,8 @@ def _analyze_one(image: bytes, context: dict | None, printed, quick_model: str |
             verify(image, boxes, read_model, second_model, checks, calls, water_check)
         elif quick["damage_visible"] == "yes":  # the steps disagree: step 3b, a second, closer read (SECOND_LEAD)
             t0 = time.time()
-            again, meta = full_read(image, read_model, max(read_side, SECOND_SIDE), context, printed, second=True)
+            again, meta = full_read(image, read_model, max(read_side, SECOND_SIDE), context, printed, second=True,
+                                    outdoor=outdoor)
             n = len(again["observations"])
             checks.append({"step": "second_look", "model": read_model,
                            "answer": f"damage visible: {again['damage_visible']}; {n} area{'' if n == 1 else 's'} marked",
@@ -646,7 +726,7 @@ def _analyze_one(image: bytes, context: dict | None, printed, quick_model: str |
             "merged_duplicates": (read or {}).get("merged_duplicates", 0), "limitations": (read or {}).get("limitations", []),
             "summary": (read or {}).get("summary", "") or quick["subject"], "guardrail_flags": flags,
             "quick_look": {k: quick[k] for k in ("subject", "scene", "damage_visible")}, "checks": checks,
-            "copy_of": None, "review": group == "look", "meta": meta}
+            "copy_of": None, "review": group == "look", "meta": meta, **({"outdoor_read": True, "outdoor_prompt": OUT_VERSION} if outdoor else {})}
 
 
 # ---------------------------------------------------------------- step 0: panels (one image, several photos)

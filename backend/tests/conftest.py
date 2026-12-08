@@ -27,6 +27,8 @@ os.environ["PHOTO_PANELS"] = "off"  # photo-v5 switches at their defaults, whate
 os.environ["PHOTO_WATER_CHECK"] = "off"
 os.environ["PHOTO_SCOPE"] = "off"  # scope-v1 off whatever backend/.env says (test_scope_photo turns it on per test)
 os.environ["PHOTO_CONTEXT"] = "off"  # photo-context-v1 off whatever backend/.env says (test_photo_context turns it on per test)
+os.environ["PHOTO_CONTEXT_V3"] = "off"  # photo-context v3 off whatever backend/.env says (test_photo_context_v3 sets it)
+os.environ["PHOTO_EXTERIOR"] = "off"  # the outdoor photo read off whatever backend/.env says (test_photo_v5_outdoor sets it)
 # Photos: the code's default pipeline and check (v3) whatever backend/.env switches on (PHOTO_CHECK=v5 since 1 Dec);
 # photo-v5 and claims-v2 tests set v5 themselves. Under pytest only: scripts/sandbox*.py run this file for the test
 # password, and a sandbox follows backend/.env like :8000.
