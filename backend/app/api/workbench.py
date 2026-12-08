@@ -26,7 +26,7 @@ def workbench(queue: str = "needs_review", category: str | None = None, adjuster
               date_from: str | None = Query(None, alias="from"), date_to: str | None = Query(None, alias="to"),
               segment: str | None = None, audit: str | None = None, step: str | None = None,
               dol_from: str | None = None, dol_to: str | None = None, sort: str | None = None,
-              limit: int = Query(200, ge=1, le=500), offset: int = Query(0, ge=0),
+              date: str | None = None, limit: int = Query(200, ge=1, le=500), offset: int = Query(0, ge=0),
               db: Session = Depends(get_db), user: User = Depends(require("claim.view"))):
     if queue not in queues.QUEUE_KEYS:
         raise HTTPException(400, f"Unknown queue '{queue}'")
@@ -38,6 +38,8 @@ def workbench(queue: str = "needs_review", category: str | None = None, adjuster
         raise HTTPException(400, f"audit must be one of {', '.join(queues.AUDIT)}")
     if step and step not in queues.STEPS:
         raise HTTPException(400, f"step must be one of {', '.join(queues.STEPS)}")
+    if date and date not in queues.DATE_BASES:
+        raise HTTPException(400, f"date must be one of {', '.join(queues.DATE_BASES)}")
     try:
         period = {"date_from": queues.day(date_from, "from"), "date_to": queues.day(date_to, "to"),
                   "dol_from": queues.day(dol_from, "dol_from"), "dol_to": queues.day(dol_to, "dol_to")}
@@ -45,7 +47,8 @@ def workbench(queue: str = "needs_review", category: str | None = None, adjuster
         raise HTTPException(400, str(e)) from None
     f = queues.Filters(category=category or None, adjuster=adjuster or None, month=month or None, stage=stage or None,
                        loss_type=loss_type or None, q=(q or "").strip() or None, reopened=reopened,
-                       segment=segment or None, audit=audit or None, step=step or None, **period)
+                       segment=segment or None, audit=audit or None, step=step or None,
+                       date_basis=None if date in (None, "", "received") else date, **period)
     ctx = queues.load(db)
     rows = queues.sort_rows(queues.rows_for(db, ctx, queue, f, user), sort)
     return {"queue": queue, "queues": [{"key": k, "label": lbl} for k, lbl in queues.QUEUES], "counts": queues.counts(ctx, f, user),

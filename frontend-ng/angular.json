@@ -25,9 +25,11 @@
             "index": "src/index.html",
             "assets": [{ "glob": "**/*", "input": "public" }],
             "styles": [
-              "node_modules/@fontsource-variable/geist/index.css",
-              "node_modules/@fontsource-variable/geist-mono/index.css",
-              "src/styles.css"
+              "node_modules/@fontsource-variable/inter/index.css",
+              "src/styles.css",
+              { "input": "node_modules/@fontsource-variable/geist/index.css", "bundleName": "legacy", "inject": false },
+              { "input": "node_modules/@fontsource-variable/geist-mono/index.css", "bundleName": "legacy", "inject": false },
+              { "input": "src/legacy.css", "bundleName": "legacy", "inject": false }
             ]
           },
           "configurations": {

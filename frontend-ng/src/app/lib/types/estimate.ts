@@ -245,3 +245,68 @@ export interface EstDraft {
 
 export const EDITABLE_FIELDS = ["description", "qty", "unit_price", "total", "dep_pct", "depreciation"] as const;
 export type EditableField = (typeof EDITABLE_FIELDS)[number];
+
+/* ---------- Rule Checks (the client's prototype, 7 Dec 2026): GET /api/claims/:id/rule-checks ---------- */
+export const RC_STATUSES = ["Potential", "Acceptable", "Pending"] as const;
+export type RcStatus = (typeof RC_STATUSES)[number];
+export interface RcComment {
+  text: string;
+  by: string;
+  user_id: string;
+  at: string;
+}
+/** A flagged line item: a rule's (machine) or a person's. Money is a string; `corrected` names the values a person changed. */
+export interface RcItem {
+  id: string;
+  kind: "machine" | "person";
+  rule: string;
+  section: string | null;
+  description: string | null;
+  page: number | null;
+  rcv: string | null;
+  acv: string | null;
+  total: string | null;
+  leak: string | null;
+  leakage: string;
+  corrected_amount: string | null;
+  status: RcStatus;
+  finding_status: string;
+  note: string | null;
+  refs: Ref[];
+  corrected: Record<string, { machine: unknown; value: unknown }>;
+  comments: RcComment[];
+  hidden: boolean;
+  hidden_reason: string | null;
+  decided_by: string | null;
+}
+export interface RcCategory {
+  code: string;
+  name: string;
+  items: RcItem[];
+  count: number;
+  hidden: number;
+  leakage: string;
+  counts: Record<RcStatus, number>;
+  status: "Draft" | "Pending" | "Reviewed";
+  alert: string | null;
+}
+export interface RuleChecksT {
+  claim_id: string;
+  locked: boolean;
+  version: string | null;
+  categories: RcCategory[];
+  leakage: string;
+  statuses: RcStatus[];
+  can_edit: boolean;
+}
+/** The Add / Edit Line Item form's values (amounts as typed). */
+export interface RcValues {
+  section: string;
+  description: string;
+  page: string;
+  rcv: string;
+  acv: string;
+  total: string;
+  leak: string;
+  corrected_amount: string;
+}

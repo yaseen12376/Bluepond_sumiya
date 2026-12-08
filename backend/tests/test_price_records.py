@@ -175,10 +175,17 @@ def test_the_loss_state_comes_from_the_documents_when_the_claim_has_none(monkeyp
         seen.append(doc_type)
         return {"loss_location": {"value": "1 Main St, Jackson, MS 39201", "refs": [{"document_id": "DOC-A", "page": 1}]}}             if doc_type == "adjuster_report" else {}
     monkeypatch.setattr(facts, "fields", fields)
+    from app.config import settings
+    monkeypatch.setattr(settings, "ctx_compare", False)  # today's order: the claim record's state first
     got = estimate.loss_state(None, SimpleNamespace(id="CLM-X", property_address="Pending"))
     assert got == {"state": "MS", "from": "adjuster_report", "refs": [{"document_id": "DOC-A", "page": 1}]}
     assert seen == ["fnol", "adjuster_report"]  # the FNOL is asked first
     got = estimate.loss_state(None, SimpleNamespace(id="CLM-X", property_address="9 Elm St, Ames, IA 50010"))
     assert got["state"] == "IA" and got["from"] == "claim"
+    # ctx-compare-v1: the documents first (the record's address may be a mailing address), the record last
+    monkeypatch.setattr(settings, "ctx_compare", True)
+    got = estimate.loss_state(None, SimpleNamespace(id="CLM-X", property_address="9 Elm St, Ames, IA 50010"))
+    assert got["state"] == "MS" and got["from"] == "adjuster_report"
     monkeypatch.setattr(facts, "fields", lambda *a: {})
+    assert estimate.loss_state(None, SimpleNamespace(id="CLM-X", property_address="9 Elm St, Ames, IA 50010"))["from"] == "claim"
     assert estimate.loss_state(None, SimpleNamespace(id="CLM-X", property_address=None))["state"] is None

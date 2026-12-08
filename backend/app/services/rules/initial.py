@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.db import now
 from app.models import AIOutput, Claim, Decision, Document, Job
 from app.services import audit, facts
@@ -203,7 +204,8 @@ def validations(db: Session, claim: Claim) -> list[dict]:
             detail="Property address not found on the FNOL." + "".join(f" {not_taken_text(t)}" for t in td[:2]))
     else:
         zip_ok = bool(re.search(r"\b\d{5}(-\d{4})?\b", addr))
-        same = not claim.property_address or g.same_value(addr, claim.property_address, "text")
+        # ctx-compare-v1: the claim record is compared role by role in ICR.record[loss_location], not here as text
+        same = settings.ctx_compare or not claim.property_address or g.same_value(addr, claim.property_address, "text")
         add("property_address", "Property address", "pass" if zip_ok and same else "warning", refs=_refs(fn.get("property_address")),
             compare=[{"label": "Address", "fnol": addr, "claim": claim.property_address, "match": same}] if claim.property_address else [],
             detail=addr + ("" if zip_ok else " (no ZIP code)") + ("" if same else " - differs from the claim record."))
@@ -573,6 +575,18 @@ def evaluate(db: Session, claim: Claim) -> dict:
 
     def finding_for(outcome, title):
         return (title, "high" if outcome == "flag" else "low") if outcome in ("flag", "review") else None
+
+    # -- ctx-compare-v1: the claim record against the FNOL, field by field and role by role (rules/record_check.py)
+    if settings.ctx_compare:
+        from app.services.rules import record_check
+        for r in record_check.compare(db, claim, fn):
+            where = r["where"] and {k: r["where"][k] for k in ("page", "label", "own")}
+            add("ICR.record", f"{r['label']}: claim record vs FNOL", r["outcome"], key=r["key"], value=r["document"],
+                reference=r["record"], reason=r["reason"], refs=r["refs"],
+                finding=(r["title"], "high" if r["outcome"] == "flag" else "low") if r["outcome"] in ("flag", "review") else None,
+                extra={"compare_version": record_check.VERSION, "where": where,
+                       "facts": [{"label": "Claim record", "value": r["record"]}, {"label": "FNOL", "value": r["document"]}]
+                       + ([{"label": "Record value printed in", "value": f"«{where['label']}» box, p.{where['page']}"}] if where else [])})
 
     # -- insured name
     pn = _fv(pol, "named_insured")

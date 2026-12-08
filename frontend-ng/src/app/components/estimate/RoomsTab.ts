@@ -36,7 +36,7 @@ import {
 import { injectDisposition } from "../../hooks";
 import { money, plural, titleCase } from "../../lib/format";
 import type { Ref } from "../../lib/types";
-import type { RoomCardT, RoomCellT, RoomFlagT, RoomLineT, RoomPairT, RoomPhotoNoteT, RoomStatementT, RoomsViewT, RoomVerdict } from "../../lib/types/rooms";
+import type { RoomCardT, RoomCellT, RoomFlagT, RoomLineT, RoomPairT, RoomPhotoNoteT, RoomStatementT, RoomsViewT, RoomVerdict } from "./rooms-types";
 import { injectPairRooms, injectRooms } from "../../queries/rooms";
 import { Button } from "../../ui/button";
 import { btnClass, cx, type Tone } from "../../ui/cx";

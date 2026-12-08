@@ -80,16 +80,24 @@ def _median(xs: list[float]) -> float | None:
     return round(statistics.median(xs), 2) if xs else None
 
 
-def build_summary(db: Session, date_from: str | None = None, date_to: str | None = None) -> dict:
+# The day a reporting period reads (the Claim Audit System prototype's "Sort by Date", 8 Dec 2026): the day received
+# (default, as before), the date of loss, or the day the audit was done (queues.day_of). Drill links carry it too.
+DATE_BASES = queues.DATE_BASES
+
+
+def build_summary(db: Session, date_from: str | None = None, date_to: str | None = None, basis: str = "received") -> dict:
     """The portfolio, or the claims received in a reporting period (all pages, 5 Dec 2026: the dashboard's Month /
-    Quarter / Year / Custom switch). Every figure and every drill link reads the same claims."""
+    Quarter / Year / Custom switch). Every figure and every drill link reads the same claims. `basis` picks the day the
+    period reads (DATE_BASES)."""
     ctx = queues.load(db)
     if date_from or date_to:
-        ctx.claims = [c for c in ctx.claims if queues.in_period(c, date_from, date_to)]
+        ctx.claims = [c for c in ctx.claims if queues.in_period(c, date_from, date_to, basis)]
     period = {"from": date_from, "to": date_to}
+    # a drill opens the same claims: the Workbench reads the period on the same day (its `date`)
+    link = {**period, "date": basis if basis != "received" and (date_from or date_to) else None}
 
     def dr(queue: str = "all", **kw: str | None) -> str:
-        return drill(queue, **period, **kw)
+        return drill(queue, **link, **kw)
 
     f0 = queues.Filters()
     live = ctx.claims
@@ -193,8 +201,10 @@ def _period(date_from: str | None, date_to: str | None) -> tuple[str | None, str
 
 @router.get("/summary")
 def summary(date_from: str | None = Query(None, alias="from"), date_to: str | None = Query(None, alias="to"),
-            db: Session = Depends(get_db)):
-    return build_summary(db, *_period(date_from, date_to))
+            date: str = Query("received"), db: Session = Depends(get_db)):
+    if date not in DATE_BASES:
+        raise HTTPException(400, f"date must be one of {', '.join(DATE_BASES)}")
+    return build_summary(db, *_period(date_from, date_to), basis=date)
 
 
 @router.get("/summary.xlsx")

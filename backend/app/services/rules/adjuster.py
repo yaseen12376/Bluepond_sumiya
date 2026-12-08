@@ -143,6 +143,9 @@ def compare_location(fnol: dict | None, adj: dict | None) -> dict:
     if not a or not b:
         return {**base, "outcome": "unavailable", "summary": "Address not available in " + ("the FNOL." if not a else "the adjuster report.")}
     same = g.same_value(a, b, "text")
+    if settings.ctx_compare and not same:  # ctx-compare-v1: one address written two ways ("Dr." / "Drive", no ZIP)
+        from app.services.rules.initial import same_address
+        same = same_address(a, b)
     return {**base, "outcome": "match" if same else "contradiction",
             "summary": "Same property address." if same else "The adjuster report names a different address."}
 

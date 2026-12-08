@@ -120,6 +120,7 @@ def user_perms(user: User) -> list[str]:
 
 
 SUPER_ID, SUPER_USERNAME = "U-SUPER", "superadmin"
+TEST_ID, TEST_USERNAME = "U-TEST", "test"
 SUPER_LIMIT = Decimal("999999999.99")
 
 
@@ -127,8 +128,18 @@ def ensure_super_admin(db: Session) -> str:
     """At startup: the testing super admin exists, active, with SUPERADMIN_PASSWORD, while SUPERADMIN is on; set inactive
     when it is off (or has no password), so its sessions stop working too (current_user checks `active`). Changes are
     audited without the password. The caller commits. Returns what happened, for the log."""
-    u = db.get(User, SUPER_ID)
-    pw = settings.superadmin_password
+    return _ensure_super(db, SUPER_ID, SUPER_USERNAME, "Super Admin", "Super admin (testing)", settings.superadmin_password)
+
+
+def ensure_test_admin(db: Session) -> str:
+    """The quick demo login (8 Dec 2026, user: "give me a demo login ... test ... and it has all the controls"): the
+    username "test" with every super admin power, its password TESTADMIN_PASSWORD in backend/.env. Same switch as the
+    super admin: SUPERADMIN=off, or no password, turns it off at the next start. Otherwise as ensure_super_admin."""
+    return _ensure_super(db, TEST_ID, TEST_USERNAME, "Test Admin", "Demo login (testing)", settings.testadmin_password)
+
+
+def _ensure_super(db: Session, uid: str, username: str, name: str, title: str, pw: str) -> str:
+    u = db.get(User, uid)
     if not (settings.superadmin and pw):
         if u and u.active:
             u.active = False
@@ -137,17 +148,17 @@ def ensure_super_admin(db: Session) -> str:
             return "turned off"
         return "off"
     if not u:
-        if db.scalars(select(User).where(User.username == SUPER_USERNAME)).first():
-            return f"not created: the username {SUPER_USERNAME!r} belongs to another user"
-        db.add(User(id=SUPER_ID, username=SUPER_USERNAME, name="Super Admin", role=SUPER, title="Super admin (testing)",
+        if db.scalars(select(User).where(User.username == username)).first():
+            return f"not created: the username {username!r} belongs to another user"
+        db.add(User(id=uid, username=username, name=name, role=SUPER, title=title,
                     password_hash=hash_password(pw), authority_limit=SUPER_LIMIT, active=True))
-        audit.record(db, "user.super_admin_on", entity="user", entity_id=SUPER_ID,
-                     after={"username": SUPER_USERNAME, "role": SUPER, "active": True}, reason="SUPERADMIN is on at startup")
+        audit.record(db, "user.super_admin_on", entity="user", entity_id=uid,
+                     after={"username": username, "role": SUPER, "active": True}, reason="SUPERADMIN is on at startup")
         return "created"
     changed: dict[str, object] = {}
     if not check_password(pw, u.password_hash):
         u.password_hash, changed["password"] = hash_password(pw), "changed"
-    for attr, want in (("active", True), ("role", SUPER), ("username", SUPER_USERNAME), ("authority_limit", SUPER_LIMIT)):
+    for attr, want in (("active", True), ("role", SUPER), ("username", username), ("authority_limit", SUPER_LIMIT)):
         if getattr(u, attr) != want:
             setattr(u, attr, want)
             changed[attr] = str(want)

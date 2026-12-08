@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { RoomCardT, RoomCellT, RoomFlagT, RoomLineT, RoomPhotoNoteT } from "../../lib/types/rooms";
+import type { RoomCardT, RoomCellT, RoomFlagT, RoomLineT, RoomPhotoNoteT } from "./rooms-types";
 import { itemLabel, lineLabel, photoWhere, roomRight, unsureCells } from "./RoomsTab";
 
 const line = (over: Partial<RoomLineT>) => ({ i: 2, code: null, row: null, ...over }) as RoomLineT;

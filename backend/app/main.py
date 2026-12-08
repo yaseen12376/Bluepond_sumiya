@@ -61,13 +61,16 @@ def hold_removed_claims() -> int:
 def ensure_super_admin() -> str:
     """Create, update or turn off the testing super admin (services/auth.ensure_super_admin, SUPERADMIN in .env)."""
     from app.db import SessionLocal
-    from app.services.auth import ensure_super_admin as ensure
+    from app.services.auth import ensure_super_admin as ensure, ensure_test_admin
 
     with SessionLocal() as db:
         state = ensure(db)
+        test = ensure_test_admin(db)  # the "test" demo login: same powers, same switch, TESTADMIN_PASSWORD
         db.commit()
     if state not in ("off", "ready"):
         logging.getLogger("app.auth").warning("Super admin: %s", state)
+    if test not in ("off", "ready"):
+        logging.getLogger("app.auth").warning("Test admin: %s", test)
     return state
 
 

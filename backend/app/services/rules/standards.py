@@ -9,6 +9,7 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.models import Claim
 from app.services import bls, facts
 from app.services import standards as std
@@ -70,13 +71,27 @@ def _evidence(sink, check_id: str, label: str, ok: bool, db: Session, found: str
                                                                                 "mapping": ref.get("mapping")})
 
 
+def _where(db: Session, claim: Claim) -> str | None:
+    """The address whose jurisdiction applies: the loss location (ctx-compare-v1: documents first), else the record's."""
+    if settings.ctx_compare:
+        from app.services.rules.record_check import loss_address
+        return loss_address(db, claim)
+    return claim.property_address
+
+
 def run(db: Session, claim_id: str, sink) -> None:
     claim = db.get(Claim, claim_id)
     if claim is None:
         return
     reports = _reports(db, claim_id)
     lines = _lines(db, claim)
-    peril = " ".join([claim.loss_type or "", claim.cause_of_loss or "", claim.description or ""] + [r["kind"] for r in reports])
+    record = [claim.loss_type or "", claim.cause_of_loss or ""]
+    if settings.ctx_compare:  # ctx-compare-v1: a typed record naming another peril than the FNOL does not pick standards
+        from app.services.rules import record_check
+        have, _ = record_check.fnol_perils(facts.fields(db, claim.id, "fnol"))
+        if have and not (record_check.perils(" ".join(record)) & have):
+            record = []  # the conflict itself is flagged at Initial Claim Review (ICR.record[loss_type])
+    peril = " ".join(record + [claim.description or ""] + [r["kind"] for r in reports])
     est_text = " ".join(l.get("description") or "" for l in lines if l["src"] == "estimate")
     active = std.activated(peril, _policy_text(db, claim), est_text)
     rrefs = [x for r in reports for x in r["refs"]]
@@ -124,7 +139,7 @@ def run(db: Session, claim_id: str, sink) -> None:
         _evidence(sink, "STD.flood.waterline", "Waterline / flood evidence documented", bool(w), db, f"{len(w)} report(s)",
                   "No waterline measurement or flood evidence was found for the NFIP claim.", [x for r in w for x in r["refs"]] or rrefs)
     if "ICC-AHJ" in active:
-        jur = std.jurisdiction_for(db, claim.property_address)
+        jur = std.jurisdiction_for(db, _where(db, claim))
         cl = [l for l in lines if l["src"] == "estimate" and re.search(std.CODE_WORDS, l.get("description") or "", re.I)]
         support = [r for r in reports if re.search(r"permit|code|inspection record", r["text"])]
         ref = jur["label"] or f"{jur['name']} (AHJ)"
@@ -141,7 +156,7 @@ def run(db: Session, claim_id: str, sink) -> None:
 
 def wages(db: Session, claim: Claim, lines: list[dict], sink) -> None:
     """PRD §19: hourly labour lines vs BLS OEWS for the claim's metro area. Flags clear outliers only."""
-    jur = std.jurisdiction_for(db, claim.property_address)
+    jur = std.jurisdiction_for(db, _where(db, claim))
     area = jur.get("bls_area")
     unavailable = []
     for l in lines:

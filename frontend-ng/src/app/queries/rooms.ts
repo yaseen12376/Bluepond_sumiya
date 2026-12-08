@@ -3,7 +3,7 @@ import { inject } from "@angular/core";
 import { injectMutation, injectQuery, QueryClient } from "@tanstack/angular-query";
 import { errText, toast } from "../core/toast";
 import { api } from "../lib/api";
-import type { RoomsViewT } from "../lib/types/rooms";
+import type { RoomsViewT } from "../components/estimate/rooms-types";
 
 export const roomsKey = (claimId: string) => ["claim", claimId, "rooms"];
 

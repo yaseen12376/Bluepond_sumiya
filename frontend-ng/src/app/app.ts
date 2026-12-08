@@ -1,23 +1,10 @@
-import { Component, inject } from "@angular/core";
-import { toSignal } from "@angular/core/rxjs-interop";
-import { NavigationEnd, NavigationError, Router, RouterOutlet } from "@angular/router";
-import { filter, map, take } from "rxjs";
-import { Loading } from "./ui/states";
+import { Component } from "@angular/core";
+import { RouterOutlet } from "@angular/router";
 
-/* frontend/src/App.tsx's frame. Until the first navigation lands (the signed-in check, a lazy page), a full-page
- * "Loading", as React's <Protected> showed while the user loaded. */
+/* The app's frame: the router alone (the Claim Audit System prototype shows no loading page). */
 @Component({
   selector: "app-root",
-  imports: [RouterOutlet, Loading],
-  template: `@if (!settled()) {<ui-loading full />}<router-outlet />`,
+  imports: [RouterOutlet],
+  template: `<router-outlet />`,
 })
-export class App {
-  protected readonly settled = toSignal(
-    inject(Router).events.pipe(
-      filter((e) => e instanceof NavigationEnd || e instanceof NavigationError),
-      map(() => true),
-      take(1),
-    ),
-    { initialValue: false },
-  );
-}
+export class App {}

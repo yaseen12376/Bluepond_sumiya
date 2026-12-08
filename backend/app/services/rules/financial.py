@@ -824,10 +824,13 @@ ONE_LINE_MAX = 150
 
 def reported_peril(db: Session, claim: Claim) -> str | None:
     """The peril the claim reports (claim fields, then the FNOL and the adjuster report), as a PERIL_LABEL key."""
-    texts = [claim.loss_type, claim.cause_of_loss]
+    record = [claim.loss_type, claim.cause_of_loss]
+    texts = [] if settings.ctx_compare else list(record)  # ctx-compare-v1: the documents first, the typed record last
     for t, names in (("fnol", ("loss_type", "cause_of_loss")), ("adjuster_report", ("cause_of_loss",))):
         f = facts.fields(db, claim.id, t)
         texts += [(f.get(n) or {}).get("value") for n in names]
+    if settings.ctx_compare:
+        texts += record
     for t in texts:
         for key, pat in PERIL_WORDS:
             if t and re.search(pat, str(t), re.I):

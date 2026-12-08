@@ -207,3 +207,37 @@ def test_superadmin_off_turns_the_account_off(client, monkeypatch):  # noqa: F81
         acts = [e.action for e in db.scalars(select(AuditEvent).where(AuditEvent.entity_id == SUPER_ID).order_by(AuditEvent.id))]
         assert acts[-2:] == ["user.super_admin_off", "user.super_admin_on"]
         assert db.get(User, SUPER_ID).active is True
+
+
+def test_test_login_has_every_power_and_follows_the_superadmin_switch(client, monkeypatch):  # noqa: F811
+    """8 Dec 2026: the "test" demo login. No TESTADMIN_PASSWORD: no account. With one: every permission, like the super
+    admin. SUPERADMIN=off turns it off too."""
+    from app.main import ensure_super_admin
+    from app.services.auth import TEST_ID
+
+    monkeypatch.setattr(settings, "testadmin_password", "")
+    ensure_super_admin()
+    with SessionLocal() as db:
+        assert db.get(User, TEST_ID) is None
+    assert client.post("/api/auth/login", json={"username": "test", "password": "x"}).status_code == 401
+
+    monkeypatch.setattr(settings, "testadmin_password", "test-demo")
+    ensure_super_admin()
+    r = client.post("/api/auth/login", json={"username": "test", "password": "test-demo"})
+    assert r.status_code == 200, r.text
+    me = r.json()
+    assert me["role"] == "super_admin" and me["perms"] == sorted(PERMS) and "claim.purge" in me["perms"]
+    assert client.post("/api/auth/login", json={"username": "test", "password": "wrong"}).status_code == 401
+
+    client.post("/api/auth/login", json={"username": "test", "password": "test-demo"})
+    monkeypatch.setattr(settings, "superadmin", False)
+    ensure_super_admin()
+    assert client.get("/api/auth/me").status_code == 401  # its open session stops too
+    assert client.post("/api/auth/login", json={"username": "test", "password": "test-demo"}).status_code == 401
+    monkeypatch.setattr(settings, "superadmin", True)
+    ensure_super_admin()
+    with SessionLocal() as db:
+        assert db.get(User, TEST_ID).active is True
+        assert db.get(User, SUPER_ID).active is True
+    monkeypatch.setattr(settings, "testadmin_password", "")
+    assert ensure_super_admin() == "ready"  # the test login goes off again for the other tests

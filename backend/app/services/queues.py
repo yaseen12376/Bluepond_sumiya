@@ -78,12 +78,14 @@ class Filters:
     step: str | None = None  # one of STEPS
     dol_from: str | None = None
     dol_to: str | None = None
+    # the day the reporting period reads (the prototype's "Sort by Date", 8 Dec 2026): None = received, "loss", "audited"
+    date_basis: str | None = None
 
     def active(self) -> dict:
         d = {"category": self.category, "adjuster": self.adjuster, "month": self.month, "stage": self.stage,
              "loss_type": self.loss_type, "q": self.q, "reopened": "1" if self.reopened else None,
              "from": self.date_from, "to": self.date_to, "segment": self.segment, "audit": self.audit, "step": self.step,
-             "dol_from": self.dol_from, "dol_to": self.dol_to}
+             "dol_from": self.dol_from, "dol_to": self.dol_to, "date": self.date_basis}
         return {k: v for k, v in d.items() if v}
 
 
@@ -114,8 +116,10 @@ def load(db: Session) -> Ctx:
     for e in db.scalars(select(AuditEvent).where(AuditEvent.action.in_(("claim.reopened", "stage.reopened")))):
         if e.claim_id in ids:
             ctx.reopened.add(e.claim_id)
+    # one read of the files for every claim: a claim none of whose files counts (Document.active) waits for documents
+    with_files = {d.claim_id for d in db.scalars(select(Document).where(Document.claim_id.in_(ids))) if d.active} if ids else set()
     for c in claims:
-        ctx.audit[c.id] = audit_status(c, workflow.stage_counts(db, c.id), bool(ctx.failures.get(c.id)))
+        ctx.audit[c.id] = audit_status(c, workflow.stage_counts(db, c.id), bool(ctx.failures.get(c.id)), c.id in with_files)
     return ctx
 
 
@@ -156,16 +160,21 @@ STEP_LABELS = {"initial_review": "Initial Claim Review", "adjuster": "Adjuster R
                "supporting": "Invoices", "settlement": "Settlement"}
 
 
-def audit_status(c: Claim, counts: dict, failed: bool) -> str:
+def audit_status(c: Claim, counts: dict, failed: bool, has_files: bool | None = None) -> str:
     """The claim's audit status in the client's prototype words (7 Dec 2026), one rule for the Workbench and the claim
     page: "processing" while its documents are being read; "failed" when a file or a step could not be processed (the
     Processing issues queue); "invalid" while anything waits for a person (an AI reading to check or a flagged finding:
-    the stage bar's own count); "valid" when nothing is open. "Invalid" means open findings, never a judgement on the
-    insured: findings are prompts for review."""
+    the stage bar's own count) and while the claim has no files at all (8 Dec 2026, user: nothing was checked, so it is
+    not "valid"); "valid" when files were read and nothing is open. "Invalid" means open items, never a judgement on
+    the insured: findings are prompts for review. `has_files` None = read from the claim's own documents."""
     if c.status == "intake_processing":
         return "processing"
     if failed or c.disposition == "processing_failed" or any(s.status == "failed" for s in c.stages):
         return "failed"
+    if has_files is None:
+        has_files = any(d.active for d in c.documents)
+    if not has_files:
+        return "invalid"
     if any(n.open for n in counts.values()):
         return "invalid"
     return "valid"
@@ -201,16 +210,35 @@ def day(value: str | None, name: str) -> str | None:
         raise ValueError(f"{name} must look like 2026-11-30") from None
 
 
-def in_period(c: Claim, date_from: str | None, date_to: str | None) -> bool:
-    """Whether the claim was received in the period (inclusive); either bound may be open."""
-    d = c.created_at.date().isoformat()
-    return (not date_from or d >= date_from) and (not date_to or d <= date_to)
+DATE_BASES = ("received", "loss", "audited")
+STAGE_DONE = ("completed", "waived")
+
+
+def day_of(c: Claim, basis: str | None = None) -> str | None:
+    """The day a reporting period reads for a claim (ISO): received (default), its date of loss, or the day its audit was
+    done: every stage completed or waived (the queues' own rule), dated by the latest sign-off stamp, else the closure."""
+    if basis == "loss":
+        return c.loss_date.isoformat() if c.loss_date else None
+    if basis == "audited":
+        if not c.stages or any(s.status not in STAGE_DONE for s in c.stages):
+            return None
+        stamps = [s.completed_at for s in c.stages if s.completed_at]
+        last = max(stamps) if stamps else c.closed_at
+        return last.date().isoformat() if last else None
+    return c.created_at.date().isoformat()
+
+
+def in_period(c: Claim, date_from: str | None, date_to: str | None, basis: str | None = None) -> bool:
+    """Whether the claim's day (day_of: received unless a basis is given) falls in the period (inclusive); either bound
+    may be open, and a claim with no such day is out."""
+    d = day_of(c, basis)
+    return d is not None and (not date_from or d >= date_from) and (not date_to or d <= date_to)
 
 
 def matches(ctx: Ctx, c: Claim, f: Filters) -> bool:
     if f.month and _month(c) != f.month:
         return False
-    if (f.date_from or f.date_to) and not in_period(c, f.date_from, f.date_to):
+    if (f.date_from or f.date_to) and not in_period(c, f.date_from, f.date_to, f.date_basis):
         return False
     if f.adjuster:
         a = f.adjuster.lower()

@@ -1,27 +1,12 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <base href="/" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta name="robots" content="noindex, nofollow" />
-    <meta name="theme-color" content="#f6f7f9" />
-    <title>BluePond.ai · Claim Review & Settlement</title>
-    <meta name="description" content="Property claim review and settlement workbench with local vision models." />
+    <title>Claim Audit System</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <script>
-      /* the theme before the first paint (core/theme.ts): the stored choice, else the system's */
-      (function () {
-        var mode = "light";
-        try {
-          var p = localStorage.getItem("pcr-theme");
-          if (p === "dark" || p === "light") mode = p;
-          else if (window.matchMedia("(prefers-color-scheme: dark)").matches) mode = "dark";
-        } catch (e) {}
-        document.documentElement.setAttribute("data-theme", mode);
-        if (mode === "dark") document.querySelector('meta[name="theme-color"]').setAttribute("content", "#0a0d13");
-      })();
-    </script>
   </head>
   <body>
     <app-root id="root"></app-root>

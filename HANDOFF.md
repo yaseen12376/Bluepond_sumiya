@@ -4557,3 +4557,164 @@ session was told at 13:53 to leave loss type alone until this entry says done.
 - Conclusion: photo vs documents stays "story" on live (the user's flip on Admin > Modules is still pending). v3 code
   stays in, switches off. Any next version needs a better outdoor reader (severity on wide shots), split PDFs and
   sheet captions, and a new never-seen set.
+
+### ctx-compare-v1: the claim record checked against the FNOL role by role — LIVE 11:52 8 Dec (user: "Yes, go live"), not committed (session 27222035)
+User: "the llm should understand the context that this address is the property address and this address is mailing
+address and for all other content extraction and flagging context aware extraction and comparison."
+- Finding: extraction already reads by role (form-v1.4: the LLM sees each FNOL/adjuster value tagged with its box; rules
+  reject a value from another field's box). CLM-90016's FNOL reads right: water, 4 May 2026, CPP-0916235-01, 5850
+  Hillandale Drive. What lost the context was the **comparison** side: only the address was compared with the claim
+  record (as text); the record (typed at intake: policy "ENTITY 001", loss date 20 Aug 2026, Fire) was never checked
+  against the FNOL, and `financial.reported_peril` / `standards.run` took the typed record's peril first ("fire" for a
+  water loss); pricing state, labour-tax city and building-code jurisdiction came from the record's address (a mailing
+  address in another state would set them).
+- New `rules/record_check.py` (rules only): ICR.record[policy_number | insured | date_of_loss | loss_type |
+  loss_location] compares each record field with the FNOL value of the same role, in its own kind (ids without
+  punctuation, names via compare_names, dates as dates, type of loss as perils, addresses by number/street/unit/ZIP).
+  A difference is a flag (insured alias/close spelling = review), never an ineligible trigger. When the record's value
+  is printed on the FNOL in another box, the finding names it (`where_printed`, form.read + form.judge) and cites it;
+  for the type of loss it names the unticked box («FIRE»). On CLM-90016 (sandbox): 3 flags — "ENTITY 001" is printed
+  in «NAME OF INSURED»; 20 Aug 2026 is printed nowhere; record says Fire, FNOL reports water, «FIRE» not ticked.
+  Insured and loss location pass. v1 `validations` property_address no longer compares with the record (moved here).
+- Same switch: reported_peril and standards read the documents before the typed record (a record naming another
+  peril than the FNOL does not pick standards); `estimate.loss_state`, `labour_taxability` and the standards'
+  jurisdiction use `record_check.loss_address` (FNOL loss location, then adjuster's, then the record);
+  `adjuster.compare_location` matches addresses as addresses ("Dr." vs "Drive", no ZIP).
+- Tests: tests/test_record_check.py (9, claim ids CLM-CTX*: CLM-RC* clashed with test_rule_checks);
+  test_price_records' loss-state test now pins today's order with the switch off and documents-first with it on.
+  Full suite 1452 passed + 6 skipped with CTX_COMPARE off and on (test_mirror / test_storage_blob fail only
+  when two suites share the local Mongo and Azurite at once; alone 19/19). Sandbox `--name ng-live` with
+  `--set CTX_COMPARE=on` on :8008, checked on screen: the 3 flags on CLM-90016's Initial Claim Review, and the
+  policy-number flag's Lens marks both CPP-0916235-01 and "ENTITY 001 INC".
+- Going live = CTX_COMPARE=on in backend/.env + an :8000 restart, only with the user's OK. On the live data it adds
+  the 3 CLM-90016 flags; CLM-90013 (blank RMR notice) and CLM-90017 (no FNOL) get none.
+- Not done: box-by-box reading for policy declarations (named insured's mailing address vs the insured location) and
+  other types needs FORM_TYPES widened + a held-out eval round on the GPU (accuracy rule); the Angular header still
+  shows the claim record's values (as the React header does).
+- **Live 11:52 8 Dec** (user: "Yes, go live"). Before: dry run read-only on all 13 open live claims = exactly the 3
+  CLM-90016 flags (the 4 demo claims with an FNOL pass all 5 fields); peril changes only on CLM-90016 (fire -> water);
+  state unchanged everywhere. `loss_address` now takes a document value only when it reads as a postal address (a
+  street number or a state): CLM-90017's adjuster "Freehold Mall > Floor - 2 > UL North > DU-1 Corridor" is a spot in
+  the building (test added, 10 in test_record_check). No session working, queue empty. Backups
+  `backend/data/backups/env-before-ctxcompare-20261208-1142`, `app-before-ctxcompare-20261208-1142.db` (integrity ok).
+  `.env`: comment + `CTX_COMPARE=on` appended. Old :8000 (PIDs 37016/43844, b425173b's 13:41 7 Dec preview) stopped;
+  preview "claims-app" started **from session 27222035** (serverId fb18e63c), so it lives as long as this session.
+  Start-up clean ("DB copy to Mongo on"), React build unchanged (index-f9mkOscj.js). Start-up rule run wrote only the
+  3 ICR.record findings (11:52:01); CLM-90016 needs_review with them first; open findings 143. `mirror check` exit 0,
+  0 missing/changed/extra. cloudflared not checked. Undo = delete the two .env lines and restart.
+- **Also live with this restart** (saved since 7 Dec 13:41): the Angular-UI backend edits — Workbench/leadership
+  optional `date` basis (React never sends it: no change) and **"no files = Invalid"** (queues.audit_status, shared
+  with the React app): 5 demo claims with no files now read Invalid instead of Valid in the live React app too
+  (CLM-78399 settled, 78431, 78442, 78460, 78488). Photo work from other sessions is switch-gated and stays off
+  (PHOTO_UNREADABLE default off, PHOTO_CONTEXT_V3 not set).
+
+### share-v1: passed features on + the new Angular UI on its own link — LIVE 12:05 8 Dec, not committed (session 27222035)
+- User 8 Dec ~12:00: "port forward this along with all the tested features that passed." Read as: put the new UI on
+  a public link next to the live React one, and switch on every feature whose test passed but was still off.
+- **Switched on** (12:04, `registry.choose` as System with an audit row each, quoting the user; Admin > Modules shows
+  them as "admin", so they can be flipped back there): PHOTO_WATER_CHECK off->on (reflection check v2 passed 7 Dec;
+  the user had said "Yes, turn it on"), PHOTO_CONTEXT on->**story** (quotes failed v2 and v3; the user chose "Story card
+  only"), PHOTO_UNREADABLE off->on (275/275 scans, 0/2,368 photos; preview "Looks good"), FORM_NAME_BOXES off->on
+  (form-v1.5: bars V1-V7 held; fresh round 6 fields right 4b 34->36/38, 9b 33->38/38, wrong box 2->0; the replay was a
+  tie, kept on under accuracy-over-speed).
+- **Left off** (failed or not tested): PHOTO_SCOPE, PHOTO_CONTEXT_V3, PHOTO_EXTERIOR, photo-vs-docs quotes,
+  EXTRACT_SPARSE, SECOND_OPINION. PREFILL_SCAN stays off (demo-day choice, not a test).
+- Backups: `backend/data/backups/app-before-passed-features-08Dec-1204.db`, `static-08Dec-1203` (old React build).
+  React rebuilt (index-PPtbf0vh.js; picks up the unreadable-photo screens, built 7 Dec 13:41 before them). Unreadable
+  backfill on live: 17 photos measured, 0 unreadable (live holds 17 photos). Queue empty, GPU free, all 12 peer
+  sessions idle. :8000 restarted 12:05 (preview "claims-app", serverId e2af10fc): start-up log lists the four
+  switches; `mirror check` exit 0.
+- **New UI link**: `frontend-ng/scripts/share.mjs` (new, Node only, no packages) serves `frontend-ng/dist` on
+  127.0.0.1:4300 and streams /api and /files to :8000 with the Host header kept (background bbf0vsdlu). Second quick
+  tunnel (background b5y714ej4): `cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20242 --url
+  http://127.0.0.1:4300` -> https://brought-continued-situation-veteran.trycloudflare.com. The React app stays on
+  https://proposition-injuries-releases-policies.trycloudflare.com (PID 40512, metrics :20241). Both checked from
+  outside 12:07: pages 200, deep links 200, /api/health 200, /api/claims 401, a wrong sign-in POST 401. Through a
+  test copy on the sandbox (:4301 -> :8008): sign-in cookie, claims, page images (/files) and /cite all 200; path
+  escapes (`/../backend/.env`) only return index.html.
+- Both links and :4300 live only as long as session 27222035. To bring the new UI back: `npx ng build` in frontend-ng
+  (portable Node), then `node scripts/share.mjs --port 4300`, then the cloudflared line above (the address changes).
+- SUPERADMIN is still on (the user's choice for testing): set SUPERADMIN=off and restart :8000 before sharing links.
+- **12:13 "test" demo login** (user: "also give me a demo login right now like test and pass is like 1234. and it has
+  all the controls."): `services/auth.ensure_test_admin` (U-TEST, username `test`, role super_admin, every permission
+  incl. claim.purge) shares `_ensure_super` with the super admin; created at start-up while SUPERADMIN is on and
+  `TESTADMIN_PASSWORD` (new, backend/.env, the user's value) is set; SUPERADMIN=off or an empty password turns it off
+  (open sessions too). config.testadmin_password; main logs "Test admin: <state>". Test added in test_superadmin.py
+  (5 passed + test_api_contract). Backup `data/backups/env-before-testlogin-20261208-1212`. :8000 restarted 12:13
+  (serverId 3a2db52d): "Test admin: created". Checked on :8000 and :4300 (the ports the links serve): sign-in 200,
+  25 perms, claims 200; the new UI shows "Super admin · Test Admin". Not in the login picker (both login pages show
+  one super admin card, the first by id: superadmin). Anyone with either link can sign in with it.
+
+## exact-ui-ng: the client's "Claim Audit System" file, exact look + UX + words, in Angular — BUILT 8 Dec, NOT LIVE, not committed (session 27222035, branch claim-audit-ui)
+- User (8 Dec): "i want this exact UI and every interactions and wording mapped accordingly to the existing setup dont
+  add anything more UI wise and UX wise other than whats in the html file ... do this in a seperate new branch".
+  Answers: Angular (`frontend-ng/`); hide all extras, keep sign-in, Sign out and /admin by address; New Claim = the
+  file's modal only; Inter bundled via npm. Memory: exact-ui-angular-8dec. React on :8000 is unchanged.
+- Code: `frontend-ng/src/app/cas/` (shell, login, dashboard, workbench, upload, reports, audit, review block, Lens,
+  fmt, icons, ui) and `cas/claim/` (claim page + tracker, `stages.ts` ICR/AR/EST/INV, `rulechecks.ts`,
+  `settlement.ts`). `src/styles.css` = the file's CSS verbatim (+ a few host rules); the old Tailwind sheet is
+  `src/legacy.css`, a lazy bundle loaded only by /admin (`cas/admin-frame.ts`). Routes in `app.routes.ts`; old Angular
+  pages are left in place, unrouted. Old Rooms types moved beside the old Rooms tab
+  (`components/estimate/rooms-types.ts`) because React moved them into `modules/rooms/`.
+- Backend: `/api/leadership/summary` takes `date=received|loss|audited` (the dashboard's "Sort by Date"); test in
+  `tests/test_period_filter.py` (5 passed).
+- Mappings worth knowing: decisions use POST /api/findings/{id}/disposition (non-waive buttons send the button's words
+  as the reason when the note is empty, since the server needs 3+ chars); Invoices split "vs estimate" =
+  FIN.quantity/price/out_of_scope/separate_scope/reconcile, everything else is Invoice-to-Invoice; AR numbers are
+  shown as "AR-<seq>"; the file's sample-only rows (Duplicate Billing Review, Adjuster Variance Report, "Illustrative
+  demonstration data") are left out because no server data backs them.
+- Checks: typecheck, typecheck:spec, typecheck:ng, `ng build` (writes frontend-ng/dist only), vitest 24 files /
+  118 tests, all pass. Previewed at 1440 px on a UI-only sandbox: API `scripts/sandbox.py --port 8008 --name ng`
+  (8006 and 8007 belong to the photo sessions' sandboxes; `ng_sandbox.py` only reads its own --port 8006) and
+  `ng serve` on 127.0.0.1:4206 with a proxy file pointing at 8008.
+- Not done: going live (the Angular build is not served by :8000), commit. The Angular Admin page lacks React's newer
+  Modules tab.
+- Review (8 Dec, user: "fix all 7"): Settlement no longer sends `acknowledge: true` on submit or close (Approve opens
+  only once every flagged finding has a person's decision; a server refusal shows in the toast); a rejected/returned
+  settlement is not re-run until its inputs change (the approver's reason shows instead); Record Payment Confirmation
+  says "Request Payment first"; Estimate tab switches close the Lens (as the file); reviewer notes under 3 characters
+  count as no note (a confirm keeps what was typed); the dashboard's date basis moved into `queues.day_of`/`in_period`
+  (`Filters.date_basis`, Workbench `?date=`), drill links carry `date`, and "audited" = every stage completed or waived,
+  dated by the latest stamp, else the closure (test `test_date_basis_drills_and_audited_day`).
+- UI pass (8 Dec, user: "tick boxes not centered; the date and category boxes don't fit the application style; check
+  everything is connected"): every native `<select>` and `<input type=date>` in the Angular pages is now the app's own
+  `cas-select` / `cas-date` (`frontend-ng/src/app/cas/controls.ts`): Workbench Business Segment, Audit Stage, Date of Loss
+  range, rows per page; dashboard Sort by Date and Custom range; Rule Checks bulk status, Add Category, and the row status
+  pill (`variant="pill"`, list `fixed` to the window because the table scrolls; the pick shows at once and goes back on
+  an error); Settlement Payment Date and Confirmation Source. Lists and calendars flip upward when the window has no room
+  below. Checkboxes centred and purple (Workbench, Rule Checks). Wiring fixes: the Adjuster tile's Deductible read a
+  report field the server never sends (`rules/adjuster.py` whitelist) and now shows the policy deductible from `/icr`;
+  overview tiles show "-" (not "0"/"No") while loading and use the file's short words ("2 (Original, Revised)", "9
+  (AR-1 – AR-9)"), sized by content; the pager's page-button style no longer leaks into the rows-per-page list; a claim
+  with no documents says so in its Claim Overview; Cause of Loss gets a capital first letter (display only); chart
+  labels (small amounts, axis steps, donut centre, zero-label overlap) fixed. Checks re-run: typecheck, typecheck:ng,
+  ng build, vitest 118 pass.
+- No files = Invalid (8 Dec, user chose "Show them as Invalid"): `queues.audit_status` now returns "invalid" for a claim
+  none of whose files counts (`Document.active`; checked after processing and failed), so the 5 seeded no-file claims
+  (CLM-78399/78431/78442/78460/78488) are no longer "Valid". `queues.load` reads every claim's files in one query; the
+  claim page reads its own. Applies to the React app too (same server rule) but only after :8000 restarts (it runs
+  without --reload). On today's data no claim is Valid: the dashboard donut shows 13/13 Pending Audits and 0 audited.
+  Test `test_audit_ux.py` seeds files for the valid claim and adds CLM-UX5 (no files) and CLM-UX6 (only a retired file).
+- Workbench delete + processing rows (8 Dec, user: "the checkbox doesn't do anything, I want to delete the avalon
+  claims"; "while processing I can't go in"): row boxes now pick claims (header box = this page, with a partial state;
+  picks kept across pages and filters); "🗑 Delete (n)" appears beside Clear Filters (the file's Rule Checks link) and
+  opens a confirm dialog listing every picked claim; Delete sends POST /api/claims/:id/remove per claim (restorable,
+  audited `claim.removed`, reason "Deleted from the Claims Workbench"); a refusal (409 while a step runs) shows in the
+  dialog and that claim stays picked. Every row keeps its → (processing rows show the spinner beside it; the claim page
+  always opened, only the arrow was missing). CLM-90009 (avalon) was deleted in the ng SANDBOX only (data/ng, a copy):
+  in the real data it is still live; the React app's claim actions menu has "Remove claim". The ng sandbox runs jobs
+  (RUN_JOBS on, Ollama off): after a restart it re-ran a room_photo step on CLM-90009, which blocked removal until done.
+  Full backend suite 1443 passed / 6 skipped (no-files rule); typecheck, typecheck:ng, ng build, vitest 118 pass.
+- Smart readings in the Angular Lens (8 Dec, user: "check if the new UI is using the contextual extraction"): the
+  Angular UI reads the same server, so form-v1.4 / ICR-v2.2 / context-v1 values were already what it shows; every other
+  branch is behind claim-audit-ui (only vercl_demo has 3 old demo commits). The CLM-90010 "Property address 4956 North
+  300 West ... differs" in the user's screenshot came from the STALE ng sandbox (data/ng, a 1 Dec copy read before
+  form-v1.4); in the live data that FNOL is CLM-90016 and reads 5850 Hillandale Drive. The one gap: the Angular Lens
+  never called GET /api/documents/:id/cite (cite-v1), so it marked whole stored lines. `cas/lens.ts` now calls it like
+  the React Lens (page + value + cited line ids, or the cited box): a form line that crosses boxes is narrowed to the
+  box holding the value (`piece`, FORM_CHECK on), and on a drawing the value's label (`match`) is marked. `Lens.open`
+  takes an optional value: findings pass `data.submitted`, verified checks `value`, Rule Checks rows the line total.
+  Checked on CLM-90016: the loss-location finding marks only STREET "5850 Hillandale Drive" and CITY, STATE, ZIP
+  "Lithonia, GA 30058" (the second line ran to 70% of the page before). New preview copy: sandbox --name ng-live on
+  :8008 (STORAGE_BACKEND=local + the live switches via --set); data/ng kept. typecheck, typecheck:ng, ng build,
+  vitest 118 pass.

@@ -92,6 +92,9 @@ class Settings:
     # start. Reachable wherever the app is, the public tunnel included: turn it off before sharing the link
     superadmin = _on("SUPERADMIN", "off")
     superadmin_password = os.environ.get("SUPERADMIN_PASSWORD", "")
+    # 8 Dec 2026: a second login with the same powers, username "test" (services/auth.ensure_test_admin); off when
+    # SUPERADMIN is off or this is empty
+    testadmin_password = os.environ.get("TESTADMIN_PASSWORD", "")
     ollama_url = _ollama_url()
     model_extract = os.environ.get("MODEL_EXTRACT", "qwen3.5:9b")
     model_fast = os.environ.get("MODEL_FAST", "qwen3.5:4b")
@@ -131,6 +134,11 @@ class Settings:
     # DESCRIPTION OF LOSS box. v1.6, v1.7, v1.8 failed rounds 7-9. v1.9 = v1.7's question + a "Less sure" note with the box
     # for the reviewer (extract._mark_described); off until round 10 (form_v1_r10.py) passes and the user says go.
     form_kind_desc = _on("FORM_KIND_DESC", "off")
+    # ctx-compare-v1 (8 Dec 2026, rules/record_check.py): the claim record is checked against the FNOL field by field and
+    # role by role (policy number, insured, date of loss, type of loss, loss location; a record value printed in another
+    # FNOL box is named), the rules that pick the peril read the documents before the typed record, and the adjuster's
+    # loss location is matched as an address, not as text. Off until the user says go.
+    ctx_compare = _on("CTX_COMPARE", "off")
     segment = _on("SEGMENT", "on")  # split long multi-part PDFs into child documents
     docx_renderer = os.environ.get("DOCX_RENDERER", "word").strip().lower()  # word | python
     ocr_engine = os.environ.get("OCR_ENGINE", "rapidocr")

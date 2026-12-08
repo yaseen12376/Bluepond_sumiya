@@ -50,6 +50,8 @@ export interface ClaimCard {
   current_stage: string | null;
   updated_at: string;
   created_at: string;
+  /** "SMB" or "MMB", picked by a person (7 Dec 2026); null until then. */
+  business_segment: "SMB" | "MMB" | null;
 }
 
 /** A removed claim in the Removed list (GET /api/claims/removed): kept with all its data, and restorable. */
@@ -75,8 +77,30 @@ export interface StageT {
   total_items?: number;
   /** The readings part of open_items, by document: what "Readings to check" lists (largest first). */
   readings?: ReadingDocT[];
+  /** Claim pages (5 Dec 2026): the rules' checks on this stage by outcome ({"pass": 7, "flag": 1, "na": 1}). */
+  checks?: Record<string, number>;
   blocker: boolean;
   can_act: boolean;
+}
+
+/** One rules check of a stage (GET /api/claims/{id}/checks?stage=): a passed, unrun or not-applicable one. */
+export interface StageCheckT {
+  check_id: string;
+  label: string;
+  value: string | null;
+  reference: string | null;
+  reason: string | null;
+  source_refs: Ref[];
+  rule_version: string | null;
+}
+
+export interface StageChecksT {
+  stage: string;
+  counts: Record<string, number>;
+  passed: StageCheckT[];
+  unable: StageCheckT[];
+  not_applicable: StageCheckT[];
+  evaluated_at: string | null;
 }
 
 /** AI readings of one document (or of the whole claim, document_id null) waiting for a person, by kind of reading. */
@@ -110,6 +134,8 @@ export interface ClaimDetail extends ClaimCard {
   stages: StageT[];
   next_action: { stage: string | null; label: string; detail: string | null; kind: string };
   exposure: { amount: string | null; basis: string; refs: Ref[] };
+  /** Valid / Invalid / Failed / Processing (services/queues.audit_status), the same rule the Workbench uses. */
+  audit_status?: "valid" | "invalid" | "failed" | "processing";
   as_of: string;
   activity: AuditT[];
 }
@@ -180,6 +206,8 @@ export interface DocDetail extends DocT {
   page_list: { number: number; width: number; height: number; source: string; image: string; lines: LineT[] }[];
   parent?: { id: string; filename: string; pages: number } | null;
   children?: { id: string; filename: string; kind?: string; doc_type: string | null; status: string; page_from: number | null; page_to: number | null }[];
+  /** context-v1: the photo-log entry suggested for this photo; it links texts only once a reviewer accepts it. */
+  photo_log?: { output_id: string; key: string; entry: string | null; p: number | null; review_status: string; refs: Ref[] } | null;
 }
 
 export interface FieldT {
@@ -200,7 +228,15 @@ export interface FieldT {
   confidence: number | null;
   /** `alternatives`: other values printed for this field (each where it is printed). A `conflict` lists them; a value
    * its label settled keeps them for reference. */
-  check: { status?: string; match?: number | null; ocr_conf?: number | null; note?: string; alternatives?: AltValueT[] };
+  check: {
+    status?: string;
+    match?: number | null;
+    ocr_conf?: number | null;
+    note?: string;
+    alternatives?: AltValueT[];
+    /** form-v1: answers the box check did not take (printed in another field's box), with that box and where. */
+    rejected?: { value: string; box?: string | null; reason?: string | null; lines?: string[]; refs?: Ref[] }[];
+  };
   kind: string | null;
   needs_review: boolean;
   review_status: string;
@@ -414,6 +450,24 @@ export interface DocMeta extends PhotoMeta {
   copy?: string;
   /** Pictures found on a PDF's pages (fig-v1): photos filed as child documents, scans read into the page text. */
   figures?: { version: string; photos: number; documents: number; filed: number; repeats: number; not_filed: number; document_pages?: number[] };
+  /** A picture of a page of another file of the claim (pagecopy-v1): with the switch on it is counted once, as that page. */
+  page_copy?: PageCopyT;
+}
+
+export interface PageCopyT {
+  version: string;
+  /** The PDF whose page this picture shows; null when no page agrees. */
+  of: string | null;
+  file?: string;
+  page?: number;
+  /** Alignment score 0-1 and the page tiles that disagree (0 for a true copy). */
+  score?: number;
+  bad_tiles?: number;
+  tiles?: number;
+  /** Twin pages of the same PDF that agree as well (a sketch printed twice). */
+  same_as?: number[];
+  why?: string;
+  dismissed?: { by: string; user_id: string; at: string; reason: string };
 }
 
 /** Where a photo printed on a page of another file of the claim was found (fig-v1); null for an uploaded photo. */
@@ -612,6 +666,9 @@ export interface HealthT {
   /** `paused`: this server's job runner is off (RUN_JOBS=off), so queued steps never start. */
   jobs?: { running: number; lanes?: Record<string, number | null>; last_model: string | null; paused?: boolean };
   models: { extract: string; fast: string; photo: string; second: string; second_opinion: boolean; text?: string; vision?: string };
+  /** Every job a local model does, its model and whether it runs today (app/services/model_roles.py; absent from an
+   * older server). */
+  model_jobs?: { key: string; job: string; model: string | null; on: boolean; note: string | null }[];
 }
 
 export interface DemoUser {
@@ -1103,6 +1160,29 @@ export interface FinFlagT {
   amount_printed?: boolean | null;
   /** On a charge not in the estimate: the one finding of its invoice covers this many charges. */
   group?: { lines: number; amount: string; unprinted: string; unprinted_lines: number };
+  /** Over the estimate (quantity, price): what was billed against what the estimate allows, and the allowed part's
+   * whole-percent share of the billed figure (server-worked; the page draws the bar from it). */
+  measure?: MeasureT;
+  /** A charge not in the estimate whose line has no total read (a quantity, no price): its amount is not $0, it is
+   * unknown, and adds nothing until it is checked. */
+  unread?: boolean;
+}
+
+export interface MeasureT {
+  billed: string;
+  allowed: string;
+  unit: string | null;
+  money: boolean;
+  allowed_pct: number;
+}
+
+/** The invoices screen's answer in one line (api/settlement.py verdict). `blocked`: invoices whose open total flag says
+ * their lines do not add up to the printed total, with the part no line explains (`gap`, negative when the lines add up
+ * to more). `bars`: estimate, invoice total and (when a total is off) what the lines add up to, `pct` of the largest. */
+export interface VerdictT {
+  headline: string;
+  blocked: { document_id: string; invoice: string; total: string; lines_total: string; lines: number; unread?: number; gap: string }[];
+  bars: { key: "estimate" | "invoiced" | "lines"; label: string; amount: string; pct: number }[];
 }
 
 /** One line on a side of a comparison, with which of its amounts its page prints (true), does not (false) or was not
@@ -1170,7 +1250,9 @@ export interface LeakGroupT {
   amount: string;
   unprinted: string;
   unprinted_items: number;
-  findings?: { key: string; invoice: string | null; document_id: string; items: number[]; amount: string; unprinted: string; unprinted_items: number }[];
+  /** charges with no amount read (a quantity, no price): they add nothing (guided review; absent from an older server) */
+  unread_items?: number;
+  findings?: { key: string; invoice: string | null; document_id: string; items: number[]; amount: string; unprinted: string; unprinted_items: number; unread_items?: number }[];
 }
 
 export interface InvoiceT {
@@ -1190,6 +1272,23 @@ export interface InvoiceT {
   flag_amount: string;
   duplicate: { of: string; of_document_id?: string; match: string; finding: FindingT | null } | null;
   methods: { layout: number; model: number };
+  /** context-v1: what the printed total was tied to (its lines, or its backup's own printed total). */
+  total_check?: InvoiceTotalCheckT | null;
+  /** context-v1: whether the current estimate is this invoice's job ("different": its charges are not compared). */
+  job?: { verdict: "same" | "same_work" | "different" | "unknown"; invoice_ids: string[]; estimate_ids: string[]; matched_lines: number; lines: number } | null;
+}
+
+export interface InvoiceTotalCheckT {
+  basis: "lines" | "lines_on_page" | "lines_on_page_plus_printed" | "backup" | "backup_adjusted" | "backup_differs" | null;
+  /** e.g. "Grand total on its backup, page 21" or "5 lines add up to". */
+  label: string | null;
+  compared: string | null;
+  /** Why it could not be checked (ok null). */
+  reason: string | null;
+  /** Lines read under a quantity-only header: not money, never added up. */
+  unpriced: number;
+  backup_page: number | null;
+  backup_refs: Ref[];
 }
 
 export interface ReconRowT {
@@ -1251,6 +1350,8 @@ export interface FinancialsViewT {
   /** leak-v1: the open flags grouped for "Needs you" (absent from an older server). `unprinted`: the part of `amount`
    * the invoices do not print where their lines point (the model's reading). */
   needs?: { groups: LeakGroupT[]; decisions: number; flags: number; amount: string; unprinted: string; unprinted_items: number };
+  /** guided review (5 Dec 2026; absent from an older server) */
+  verdict?: VerdictT;
   leakage: { by_category: CategoryAmountsT[]; total: AmountsByStatusT };
   summary: {
     estimate: { label: string | null; document_id: string | null; rcv: string | null; overhead_profit: string | null; refs: Ref[]; basis: string };
@@ -1788,6 +1889,91 @@ export interface PhotoEvidenceViewT {
   version: string;
   /** claims-v2: statements about several photos together. */
   sets?: PhotoSetT[];
+}
+
+/* photo-context-v1 (6 Dec 2026): GET /api/claims/{id}/photo-context. The story the documents tell, then per photo what
+ * the AI sees beside what the documents say, word for word with the page. {enabled: false} while PHOTO_CONTEXT is off. */
+
+/** A statement of a claim document as printed: a report sentence, an estimate line, an inventory row or a caption. */
+export interface CtxQuoteT {
+  key: string;
+  kind: "report" | "estimate_line" | "inventory" | "caption";
+  text: string;
+  document_id: string;
+  document: string | null;
+  doc_type: string | null;
+  doc_type_label: string | null;
+  page: number | null;
+  place: string | null;
+  label: string | null;
+  refs: Ref[];
+  /** How it was matched: "words" (this damage of this part, in a specific word), "work" (the repair that answers it,
+   * same room only), "meaning" (bge-m3, same room only). */
+  how?: string;
+  score?: number;
+  /** Where the text sits: it names this photo ("cited"), the photo's room ("same room"), the room the words fit best
+   * ("best fit") or nowhere given ("claim"). Only "cited" and "same room" give a verdict. */
+  tier?: "cited" | "same room" | "photo room" | "best fit" | "claim";
+}
+
+/** matches / fits_unconfirmed: a document ties the text to the photo or its room. maybe: a sentence from elsewhere in
+ * the claim, shown for the reviewer to weigh, no verdict. photo_only: no text says it. */
+export type CtxLabel = "matches" | "fits_unconfirmed" | "maybe" | "light" | "photo_only";
+
+export interface CtxSpotT {
+  observations: number[];
+  panel: number | null;
+  letter: string | null;
+  component: string;
+  damage: string;
+  part_label: string;
+  damage_label: string;
+  severity: string | null;
+  check: "kept" | "unsure" | null;
+  words: string;
+  confirmed: boolean;
+}
+
+export interface CtxRowT {
+  spot: CtxSpotT;
+  label: CtxLabel;
+  label_text: string;
+  quotes: CtxQuoteT[];
+}
+
+export interface CtxFactT {
+  value: string;
+  refs: Ref[];
+  document_id?: string | null;
+  document: string | null;
+  doc_type_label?: string | null;
+  page: number | null;
+}
+
+export interface PhotoCtxT {
+  output_id: string;
+  place: { label: string | null; how: "cited" | "same room" | "best fit" | "seen" | string | null; p?: number | null };
+  panels: { k: number; letter: string; name: string | null; group: string | null }[];
+  status: "match" | "decide" | "none";
+  rows: CtxRowT[];
+  /** Texts that name this photo (its caption, a photo-log line), captions first. */
+  named: CtxQuoteT[];
+  cited: number;
+}
+
+export interface PhotoContextViewT {
+  enabled: boolean;
+  /** "story" (PHOTO_CONTEXT=story, 7 Dec 2026): the story card only, nothing per photo; "on": the story and each photo. */
+  mode?: "story" | "on";
+  version?: string;
+  story?: { what: CtxFactT | null; when: CtxFactT | null; where: CtxFactT | null; cause: CtxFactT | null; quotes: CtxQuoteT[] };
+  counts?: { match: number; decide: number; unphotographed: number };
+  unphotographed?: (CtxQuoteT & { part: string; part_label: string })[];
+  photos?: Record<string, PhotoCtxT>;
+  meaning?: { threshold: number; mode: string; with_vector?: number; texts?: number };
+  /** The job that stores the result in ai_outputs (and computes missing meaning vectors): "queued" | "running" | null. */
+  job?: string | null;
+  output_id?: string | null;
 }
 
 export interface DescStatementT {

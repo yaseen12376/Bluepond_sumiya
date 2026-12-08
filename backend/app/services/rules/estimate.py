@@ -924,7 +924,7 @@ def loss_state(db: Session, claim: Claim) -> dict:
     """The loss's state for the region policy (pricing.REGION_POLICY) and where it was read: the claim's property
     address, else the FNOL's property address, else the adjuster report's loss location (effective values, so a
     person's correction wins), with the refs of the words it was read from."""
-    st = pricing.state_of(claim.property_address)
+    st = None if settings.ctx_compare else pricing.state_of(claim.property_address)  # ctx-compare-v1: documents first
     if st:
         return {"state": st, "from": "claim", "refs": []}
     for doc_type, name in STATE_FROM:
@@ -932,6 +932,9 @@ def loss_state(db: Session, claim: Claim) -> dict:
         st = pricing.state_of(f["value"] if f else None)
         if st:
             return {"state": st, "from": doc_type, "refs": f.get("refs") or []}
+    st = pricing.state_of(claim.property_address) if settings.ctx_compare else None  # the record last
+    if st:
+        return {"state": st, "from": "claim", "refs": []}
     return {"state": None, "from": None, "refs": []}
 
 
@@ -1250,7 +1253,11 @@ def labour_taxability(db: Session | None, claim: Claim | None, state: str | None
         from sqlalchemy import select
 
         rows = db.scalars(select(Jurisdiction).where(Jurisdiction.state == state, Jurisdiction.labor_taxable.is_not(None))).all()
-        addr = (claim.property_address or "").lower() if claim else ""
+        if claim and settings.ctx_compare:  # ctx-compare-v1: the loss location's city, not a mailing address's
+            from app.services.rules.record_check import loss_address
+            addr = (loss_address(db, claim) or "").lower()
+        else:
+            addr = (claim.property_address or "").lower() if claim else ""
         row = next((r for r in rows if r.city and r.city.lower() in addr), None) or (rows[0] if rows else None)
         if row:
             return {"labor_taxable": row.labor_taxable, "source": f"jurisdiction {row.id}", "note": row.tax_note}
