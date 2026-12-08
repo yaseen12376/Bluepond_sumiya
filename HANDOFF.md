@@ -4542,3 +4542,18 @@ session was told at 13:53 to leave loss type alone until this entry says done.
   the eval files...) until the score is written, or the set is spent. Filing started 06:07 in the background (log
   `backend/data/eval/pc3/file.log`; resume = the same `file` command, it skips filed claims), then `score` once with
   the same env vars.
+- **Filed 06:07-08:50** (561 jobs, 0 failed; room question 60/60/60 photos; log `data/eval/pc3/file.log`).
+  **Scored once 8 Dec 08:53** (`data/eval/pc3/scored.json`, `results.json`, `score.log`): **A FAILED on the fresh
+  real claims: 0 quotes on all three** (Matches 0 rows, You decide 0 rows, shown 0/245; outdoor 0/210, indoor 0/35).
+  W: 1 standing-water box, not scored. Unreadable: 0 marked, 0 gold-unreadable (179 photos mapped). The set is spent.
+- Post-hoc diagnosis (not pre-registered; `scratchpad/pc3_diag.py`, `pc3_diag2.py`):
+  1. Photo reader: 33 spots on 180 photos, **31 minor, 2 moderate**; quotes need moderate or worse, so every row was
+     "light". Of the 111 photos the labellers tied to a statement, the quick look said "no damage" on 89 and the
+     reader marked anything on 15. Same root cause as 5 Dec (light-vs-moderate grading) and pcr.
+  2. Each claim's "estimate and loss report.pdf" was typed as one estimate: 0 loss-report sentences read (gold had 41
+     report pairs). Statements read: estimate lines only (36 / 76 / 43).
+  3. The photo-sheet captions reached the reader as context (124 photos) but became 0 caption statements (gold had
+     139 caption pairs).
+- Conclusion: photo vs documents stays "story" on live (the user's flip on Admin > Modules is still pending). v3 code
+  stays in, switches off. Any next version needs a better outdoor reader (severity on wide shots), split PDFs and
+  sheet captions, and a new never-seen set.
