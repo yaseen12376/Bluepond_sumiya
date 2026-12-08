@@ -114,7 +114,7 @@ function stated(f: FindingT): string | null {
         }
       </div>
       <div class="d">{{ desc() }}</div>
-      <div style="display:flex;gap:10px;align-items:center">
+      <div class="fsrc" style="display:flex;gap:10px;align-items:center">
         @if (photo(); as p) {
           <div class="thumb" role="button" [attr.aria-label]="'Open ' + p.name" (click)="openLens(p.i)">
             <img [src]="'/files/documents/' + p.id + '/thumb/1'" alt="" loading="lazy" /><small>{{ p.name }}</small>

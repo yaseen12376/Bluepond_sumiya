@@ -77,7 +77,7 @@ type SortKey = "claim" | "insured" | "dol" | "segment" | "stage" | "status";
     </div>
     <div class="card" style="overflow:hidden">
       <div style="overflow-x:auto">
-        <table class="tbl">
+        <table class="tbl wb">
           <thead>
             <tr>
               <th style="width:40px">

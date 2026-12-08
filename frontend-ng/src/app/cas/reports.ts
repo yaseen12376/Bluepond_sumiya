@@ -31,7 +31,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
       </div>
     </div>
     <div class="card">
-      <table class="tbl">
+      <table class="tbl rp">
         <thead>
           <tr>
             <th>Report</th>

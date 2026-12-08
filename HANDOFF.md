@@ -4644,6 +4644,22 @@ address and for all other content extraction and flagging context aware extracti
   (serverId 3a2db52d): "Test admin: created". Checked on :8000 and :4300 (the ports the links serve): sign-in 200,
   25 perms, claims 200; the new UI shows "Super admin · Test Admin". Not in the login picker (both login pages show
   one super admin card, the first by id: superadmin). Anyone with either link can sign in with it.
+- **12:38 phone layout for the new UI** (user: "make the UI more UX friendly for mobile users"): at 700px and below,
+  `cas/shell.ts` shows a slim top bar (brand + initials button -> account sheet with role, name, Sign out) and a bottom
+  tab bar (Dashboard, Workbench, Reports, Audit Trail) instead of the sidebar; `styles.css` "phone layout" block: one
+  column pages, KPI value under its label, donut above its legend, Workbench rows as cards (tick, claim, status, open /
+  insured / loss date, segment, stage; sort as scrolling chips), Reports and Audit Trail rows as cards, claim header with
+  an icon-only upload, finding rows re-gridded (`.fsrc` class added in review.ts), Lens full screen, dialogs as bottom
+  sheets, 38-40px touch targets, 16px inputs (no iOS zoom), safe-area padding (`viewport-fit=cover` in index.html).
+  Tablet: the Reports table wraps (it widened the page before). Checked at 375px: no page scrolls sideways (before:
+  415-601px wide); 768px: sidebar kept, 0 overflow; 1280px unchanged. tsc + ng typecheck clean, vitest 118/118,
+  `ng build` -> dist (the new-UI link serves it now: styles-KOXT2CZN.css). Before/after image sent to the user.
+- **12:46 phone fix from the user's iPhone screenshot**: the Workbench Date of Loss panel hung off the left edge
+  (-78..182px; the file's inline right:0;width:260px under a left-column box) and covered its own box. Phone: the box
+  takes the whole row, the panel opens under it full width (15..360px, calendar 30..346px); `.pop` max-width on
+  phones. `cas-select` fixed lists (line-item pills) now clamp `left` to the screen (controls.ts). Every dropdown and
+  calendar on the dashboard, Workbench and claim steps opened at 375px: nothing off screen. vitest 118/118, rebuilt
+  (styles-NPQKRQ3V.css on the link).
 
 ## exact-ui-ng: the client's "Claim Audit System" file, exact look + UX + words, in Angular — BUILT 8 Dec, NOT LIVE, not committed (session 27222035, branch claim-audit-ui)
 - User (8 Dec): "i want this exact UI and every interactions and wording mapped accordingly to the existing setup dont

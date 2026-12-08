@@ -112,7 +112,9 @@ export class CasSelect {
     this.flip.set(!this.inline() && !this.fixed() && roomAbove(r, h));
     if (this.fixed()) {
       const below = r.bottom + 6 + h <= innerHeight;
-      this.pos.set({ top: below ? r.bottom + 6 : Math.max(8, r.top - 6 - h), left: r.left, width: r.width });
+      // kept on screen: a pill near the right edge (a phone, a scrolled line-item table) opens its list leftwards
+      const left = Math.max(8, Math.min(r.left, innerWidth - Math.max(r.width, 140) - 8));
+      this.pos.set({ top: below ? r.bottom + 6 : Math.max(8, r.top - 6 - h), left, width: r.width });
       addEventListener("scroll", this.onScroll, true);
       addEventListener("resize", this.onScroll);
     }
