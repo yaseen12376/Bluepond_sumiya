@@ -4634,6 +4634,14 @@ address and for all other content extraction and flagging context aware extracti
   escapes (`/../backend/.env`) only return index.html.
 - Both links and :4300 live only as long as session 27222035. To bring the new UI back: `npx ng build` in frontend-ng
   (portable Node), then `node scripts/share.mjs --port 4300`, then the cloudflared line above (the address changes).
+- **9 Dec 10:58 new-UI link re-opened** (user: "port forward again"): overnight the :4300 tunnel lost Cloudflare (QUIC
+  timeouts to IPv6 edge addresses; HTTP/2 over IPv6 timed out too), so the old address answered nothing. Restarted as
+  background b8rznlaqm with IPv4 only: `cloudflared tunnel --no-autoupdate --edge-ip-version 4 --protocol http2
+  --metrics 127.0.0.1:20242 --url http://127.0.0.1:4300` -> **https://philip-unsubscribe-angela-positioning.trycloudflare.com**
+  (registered at del05 over http2). React link unchanged and still connected. Both checked from outside: pages 200,
+  /claims/CLM-90013 200, /api/auth/me 401, wrong sign-in 401; the new link serves styles-LFJ63V3F.css (the phone
+  build). Both builds were already newer than every source file, so nothing was rebuilt. If the React tunnel ever
+  drops, restart it with the same `--edge-ip-version 4 --protocol http2` flags (its address will change).
 - SUPERADMIN is still on (the user's choice for testing): set SUPERADMIN=off and restart :8000 before sharing links.
 - **12:13 "test" demo login** (user: "also give me a demo login right now like test and pass is like 1234. and it has
   all the controls."): `services/auth.ensure_test_admin` (U-TEST, username `test`, role super_admin, every permission
@@ -4660,6 +4668,14 @@ address and for all other content extraction and flagging context aware extracti
   phones. `cas-select` fixed lists (line-item pills) now clamp `left` to the screen (controls.ts). Every dropdown and
   calendar on the dashboard, Workbench and claim steps opened at 375px: nothing off screen. vitest 118/118, rebuilt
   (styles-NPQKRQ3V.css on the link).
+- **13:02 tables on phones (user's screenshot 12:52, Rule Checks ran past its card)**: the Review Findings table's
+  fixed column widths (120+190+150px) made CLM-90013's page 395px wide. Phone: Rule Checks categories as cards (name;
+  "Line items N · Leakage $x"; status + chevron), the Calculation Bridge as rows (component, then SOL / Letter /
+  Difference), flagged line items as cards (tick + description; status; leakage, RCV, ACV; total, page, corrected;
+  the four actions) on phones AND tablets (<=1100px; it scrolled 909px in a 406px box there); Rule Checks heads wrap
+  (`.rch` class in rulechecks.ts); tablet: the Rule Checks th widths give way. Scan at 375px of all 13 sandbox claims x
+  5 steps x every tab x the first category: 0 off screen, 0 boxes scrolling sideways. Desktop tables unchanged.
+  vitest 118/118, rebuilt (styles-LFJ63V3F.css on the link).
 
 ## exact-ui-ng: the client's "Claim Audit System" file, exact look + UX + words, in Angular — BUILT 8 Dec, NOT LIVE, not committed (session 27222035, branch claim-audit-ui)
 - User (8 Dec): "i want this exact UI and every interactions and wording mapped accordingly to the existing setup dont

@@ -26,7 +26,7 @@ type Dlg = null | "add" | "form" | "com" | "delall";
       <div class="na">{{ errText(q.error()) }}</div>
     } @else if (q.data(); as d) {
       @if (cat(); as c) {
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <div class="rch" style="display:flex;justify-content:space-between;align-items:center;gap:8px 12px;margin-bottom:10px">
           <button class="link" style="padding:0;font-weight:500;color:var(--mute)" (click)="back()">← Back to Review Findings</button>
           <span class="cnt c-p" style="border-radius:10px">Leakage Identified <b style="margin-left:4px">{{ usd(c.leakage) }}</b></span>
         </div>
@@ -128,7 +128,7 @@ type Dlg = null | "add" | "form" | "com" | "delall";
           </div>
         </div>
       } @else {
-        <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+        <div class="rch" style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
           <h2 style="margin:0;font-size:18px">Review Findings</h2>
           <div style="margin-left:auto;display:flex;gap:12px;align-items:center">
             <button class="btn o s" (click)="openDlg('add')">+ Add Category</button><span class="demo" style="font-size:13px">{{ present().length }} Categories</span>

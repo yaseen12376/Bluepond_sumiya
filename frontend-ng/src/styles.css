@@ -400,7 +400,31 @@ cas-select.pill.Acceptable .cs-btn{border-color:#9fd8b6;background:var(--grnbg);
   .vw .vd{grid-column:2/-1;grid-row:2;border:0;padding:0}.vw .vr{grid-column:2/-1;grid-row:3}
   .tabs{overflow-x:auto;scrollbar-width:none}.tab{flex:none;padding:9px 14px;font-size:14px}
   .rvh .cs{margin-left:0;flex-wrap:wrap}
+  /* Rule Checks (user's screenshot 8 Dec 12:52: the table ran past its card). Heads wrap instead of squeezing. */
+  .rch{flex-wrap:wrap}.rch h2,.rch .demo,.rch .cnt{white-space:nowrap}
+  /* categories as cards: name, then "7 items · Leakage $0", the status and chevron on the right */
+  .rct,.rct tbody{display:block;width:100%}
+  .rct thead{display:none}
+  .rct tbody tr{display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:4px 14px;padding:12px 2px;border-bottom:1px solid var(--line)}
+  .rct td{display:block;padding:0;border:0}
+  .rct td:nth-child(1){grid-column:1/4;grid-row:1;font-size:15px}
+  .rct td:nth-child(2){grid-column:1;grid-row:2;padding-left:16px;font-size:13px;color:var(--mute);white-space:nowrap}
+  .rct td:nth-child(2)::before{content:"Line items "}
+  .rct td:nth-child(3){grid-column:2;grid-row:2;font-size:13px;color:var(--mute);white-space:nowrap}
+  .rct td:nth-child(3)::before{content:"Leakage "}
+  .rct td:nth-child(4){grid-column:4;grid-row:1/3;display:flex;align-items:center;gap:4px;white-space:nowrap}
+  .rct td.na{grid-column:1/-1;grid-row:auto}
   /* settlement */
+  /* the Calculation Bridge as rows: the component, then SOL / Letter / Difference under it */
+  .bridge,.bridge tbody{display:block;width:100%}
+  .bridge thead{display:none}
+  .bridge tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 10px;padding:9px 0;border-bottom:1px solid var(--line)}
+  .bridge tbody tr.tot{border-top:2px solid var(--ink);border-bottom:0}
+  .bridge td,.bridge tr.tot td{display:block;padding:0;border:0;font-size:13.5px}
+  .bridge td:nth-child(1){grid-column:1/-1;font-weight:600}
+  .bridge .n{text-align:left}
+  .bridge td:nth-child(2)::before{content:"SOL"}.bridge td:nth-child(3)::before{content:"Letter"}.bridge td:nth-child(4)::before{content:"Difference"}
+  .bridge td:nth-child(n+2)::before{display:block;font-size:11px;color:var(--mute);font-weight:600}
   .fin{grid-template-columns:1fr 1fr;padding:12px}
   .pstep{grid-template-columns:1fr 1fr}
   .pf,.fm{grid-template-columns:1fr}
@@ -422,6 +446,32 @@ cas-select.pill.Acceptable .cs-btn{border-color:#9fd8b6;background:var(--grnbg);
   .dpage .kv{grid-template-columns:110px 10px 1fr}
   .lth{padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
 }
+/* phones and tablets: flagged line items (13 columns) as cards, not a table scrolled sideways in its box */
+@media(max-width:1100px){
+  /* flagged line items as cards: tick and description; the status; leakage, RCV, ACV; total, page, corrected; the four
+   * actions. Each figure keeps its column name above it. 12 tracks: figures take 4 (three a row), actions 3 (four). */
+  .lit,.lit tbody{display:block;width:100%}
+  .lit thead{display:none}
+  .lit tbody tr{display:grid;grid-template-columns:24px repeat(12,minmax(0,1fr));gap:10px 6px;align-items:start;padding:12px;margin-top:8px;border:1px solid #f3d9a6;border-radius:12px;background:#fffcf3}
+  .lit tbody tr.acc{background:#f6fbf8;border-color:#cdebd9}.lit tbody tr.pot{background:#fff6f7;border-color:#f3c7cd}
+  .lit td{display:block;padding:0!important;border:0!important;border-radius:0!important;background:none!important;white-space:normal;font-size:13px}
+  .lit .n{text-align:left;white-space:nowrap}.lit .ds{max-width:none}
+  .lit td:nth-child(1){grid-column:1;grid-row:1}
+  .lit td:nth-child(2){grid-column:2/14;grid-row:1}
+  .lit td:nth-child(8){grid-column:2/14;grid-row:2;justify-self:start}
+  .lit td:nth-child(3){grid-column:2/6;grid-row:3}.lit td:nth-child(4){grid-column:6/10;grid-row:3}
+  .lit td:nth-child(5){grid-column:10/14;grid-row:3}.lit td:nth-child(6){grid-column:2/6;grid-row:4}
+  .lit td:nth-child(7){grid-column:6/10;grid-row:4}.lit td:nth-child(9){grid-column:10/14;grid-row:4}
+  .lit td:nth-child(10){grid-column:2/5;grid-row:5}.lit td:nth-child(11){grid-column:5/8;grid-row:5}
+  .lit td:nth-child(12){grid-column:8/11;grid-row:5}.lit td:nth-child(13){grid-column:11/14;grid-row:5}
+  .lit td:nth-child(3)::before{content:"Leakage"}.lit td:nth-child(4)::before{content:"RCV"}
+  .lit td:nth-child(5)::before{content:"ACV"}.lit td:nth-child(6)::before{content:"Total"}
+  .lit td:nth-child(7)::before{content:"Page"}.lit td:nth-child(9)::before{content:"Corrected"}
+  .lit td:nth-child(n+3):nth-child(-n+7)::before,.lit td:nth-child(9)::before{display:block;font-size:11px;color:var(--mute);font-weight:600;white-space:normal}
+  .lit td[colspan]{grid-column:1/-1;grid-row:auto;text-align:center}
+}
 /* tablets: the Reports table's long scopes wrap instead of widening the page */
-@media(max-width:1100px){.tbl.rp td{white-space:normal}}
+@media(max-width:1100px){.tbl.rp td{white-space:normal}
+  /* the Rule Checks columns' fixed widths (120 + 190 + 150px) share the room instead */
+  .rct th{width:auto!important}}
 @keyframes sheetUp{from{transform:translateY(24px);opacity:.6}to{transform:none;opacity:1}}
